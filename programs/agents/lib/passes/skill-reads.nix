@@ -15,13 +15,6 @@
 }:
 
 let
-  # The skill name each by-path read names. `<name>` placeholders do not match.
-  reads =
-    file:
-    map (hit: builtins.head hit) (
-      lib.filter lib.isList (builtins.split "~/\\.claude/skills/([a-z0-9-]+)/" (lib.fileContents file))
-    );
-
   skillReads =
     profiles:
     let
@@ -40,6 +33,13 @@ let
       ) profiles;
     in
     if errors == [ ] then profiles else throw "skill-reads: ${lib.concatStringsSep ", " errors}";
+
+  # The skill name each by-path read names. `<name>` placeholders do not match.
+  reads =
+    file:
+    map builtins.head (
+      lib.filter lib.isList (builtins.split "~/\\.claude/skills/([a-z0-9-]+)/" (lib.fileContents file))
+    );
 
   check =
     let
@@ -68,8 +68,12 @@ let
       skillReads [ base ] == [ base ]
     ) "skill-reads: refused a read of an installed skill";
     assert lib.assertMsg (
-      skillReads [ (base // { readers = [ placeholder ]; }) ]
-      == [ (base // { readers = [ placeholder ]; }) ]
+      let
+        readsPlaceholder = base // {
+          readers = [ placeholder ];
+        };
+      in
+      skillReads [ readsPlaceholder ] == [ readsPlaceholder ]
     ) "skill-reads: took a <name> placeholder for a read";
     assert lib.assertMsg (throws (skillReads [
       (base // { readers = [ readsAndroid ]; })
