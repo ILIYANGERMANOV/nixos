@@ -13,7 +13,6 @@ module State.Cli.Packet (
     Digest (..),
     Freshness (..),
     itemSeq,
-    bytesPerToken,
     cost,
     textCost,
     fileCost,
@@ -25,6 +24,7 @@ module State.Cli.Packet (
     tokensText,
     spanTier,
     index,
+    coreTokens,
     overBudget,
     digestLabel,
 ) where
@@ -114,67 +114,6 @@ itemSeq = \case
     UrlItem n _ _ -> n
     SpanItem s -> s.spanId.spanSeq
 
-{- | About 4 bytes per token for English across modern tokenizers: the
-ratio @programs/claude-code/budget/budget-compare.sh@ counts with too. It
-undercounts code by about 1.5x, accepted as a first ratio (#651).
--}
-bytesPerToken :: Natural
-bytesPerToken = 4
-
--- | Tokens of these many bytes, rounded up.
-cost :: Natural -> Tokens
-cost bytes = Tokens ((bytes + bytesPerToken - 1) `div` bytesPerToken)
-
--- | Tokens of a text's UTF-8 bytes.
-textCost :: Text -> Tokens
-textCost = cost . utf8Bytes
-
--- | Tokens of a file's logged size.
-fileCost :: FileArtifact -> Tokens
-fileCost file = cost file.ref.size.bytes
-
--- | An item's tokens, none for an unsized one.
-costTokens :: Cost -> Natural
-costTokens = \case
-    Sized tokens -> tokens.tokenCount
-    Unsized -> 0
-
-{- | Over this an item is BIG: a fixed cutoff, never the room left, so the
-same log prints the same packet. A first guess, to tune after a real resume.
--}
-bigCutoff :: Tokens
-bigCutoff = Tokens 10000
-
-{- | Core's soft budget: past it the packet still prints all of core, then
-names what to demote. A first guess, like 'bigCutoff'.
--}
-coreBudget :: Tokens
-coreBudget = Tokens 10000
-
--- | Strictly over 'bigCutoff'.
-big :: Tokens -> Bool
-big tokens = tokens > bigCutoff
-
--- | Tokens as the packet prints them: @~850@, @~1.4k@ below 10k, @~18k@ from it, rounded down.
-tokensText :: Tokens -> Text
-tokensText (Tokens n)
-    | n < 1000 = "~" <> tshow n
-    | n < 10000 =
-        "~" <> tshow (n `div` 1000) <> "." <> tshow ((n `div` 100) `mod` 10) <> "k"
-    | otherwise = "~" <> tshow (n `div` 1000) <> "k"
-
-{- | A span's tier, from the seq of the run's latest handover: useful if it
-ended after it, else archive. With no handover yet every span is useful,
-and so is one still running.
--}
-spanTier :: Maybe Natural -> Span -> Tier
-spanTier handedOver s = case (handedOver, s.ended) of
-    (Nothing, _) -> Useful
-    (Just _, Nothing) -> Useful
-    (Just n, Just ended)
-        | ended > n -> Useful
-        | otherwise -> Archive
-
 {- | Every item of the run's kept lines (voided ones out), by tier, then by
 seq. A note's and an artifact's tier is the fold's ('State.Run.Fold.tiers'
 holds every live one); a span's is 'spanTier''s. A digest lists under its
@@ -214,6 +153,18 @@ index tiers kept =
         | s <- spansIn kept
         ]
     handedOver = lastMaybe [line.seq | line <- kept, HandedOver _ <- [line.event]]
+
+{- | A span's tier, from the seq of the run's latest handover: useful if it
+ended after it, else archive. With no handover yet every span is useful,
+and so is one still running.
+-}
+spanTier :: Maybe Natural -> Span -> Tier
+spanTier handedOver s = case (handedOver, s.ended) of
+    (Nothing, _) -> Useful
+    (Just _, Nothing) -> Useful
+    (Just n, Just ended)
+        | ended > n -> Useful
+        | otherwise -> Archive
 
 {- | Each digest path, with its source's path and the digest it lists as.
 
@@ -281,16 +232,73 @@ tokens and every core item, under 'coreBudget': largest first, until the
 rest fits. Kernel facts are never named, and an unsized item frees nothing.
 -}
 overBudget :: Tokens -> [Item] -> [Item]
-overBudget facts items = demote (facts.tokenCount + sum (map tokensOf core)) largestFirst
+overBudget facts items = demote (coreTokens facts items).tokenCount largestFirst
   where
-    core = [item | item <- items, item.tier == Core]
     largestFirst =
-        sortOn (Down . tokensOf) [item | item <- core, Sized _ <- [item.cost]]
+        sortOn
+            (Down . tokensOf)
+            [item | item <- items, item.tier == Core, Sized _ <- [item.cost]]
     tokensOf item = costTokens item.cost
     demote total = \case
         item : rest
             | total > coreBudget.tokenCount -> item : demote (total - tokensOf item) rest
         _ -> []
+
+-- | What core costs to load: these kernel facts' tokens and every core item.
+coreTokens :: Tokens -> [Item] -> Tokens
+coreTokens facts items =
+    Tokens
+        ( facts.tokenCount
+            + sum [costTokens item.cost | item <- items, item.tier == Core]
+        )
+
+{- | About 4 bytes per token for English across modern tokenizers: the
+ratio @programs/claude-code/budget/budget-compare.sh@ counts with too. It
+undercounts code by about 1.5x, accepted as a first ratio (#651).
+-}
+bytesPerToken :: Natural
+bytesPerToken = 4
+
+-- | Tokens of these many bytes, rounded up.
+cost :: Natural -> Tokens
+cost bytes = Tokens ((bytes + bytesPerToken - 1) `div` bytesPerToken)
+
+-- | Tokens of a text's UTF-8 bytes.
+textCost :: Text -> Tokens
+textCost = cost . utf8Bytes
+
+-- | Tokens of a file's logged size.
+fileCost :: FileArtifact -> Tokens
+fileCost file = cost file.ref.size.bytes
+
+-- | An item's tokens, none for an unsized one.
+costTokens :: Cost -> Natural
+costTokens = \case
+    Sized tokens -> tokens.tokenCount
+    Unsized -> 0
+
+{- | Over this an item is BIG: a fixed cutoff, never the room left, so the
+same log prints the same packet. A first guess, to tune after a real resume.
+-}
+bigCutoff :: Tokens
+bigCutoff = Tokens 10000
+
+{- | Core's soft budget: past it the packet still prints all of core, then
+names what to demote. A first guess, like 'bigCutoff'.
+-}
+coreBudget :: Tokens
+coreBudget = Tokens 10000
+
+big :: Tokens -> Bool
+big tokens = tokens > bigCutoff
+
+-- | Tokens as the packet prints them: @~850@, @~1.4k@ below 10k, @~18k@ from it, rounded down.
+tokensText :: Tokens -> Text
+tokensText (Tokens n)
+    | n < 1000 = "~" <> tshow n
+    | n < 10000 =
+        "~" <> tshow (n `div` 1000) <> "." <> tshow ((n `div` 100) `mod` 10) <> "k"
+    | otherwise = "~" <> tshow (n `div` 1000) <> "k"
 
 {- | The label that marks an artifact a digest of the one it is @--from@: a
 summary (@prov:wasDerivedFrom@ a different path, see 'digestsOf'), never a hash.
@@ -300,7 +308,6 @@ digestLabel = case parseRunLabel "digest" of
     Just label -> label
     Nothing -> error "digest is a valid label"
 
--- | A text's UTF-8 bytes.
 utf8Bytes :: Text -> Natural
 utf8Bytes = fromIntegral . ByteString.length . encodeUtf8
 

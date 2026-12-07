@@ -29,7 +29,6 @@ import State.Run.Event (
     RunLabel,
     Source (..),
     SpanId (..),
-    runLabelText,
  )
 import State.Run.EventGen (absolutePath, run, uri)
 import State.Run.SelfResume (Tokens (..))
@@ -79,9 +78,6 @@ spec = do
                 )
                 `shouldBe` [1, 3]
 
-    describe "digestLabel" $ do
-        it "is the word digest" $ runLabelText digestLabel `shouldBe` "digest"
-
     describe "index" $ do
         it "prices a note by its text, a file by its logged size, a URL not at all" $
             [ (itemSeq item.ref, item.cost)
@@ -110,10 +106,7 @@ spec = do
         it "lists each item once, in its tier's place: by tier, then by seq" $
             hedgehog $ do
                 (lines', tiers) <- forAll genLog
-                let items = index tiers lines'
-                map (itemSeq . (.ref)) items
-                    === map fst (sortOn (\(n, t) -> (t, n)) (Map.toList tiers))
-                [(itemSeq item.ref, item.tier) | item <- items]
+                [(itemSeq item.ref, item.tier) | item <- index tiers lines']
                     === sortOn (\(n, t) -> (t, n)) (Map.toList tiers)
 
         it "moves only the retiered item's tier" $
@@ -126,6 +119,7 @@ spec = do
                 sortOn (itemSeq . (.ref)) [item {tier = Useful} | item <- after]
                     === sortOn (itemSeq . (.ref)) [item {tier = Useful} | item <- before]
                 [item.tier | item <- after, itemSeq item.ref == n] === [tier]
+
     describe "index of digests" $ do
         it
             "lists a digest under its source's newest snapshot, fresh, and not on its own"

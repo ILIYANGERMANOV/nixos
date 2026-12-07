@@ -56,6 +56,7 @@ import State.Cli.Packet (
     big,
     bigCutoff,
     coreBudget,
+    coreTokens,
     costTokens,
     digestLabel,
     itemSeq,
@@ -259,14 +260,15 @@ packet input =
         ( "Your context size prints right below this packet."
             : header input
                 <> takeOver input
-                <> coreTier input items facts
+                <> coreTier input items facts factsCost
                 <> usefulTier input items
                 <> archiveTier input items
-                <> loadingRule (coreTokens facts items)
+                <> loadingRule (coreTokens factsCost items)
         )
   where
     items = Packet.index input.state.tiers (kept input)
     facts = concatMap ($ input) kernelFacts
+    factsCost = Packet.textCost (Text.unlines facts)
 
 {- | The kernel's facts, core by kind, what a fresh agent acts on first:
 what the user asked, what the last agent handed over and what happened
@@ -295,28 +297,20 @@ kernelFacts =
     , liveState
     ]
 
--- | What core costs: the kernel facts' printed lines and every core item.
-coreTokens :: [Text] -> [Item] -> Tokens
-coreTokens facts items =
-    Tokens
-        ( (Packet.textCost (Text.unlines facts)).tokenCount
-            + sum [costTokens item.cost | item <- items, item.tier == Core]
-        )
-
 {- | Core, in full: the kernel facts, then each core item, then, past the
 soft budget, the items to demote, each with the command that does.
 -}
-coreTier :: Input -> [Item] -> [Text] -> [Text]
-coreTier input items facts =
+coreTier :: Input -> [Item] -> [Text] -> Tokens -> [Text]
+coreTier input items facts factsCost =
     [ ""
     , tierTitle Core
         <> ": printed below, "
-        <> tokensText (coreTokens facts items)
+        <> tokensText (coreTokens factsCost items)
         <> " tok"
     ]
         <> facts
         <> concatMap (coreItem input) [item | item <- items, item.tier == Core]
-        <> case overBudget (Packet.textCost (Text.unlines facts)) items of
+        <> case overBudget factsCost items of
             [] -> []
             demoted ->
                 ( "core is over its soft budget of "
