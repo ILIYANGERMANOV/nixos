@@ -375,6 +375,31 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
                 for_ fixes (ranAsWritten world)
 
         it
+            "a context handover while the run drains, a child lead at work: naming handover mode and its task"
+            $ \world -> do
+                parent <- tenXAtFanOut world
+                _ <- succeeded =<< state world ["record", "spawning", "t1"]
+                _ <- childRun world parent "/child" "t1"
+                atWorktree world "/work"
+                drained world
+                _ <- succeeded =<< state world ["record", "instructed", "goal", "build it"]
+                fixes <-
+                    fixesOf
+                        world
+                        [ "handover"
+                        , "--reason"
+                        , "context"
+                        , "--summary"
+                        , "s"
+                        , "--next"
+                        , "go on"
+                        , "--reviewed"
+                        ]
+                fixes
+                    `shouldSatisfy` any (\fix -> all (`Text.isInfixOf` fix) ["handover mode", "task t1"])
+                for_ fixes (ranAsWritten world)
+
+        it
             "a spent retry: the stopped child's Stuck question, forwarded to the user, then a new spawn"
             $ \world -> do
                 parent <- tenXAtFanOut world

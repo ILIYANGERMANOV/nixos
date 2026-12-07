@@ -2625,13 +2625,14 @@ handedOverAdvice run start ending' = \case
     resumeLine = "resume with: " <> resumeInit run <> "\n"
 
 {- | A context handover refused in handover mode while agents are at work:
-exit 2. The lead spawns nothing new and hands over once they hand back.
+exit 2. The lead spawns no new work (a researcher at most) and hands over once
+they hand back.
 -}
 drainsWhileAtWork :: NonEmpty Relay.AtWork -> Failure
 drainsWhileAtWork agents =
     stillAtWork
         "a fresh session would lose them, so the run drains first"
-        ( "you are in handover mode: spawn nothing new; rerun state handover once these agents hand back: "
+        ( "you are in handover mode: spawn no new work (a researcher at most); rerun state handover once these agents hand back: "
             <> agentsNamed agents
         )
 
