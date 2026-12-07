@@ -16,6 +16,7 @@ lead's part of that log.
 
 ## Handover
 
-At handover, `state handover` first prints the index your successor loads.
-Promote what it must read and demote what went stale:
-`state retier <seq> --tier <t>`. Then run its fix line.
+At a context handover, `state handover` first prints the index your successor
+loads. A user or crash handover does not. Promote what it must read and demote
+what went stale: `state retier <seq> --tier <t>`. `<seq>` is the bare number
+after the colon in an index ref. Then run its fix line.
