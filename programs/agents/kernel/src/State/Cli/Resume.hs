@@ -13,6 +13,7 @@ module State.Cli.Resume (
     Input (..),
     coreFiles,
     packet,
+    tieredIndex,
     Missing (..),
     missingOf,
     missingFix,
@@ -274,15 +275,32 @@ packet input =
         ( "Your context size prints right below this packet."
             : header input
                 <> takeOver input
-                <> coreTier input items facts factsCost
-                <> usefulTier input items
-                <> archiveTier input items
-                <> loadingRule (coreTokens factsCost items)
+                <> tieredIndex input
+                <> loadingRule (coreTokens (factsTokens input) (itemsOf input))
         )
+
+{- | The packet's tiers, most important first: core in full, each useful item
+a line, the archive a count. What a context handover shows before it is
+taken, so the leaving agent retiers what its successor would load.
+-}
+tieredIndex :: Input -> [Text]
+tieredIndex input =
+    coreTier input items (factsOf input) (factsTokens input)
+        <> usefulTier input items
+        <> archiveTier input items
   where
-    items = Packet.index input.state.tiers (kept input)
-    facts = concatMap ($ input) kernelFacts
-    factsCost = Packet.textCost (Text.unlines facts)
+    items = itemsOf input
+
+-- | The run's items, tiered ("State.Cli.Packet").
+itemsOf :: Input -> [Item]
+itemsOf input = Packet.index input.state.tiers (kept input)
+
+-- | The kernel's facts, the first of core.
+factsOf :: Input -> [Text]
+factsOf input = concatMap ($ input) kernelFacts
+
+factsTokens :: Input -> Tokens
+factsTokens = Packet.textCost . Text.unlines . factsOf
 
 {- | The kernel's facts, core by kind, what a fresh agent acts on first:
 what the user asked, what the last agent handed over and what happened
