@@ -2114,8 +2114,9 @@ architectRun = describe "the architect's run" $ do
                 )
             `shouldBe` Right (Just "architect", Just edited)
 
-    it "walks finalize through derisk, plan, refine, present and confirm to adopt, then deliver" $
-        map nameAt
+    it
+        "walks finalize through derisk, plan, refine, present and confirm to adopt, then deliver"
+        $ map nameAt
             <$> traverse
                 architect
                 [ [Took mempty (pickOf "architect" "finalize")]
@@ -2142,8 +2143,10 @@ architectRun = describe "the architect's run" $ do
                         (Asking (Question qid Design (oneLine "which store?")) (StateName at) Itself)
                         mempty
                 qid = QId run 9
-            [ architect (init (finalized "design.md") <> [ownAsks "adopt"]) >>= (`forwardRefused` qid)
-                , architect (finalized "design.md" <> [ownAsks "deliver"]) >>= (`forwardRefused` qid)
+            [ architect (init (finalized "design.md") <> [ownAsks "adopt"])
+                    >>= (`forwardRefused` qid)
+                , architect (finalized "design.md" <> [ownAsks "deliver"])
+                    >>= (`forwardRefused` qid)
                 ]
                 `shouldBe` [Left (NotAllowed (ConfirmedRules qid Design)), Right ()]
 
@@ -2166,7 +2169,11 @@ architectRun = describe "the architect's run" $ do
                         ]
                 asks =
                     [ Asked
-                        (Asking (Question (QId run 900) Design (oneLine "own?")) (StateName "architect") Itself)
+                        ( Asking
+                            (Question (QId run 900) Design (oneLine "own?"))
+                            (StateName "architect")
+                            Itself
+                        )
                         mempty
                     , Asked
                         ( Asking
@@ -2180,7 +2187,8 @@ architectRun = describe "the architect's run" $ do
                     (\state -> map (forwardRefused state) [QId run 900, QId run 901])
                         <$> architect (forked <> finalizes n <> asks)
             forwards rounds === forwards 1
-            forwards 1 === Right [Right (), Left (NotAllowed (ConfirmedRules (QId run 901) Design))]
+            forwards 1
+                === Right [Right (), Left (NotAllowed (ConfirmedRules (QId run 901) Design))]
 
     it "ends on enough with no ticket" $
         (\state -> (state.at, state.ticket))

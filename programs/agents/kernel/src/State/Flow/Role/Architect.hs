@@ -23,7 +23,15 @@ import State.Category.Flow (
  )
 import State.Category.Meter (AtCap (..))
 import State.Category.Ty (TyOf (..))
-import State.Flow.Block (DeriskS, DiscussS, ProposeS, delegates, derisk, discuss, propose)
+import State.Flow.Block (
+    DeriskS,
+    DiscussS,
+    ProposeS,
+    delegates,
+    derisk,
+    discuss,
+    propose,
+ )
 import State.Flow.Combinator (ChoiceS, choice, upTo, upToByFuel)
 import State.Flow.Role.Engineer (EngineerS, engineer)
 import State.Step.Fan qualified as Fan
@@ -48,7 +56,9 @@ architect =
                     :& #finalize
                     :-> Loop "finalize" (derisk :> propose)
                     :> Do Adopt
-                    :> choice "deliver" (#issue :-> Do WriteTicket :& #doc :-> Do Doc :& #notes :-> Id :& End)
+                    :> choice
+                        "deliver"
+                        (#issue :-> Do WriteTicket :& #doc :-> Do Doc :& #notes :-> Id :& End)
                     :& #engineer
                     :-> upTo 1 Extend (Step Brief)
                     :> Case (#confirmed :-> Fork delegates engineer :& #adjusted :-> Id :& End)

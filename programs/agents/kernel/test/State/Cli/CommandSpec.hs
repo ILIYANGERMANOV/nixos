@@ -242,7 +242,8 @@ spec = describe "State.Cli.Command" $ do
             $ [ eventText event
               | event <- map fst (outcomeDecoders <> drawnDecoders)
               , event `notElem` unrecordedEvents
-              , event `notElem` [e | AnyStep _ (SomeStep s) <- historicalSteps, e <- stepEvents s]
+              , event
+                    `notElem` [e | AnyStep _ (SomeStep s) <- historicalSteps, e <- stepEvents s]
               , eventText event `notElem` map (.name) recordables
               ]
                 `shouldBe` []
@@ -332,8 +333,9 @@ spec = describe "State.Cli.Command" $ do
                 Right (OnRun (RecordUnknown name)) -> name `shouldBe` "security/deploy.done"
                 _ -> expectationFailure "not an unknown event"
 
-        it "leaves an old pick no flow draws to the run to refuse, though old logs still read it" $
-            case parse ["record", "architect.issue"] of
+        it
+            "leaves an old pick no flow draws to the run to refuse, though old logs still read it"
+            $ case parse ["record", "architect.issue"] of
                 Right (OnRun (RecordUnknown name)) -> name `shouldBe` "architect.issue"
                 _ -> expectationFailure "not an unknown event"
 

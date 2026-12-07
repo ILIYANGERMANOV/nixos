@@ -199,7 +199,10 @@ finalized path =
         : enoughIn "derisk"
             <> map
                 (Took mempty)
-                ([outcome (PlanDone path)] <> refined <> [outcome ConfirmConfirmed, outcome AdoptDone])
+                ( [outcome (PlanDone path)]
+                    <> refined
+                    <> [outcome ConfirmConfirmed, outcome AdoptDone]
+                )
 
 -- | A design finalized and delivered as the ticket at 'ticketUrl': the run is back at the pick.
 ticketWritten :: [Event]

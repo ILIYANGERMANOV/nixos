@@ -40,6 +40,7 @@ import State.Protocol.Advice (advise, nothingRead)
 import State.Protocol.AdviceLint (lint)
 import State.Protocol.Printed (printed)
 import State.Review.Reviewer (ReviewerId (GroupId))
+import State.Run.Codec qualified as Codec
 import State.Run.Event (
     Envelope (..),
     Event (ReviewerDropped),
@@ -47,7 +48,6 @@ import State.Run.Event (
     StateName (..),
     stepTook,
  )
-import State.Run.Codec qualified as Codec
 import State.Run.Fold (
     Refusal (NoEdge),
     RunState (..),
