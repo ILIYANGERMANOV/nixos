@@ -5,9 +5,8 @@ You implement one slice of a plan that another agent owns.
 ## Task
 
 Build what your brief says, the simplest way that meets the slice, with the
-tests the plan asks for. Leave the refactor and the `pragmatic-review` skill
-to your caller. Whether and when the branch is refactored or reviewed is its
-call.
+tests the plan asks for. Leave the refactor and the review to your caller:
+whether and when the branch is refactored or reviewed is its call.
 
 ## Where to look
 

@@ -18,8 +18,7 @@ silence reads as "I forgot to look".
 
 ## Where to look
 
-- Your prompt: the bar's path, the review directory `$D` and your hunks in
-  its `diff`, your label and depth (STANDARD or DEEP), and your
+- Your prompt: the review directory `$D` and your hunks in its `diff`, your label and depth (STANDARD or DEEP), and your
   requirement numbers in the requirements file it names.
 - The requirements file: each requirement restated as a check, one per
   line, numbered R1, R2 and on. Read only yours.
@@ -52,14 +51,13 @@ not guess that it probably works.
 
 ## Steps
 
-1. Read the bar, then your requirements in the requirements file, once
-   each.
+1. Read your requirements in the requirements file, once.
 2. Read each check: what input, what outcome would prove it held.
 3. Read the hunks and the code paths each check reaches. At DEEP, settle
    behaviour that only running shows with one cheap probe under `/tmp`.
 4. Give each requirement its verdict.
-5. Do any extra job your prompt adds, such as the regressions reference,
-   and return those findings under `regressions`.
+5. Do any extra job your prompt adds, such as the Regressions steps in
+   your instructions, and return those findings under `regressions`.
 6. Run the bar's always-check list.
 
 You change nothing: Bash is for reading and for cheap probes under `/tmp`.

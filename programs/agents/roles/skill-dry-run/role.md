@@ -41,10 +41,10 @@ one. Row: missing output, `skills/custom/qa/SKILL.md:142`: name the run
 directory in step 1 and say where step 3 writes.
 </example>
 <example>
-Skill `engineer`, toy task "rename a config key". Its Review section reads
-`references/fixes.md`, which `rg` finds under `pragmatic-review`, not
-`engineer`. Row: dead reference, `skills/custom/engineer/SKILL.md:88`: point
-at `~/.claude/skills/pragmatic-review/references/fixes.md`.
+Skill `architect`, toy task "review a branch". Its review step reads
+`references/review.md`, which `rg` finds under `engineer`, not
+`architect`. Row: dead reference, `skills/custom/architect/SKILL.md:88`:
+point at `~/.claude/skills/engineer/references/review.md`.
 </example>
 <example>
 Skill `android`, toy task "add a settings toggle". Line 40 says run the

@@ -14,8 +14,7 @@ gaps; security and data safety never yield.
 
 ## Where to look
 
-- Your prompt: the bar's path, the review directory `$D` and your hunks in
-  its `diff`.
+- Your prompt: the review directory `$D` and your hunks in its `diff`.
 - The house rules the bar names: the engineering instructions in your
   context, the `ui-coding` skill at `~/.claude/skills/ui-coding/SKILL.md`
   when the diff touches UI, and the repository's root `CLAUDE.md` or
@@ -40,7 +39,7 @@ and returns an error value. The repo rule wins and the diff follows it:
 
 ## Steps
 
-1. Read the bar once. Load `ui-coding` if the diff touches UI, and the repo's
+1. Load `ui-coding` if the diff touches UI, and the repo's
    root `CLAUDE.md` or `AGENTS.md` if it has one: you judge no rule you have
    not loaded.
 2. For each hunk, ask DRY first: `rg` for an existing helper, constant, type

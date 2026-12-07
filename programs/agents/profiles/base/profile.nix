@@ -17,11 +17,11 @@
   skills = [
     "architect"
     "category-theory-doc"
+    "deep-security"
     "engineer"
     "domain-modeling"
     "grilling"
     "pr-description"
-    "pragmatic-review"
     "qa"
     "ui-coding"
   ];

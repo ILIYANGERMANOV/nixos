@@ -207,6 +207,7 @@
     skills = [ ];
     operations = [ ];
     prose = [
+      "shared/bar.md"
       "topics/engineering.md"
       "topics/fuel.md"
       "topics/glossary.md"
@@ -220,6 +221,8 @@
     skills = [ ];
     operations = [ ];
     prose = [
+      "shared/bar.md"
+      "shared/regressions.md"
       "topics/engineering.md"
       "topics/fuel.md"
       "topics/glossary.md"
@@ -272,6 +275,8 @@
     skills = [ ];
     operations = [ ];
     prose = [
+      "shared/bar.md"
+      "shared/blockers.md"
       "topics/engineering.md"
       "topics/fuel.md"
       "topics/glossary.md"
@@ -285,6 +290,8 @@
     skills = [ ];
     operations = [ ];
     prose = [
+      "shared/bar.md"
+      "shared/regressions.md"
       "topics/engineering.md"
       "topics/fuel.md"
       "topics/glossary.md"
@@ -298,6 +305,7 @@
     skills = [ ];
     operations = [ ];
     prose = [
+      "shared/bar.md"
       "topics/engineering.md"
       "topics/fuel.md"
       "topics/glossary.md"
@@ -311,6 +319,8 @@
     skills = [ ];
     operations = [ ];
     prose = [
+      "shared/bar.md"
+      "shared/data-model.md"
       "topics/engineering.md"
       "topics/fuel.md"
       "topics/glossary.md"
@@ -324,6 +334,7 @@
     skills = [ ];
     operations = [ ];
     prose = [
+      "shared/bar.md"
       "topics/engineering.md"
       "topics/fuel.md"
       "topics/glossary.md"
@@ -337,6 +348,7 @@
     skills = [ ];
     operations = [ ];
     prose = [
+      "shared/bar.md"
       "topics/engineering.md"
       "topics/fuel.md"
       "topics/glossary.md"
@@ -348,9 +360,12 @@
       "shell"
       "delegate"
     ];
-    skills = [ "pragmatic-review" ];
+    skills = [ ];
     operations = [ "spawn:reviewer" ];
     prose = [
+      "shared/bar.md"
+      "shared/blockers.md"
+      "shared/data-model.md"
       "topics/engineering.md"
       "topics/fuel.md"
       "topics/glossary.md"

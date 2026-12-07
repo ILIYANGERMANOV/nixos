@@ -13,7 +13,7 @@ RUN state record judge.done [--row <label>]... [--verdict R<number>=<met|not-met
   options:
     state record judge.done [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]... - on to handback
   fuel: balanced
-Review: judge the reviewers' findings and each requirement as pragmatic-review's report says, then run `state record judge.done`.
+Review: judge the reviewers' findings and each requirement as your role's Phase 4 says, then run `state record judge.done`.
 
 == state resume
 resume run 00010203 (review), active at judge, fuel balanced

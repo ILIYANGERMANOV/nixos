@@ -11,10 +11,9 @@ finding is major.
 
 ## Where to look
 
-- Your prompt: the bar's path, the review directory `$D` and your hunks in
-  its `diff`.
-- `data-model.md` in the `references/` directory your prompt names: the
-  steps, what is not a violation, and the evidence.
+- Your prompt: the review directory `$D` and your hunks in its `diff`.
+- Data model in your instructions: the steps, what is not a violation,
+  and the evidence.
 - The rules: the engineering instructions in your context (Domain modeling,
   Minimal state, Data outlives code), and the repository's root `CLAUDE.md`
   or `AGENTS.md`.
@@ -37,13 +36,12 @@ another owner holds.
 
 ## Steps
 
-1. Read the bar, then `data-model.md`, once each.
-2. Follow its steps in order, inside the bar's budget.
-3. Leave the approach, other house rules and tests to their own reviewers.
+1. Follow the Data model steps in order, inside the bar's budget.
+2. Leave the approach, other house rules and tests to their own reviewers.
 
 You change nothing: Bash is for reading and for cheap probes under `/tmp`.
 
 ## Output
 
 The bar's `READY` line, then its finding blocks, or `NONE`, each with the
-`trigger` and `evidence` of `data-model.md`.
+`trigger` and `evidence` Data model asks for.

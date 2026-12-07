@@ -2,8 +2,8 @@
 # controls, measured here in bytes that budget-compare converts: the lead's
 # instructions; `shared`, the instructions every role starts with (`forAll`),
 # counted once; and `loads`, what one kind of agent reads for its work beyond
-# them - its role's own instructions, the SKILL.md of each skill it preloads and
-# the references it reads - plus the repository's own instructions. A vendor
+# them - its role's own instructions and the SKILL.md of each skill it
+# preloads - plus the repository's own instructions. A vendor
 # measures what only its format adds, appends those lines, and holds both to
 # `ceilings` and its own.
 #
@@ -21,45 +21,12 @@
 }:
 
 let
-  # A role's references, beyond the skills it preloads.
-  reads =
-    let
-      review = "${skills.pragmatic-review}/references";
-    in
-    {
-      # A requirement group, which the first group's regressions fold reaches.
-      requirement-reviewer = [
-        "${review}/bar.md"
-        "${review}/regressions.md"
-      ];
-      review-lead = [
-        "${review}/first-pass.md"
-        "${review}/bar.md"
-      ];
-      blockers-reviewer = [
-        "${review}/bar.md"
-        "${review}/blockers.md"
-      ];
-      regressions-reviewer = [
-        "${review}/bar.md"
-        "${review}/regressions.md"
-      ];
-      data-model-reviewer = [
-        "${review}/bar.md"
-        "${review}/data-model.md"
-      ];
-      house-rules-reviewer = [ "${review}/bar.md" ];
-      scream-reviewer = [ "${review}/bar.md" ];
-      tests-reviewer = [ "${review}/bar.md" ];
-    };
-
   # Keyed by the records, so a new role has no ceiling in budget.json and fails
   # the check until it gets one.
   roleLoads = lib.mapAttrs (
-    name: role:
+    _: role:
     renderRole empty role.instructions
     ++ map (skill: "${skills.${skill}}/SKILL.md") role.skills
-    ++ reads.${name} or [ ]
   ) roles;
 
   # `<ceiling key> <subject> <bytes>` lines.

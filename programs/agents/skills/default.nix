@@ -32,11 +32,11 @@ let
     "android" # Android and Kotlin Multiplatform builds on the factory's global toolchain, read by path, factory only
     "architect" # /architect - design talk on abstraction levels on the state kernel: an issue, a doc or one child engineer
     "category-theory-doc" # Category Theory model of a design; a user command (/category-theory-doc) with no reader until the standards-plan lens reads it by path (#612 task p3)
+    "deep-security" # DEEP security checklists of a review, read by path by the review-lead and blockers-reviewer at the sensitive tier
     "domain-modeling" # fork of mattpocock's domain-modeling, read by path when a task changes the domain model
     "engineer" # /engineer - deliver a feature end to end; preloaded by the engineer agent
     "grilling" # fork of mattpocock's grilling, one text question at a time; the engineer's interview reads it by path
     "pr-description" # PR body from the repo template or a default format, model-invoked before gh pr create
-    "pragmatic-review" # /pragmatic-review - diff and PR review; also invoked by engineer
     "qa" # /qa - plan, run and record QA proof on a PR, report-only on bugs, only when the user asks
     "ui-coding" # UI-specific rules on top of the engineering instructions, read by path on UI work
   ];

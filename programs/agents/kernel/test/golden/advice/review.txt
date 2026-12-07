@@ -16,7 +16,7 @@ RUN state record tier.done <docs-only|code|sensitive> [--changes-model] [--chang
   options:
     state record tier.done <docs-only|code|sensitive> [--changes-model] [--changes-tests] [--sweep-hit] [--trivial] - on to group
   fuel: balanced
-Review: write the diff and judge its tier and facts as `references/first-pass.md` Phase 1 says. Run `state record tier.done <docs-only|code|sensitive>` with the facts it names: `--changes-model`, `--changes-tests`, `--sweep-hit`, `--trivial`.
+Review: write the diff and judge its tier and facts as your role's Phase 1 says. Run `state record tier.done <docs-only|code|sensitive>` with the facts it names: `--changes-model`, `--changes-tests`, `--sweep-hit`, `--trivial`.
 
 == group
 RUN state record group.done [R<number>,... ...]
@@ -27,7 +27,7 @@ RUN state record group.done [R<number>,... ...]
   options:
     state record group.done [R<number>,... ...] - on to review_agents
   fuel: balanced
-Review: add each requirement with `state requirement add --source plan` (under `--parent`, none: you judge the parent's), then draw the requirement groups as `references/first-pass.md` says, then run `state record group.done <R<number>,...>`, one argument per group and none for no group. The kernel seeds the locked reviewers this step names: never drop one.
+Review: add each requirement with `state requirement add --source plan` (under `--parent`, none: you judge the parent's), then draw the requirement groups as your role's Phase 2 says, then run `state record group.done <R<number>,...>`, one argument per group and none for no group. The kernel seeds the locked reviewers this step names: never drop one.
 
 == review_agents
 SPAWN blockers-reviewer --reviewer blockers background: no
@@ -47,7 +47,7 @@ RUN state record judge.done [--row <label>]... [--verdict R<number>=<met|not-met
   options:
     state record judge.done [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]... - on to handback
   fuel: balanced
-Review: judge the reviewers' findings and each requirement as pragmatic-review's report says, then run `state record judge.done`.
+Review: judge the reviewers' findings and each requirement as your role's Phase 4 says, then run `state record judge.done`.
 
 == handback
 RUN state record handback.done
@@ -56,5 +56,5 @@ RUN state record handback.done
   options:
     state record handback.done - the flow ends
   fuel: balanced
-Review: hand back once, the findings and a verdict per requirement id, as pragmatic-review's report says. Then run `state record handback.done`.
+Review: hand back once, the findings and a verdict per requirement id, as your role's Output says. Then run `state record handback.done`.
 

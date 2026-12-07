@@ -57,6 +57,31 @@ let
     builtins.attrNames (builtins.readDir ../roles)
   );
 
+  # A reviewer's prose: the bar, the shared text its lane holds with the
+  # review-lead or a requirement group, and the engineering instructions.
+  reviewerProse =
+    role:
+    [ "shared/bar.md" ]
+    ++ (
+      {
+        blockers-reviewer = [ "shared/blockers.md" ];
+        data-model-reviewer = [ "shared/data-model.md" ];
+        regressions-reviewer = [ "shared/regressions.md" ];
+        requirement-reviewer = [ "shared/regressions.md" ];
+      }
+      .${role} or [ ]
+    )
+    ++ engProse;
+
+  # The review-lead's prose: the bar it judges at, and the Blockers and Data
+  # model texts its own sweeps and judging read.
+  reviewLeadProse = [
+    "shared/bar.md"
+    "shared/blockers.md"
+    "shared/data-model.md"
+  ]
+  ++ engProse;
+
   # A research role's prose: researching.md, the rules every role that finds
   # facts follows, on top of the engineering instructions.
   researchProse = [ "shared/researching.md" ] ++ engProse;
@@ -167,13 +192,13 @@ let
       review_code = {
         runner = "review-lead";
         lead = "Review: spawn a review-lead on the code the talk names, ${spawnMode}; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task:";
-        task = "Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.";
+        task = "Review the code, branch or PR your prompt names, as your role says, and hand back the findings.";
         tools = [
           "read"
           "shell"
         ];
-        skills = [ "pragmatic-review" ];
-        prose = engProse;
+        skills = [ ];
+        prose = reviewLeadProse;
         ops = [ "spawn:reviewer" ];
         flows = [ "architect" ];
       };
@@ -192,8 +217,8 @@ let
             "read"
             "shell"
           ];
-          skills = [ "pragmatic-review" ];
-          prose = engProse;
+          skills = [ ];
+          prose = reviewLeadProse;
           ops = [ ];
           flows = [ "review" ];
         }
@@ -201,24 +226,23 @@ let
     in
     {
       tier = reviewStep {
-        task = "Review: write the diff and judge its tier and facts as `references/first-pass.md` Phase 1 says. Run `state record tier.done <docs-only|code|sensitive>` with the facts it names: `--changes-model`, `--changes-tests`, `--sweep-hit`, `--trivial`.";
+        task = "Review: write the diff and judge its tier and facts as your role's Phase 1 says. Run `state record tier.done <docs-only|code|sensitive>` with the facts it names: `--changes-model`, `--changes-tests`, `--sweep-hit`, `--trivial`.";
       };
       group = reviewStep {
-        task = "Review: add each requirement with `state requirement add --source plan` (under `--parent`, none: you judge the parent's), then draw the requirement groups as `references/first-pass.md` says, then run `state record group.done <R<number>,...>`, one argument per group and none for no group. The kernel seeds the locked reviewers this step names: never drop one.";
+        task = "Review: add each requirement with `state requirement add --source plan` (under `--parent`, none: you judge the parent's), then draw the requirement groups as your role's Phase 2 says, then run `state record group.done <R<number>,...>`, one argument per group and none for no group. The kernel seeds the locked reviewers this step names: never drop one.";
       };
       # Forked: each reviewer runs it while the run awaits the group of reviewers.
       review_group = reviewStep {
         runner = "reviewer";
-        # A reviewer loads no skill: its start context and the lead's prompt carry its brief.
-        skills = [ ];
+        prose = reviewerProse "reviewer";
         lead = "Review: spawn the role each SPAWN names, one per locked reviewer and per requirement group, each in the foreground. The await moves on by itself once each handed back. Each reviewer's task:";
         task = "Review the diff for the lane or requirement group your prompt names, as your role and prompt say, and hand back your finding blocks as the bar's Return says.";
       };
       judge = reviewStep {
-        task = "Review: judge the reviewers' findings and each requirement as pragmatic-review's report says, then run `state record judge.done`.";
+        task = "Review: judge the reviewers' findings and each requirement as your role's Phase 4 says, then run `state record judge.done`.";
       };
       handback = reviewStep {
-        task = "Review: hand back once, the findings and a verdict per requirement id, as pragmatic-review's report says. Then run `state record handback.done`.";
+        task = "Review: hand back once, the findings and a verdict per requirement id, as your role's Output says. Then run `state record handback.done`.";
       };
     };
 in
@@ -462,14 +486,14 @@ in
     re_review = {
       runner = "review-lead";
       lead = "Review: one review-lead for the fix.";
-      task = "Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Full review of a fix to Fuel row names gets the whole branch.";
+      task = "Re-review with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Full review of a fix to Fuel row names gets the whole branch.";
       # Its Low sweep reads the trivial rule in `topics/fuel.md`; it spawns the `reviewer`s.
       tools = [
         "read"
         "shell"
       ];
-      skills = [ "pragmatic-review" ];
-      prose = engProse;
+      skills = [ ];
+      prose = reviewLeadProse;
       ops = [ "spawn:reviewer" ];
       flows = [ "engineer" ];
     };
@@ -578,21 +602,26 @@ in
   # family so the hooks leave its spawn and hand-back alone.
   offFlow =
     builtins.listToAttrs (
-      map
-        (role: {
-          name = role;
-          value = inspect // {
-            inherit role;
-          };
-        })
-        (
-          reviewerRoles
-          ++ [
+      map (role: {
+        name = role;
+        value = inspect // {
+          inherit role;
+          prose = reviewerProse role;
+        };
+      }) reviewerRoles
+      ++
+        map
+          (role: {
+            name = role;
+            value = inspect // {
+              inherit role;
+            };
+          })
+          [
             "skill-dry-run"
             "tenx-audit"
             "qa-evidence"
           ]
-        )
     )
     // {
       # The full check, inside `ready` and wherever lead.md's Checks send it.
