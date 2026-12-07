@@ -15,8 +15,8 @@ finding is major.
 - Data model in your instructions: the steps, what is not a violation,
   and the evidence.
 - The rules: the engineering instructions in your context (Domain modeling,
-  Minimal state, Data outlives code), and the repository's root `CLAUDE.md`
-  or `AGENTS.md`.
+  Minimal state, Data outlives code), and the repo's written rules your
+  instructions' Repo rules list.
 
 ## Example
 
