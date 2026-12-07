@@ -29,7 +29,7 @@ import Data.Text.Encoding (decodeUtf8)
 import Data.Text.IO qualified as Text
 import Effects.Log (Logged (..), loggedUntil, shipped)
 import Effects.Store.Projected (inserted)
-import State.Category.Graph (OpenGraph)
+import State.Category.Graph (Node (Out), OpenGraph)
 import State.Category.Step (eventText)
 import State.Cli.Packet (utf8Bytes)
 import State.Cli.Resume qualified as Resume
@@ -47,12 +47,14 @@ import State.Run.Event (
     StateName (..),
     stepTook,
  )
+import State.Run.Codec qualified as Codec
 import State.Run.Fold (
     Refusal (NoEdge),
     RunState (..),
     Standing (RunActive, RunFinished),
     nodeName,
     replay,
+    replayLenient,
     standingOf,
     unvoided,
  )
@@ -117,6 +119,12 @@ spec = describe "an in-flight log, as stored" $ do
     -}
     beforeDeriskGaps <- runIO (stored "engineer-finished-before-derisk-gaps")
     oldFlowGapsSpec beforeDeriskGaps
+    {- An architect run from before finalize, written by hand in the dump's
+    shape: its talk picked issue itself, wrote the ticket, noted it and
+    ended on enough.
+    -}
+    oldIssue <- runIO (stored "architect-old-issue")
+    oldArchitectSpec oldIssue
     it "prints for each pinned run an advice no lint rule flags" $
         [ violation
         | (graph, rows) <-
@@ -295,6 +303,35 @@ oldFlowSpec old current = describe "a log of the flow before derisk" $ do
     refusedAt rows = case replay g (logOf rows) of
         Left (NoEdge _ event) -> Just (eventText event)
         _ -> Nothing
+
+{- | A log of the architect before finalize: its talk's @architect.issue@
+is a pick no flow draws, which still reads typed ('historicalSteps'). A
+strict replay refuses it; a lenient one drops it and the ticket after it,
+so what needs no edge, as its note, still reads.
+-}
+oldArchitectSpec :: Text -> Spec
+oldArchitectSpec old = describe "a log of the architect before finalize" $ do
+    it "reads every row typed, the old pick under its own name" $
+        map (Codec.eventType . (.event)) (toList (logOf old))
+            `shouldBe` [ "started"
+                       , "fuel.set"
+                       , "architect.issue"
+                       , "ticket.written"
+                       , "note"
+                       , "architect.enough"
+                       , "architect/notes.done"
+                       ]
+    it "is refused at the old pick on a strict replay" $
+        ( \case
+            Left (NoEdge _ event) -> Just (eventText event)
+            _ -> Nothing
+        )
+            (replay architectGraph (logOf old))
+            `shouldBe` Just "architect.issue"
+    it "replays leniently past the old pick and its ticket, its note kept, to out" $
+        (\state -> (state.at, state.ticket, Map.size state.tiers))
+            <$> replayLenient architectGraph (logOf old)
+            `shouldBe` Right (Out, Nothing, 1)
 
 {- | A log the graph refuses still tells what needs no edge of it: each gap
 it logged is projected, and takes a status or source event. Every other

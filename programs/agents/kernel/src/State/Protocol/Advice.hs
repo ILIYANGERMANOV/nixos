@@ -300,7 +300,7 @@ import State.Step.Fan (fanNamed, implementers, reviewAgents)
 import State.Step.Fuel (Sing (Fuel))
 import State.Step.Plan (
     Outcome (..),
-    Sing (Confirm, PlanS, Present),
+    Sing (Adopt, Confirm, PlanS, Present),
     correctionText,
  )
 import State.Step.ReviewRun (Sing (GroupS, ReviewGroup, TierS))
@@ -587,8 +587,9 @@ data End
 
 {- | The one outcome the shell records before advising, when the facts or the
 Fuel already decide it: the draft PR or its readiness seen on GitHub, a
-skip the Fuel makes, or the present and confirm of a plan settled without
-the user, at the step's scope. The shell records it and asks
+skip the Fuel makes, the present and confirm of a plan settled without
+the user, or an architect's adopt of its confirmed design, at the step's
+scope. The shell records it and asks
 again, until 'Nothing'.
 -}
 due :: Facts -> RunState -> Maybe Event
@@ -596,11 +597,18 @@ due facts state = case (state.stopped, state.at) of
     (Nothing, At place) ->
         Event.Took place.scope
             <$> listToMaybe
-                (kept place.name <> decided place.name <> fromGitHub place.name <> skipped place)
+                ( kept place.name
+                    <> decided place.name
+                    <> adopted place.name
+                    <> fromGitHub place.name
+                    <> skipped place
+                )
     (Nothing, Out) -> Nothing
     (Nothing, Exit) -> Nothing
     (Just _, _) -> Nothing
   where
+    -- An architect's confirmed design goes back to its talk at once: no ask may meet it confirmed.
+    adopted name = [Catalog.outcome AdoptDone | name == stepName Adopt]
     fromGitHub name = case facts.pr of
         Just pr
             | name == stepName Draft

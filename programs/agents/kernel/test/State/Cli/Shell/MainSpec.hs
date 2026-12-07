@@ -1161,6 +1161,35 @@ spec = describe "state over the doubles" $ do
                 filter ("HANDBACK " `Text.isPrefixOf`) (take 1 answered) `shouldBe` []
 
         it
+            "adopts an architect's confirmed design before its next ask, once: its Design question goes to the user"
+            $ \world -> do
+                _ <- startedIn world ["--flow", "architect"]
+                _ <-
+                    driveOn
+                        world
+                        ( [ Record ["fuel.set", "balanced"]
+                          , Record ["architect.finalize"]
+                          , Record ["derisk.enough"]
+                          , Record ["derisk/notes.done"]
+                          , Planned
+                          ]
+                            <> refinePasses
+                        )
+                -- No next after the confirm: the ask is the first command to meet it.
+                _ <- succeeded =<< state world ["record", "confirm.confirmed"]
+                adopted : asked <-
+                    succeeded
+                        =<< state world ["ask", "--kind", "Design", "--to", "user", "which", "store?"]
+                _ <-
+                    succeeded
+                        =<< state world ["ask", "--kind", "Design", "--to", "user", "which", "queue?"]
+                _ <- succeeded =<< state world ["next"]
+
+                map (Text.isPrefixOf "ASK user") (drop 1 asked) `shouldBe` [True]
+                adopted `shouldSatisfy` ("adopt.done -> deliver" `Text.isSuffixOf`)
+                length . filter (== "adopt.done") <$> loggedEvents world `shouldReturn` 1
+
+        it
             "asks a question its row answers of the user in one command, with --to user, as the turn's final text"
             $ \world -> do
                 _ <- startedRun world

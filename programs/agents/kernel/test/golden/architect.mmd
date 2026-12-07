@@ -4,15 +4,17 @@ stateDiagram-v2
   state "architect/notes" as architect__notes
   state "architect/research" as architect__research
   state "review/review_code" as review__review_code
+  state "derisk/researchers" as derisk__researchers
+  state "derisk/notes" as derisk__notes
+  state "derisk/derisk_research" as derisk__derisk_research
   state "review/reviewers" as review__reviewers
   [*] --> fuel
   fuel --> architect: set
   architect --> discuss: discuss
-  architect --> doc: doc
   architect --> brief: engineer
   architect --> architect__researchers: enough
   architect --> explain: explain
-  architect --> ticket: issue
+  architect --> derisk: finalize
   architect --> architect__research: research
   architect --> review__review_code: review
   architect__researchers --> architect__notes: done
@@ -22,6 +24,30 @@ stateDiagram-v2
   discuss --> architect: asked
   explain --> architect: done
   review__review_code --> architect: spawned
+  derisk --> derisk__researchers: enough
+  derisk --> derisk_interview: interview
+  derisk --> derisk__derisk_research: research
+  derisk__researchers --> derisk__notes: done
+  derisk__researchers --> derisk__researchers: handed_back
+  derisk__notes --> plan: done
+  derisk__derisk_research --> derisk: spawned
+  derisk_interview --> derisk: asked
+  plan --> skip_refine: done
+  skip_refine --> simplify_plan: run
+  skip_refine --> present: skip
+  simplify_plan --> generalize_plan: done
+  generalize_plan --> standards_plan: done
+  standards_plan --> align_plan: done
+  align_plan --> present: done
+  present --> confirm: done
+  confirm --> adjust: adjusted
+  confirm --> adopt: confirmed
+  confirm --> present: questions
+  adjust --> derisk: done
+  adopt --> deliver: done
+  deliver --> doc: doc
+  deliver --> ticket: issue
+  deliver --> architect: notes
   ticket --> architect: written
   doc --> architect: written
   brief --> architect: adjusted

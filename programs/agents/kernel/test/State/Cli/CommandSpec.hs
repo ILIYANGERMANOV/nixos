@@ -23,7 +23,7 @@ import State.Category.Fuel (Area (..), Fuel (..))
 import State.Category.Graph (Cap (..), Node (..), OpenGraph (..), Place (..))
 import State.Category.Meter (someMeterName)
 import State.Category.Path (unrecorded)
-import State.Category.Step (EventName (..), SomeStep (..), eventText, stepName)
+import State.Category.Step (SomeStep (..), eventText)
 import State.Cli.Command (
     BriefPart (..),
     Command (..),
@@ -148,6 +148,7 @@ import State.Step.Catalog (
 import State.Step.Plan (Outcome (..), parseCorrection)
 import State.Step.Review (Outcome (..))
 import State.Step.ReviewRun (Outcome (..))
+import State.Table (stepEvents)
 import System.Exit (ExitCode (..))
 import Test.Hspec (
     Spec,
@@ -241,7 +242,7 @@ spec = describe "State.Cli.Command" $ do
             $ [ eventText event
               | event <- map fst (outcomeDecoders <> drawnDecoders)
               , event `notElem` unrecordedEvents
-              , event.step `notElem` [stepName s | AnyStep _ (SomeStep s) <- historicalSteps]
+              , event `notElem` [e | AnyStep _ (SomeStep s) <- historicalSteps, e <- stepEvents s]
               , eventText event `notElem` map (.name) recordables
               ]
                 `shouldBe` []
@@ -329,6 +330,11 @@ spec = describe "State.Cli.Command" $ do
         it "leaves an event the table lacks, named as typed, to the run to refuse" $
             case parse ["record", "security/deploy.done", "now"] of
                 Right (OnRun (RecordUnknown name)) -> name `shouldBe` "security/deploy.done"
+                _ -> expectationFailure "not an unknown event"
+
+        it "leaves an old pick no flow draws to the run to refuse, though old logs still read it" $
+            case parse ["record", "architect.issue"] of
+                Right (OnRun (RecordUnknown name)) -> name `shouldBe` "architect.issue"
                 _ -> expectationFailure "not an unknown event"
 
         it

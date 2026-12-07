@@ -61,6 +61,7 @@ import State.Run.RunGen (
     childOf,
     commit,
     enoughIn,
+    finalized,
     flowGraph,
     g,
     genAccepted,
@@ -495,11 +496,10 @@ spec = describe "State.Protocol.Advice" $ do
             $ next noFacts (architectRun [])
                 `shouldBe` offering
                     [ "state record architect.discuss"
-                    , "state record architect.doc"
                     , "state record architect.engineer"
                     , "state record architect.enough"
                     , "state record architect.explain"
-                    , "state record architect.issue"
+                    , "state record architect.finalize"
                     , "state record architect.research"
                     , "state record architect.review"
                     ]
@@ -512,12 +512,35 @@ spec = describe "State.Protocol.Advice" $ do
             next noFacts (architectRun [Took mempty (pickOf "architect" "review")])
                 `shouldBe` Spawn (AgentRole "review-lead") Nothing
 
+        it "opens finalize at derisk's pick, as the engineer's derisk" $
+            next noFacts (architectRun [Took mempty (pickOf "architect" "finalize")])
+                `shouldBe` offering
+                    [ "state record derisk.enough"
+                    , "state record derisk.interview"
+                    , "state record derisk.research"
+                    ]
+
+        it "adopts a confirmed design by itself, then offers its delivery" $
+            let confirmed = architectRun (init (finalized "design.md"))
+             in (due noFacts confirmed, next noFacts (architectRun (finalized "design.md")))
+                    `shouldBe` ( Just (stepTook AdoptDone)
+                               , offering
+                                    [ "state record deliver.doc"
+                                    , "state record deliver.issue"
+                                    , "state record deliver.notes"
+                                    ]
+                               )
+
         it "writes the issue at the ticket step, its url recorded" $
-            next noFacts (architectRun [Took mempty (pickOf "architect" "issue")])
+            next
+                noFacts
+                (architectRun (finalized "design.md" <> [Took mempty (pickOf "deliver" "issue")]))
                 `shouldBe` offering ["state record ticket.written <url>"]
 
         it "writes a doc, its path recorded" $
-            next noFacts (architectRun [Took mempty (pickOf "architect" "doc")])
+            next
+                noFacts
+                (architectRun (finalized "design.md" <> [Took mempty (pickOf "deliver" "doc")]))
                 `shouldBe` offering ["state record doc.written <path>"]
 
         it "asks the user to confirm the engineer's brief before a child starts" $

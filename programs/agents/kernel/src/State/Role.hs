@@ -72,6 +72,7 @@ import State.Step.Catalog (
     AnyStep (..),
     Layer (FuelLayer, PickLayer),
     flowOutcomes,
+    historicalSteps,
     outcome,
     outcomeEvent,
     termSteps,
@@ -177,9 +178,15 @@ drawnSteps =
 drawnOutcomes :: [AnyOutcome]
 drawnOutcomes = concatMap flowOutcomes drawnSteps
 
--- | A reader per drawn outcome, keyed by its event as 'State.Step.Catalog.outcomeDecoders' are.
+{- | A reader per drawn outcome, and per historical pick's, keyed by its
+event as 'State.Step.Catalog.outcomeDecoders' are: an old log's pick still
+reads, while 'drawnOutcomes' keeps it unrecordable.
+-}
 drawnDecoders :: [(EventName, Object -> Parser AnyOutcome)]
-drawnDecoders = [(outcomeEvent o, const (pure o)) | o <- drawnOutcomes]
+drawnDecoders =
+    [ (outcomeEvent o, const (pure o))
+    | o <- drawnOutcomes <> concatMap flowOutcomes historicalSteps
+    ]
 
 -- | A skip step: the levels that skip its block, and its two outcomes.
 data SkipHere = SkipHere

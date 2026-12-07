@@ -5,6 +5,7 @@ module State.Run.RunGen (
     architectGraph,
     reviewGraph,
     ticketUrl,
+    finalized,
     ticketWritten,
     userConfirms,
     securityGraph,
@@ -189,10 +190,22 @@ architectGraph = either (error . show) id (graph architect)
 ticketUrl :: Url
 ticketUrl = Url "https://github.com/o/r/issues/1"
 
--- | The ticket picked at the architect's discussion and written at 'ticketUrl': the run is back at the pick.
+{- | The talk's design finalized into this file: derisk's enough, the plan
+refined and confirmed, then adopted back into the talk at @deliver@.
+-}
+finalized :: FilePath -> [Event]
+finalized path =
+    Took mempty (pickOf "architect" "finalize")
+        : enoughIn "derisk"
+            <> map
+                (Took mempty)
+                ([outcome (PlanDone path)] <> refined <> [outcome ConfirmConfirmed, outcome AdoptDone])
+
+-- | A design finalized and delivered as the ticket at 'ticketUrl': the run is back at the pick.
 ticketWritten :: [Event]
 ticketWritten =
-    [Took mempty (pickOf "architect" "issue"), stepTook (TicketWritten ticketUrl)]
+    finalized "design.md"
+        <> [Took mempty (pickOf "deliver" "issue"), stepTook (TicketWritten ticketUrl)]
 
 {- | The user's word at a step that asks Confirm: the question asked there,
 forwarded to the user and answered. @n@ numbers it, unique in its log.

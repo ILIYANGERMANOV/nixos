@@ -405,7 +405,8 @@ data RunState = RunState
     deriving stock (Eq, Show)
 
 {- | What the user confirmed of a plan round: nothing yet, the architect's
-brief to its child (@brief.confirmed@), or the plan (@confirm.confirmed@).
+brief to its child (@brief.confirmed@) or a design it adopted back into its
+talk (@adopt.done@), or the plan (@confirm.confirmed@).
 -}
 data Agreed = NothingAgreed | BriefAgreed | PlanAgreed
     deriving stock (Eq, Show, Enum, Bounded)
@@ -1932,11 +1933,17 @@ correctedBy = \case
     ConfirmConfirmed -> Nothing
     ConfirmAdjusted -> Nothing
     ConfirmQuestions -> Nothing
+    AdoptDone -> Nothing
 
--- | A @confirm.confirmed@ confirms the plan round.
+{- | A @confirm.confirmed@ confirms the plan round. The architect's
+@adopt.done@ hands a confirmed design back to its talk: the talk is open
+again, while a child forked before stays bound, so 'BriefAgreed', never
+'NothingAgreed'.
+-}
 stagedBy :: Outcome (s :: PlanStep) l -> Maybe Agreed
 stagedBy = \case
     ConfirmConfirmed -> Just PlanAgreed
+    AdoptDone -> Just BriefAgreed
     PlanDone _ -> Nothing
     SimplifyPlanDone -> Nothing
     GeneralizePlanDone -> Nothing

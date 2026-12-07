@@ -313,6 +313,7 @@ in
       flows = [
         "engineer"
         "10x"
+        "architect"
       ];
     };
     derisk_interview = {
@@ -329,6 +330,7 @@ in
       flows = [
         "engineer"
         "10x"
+        "architect"
       ];
     };
     notes = {
@@ -357,6 +359,7 @@ in
       flows = [
         "engineer"
         "10x"
+        "architect"
       ];
     };
     simplify_plan = {
@@ -374,6 +377,7 @@ in
       flows = [
         "engineer"
         "10x"
+        "architect"
       ];
     };
     generalize_plan = {
@@ -391,6 +395,7 @@ in
       flows = [
         "engineer"
         "10x"
+        "architect"
       ];
     };
     standards_plan = {
@@ -408,6 +413,7 @@ in
       flows = [
         "engineer"
         "10x"
+        "architect"
       ];
     };
     align_plan = {
@@ -424,6 +430,7 @@ in
       flows = [
         "engineer"
         "10x"
+        "architect"
       ];
     };
     present = {
@@ -436,6 +443,7 @@ in
       flows = [
         "engineer"
         "10x"
+        "architect"
       ];
     };
     confirm = {
@@ -448,6 +456,7 @@ in
       flows = [
         "engineer"
         "10x"
+        "architect"
       ];
     };
     adjust = {
@@ -460,7 +469,17 @@ in
       flows = [
         "engineer"
         "10x"
+        "architect"
       ];
+    };
+    adopt = {
+      runner = "inline";
+      task = "Finalize: the design is confirmed; back to the talk.";
+      tools = [ ];
+      skills = [ ];
+      prose = leadProse;
+      ops = [ ];
+      flows = [ "architect" ];
     };
     draft = {
       runner = "inline";

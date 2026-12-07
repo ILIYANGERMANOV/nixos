@@ -367,6 +367,7 @@ planPath (AnyOutcome l (SomeOutcome _ _ o)) = case l of
         ConfirmConfirmed -> Nothing
         ConfirmAdjusted -> Nothing
         ConfirmQuestions -> Nothing
+        AdoptDone -> Nothing
         AdjustDone _ -> Nothing
     GatherLayer -> Nothing
     BuildLayer -> Nothing

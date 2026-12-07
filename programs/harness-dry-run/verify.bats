@@ -404,11 +404,21 @@ architect_started() {
   state record fuel.set Low >/dev/null
 }
 
-# The lead wrote doc $1 with text $2, and recorded it under $3 (default $1).
+# The lead finalized a design, wrote it as doc $1 with text $2, and recorded
+# it under $3 (default $1).
 doc_written() {
-  mkdir -p "$(dirname "$1")"
+  mkdir -p "$(dirname "$1")" "$dir/architect-notes"
   printf '%s' "$2" >"$1"
-  state record architect.doc >/dev/null
+  printf 'the design' >"$dir/architect-notes/design.md"
+  state record architect.finalize >/dev/null
+  state record derisk.enough >/dev/null
+  state record derisk/notes.done >/dev/null
+  state record plan.done "$dir/architect-notes/design.md" >/dev/null
+  state record skip_refine.skip >/dev/null
+  state record present.done >/dev/null
+  state record confirm.confirmed >/dev/null
+  state record adopt.done >/dev/null
+  state record deliver.doc >/dev/null
   state record doc.written "${3-$1}" >/dev/null
 }
 

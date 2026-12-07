@@ -14,11 +14,10 @@ RUN one option below
   next: take one option below, then state next
   options:
     state record architect.discuss - on to discuss
-    state record architect.doc - on to doc
     state record architect.engineer - on to brief
     state record architect.enough - on to architect/researchers
     state record architect.explain - on to explain
-    state record architect.issue - on to ticket
+    state record architect.finalize - on to derisk
     state record architect.research - on to architect/research, which spawns a researcher in the foreground
     state record architect.review - on to review/review_code, which spawns a review-lead in the foreground
   fuel: low
@@ -27,10 +26,8 @@ RUN one option below
   Reviewers: 0 of 2 used, 2 left
   Engineers: 0 of 1 used, 1 left
 Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, run `state record discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At any Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
-Doc: write or edit a markdown file where the user asks, in the repo or the notes directory, as the skill says. Commit only when the user asks. Then run `state record doc.written <path>`.
 Brief: write the child engineer's brief, as the skill says, and present it. Run `state record brief.confirmed` once the user confirms it, then spawn the child; `state record brief.adjusted` when they change it.
 Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --topic <topic> --label <level> --tier core|useful|archive '<finding>'`. Then run `state record explain.done`.
-Issue: write the design so far into the issue the request named, or a new one, as the skill says. Then run `state record ticket.written <url>`.
 Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, merging groups to fit your Researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as your role says. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and earlier notes paths.
 Review: spawn a review-lead on the code the talk names, in the background or not as its SPAWN line says; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Review the code, branch or PR your prompt names, as your role says, and hand back the findings.
 
@@ -113,6 +110,196 @@ SPAWN review-lead background: no
   Reviewers: 0 of 2 used, 2 left
   Engineers: 0 of 1 used, 1 left
 Review: spawn a review-lead on the code the talk names, in the background or not as its SPAWN line says; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Review the code, branch or PR your prompt names, as your role says, and hand back the findings.
+
+== derisk
+RUN one option below
+  at derisk: a branch you pick
+  next: take one option below, then state next
+  options:
+    state record derisk.enough - on to derisk/researchers
+    state record derisk.interview - on to derisk_interview
+    state record derisk.research - on to derisk/derisk_research, which spawns a researcher in the foreground
+  fuel: low
+  Derisk researchers: 0 of 1 used, 1 left
+  Derisk questions: 0 of 5 used, 5 left
+Derisk: ask the user what the gather's interview skipped - the product, the approach, missing information - and turn each unknown that costs a lot to find out into a question; note each fact no one can settle now as a known unknown for the plan. Interview as the `grilling` skill says - read its SKILL.md first; one question at a time, each through `state ask`; once this round's are answered, `state record derisk_interview.asked` takes you back to the derisk. There `state record derisk.research` spawns a researcher for any fact an answer opens, and `state record derisk.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `state record extend <why>`, no is `state record derisk.enough`.
+Derisk: spawn one skeptic first, in the background or not as its SPAWN line says, naming the gather's notes; then a researcher per fact group it opens, merging groups to fit your Derisk researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each one's task: Derisk the research before the plan is written, as your role says: a skeptic runs a pre-mortem on the notes, a researcher answers the fact group your prompt names. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and the gather's notes paths.
+
+== derisk/researchers
+RUN end your turn
+  at derisk/researchers: children at work
+  next: each runs on its own; do what each unindented line says, then state next
+  options:
+    end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
+  fuel: low
+  Derisk researchers: 0 of 1 used, 1 left
+  Derisk questions: 0 of 5 used, 5 left
+
+== derisk/notes
+RUN state record derisk/notes.done
+  at derisk/notes: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record derisk/notes.done - on to plan
+  fuel: low
+  Derisk researchers: 0 of 1 used, 1 left
+  Derisk questions: 0 of 5 used, 5 left
+Notes: merge every researcher's hand-back into your notes, each fact once, then run its `done` option.
+
+== derisk/derisk_research
+SPAWN researcher background: no
+  at derisk/derisk_research: a step a researcher subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: after the spawn, if state next does not count it running, run state record derisk/derisk_research.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback researcher, or echo FAILED "<why>" | state handback researcher if it died with none
+  outcomes:
+    spawned - back to derisk, the derisk loop's next round
+  fuel: low
+  Derisk researchers: 0 of 1 used, 1 left
+  Derisk questions: 0 of 5 used, 5 left
+Derisk: spawn one skeptic first, in the background or not as its SPAWN line says, naming the gather's notes; then a researcher per fact group it opens, merging groups to fit your Derisk researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each one's task: Derisk the research before the plan is written, as your role says: a skeptic runs a pre-mortem on the notes, a researcher answers the fact group your prompt names. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and the gather's notes paths.
+
+== derisk_interview
+RUN state record derisk_interview.asked
+  at derisk_interview: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record derisk_interview.asked - back to derisk, the derisk loop's next round
+  fuel: low
+  Derisk researchers: 0 of 1 used, 1 left
+  Derisk questions: 0 of 5 used, 5 left
+Derisk: ask the user what the gather's interview skipped - the product, the approach, missing information - and turn each unknown that costs a lot to find out into a question; note each fact no one can settle now as a known unknown for the plan. Interview as the `grilling` skill says - read its SKILL.md first; one question at a time, each through `state ask`; once this round's are answered, `state record derisk_interview.asked` takes you back to the derisk. There `state record derisk.research` spawns a researcher for any fact an answer opens, and `state record derisk.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `state record extend <why>`, no is `state record derisk.enough`.
+
+== plan
+RUN state record plan.done <path>
+  at plan: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record plan.done <path> - on to skip_refine
+  fuel: low
+  Plan rounds: 0 of 5 used, 5 left
+Propose: write the plan in the notes directory, as the skill's Propose block says.
+
+== skip_refine
+RUN one option below
+  at skip_refine: an optional block
+  next: take one option below, then state next
+  options:
+    state record skip_refine.run - on to simplify_plan
+    state record skip_refine.skip - on to present
+  fuel: low
+  Plan rounds: 0 of 5 used, 5 left
+  Low: skip it when the task is trivial: state record skip_refine.skip
+
+== simplify_plan
+SPAWN simplify-plan background: no
+  at simplify_plan: a step a simplify-plan subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback simplify-plan, or echo FAILED "<why>" | state handback simplify-plan if it died with none
+  outcomes:
+    done - on to generalize_plan
+  fuel: low
+  Plan rounds: 0 of 5 used, 5 left
+Propose: one agent as the SPAWN line says, naming the plan, the research notes paths and the notes directory. An adjust that changed the approach reruns every refine pass; any other adjust reruns none: record each pass's `.done` on the earlier findings. Review the plan your prompt names for where it could be simpler, as your role says. You report findings and never edit the plan: the engineer decides each row. Keep the plan's goals and intent: a change still meets every goal and every decision the user made, and a design issue's settled Decisions stand as written. Write the table to `notes/refine-simplify.md`, `notes` the directory your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
+
+== generalize_plan
+SPAWN generalizer background: no
+  at generalize_plan: a step a generalizer subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback generalizer, or echo FAILED "<why>" | state handback generalizer if it died with none
+  outcomes:
+    done - on to standards_plan
+  fuel: low
+  Plan rounds: 0 of 5 used, 5 left
+Propose: one agent as the SPAWN line says, naming the plan, the research notes paths and the notes directory. Review the plan your prompt names for special cases one clean concept could cover, as your role says. You report findings and never edit the plan: the engineer decides each row. Keep the plan's goals and intent: a change still meets every goal and every decision the user made, and a design issue's settled Decisions stand as written. Write the table to `notes/refine-generalize.md`, `notes` the directory your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
+
+== standards_plan
+SPAWN standards-plan background: no
+  at standards_plan: a step a standards-plan subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback standards-plan, or echo FAILED "<why>" | state handback standards-plan if it died with none
+  outcomes:
+    done - on to align_plan
+  fuel: low
+  Plan rounds: 0 of 5 used, 5 left
+Propose: one agent as the SPAWN line says, naming the plan, the research notes paths and the notes directory. Review the plan your prompt names against the standards that apply to it, as your role says. You report findings and never edit the plan: the engineer decides each row. Keep the plan's goals and intent: a change still meets every goal and every decision the user made, and a design issue's settled Decisions stand as written. Write the table to `notes/refine-standards.md`, `notes` the directory your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
+
+== align_plan
+SPAWN align-plan background: no
+  at align_plan: a step an align-plan subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback align-plan, or echo FAILED "<why>" | state handback align-plan if it died with none
+  outcomes:
+    done - on to present
+  fuel: low
+  Plan rounds: 0 of 5 used, 5 left
+Propose: one agent as the SPAWN line says, naming the plan and the notes directory. Check the plan your prompt names against the engineering instructions in your context, as your role says. You report findings and never edit the plan: the engineer decides each row. Keep the plan's goals and intent: a change still meets every goal and every decision the user made, and a design issue's settled Decisions stand as written. Write the table to `notes/refine-align.md`, `notes` the directory your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
+
+== present
+RUN state record present.done
+  at present: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record present.done - on to confirm
+  fuel: low
+  Questions: 0 of 10 used, 10 left
+Propose: compose the full plan message as `engineer/references/present.md` says, in `notes/present.md`. Back from the user's questions at `confirm`, write `notes/answers.md` instead: each question answered in a line or two, then only the plan lines that changed, or "no change". Never re-send the whole plan. Ask nothing: `confirm` asks.
+
+== confirm
+ASK Confirm the presented plan: confirmed, or adjusted, or questions?
+  at confirm: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  outcomes:
+    state record confirm.adjusted - on to adjust
+    state record confirm.confirmed - on to adopt
+    state record confirm.questions - back to present, the questions loop's next round
+  fuel: low
+  Questions: 0 of 10 used, 10 left
+Propose: one message, `notes/present.md` (back from questions: `notes/answers.md`), then one Confirm question as its final text with exactly three options: "Yes, build it (Recommended)" (10x: "Yes, start (Recommended)"), "No, adjust", "Ask questions first". Record the answer: yes `state record confirm.confirmed`; adjust `state record confirm.adjusted`; questions `state record confirm.questions`, with the user's questions kept for `present`; if they did not say, ask them first. At the Questions cap, "Ask questions first" is the user's yes to go on: run `state record extend <why>` first, then `state record confirm.questions`. Confirm already answered (after extend): record its answer, ask nothing.
+
+== adjust
+RUN state record adjust.done <correction>
+  at adjust: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record adjust.done <correction> - back to derisk, the finalize loop's next round
+  fuel: low
+  Plan rounds: 0 of 5 used, 5 left
+Propose: record what the user wants changed, in their words. The quoted heredoc keeps the shell from expanding them:
+```
+state record adjust.done "$(cat <<'EOF'
+<the user's correction, in one line>
+EOF
+)"
+```
+If they did not say, ask them first. The next gather and plan are for that correction only.
+
+== adopt
+RUN state record adopt.done
+  at adopt: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record adopt.done - on to deliver
+  fuel: low
+  Researchers: 0 of 10 used, 10 left
+  Discussion questions: 0 of 50 used, 50 left
+  Reviewers: 0 of 2 used, 2 left
+  Engineers: 0 of 1 used, 1 left
+Finalize: the design is confirmed; back to the talk.
+
+== deliver
+RUN one option below
+  at deliver: a branch you pick
+  next: take one option below, then state next
+  options:
+    state record deliver.doc - on to doc
+    state record deliver.issue - on to ticket
+    state record deliver.notes - back to architect, the architect loop's next round
+  fuel: low
+  Researchers: 0 of 10 used, 10 left
+  Discussion questions: 0 of 50 used, 50 left
+  Reviewers: 0 of 2 used, 2 left
+  Engineers: 0 of 1 used, 1 left
+Guess the branch from the request and say which you picked. Ask the user only when the request is ambiguous, once: state ask --kind Pick <question>, with your guess as the recommended option. Then record the branch.
 
 == ticket
 RUN state record ticket.written <url>
@@ -199,11 +386,10 @@ RUN one option below
   next: take one option below, then state next
   options:
     state record architect.discuss - on to discuss
-    state record architect.doc - on to doc
     state record architect.engineer - on to brief
     state record architect.enough - on to architect/researchers
     state record architect.explain - on to explain
-    state record architect.issue - on to ticket
+    state record architect.finalize - on to derisk
     state record architect.research - on to architect/research, which spawns a researcher in the foreground
     state record architect.review - on to review/review_code, which spawns a review-lead in the foreground
   fuel: balanced
@@ -212,10 +398,8 @@ RUN one option below
   Reviewers: 0 of 10 used, 10 left
   Engineers: 0 of 1 used, 1 left
 Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, run `state record discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At any Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
-Doc: write or edit a markdown file where the user asks, in the repo or the notes directory, as the skill says. Commit only when the user asks. Then run `state record doc.written <path>`.
 Brief: write the child engineer's brief, as the skill says, and present it. Run `state record brief.confirmed` once the user confirms it, then spawn the child; `state record brief.adjusted` when they change it.
 Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --topic <topic> --label <level> --tier core|useful|archive '<finding>'`. Then run `state record explain.done`.
-Issue: write the design so far into the issue the request named, or a new one, as the skill says. Then run `state record ticket.written <url>`.
 Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, merging groups to fit your Researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as your role says. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and earlier notes paths.
 Review: spawn a review-lead on the code the talk names, in the background or not as its SPAWN line says; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Review the code, branch or PR your prompt names, as your role says, and hand back the findings.
 
@@ -298,6 +482,194 @@ SPAWN review-lead background: no
   Reviewers: 0 of 10 used, 10 left
   Engineers: 0 of 1 used, 1 left
 Review: spawn a review-lead on the code the talk names, in the background or not as its SPAWN line says; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Review the code, branch or PR your prompt names, as your role says, and hand back the findings.
+
+== derisk
+RUN one option below
+  at derisk: a branch you pick
+  next: take one option below, then state next
+  options:
+    state record derisk.enough - on to derisk/researchers
+    state record derisk.interview - on to derisk_interview
+    state record derisk.research - on to derisk/derisk_research, which spawns a researcher in the foreground
+  fuel: balanced
+  Derisk researchers: 0 of 5 used, 5 left
+  Derisk questions: 0 of 10 used, 10 left
+Derisk: ask the user what the gather's interview skipped - the product, the approach, missing information - and turn each unknown that costs a lot to find out into a question; note each fact no one can settle now as a known unknown for the plan. Interview as the `grilling` skill says - read its SKILL.md first; one question at a time, each through `state ask`; once this round's are answered, `state record derisk_interview.asked` takes you back to the derisk. There `state record derisk.research` spawns a researcher for any fact an answer opens, and `state record derisk.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `state record extend <why>`, no is `state record derisk.enough`.
+Derisk: spawn one skeptic first, in the background or not as its SPAWN line says, naming the gather's notes; then a researcher per fact group it opens, merging groups to fit your Derisk researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each one's task: Derisk the research before the plan is written, as your role says: a skeptic runs a pre-mortem on the notes, a researcher answers the fact group your prompt names. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and the gather's notes paths.
+
+== derisk/researchers
+RUN end your turn
+  at derisk/researchers: children at work
+  next: each runs on its own; do what each unindented line says, then state next
+  options:
+    end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
+  fuel: balanced
+  Derisk researchers: 0 of 5 used, 5 left
+  Derisk questions: 0 of 10 used, 10 left
+
+== derisk/notes
+RUN state record derisk/notes.done
+  at derisk/notes: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record derisk/notes.done - on to plan
+  fuel: balanced
+  Derisk researchers: 0 of 5 used, 5 left
+  Derisk questions: 0 of 10 used, 10 left
+Notes: merge every researcher's hand-back into your notes, each fact once, then run its `done` option.
+
+== derisk/derisk_research
+SPAWN researcher background: no
+  at derisk/derisk_research: a step a researcher subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: after the spawn, if state next does not count it running, run state record derisk/derisk_research.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback researcher, or echo FAILED "<why>" | state handback researcher if it died with none
+  outcomes:
+    spawned - back to derisk, the derisk loop's next round
+  fuel: balanced
+  Derisk researchers: 0 of 5 used, 5 left
+  Derisk questions: 0 of 10 used, 10 left
+Derisk: spawn one skeptic first, in the background or not as its SPAWN line says, naming the gather's notes; then a researcher per fact group it opens, merging groups to fit your Derisk researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each one's task: Derisk the research before the plan is written, as your role says: a skeptic runs a pre-mortem on the notes, a researcher answers the fact group your prompt names. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and the gather's notes paths.
+
+== derisk_interview
+RUN state record derisk_interview.asked
+  at derisk_interview: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record derisk_interview.asked - back to derisk, the derisk loop's next round
+  fuel: balanced
+  Derisk researchers: 0 of 5 used, 5 left
+  Derisk questions: 0 of 10 used, 10 left
+Derisk: ask the user what the gather's interview skipped - the product, the approach, missing information - and turn each unknown that costs a lot to find out into a question; note each fact no one can settle now as a known unknown for the plan. Interview as the `grilling` skill says - read its SKILL.md first; one question at a time, each through `state ask`; once this round's are answered, `state record derisk_interview.asked` takes you back to the derisk. There `state record derisk.research` spawns a researcher for any fact an answer opens, and `state record derisk.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `state record extend <why>`, no is `state record derisk.enough`.
+
+== plan
+RUN state record plan.done <path>
+  at plan: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record plan.done <path> - on to skip_refine
+  fuel: balanced
+  Plan rounds: 0 of 10 used, 10 left
+Propose: write the plan in the notes directory, as the skill's Propose block says.
+
+== skip_refine
+RUN state record skip_refine.run
+  at skip_refine: an optional block
+  next: take one option below, then state next
+  options:
+    state record skip_refine.run - on to simplify_plan
+  fuel: balanced
+  Plan rounds: 0 of 10 used, 10 left
+
+== simplify_plan
+SPAWN simplify-plan background: no
+  at simplify_plan: a step a simplify-plan subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback simplify-plan, or echo FAILED "<why>" | state handback simplify-plan if it died with none
+  outcomes:
+    done - on to generalize_plan
+  fuel: balanced
+  Plan rounds: 0 of 10 used, 10 left
+Propose: one agent as the SPAWN line says, naming the plan, the research notes paths and the notes directory. An adjust that changed the approach reruns every refine pass; any other adjust reruns none: record each pass's `.done` on the earlier findings. Review the plan your prompt names for where it could be simpler, as your role says. You report findings and never edit the plan: the engineer decides each row. Keep the plan's goals and intent: a change still meets every goal and every decision the user made, and a design issue's settled Decisions stand as written. Write the table to `notes/refine-simplify.md`, `notes` the directory your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
+
+== generalize_plan
+SPAWN generalizer background: no
+  at generalize_plan: a step a generalizer subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback generalizer, or echo FAILED "<why>" | state handback generalizer if it died with none
+  outcomes:
+    done - on to standards_plan
+  fuel: balanced
+  Plan rounds: 0 of 10 used, 10 left
+Propose: one agent as the SPAWN line says, naming the plan, the research notes paths and the notes directory. Review the plan your prompt names for special cases one clean concept could cover, as your role says. You report findings and never edit the plan: the engineer decides each row. Keep the plan's goals and intent: a change still meets every goal and every decision the user made, and a design issue's settled Decisions stand as written. Write the table to `notes/refine-generalize.md`, `notes` the directory your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
+
+== standards_plan
+SPAWN standards-plan background: no
+  at standards_plan: a step a standards-plan subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback standards-plan, or echo FAILED "<why>" | state handback standards-plan if it died with none
+  outcomes:
+    done - on to align_plan
+  fuel: balanced
+  Plan rounds: 0 of 10 used, 10 left
+Propose: one agent as the SPAWN line says, naming the plan, the research notes paths and the notes directory. Review the plan your prompt names against the standards that apply to it, as your role says. You report findings and never edit the plan: the engineer decides each row. Keep the plan's goals and intent: a change still meets every goal and every decision the user made, and a design issue's settled Decisions stand as written. Write the table to `notes/refine-standards.md`, `notes` the directory your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
+
+== align_plan
+SPAWN align-plan background: no
+  at align_plan: a step an align-plan subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback align-plan, or echo FAILED "<why>" | state handback align-plan if it died with none
+  outcomes:
+    done - on to present
+  fuel: balanced
+  Plan rounds: 0 of 10 used, 10 left
+Propose: one agent as the SPAWN line says, naming the plan and the notes directory. Check the plan your prompt names against the engineering instructions in your context, as your role says. You report findings and never edit the plan: the engineer decides each row. Keep the plan's goals and intent: a change still meets every goal and every decision the user made, and a design issue's settled Decisions stand as written. Write the table to `notes/refine-align.md`, `notes` the directory your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
+
+== present
+RUN state record present.done
+  at present: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record present.done - on to confirm
+  fuel: balanced
+  Questions: 0 of 20 used, 20 left
+Propose: compose the full plan message as `engineer/references/present.md` says, in `notes/present.md`. Back from the user's questions at `confirm`, write `notes/answers.md` instead: each question answered in a line or two, then only the plan lines that changed, or "no change". Never re-send the whole plan. Ask nothing: `confirm` asks.
+
+== confirm
+ASK Confirm the presented plan: confirmed, or adjusted, or questions?
+  at confirm: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  outcomes:
+    state record confirm.adjusted - on to adjust
+    state record confirm.confirmed - on to adopt
+    state record confirm.questions - back to present, the questions loop's next round
+  fuel: balanced
+  Questions: 0 of 20 used, 20 left
+Propose: one message, `notes/present.md` (back from questions: `notes/answers.md`), then one Confirm question as its final text with exactly three options: "Yes, build it (Recommended)" (10x: "Yes, start (Recommended)"), "No, adjust", "Ask questions first". Record the answer: yes `state record confirm.confirmed`; adjust `state record confirm.adjusted`; questions `state record confirm.questions`, with the user's questions kept for `present`; if they did not say, ask them first. At the Questions cap, "Ask questions first" is the user's yes to go on: run `state record extend <why>` first, then `state record confirm.questions`. Confirm already answered (after extend): record its answer, ask nothing.
+
+== adjust
+RUN state record adjust.done <correction>
+  at adjust: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record adjust.done <correction> - back to derisk, the finalize loop's next round
+  fuel: balanced
+  Plan rounds: 0 of 10 used, 10 left
+Propose: record what the user wants changed, in their words. The quoted heredoc keeps the shell from expanding them:
+```
+state record adjust.done "$(cat <<'EOF'
+<the user's correction, in one line>
+EOF
+)"
+```
+If they did not say, ask them first. The next gather and plan are for that correction only.
+
+== adopt
+RUN state record adopt.done
+  at adopt: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record adopt.done - on to deliver
+  fuel: balanced
+  Researchers: 0 of 60 used, 60 left
+  Discussion questions: 0 of 200 used, 200 left
+  Reviewers: 0 of 10 used, 10 left
+  Engineers: 0 of 1 used, 1 left
+Finalize: the design is confirmed; back to the talk.
+
+== deliver
+RUN one option below
+  at deliver: a branch you pick
+  next: take one option below, then state next
+  options:
+    state record deliver.doc - on to doc
+    state record deliver.issue - on to ticket
+    state record deliver.notes - back to architect, the architect loop's next round
+  fuel: balanced
+  Researchers: 0 of 60 used, 60 left
+  Discussion questions: 0 of 200 used, 200 left
+  Reviewers: 0 of 10 used, 10 left
+  Engineers: 0 of 1 used, 1 left
+Guess the branch from the request and say which you picked. Ask the user only when the request is ambiguous, once: state ask --kind Pick <question>, with your guess as the recommended option. Then record the branch.
 
 == ticket
 RUN state record ticket.written <url>
@@ -384,11 +756,10 @@ RUN one option below
   next: take one option below, then state next
   options:
     state record architect.discuss - on to discuss
-    state record architect.doc - on to doc
     state record architect.engineer - on to brief
     state record architect.enough - on to architect/researchers
     state record architect.explain - on to explain
-    state record architect.issue - on to ticket
+    state record architect.finalize - on to derisk
     state record architect.research - on to architect/research, which spawns a researcher in the foreground
     state record architect.review - on to review/review_code, which spawns a review-lead in the foreground
   fuel: max
@@ -397,10 +768,8 @@ RUN one option below
   Reviewers: 0 of 30 used, 30 left
   Engineers: 0 of 1 used, 1 left
 Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, run `state record discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At any Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
-Doc: write or edit a markdown file where the user asks, in the repo or the notes directory, as the skill says. Commit only when the user asks. Then run `state record doc.written <path>`.
 Brief: write the child engineer's brief, as the skill says, and present it. Run `state record brief.confirmed` once the user confirms it, then spawn the child; `state record brief.adjusted` when they change it.
 Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --topic <topic> --label <level> --tier core|useful|archive '<finding>'`. Then run `state record explain.done`.
-Issue: write the design so far into the issue the request named, or a new one, as the skill says. Then run `state record ticket.written <url>`.
 Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, merging groups to fit your Researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as your role says. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and earlier notes paths.
 Review: spawn a review-lead on the code the talk names, in the background or not as its SPAWN line says; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Review the code, branch or PR your prompt names, as your role says, and hand back the findings.
 
@@ -483,6 +852,194 @@ SPAWN review-lead background: no
   Reviewers: 0 of 30 used, 30 left
   Engineers: 0 of 1 used, 1 left
 Review: spawn a review-lead on the code the talk names, in the background or not as its SPAWN line says; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Review the code, branch or PR your prompt names, as your role says, and hand back the findings.
+
+== derisk
+RUN one option below
+  at derisk: a branch you pick
+  next: take one option below, then state next
+  options:
+    state record derisk.enough - on to derisk/researchers
+    state record derisk.interview - on to derisk_interview
+    state record derisk.research - on to derisk/derisk_research, which spawns a researcher in the foreground
+  fuel: max
+  Derisk researchers: 0 used, one per group
+  Derisk questions: 0 of 25 used, 25 left
+Derisk: ask the user what the gather's interview skipped - the product, the approach, missing information - and turn each unknown that costs a lot to find out into a question; note each fact no one can settle now as a known unknown for the plan. Interview as the `grilling` skill says - read its SKILL.md first; one question at a time, each through `state ask`; once this round's are answered, `state record derisk_interview.asked` takes you back to the derisk. There `state record derisk.research` spawns a researcher for any fact an answer opens, and `state record derisk.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `state record extend <why>`, no is `state record derisk.enough`.
+Derisk: spawn one skeptic first, in the background or not as its SPAWN line says, naming the gather's notes; then a researcher per fact group it opens, merging groups to fit your Derisk researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each one's task: Derisk the research before the plan is written, as your role says: a skeptic runs a pre-mortem on the notes, a researcher answers the fact group your prompt names. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and the gather's notes paths.
+
+== derisk/researchers
+RUN end your turn
+  at derisk/researchers: children at work
+  next: each runs on its own; do what each unindented line says, then state next
+  options:
+    end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
+  fuel: max
+  Derisk researchers: 0 used, one per group
+  Derisk questions: 0 of 25 used, 25 left
+
+== derisk/notes
+RUN state record derisk/notes.done
+  at derisk/notes: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record derisk/notes.done - on to plan
+  fuel: max
+  Derisk researchers: 0 used, one per group
+  Derisk questions: 0 of 25 used, 25 left
+Notes: merge every researcher's hand-back into your notes, each fact once, then run its `done` option.
+
+== derisk/derisk_research
+SPAWN researcher background: no
+  at derisk/derisk_research: a step a researcher subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: after the spawn, if state next does not count it running, run state record derisk/derisk_research.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback researcher, or echo FAILED "<why>" | state handback researcher if it died with none
+  outcomes:
+    spawned - back to derisk, the derisk loop's next round
+  fuel: max
+  Derisk researchers: 0 used, one per group
+  Derisk questions: 0 of 25 used, 25 left
+Derisk: spawn one skeptic first, in the background or not as its SPAWN line says, naming the gather's notes; then a researcher per fact group it opens, merging groups to fit your Derisk researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each one's task: Derisk the research before the plan is written, as your role says: a skeptic runs a pre-mortem on the notes, a researcher answers the fact group your prompt names. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and the gather's notes paths.
+
+== derisk_interview
+RUN state record derisk_interview.asked
+  at derisk_interview: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record derisk_interview.asked - back to derisk, the derisk loop's next round
+  fuel: max
+  Derisk researchers: 0 used, one per group
+  Derisk questions: 0 of 25 used, 25 left
+Derisk: ask the user what the gather's interview skipped - the product, the approach, missing information - and turn each unknown that costs a lot to find out into a question; note each fact no one can settle now as a known unknown for the plan. Interview as the `grilling` skill says - read its SKILL.md first; one question at a time, each through `state ask`; once this round's are answered, `state record derisk_interview.asked` takes you back to the derisk. There `state record derisk.research` spawns a researcher for any fact an answer opens, and `state record derisk.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `state record extend <why>`, no is `state record derisk.enough`.
+
+== plan
+RUN state record plan.done <path>
+  at plan: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record plan.done <path> - on to skip_refine
+  fuel: max
+  Plan rounds: 0 of 30 used, 30 left
+Propose: write the plan in the notes directory, as the skill's Propose block says.
+
+== skip_refine
+RUN state record skip_refine.run
+  at skip_refine: an optional block
+  next: take one option below, then state next
+  options:
+    state record skip_refine.run - on to simplify_plan
+  fuel: max
+  Plan rounds: 0 of 30 used, 30 left
+
+== simplify_plan
+SPAWN simplify-plan background: no
+  at simplify_plan: a step a simplify-plan subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback simplify-plan, or echo FAILED "<why>" | state handback simplify-plan if it died with none
+  outcomes:
+    done - on to generalize_plan
+  fuel: max
+  Plan rounds: 0 of 30 used, 30 left
+Propose: one agent as the SPAWN line says, naming the plan, the research notes paths and the notes directory. An adjust that changed the approach reruns every refine pass; any other adjust reruns none: record each pass's `.done` on the earlier findings. Review the plan your prompt names for where it could be simpler, as your role says. You report findings and never edit the plan: the engineer decides each row. Keep the plan's goals and intent: a change still meets every goal and every decision the user made, and a design issue's settled Decisions stand as written. Write the table to `notes/refine-simplify.md`, `notes` the directory your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
+
+== generalize_plan
+SPAWN generalizer background: no
+  at generalize_plan: a step a generalizer subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback generalizer, or echo FAILED "<why>" | state handback generalizer if it died with none
+  outcomes:
+    done - on to standards_plan
+  fuel: max
+  Plan rounds: 0 of 30 used, 30 left
+Propose: one agent as the SPAWN line says, naming the plan, the research notes paths and the notes directory. Review the plan your prompt names for special cases one clean concept could cover, as your role says. You report findings and never edit the plan: the engineer decides each row. Keep the plan's goals and intent: a change still meets every goal and every decision the user made, and a design issue's settled Decisions stand as written. Write the table to `notes/refine-generalize.md`, `notes` the directory your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
+
+== standards_plan
+SPAWN standards-plan background: no
+  at standards_plan: a step a standards-plan subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback standards-plan, or echo FAILED "<why>" | state handback standards-plan if it died with none
+  outcomes:
+    done - on to align_plan
+  fuel: max
+  Plan rounds: 0 of 30 used, 30 left
+Propose: one agent as the SPAWN line says, naming the plan, the research notes paths and the notes directory. Review the plan your prompt names against the standards that apply to it, as your role says. You report findings and never edit the plan: the engineer decides each row. Keep the plan's goals and intent: a change still meets every goal and every decision the user made, and a design issue's settled Decisions stand as written. Write the table to `notes/refine-standards.md`, `notes` the directory your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
+
+== align_plan
+SPAWN align-plan background: no
+  at align_plan: a step an align-plan subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback align-plan, or echo FAILED "<why>" | state handback align-plan if it died with none
+  outcomes:
+    done - on to present
+  fuel: max
+  Plan rounds: 0 of 30 used, 30 left
+Propose: one agent as the SPAWN line says, naming the plan and the notes directory. Check the plan your prompt names against the engineering instructions in your context, as your role says. You report findings and never edit the plan: the engineer decides each row. Keep the plan's goals and intent: a change still meets every goal and every decision the user made, and a design issue's settled Decisions stand as written. Write the table to `notes/refine-align.md`, `notes` the directory your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
+
+== present
+RUN state record present.done
+  at present: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record present.done - on to confirm
+  fuel: max
+  Questions: 0 of 50 used, 50 left
+Propose: compose the full plan message as `engineer/references/present.md` says, in `notes/present.md`. Back from the user's questions at `confirm`, write `notes/answers.md` instead: each question answered in a line or two, then only the plan lines that changed, or "no change". Never re-send the whole plan. Ask nothing: `confirm` asks.
+
+== confirm
+ASK Confirm the presented plan: confirmed, or adjusted, or questions?
+  at confirm: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  outcomes:
+    state record confirm.adjusted - on to adjust
+    state record confirm.confirmed - on to adopt
+    state record confirm.questions - back to present, the questions loop's next round
+  fuel: max
+  Questions: 0 of 50 used, 50 left
+Propose: one message, `notes/present.md` (back from questions: `notes/answers.md`), then one Confirm question as its final text with exactly three options: "Yes, build it (Recommended)" (10x: "Yes, start (Recommended)"), "No, adjust", "Ask questions first". Record the answer: yes `state record confirm.confirmed`; adjust `state record confirm.adjusted`; questions `state record confirm.questions`, with the user's questions kept for `present`; if they did not say, ask them first. At the Questions cap, "Ask questions first" is the user's yes to go on: run `state record extend <why>` first, then `state record confirm.questions`. Confirm already answered (after extend): record its answer, ask nothing.
+
+== adjust
+RUN state record adjust.done <correction>
+  at adjust: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record adjust.done <correction> - back to derisk, the finalize loop's next round
+  fuel: max
+  Plan rounds: 0 of 30 used, 30 left
+Propose: record what the user wants changed, in their words. The quoted heredoc keeps the shell from expanding them:
+```
+state record adjust.done "$(cat <<'EOF'
+<the user's correction, in one line>
+EOF
+)"
+```
+If they did not say, ask them first. The next gather and plan are for that correction only.
+
+== adopt
+RUN state record adopt.done
+  at adopt: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record adopt.done - on to deliver
+  fuel: max
+  Researchers: 0 of 200 used, 200 left
+  Discussion questions: 0 of 500 used, 500 left
+  Reviewers: 0 of 30 used, 30 left
+  Engineers: 0 of 1 used, 1 left
+Finalize: the design is confirmed; back to the talk.
+
+== deliver
+RUN one option below
+  at deliver: a branch you pick
+  next: take one option below, then state next
+  options:
+    state record deliver.doc - on to doc
+    state record deliver.issue - on to ticket
+    state record deliver.notes - back to architect, the architect loop's next round
+  fuel: max
+  Researchers: 0 of 200 used, 200 left
+  Discussion questions: 0 of 500 used, 500 left
+  Reviewers: 0 of 30 used, 30 left
+  Engineers: 0 of 1 used, 1 left
+Guess the branch from the request and say which you picked. Ask the user only when the request is ambiguous, once: state ask --kind Pick <question>, with your guess as the recommended option. Then record the branch.
 
 == ticket
 RUN state record ticket.written <url>

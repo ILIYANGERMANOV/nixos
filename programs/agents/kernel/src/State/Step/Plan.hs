@@ -32,6 +32,7 @@ type data PlanStep
     | Present
     | Confirm
     | Adjust
+    | Adopt
 
 instance StepSet PlanStep where
     type Raises PlanS = '[]
@@ -42,6 +43,7 @@ instance StepSet PlanStep where
     type Raises Present = '[]
     type Raises Confirm = '[ 'Confirms "the presented plan"]
     type Raises Adjust = '[]
+    type Raises Adopt = '[]
 
     type Sig PlanS = '( 'Ctx, 'Nothing, 'Plan)
     type Sig SimplifyP = '( 'Plan, 'Nothing, 'Plan)
@@ -55,6 +57,7 @@ instance StepSet PlanStep where
         Sig Confirm =
             '( 'Plan, 'Just ('Sum '[ '("confirmed", 'Plan), '("adjusted", 'Ctx)]), 'Plan)
     type Sig Adjust = '( 'Ctx, 'Nothing, 'Ctx)
+    type Sig Adopt = '( 'Plan, 'Nothing, 'Ctx)
 
     data Sing s where
         PlanS :: Sing PlanS
@@ -65,6 +68,7 @@ instance StepSet PlanStep where
         Present :: Sing Present
         Confirm :: Sing Confirm
         Adjust :: Sing Adjust
+        Adopt :: Sing Adopt
 
     data Outcome s l where
         -- \| The plan file.
@@ -80,6 +84,7 @@ instance StepSet PlanStep where
         ConfirmQuestions :: Outcome Confirm 'Continued
         -- \| The user's correction, which the next plan round is for.
         AdjustDone :: Correction -> Outcome Adjust 'Continued
+        AdoptDone :: Outcome Adopt 'Continued
 
     layerSteps =
         [ SomeStep PlanS
@@ -90,6 +95,7 @@ instance StepSet PlanStep where
         , SomeStep Present
         , SomeStep Confirm
         , SomeStep Adjust
+        , SomeStep Adopt
         ]
       where
         _listsEvery :: Sing (s :: PlanStep) -> ()
@@ -102,6 +108,7 @@ instance StepSet PlanStep where
             Present -> ()
             Confirm -> ()
             Adjust -> ()
+            Adopt -> ()
 
     stepName =
         StateName . \case
@@ -113,6 +120,7 @@ instance StepSet PlanStep where
             Present -> "present"
             Confirm -> "confirm"
             Adjust -> "adjust"
+            Adopt -> "adopt"
 
     outcomes = \case
         PlanS -> Continues (OutcomeName "done")
@@ -123,6 +131,7 @@ instance StepSet PlanStep where
         Present -> Continues (OutcomeName "done")
         Confirm -> ExitsOneOf (OutcomeName "questions")
         Adjust -> Continues (OutcomeName "done")
+        Adopt -> Continues (OutcomeName "done")
 
     pack = \case
         o@(PlanDone _) -> packed PlanS o
@@ -135,6 +144,7 @@ instance StepSet PlanStep where
         o@ConfirmAdjusted -> packed Confirm o
         o@ConfirmQuestions -> packed Confirm o
         o@(AdjustDone _) -> packed Adjust o
+        o@AdoptDone -> packed Adopt o
 
     encodeOutcome = \case
         PlanDone path -> "path" .= path
@@ -147,6 +157,7 @@ instance StepSet PlanStep where
         ConfirmAdjusted -> mempty
         ConfirmQuestions -> mempty
         AdjustDone correction -> "correction" .= correctionText correction
+        AdoptDone -> mempty
 
     decoders =
         [ Decoder PlanS (\obj -> PlanDone <$> obj .: "path")
@@ -159,6 +170,7 @@ instance StepSet PlanStep where
         , Decoder Confirm (const (pure ConfirmAdjusted))
         , Decoder Confirm (const (pure ConfirmQuestions))
         , Decoder Adjust (fmap AdjustDone . correctionOf)
+        , Decoder Adopt (const (pure AdoptDone))
         ]
 
 {- | The block of passes that refine a plan, its skip @skip_refine@. Named

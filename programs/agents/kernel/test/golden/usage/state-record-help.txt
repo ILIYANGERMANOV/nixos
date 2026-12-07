@@ -34,6 +34,7 @@ Available commands:
   confirm.confirmed        no arguments
   confirm.adjusted         no arguments
   confirm.questions        no arguments
+  adopt.done               no arguments
   adjust.done              <correction>
   draft.done               <pr-url> <base> <branch>
   slice.done               no arguments
@@ -93,9 +94,11 @@ Available commands:
   architect.discuss        no arguments
   architect.explain        no arguments
   architect.review         no arguments
-  architect.issue          no arguments
-  architect.doc            no arguments
+  architect.finalize       no arguments
   architect.engineer       no arguments
+  deliver.issue            no arguments
+  deliver.doc              no arguments
+  deliver.notes            no arguments
   stopgap                  <key> <json> | <key> [--unset] [--task <id>] --reason
                            <why>
 

@@ -940,6 +940,7 @@ templates =
     , outcome ConfirmConfirmed
     , outcome ConfirmAdjusted
     , outcome ConfirmQuestions
+    , outcome AdoptDone
     , outcome (AdjustDone (corrected "x"))
     , outcome (DraftDone (DraftPr (Url "") (Branch "") (Branch "")))
     , outcome SliceDone
@@ -1034,6 +1035,7 @@ likeIn = \case
         ConfirmConfirmed -> pure ConfirmConfirmed
         ConfirmAdjusted -> pure ConfirmAdjusted
         ConfirmQuestions -> pure ConfirmQuestions
+        AdoptDone -> pure AdoptDone
         AdjustDone _ -> AdjustDone . corrected . nonBlankText <$> genNonBlank
     BuildLayer -> \case
         DraftDone _ ->

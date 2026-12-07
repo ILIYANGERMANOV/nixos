@@ -637,6 +637,7 @@ recordables =
            , nothing ConfirmConfirmed
            , nothing ConfirmAdjusted
            , nothing ConfirmQuestions
+           , nothing AdoptDone
            , outcome (builtEvent Adjust AdjustDone) "<correction>" [TextSlot] [] $ \a ->
                 maybe
                     (Left "the user's correction, one line")

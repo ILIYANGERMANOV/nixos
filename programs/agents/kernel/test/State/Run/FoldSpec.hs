@@ -145,6 +145,7 @@ import State.Run.RunGen (
     childOf,
     commit,
     enoughIn,
+    finalized,
     forkGraph,
     g,
     genAccepted,
@@ -872,7 +873,7 @@ spec = describe "State.Run.Fold" $ do
             atName <$> routeRun threeWayGraph [picked mempty "big"]
                 `shouldBe` Right (Just (StateName "big/refactor"))
         it "refuses a pick of a label the choice lacks" $
-            routeRun threeWayGraph [Took mempty (pickOf "architect" "issue")] `shouldSatisfy` \case
+            routeRun threeWayGraph [Took mempty (pickOf "architect" "explain")] `shouldSatisfy` \case
                 Left (NoEdge _ _) -> True
                 _ -> False
         it "runs a scoped choice from its scoped pick to the end" $
@@ -2088,19 +2089,19 @@ interviewed :: [Event] -> [Event]
 interviewed asked =
     Took mempty (pickOf "gather" "interview") : asked <> [stepTook InterviewAsked]
 
-{- | The architect's run: one discussion, the agent's pick each round, the
-ticket written or edited at any point, any number of times; @enough@ ends
-it, with or without a ticket.
+{- | The architect's run: one discussion, the agent's pick each round, a
+design finalized and delivered at any point, any number of times; @enough@
+ends it, with or without a ticket.
 -}
 architectRun :: Spec
 architectRun = describe "the architect's run" $ do
     it
-        "writes the ticket before any research or question, and ends on enough with its url"
+        "finalizes and writes the ticket before any research or question, and ends on enough with its url"
         $ (\state -> (state.at, state.ticket))
             <$> architect (ticketWritten <> enoughIn "architect")
             `shouldBe` Right (Out, Just ticketUrl)
 
-    it "edits the ticket after more discussion, keeping the url recorded last" $ do
+    it "edits the ticket at a later finalize, keeping the url recorded last" $ do
         let edited = Url "https://github.com/o/r/issues/2"
             discussed = [Took mempty (pickOf "architect" "discuss"), stepTook DiscussAsked]
         (\state -> (nameAt state, state.ticket))
@@ -2108,10 +2109,78 @@ architectRun = describe "the architect's run" $ do
                 ( ticketWritten
                     <> researchedIn "architect"
                     <> discussed
-                    <> ticketWritten
-                    <> [Took mempty (pickOf "architect" "issue"), stepTook (TicketWritten edited)]
+                    <> finalized "design-b.md"
+                    <> [Took mempty (pickOf "deliver" "issue"), stepTook (TicketWritten edited)]
                 )
             `shouldBe` Right (Just "architect", Just edited)
+
+    it "walks finalize through derisk, plan, refine, present and confirm to adopt, then deliver" $
+        map nameAt
+            <$> traverse
+                architect
+                [ [Took mempty (pickOf "architect" "finalize")]
+                , take 3 (finalized "design.md")
+                , take 10 (finalized "design.md")
+                , init (finalized "design.md")
+                , finalized "design.md"
+                , finalized "design.md" <> [Took mempty (pickOf "deliver" "notes")]
+                ]
+            `shouldBe` Right
+                [ Just "derisk"
+                , Just "plan"
+                , Just "confirm"
+                , Just "adopt"
+                , Just "deliver"
+                , Just "architect"
+                ]
+
+    it
+        "meets its own Design question confirmed from confirm to adopt, then asks the user again"
+        $ do
+            let ownAsks at =
+                    Asked
+                        (Asking (Question qid Design (oneLine "which store?")) (StateName at) Itself)
+                        mempty
+                qid = QId run 9
+            [ architect (init (finalized "design.md") <> [ownAsks "adopt"]) >>= (`forwardRefused` qid)
+                , architect (finalized "design.md" <> [ownAsks "deliver"]) >>= (`forwardRefused` qid)
+                ]
+                `shouldBe` [Left (NotAllowed (ConfirmedRules qid Design)), Right ()]
+
+    it
+        "ends any number of finalizes as one: its own Design question goes to the user, a forked child's it rules"
+        $ hedgehog
+        $ do
+            rounds <- forAll (Gen.int (Range.linear 1 4))
+            let forked =
+                    [ Took mempty (pickOf "architect" "engineer")
+                    , stepTook BriefConfirmed
+                    , Spawned (Child (runId "c1") Untasked "/wt/c1")
+                    ]
+                finalizes :: Int -> [Event]
+                finalizes n =
+                    concat
+                        [ finalized ("design-" <> show i <> ".md")
+                            <> [Took mempty (pickOf "deliver" "notes")]
+                        | i <- [1 .. n]
+                        ]
+                asks =
+                    [ Asked
+                        (Asking (Question (QId run 900) Design (oneLine "own?")) (StateName "architect") Itself)
+                        mempty
+                    , Asked
+                        ( Asking
+                            (Question (QId run 901) Design (oneLine "child's?"))
+                            (StateName "architect")
+                            (ChildRun (runId "c1"))
+                        )
+                        mempty
+                    ]
+                forwards n =
+                    (\state -> map (forwardRefused state) [QId run 900, QId run 901])
+                        <$> architect (forked <> finalizes n <> asks)
+            forwards rounds === forwards 1
+            forwards 1 === Right [Right (), Left (NotAllowed (ConfirmedRules (QId run 901) Design))]
 
     it "ends on enough with no ticket" $
         (\state -> (state.at, state.ticket))
