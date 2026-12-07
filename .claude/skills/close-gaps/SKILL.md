@@ -22,8 +22,8 @@ A typed `/close-gaps` starts no run, so loading `engineer` does.
   - `OPEN`: skip the gap; its PR may still fix it.
   - `CLOSED`: it counts as open again. Triage it with the rest: `state gap
     wontfix` and a new `state gap proposed` both accept a proposed gap.
-- **Collect:** the open gaps from `state report gaps`. Triage only gaps
-  about this repo's harness; leave the others open. Group duplicates.
+- **Collect:** the open gaps from `state report gaps` whose `source` is
+  `harness`. Leave the others open. Group duplicates.
 - **Research:** pack the groups into the researchers your Researchers Fuel row allows.
   Each reports per gap: proven on `origin/main` or not, a fix sketch, its
   size, its risk and a clear-win verdict by the test in `agent-gaps.md`.
