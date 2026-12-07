@@ -28,6 +28,8 @@ module State.Cli.Command (
     failureText,
     initFix,
     pathWord,
+    sqlLoad,
+    sqlText,
     resumeInit,
     reopenInit,
     tenXInitFix,
@@ -202,6 +204,7 @@ import State.Run.Event (
         FedBack,
         RequirementChanged,
         RequirementDropped,
+        Retiered,
         ReviewerDropped,
         ReviewerMoved,
         SliceAdded,
@@ -256,6 +259,7 @@ import State.Run.Id (
  )
 import State.Run.Job (BriefPart (..))
 import State.Run.SelfResume (Successor (..))
+import State.Run.Tier (Tier, tierChoice, tierMeaning, tierText)
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice qualified as Slice
@@ -329,9 +333,9 @@ data Command
       ShowArtifact EventRef
     | {- | A file or URL the worktree's run registers, derived from its
       artifact of this seq, and made by the agent of this span, if any, under
-      these labels.
+      these labels, at this tier.
       -}
-      Register (Location FilePath) (Maybe Natural) (Maybe SpanId) (Set RunLabel)
+      Register (Location FilePath) (Maybe Natural) (Maybe SpanId) (Set RunLabel) Tier
     | {- | The packet a fresh agent resumes from: of the run named, else the
       session's or the worktree's, as it was after this line, if one is given.
       -}
@@ -398,8 +402,8 @@ data RunCommand
     | Pending
     | -- | The run's live requirements (a review child: its parent's).
       ListRequirements
-    | -- | A note under its topic, then its text and labels.
-      NoteOn Text Text (Set RunLabel)
+    | -- | A note under its topic, then its text, labels and tier.
+      NoteOn Text Text (Set RunLabel) Tier
     | -- | An epic of the run opened, made ready for review or merged.
       MoveEpic EpicName EpicMove
 
@@ -519,6 +523,20 @@ pathWord path = case shellPath path of
 quotedWord :: Text -> Text
 quotedWord text = "'" <> Text.replace "'" "'\\''" text <> "'"
 
+{- | @state sql "<query>"@, quoted for a POSIX shell's double quotes: the
+query's own quotes stay SQL's single ones.
+-}
+sqlLoad :: Text -> Text
+sqlLoad query = "state sql \"" <> Text.concatMap escape query <> "\""
+  where
+    escape c
+        | c `elem` ['"', '\\', '$', '`'] = Text.pack ['\\', c]
+        | otherwise = Text.singleton c
+
+-- | A SQL string literal: single quotes, one doubled inside.
+sqlText :: Text -> Text
+sqlText raw = "'" <> Text.replace "'" "''" raw <> "'"
+
 -- | The 10x lead's @state init@ line, run in the run directory its skill names.
 tenXInitFix :: Text
 tenXInitFix = "state init --notes \"$PWD\" --flow 10x"
@@ -573,16 +591,16 @@ parseCommand :: Steps -> [Text] -> Either Usage (Text, Either Failure Command)
 parseCommand steps = \case
     [] -> Right ("help", Right Help)
     -- A scoped event is its step's event inside a scope: the scope goes in its Args.
-    "record" : event : rest
+    argv@("record" : event : rest)
         -- An event the table lacks is refused by the run, which knows the events it takes where it is.
         | (_, local) <- unqualify event
         , not (Text.isPrefixOf "-" local)
         , local `notElem` map (.name) recordables ->
             Right ("record", Right (OnRun (RecordUnknown event)))
         | (scope, local) <- unqualify event ->
-            ("record",) <$> runCli (commandInfo steps scope) ("record" : local : rest)
+            ("record",) <$> runCli (commandInfo steps scope argv) ("record" : local : rest)
     -- The grammar has no option before the subcommand but --help: a parsed argv starts with it.
-    argv@(sub : _) -> (sub,) <$> runCli (commandInfo steps mempty) argv
+    argv@(sub : _) -> (sub,) <$> runCli (commandInfo steps mempty argv) argv
 
 -- | @state-hook <name>@'s argv.
 parseHook :: [Text] -> Either Usage HookName
@@ -596,7 +614,7 @@ help steps =
             ( Optparse.renderFailure
                 ( Optparse.parserFailure
                     cliPrefs
-                    (commandInfo steps mempty)
+                    (commandInfo steps mempty [])
                     (Optparse.ShowHelpText Nothing)
                     []
                 )
@@ -654,9 +672,12 @@ hookInfo =
             (Text.unpack (hookName name))
             (Optparse.info (pure name) (Optparse.progDesc (Text.unpack (hookPurpose name))))
 
--- | The grammar, its @record@ events inside the scope their name gave.
-commandInfo :: Steps -> ScopePath -> ParserInfo (Either Failure Command)
-commandInfo steps scope =
+{- | The grammar, its @record@ events inside the scope their name gave,
+for this argv: a missing @--tier@'s fixes repeat it ('tierOf').
+-}
+commandInfo ::
+    Steps -> ScopePath -> [Text] -> ParserInfo (Either Failure Command)
+commandInfo steps scope argv =
     Optparse.info
         ( Optparse.hsubparser commands
             <**> Optparse.helper
@@ -854,9 +875,11 @@ commandInfo steps scope =
                     )
                 )
             , freeText "note" "Note context for a fresh agent, under a topic" $
-                (\topic labels text -> OnRun . NoteOn topic text <$> labels)
+                ( \topic labels tier text -> fmap OnRun . NoteOn topic text <$> labels <*> tierOf argv tier
+                )
                     <$> textOption "topic" "<topic>" "what the note is about"
                     <*> labelsOption
+                    <*> tierOption
                     <*> sentence "<text>"
             , sub
                 "epic"
@@ -984,6 +1007,11 @@ commandInfo steps scope =
                     )
                     (Optparse.progDesc "Move a gap on: a fix proposed, fixed, or won't fix")
                 )
+            , sub "retier" "Move a note or artifact, by its seq, to another tier" $
+                ( \n tier -> fmap (OnRun . Record . Plain) . Retiered <$> seqOf n <*> tierOf argv tier
+                )
+                    <$> textArgument "<seq>"
+                    <*> tierOption
             , Optparse.command
                 "report"
                 ( Optparse.info
@@ -1058,12 +1086,13 @@ commandInfo steps scope =
                 "an artifact is named <run:seq>, as state artifact printed it"
                 (parseEventRef raw)
     artifactRegister =
-        ( \raw kind from by labels ->
+        ( \raw kind from by labels tier ->
             Register
                 <$> locationOf raw kind
                 <*> traverse seqOf from
                 <*> traverse (fmap SpanId . seqOf) by
                 <*> labels
+                <*> tierOf argv tier
         )
             <$> textArgument "<path|url>"
             <*> textOption
@@ -1085,6 +1114,7 @@ commandInfo steps scope =
                     "the seq of the span_started of the agent that made it"
                 )
             <*> labelsOption
+            <*> tierOption
     epicOpen =
         sub "open" "Open an epic: the branch its tasks build on" $
             ( \name repo branch ->
@@ -1360,7 +1390,7 @@ commandInfo steps scope =
         [ "A commit event records HEAD. Record a fact by the first row that fits:"
         , "- user_needed '<text>' the moment the user must act by hand. It tells no one: still ask or hand back. Then user_needed <run:seq> --done once done."
         , "- instructed <kind> '<words>' for the user's words verbatim. goal: what to build, only when the user changes it; scope: what is in or out; rule: a standing do or don't; permission: what the user allows. --replaces <seq> retires an earlier one."
-        , "- state note --topic <topic> '<text>' for prose context."
+        , "- state note --topic <topic> " <> tierChoice <> " '<text>' for prose context."
         , "- stopgap <key> <json> --reason "
             <> slotName WhySlot
             <> " for a keyed value read back later, only when no typed row fits; stopgap <key> --unset --reason "
@@ -1451,7 +1481,9 @@ locationOf raw kind = case (parseUri raw, parseByName fileKindText kind, parseBy
                 ( pure
                     ( "state artifact "
                         <> quotedWord raw
-                        <> " --kind <kind>, or "
+                        <> " --kind <kind> "
+                        <> tierChoice
+                        <> ", or "
                         <> quotedWord ("./" <> raw)
                         <> " for a file"
                     )
@@ -1464,7 +1496,7 @@ locationOf raw kind = case (parseUri raw, parseByName fileKindText kind, parseBy
                 BadInput
                 raw
                 ("a " <> kind <> " is a URL: " <> uriRule)
-                (pure ("state artifact <url> --kind " <> kind))
+                (pure ("state artifact <url> --kind " <> kind <> " " <> tierChoice))
             )
     (_, Nothing, Nothing) ->
         Left
@@ -1821,6 +1853,41 @@ sentence value = Text.unwords <$> some (textArgument value)
 -- | The usage failure, with @state help@ as the fix.
 usage :: Text -> Text -> Failure
 usage what why = Failure BadInput what why (pure "state help")
+
+{- | @--tier@, optional to the grammar: a missing one is 'tierOf''s
+failure with a fix per tier, where optparse's would name none.
+-}
+tierOption :: Optparse.Parser (Maybe Text)
+tierOption =
+    optional
+        ( textOption
+            "tier"
+            (choices tierText)
+            "how much it matters to a fresh agent resuming the run"
+        )
+
+{- | The tier typed, else a failure whose fixes are this argv again with
+each tier, most important first: the agent picks, no tier is chosen for it.
+-}
+tierOf :: [Text] -> Maybe Text -> Either Failure Tier
+tierOf argv = \case
+    Just raw -> named "tier" (parseByName tierText) raw
+    Nothing ->
+        Left
+            ( Failure
+                BadInput
+                "--tier"
+                ("a note or artifact names its tier: " <> choices tierText)
+                (fmap fix (minBound :| [succ minBound ..]))
+            )
+  where
+    -- Right after the subcommand word: past a @--@ it would be text.
+    fix tier =
+        "state "
+            <> Text.unwords
+                (map Artifact.shellWord (subcommand <> ["--tier", tierText tier] <> rest))
+                `commented` tierMeaning tier
+    (subcommand, rest) = splitAt 1 argv
 
 -- | A parse's value, else the usage failure: what is wrong, and why.
 parsedOr :: Text -> Text -> Maybe a -> Either Failure a
@@ -2548,6 +2615,19 @@ explain g fuel at = \case
             ("need " <> tshow n)
             "the run logged no open need at this seq: none, or one done already"
             (needCloses open)
+    UnknownItem run n ->
+        refused
+            ("item " <> tshow n)
+            "the run logged no live note or artifact at this seq: none, or one voided"
+            ( sqlLoad
+                ( "select id, 'note' as item, topic as about, tier from notes where run_id = "
+                    <> sqlText (runIdText run)
+                    <> " union all select id, kind, coalesce(path, url), tier from artifacts where run_id = "
+                    <> sqlText (runIdText run)
+                    <> " order by id"
+                )
+                `commented` "it lists the run's notes and artifacts, each by its seq and tier"
+            )
   where
     refused what why fix = Failure BadInput what why (pure fix)
     choose = Failure BadInput
@@ -2934,6 +3014,7 @@ refusalCode =
                 Epic.UnknownEpic {} -> "unknown_epic"
             NoActiveInstruction {} -> "no_active_instruction"
             NoOpenNeed {} -> "no_open_need"
+            UnknownItem {} -> "unknown_item"
         FileUnreadable {} -> "file_unreadable"
         UnknownEvent {} -> "unknown_event"
         OutsideRunTree {} -> "outside_run_tree"

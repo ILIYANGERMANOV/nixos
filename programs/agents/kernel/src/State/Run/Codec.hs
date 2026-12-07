@@ -120,6 +120,7 @@ eventType = \case
     WorktreeMoved _ _ -> "worktree_moved"
     ArtifactLogged {} -> "artifact"
     Noted {} -> "note"
+    Retiered _ _ -> "retiered"
     HandedOver _ -> "handover"
     SessionStarted _ -> "session_started"
     GapMoved _ move -> case move of

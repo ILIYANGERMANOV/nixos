@@ -249,7 +249,8 @@ continues =
 
 {- | The codes whose fix may be a bare view, or no command. A refused
 query's fix is a query that runs; an event no run stores is found in the
-run's lines, which no refusal holds; a missing file is written by the agent.
+run's lines, and a retier's item in its notes and artifacts, which no
+refusal holds; a missing file is written by the agent.
 -}
 exceptions :: [Text]
 exceptions =
@@ -258,6 +259,7 @@ exceptions =
     , "sql_error"
     , "unknown_event"
     , "file_unreadable"
+    , "unknown_item"
     ]
 
 -- | The codes whose every fix but @state next@ names the refusal's question, task or slice.
@@ -459,6 +461,7 @@ constructorSamples given =
         , EpicRefused (Epic.UnknownEpic epic)
         , NoActiveInstruction 7 GoalInstruction [3, 6]
         , NoOpenNeed 8 [EventRef run 2]
+        , UnknownItem given.run 9
         ]
     live = [requirement, requirementId 2]
     cap = case Map.elems g.caps of

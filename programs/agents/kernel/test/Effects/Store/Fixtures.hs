@@ -15,7 +15,7 @@ module Effects.Store.Fixtures (
     stopgapPool,
 ) where
 
-import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
 import Data.Payload.Event (eventRow, runRow)
@@ -67,6 +67,7 @@ import State.Run.Event (
         Observed,
         Overridden,
         QuestionParked,
+        Retiered,
         RuledOn,
         SessionStarted,
         SpanEnded,
@@ -121,6 +122,7 @@ import State.Run.Fold qualified as Fold
 import State.Run.Id (SpanId (..))
 import State.Run.RunGen (g)
 import State.Run.Stopgap (StopgapAt (..))
+import State.Run.Tier (Tier (..))
 import State.Run.Trigger (StartSource (Startup), Trigger (..))
 import System.FilePath ((</>))
 
@@ -185,7 +187,7 @@ asking events = do
             )
     contextOn state before =
         Gen.choice
-            ( [ Noted <$> genText <*> genText <*> genRunLabels
+            ( [ Noted <$> genText <*> genText <*> genRunLabels <*> Gen.enumBounded
               , FedBack <$> Gen.enumBounded <*> genNonBlank
               , Observed <$> genObservation
               , ArtifactLogged
@@ -193,6 +195,7 @@ asking events = do
                     <*> Gen.maybe (Gen.element (dangling : artifacts))
                     <*> Gen.maybe (SpanId <$> Gen.element (dangling : spans'))
                     <*> genRunLabels
+                    <*> Gen.enumBounded
               , HandedOver
                     <$> ( Handover
                             <$> Gen.enumBounded
@@ -222,6 +225,9 @@ asking events = do
                    ]
                 <> [ StopgapUnset place <$> genNonBlank
                    | place <- take 1 (Map.keys state.stopgaps)
+                   ]
+                <> [ Retiered <$> Gen.element items <*> Gen.enumBounded
+                   | Just items <- [nonEmpty (Map.keys state.tiers)]
                    ]
             )
       where
@@ -274,7 +280,7 @@ writeOf logged@(first :| _) = case runRow first of
 {- | An engineer run, by the seq of each line: two spans, one under the
 other, each making an artifact, the second from the first; a note, a
 hand-over, a gap moved on, stopgaps set, replaced and unset, a visit left,
-and a stop. Session s1 writes three lines, the hand-over among them.
+a stop, and the plan artifact retiered to archive after it. Session s1 writes three lines, the hand-over among them.
 -}
 contextRun :: NonEmpty Envelope
 contextRun =
@@ -292,6 +298,7 @@ contextRun =
                         Nothing
                         (Just (SpanId 3))
                         mempty
+                        Core
                    )
                ,
                    ( Nothing
@@ -300,6 +307,7 @@ contextRun =
                         (Just 5)
                         (Just (SpanId 4))
                         mempty
+                        Useful
                    )
                , (Nothing, SpanEnded (SpanId 3) (WithHandback ReadyWord "READY") unreported)
                , (Nothing, SpanEnded (SpanId 4) NoHandback unreported)
@@ -308,7 +316,7 @@ contextRun =
                    , SessionStarted
                         (Session (Harness "claude-code") Nothing (ByHarness Startup) Nothing)
                    )
-               , (s1, Noted "traps" "cold cache" mempty)
+               , (s1, Noted "traps" "cold cache" mempty Useful)
                ,
                    ( Nothing
                    , StopgapSet
@@ -345,6 +353,7 @@ contextRun =
                    )
                , (Nothing, Overridden (StateName "plan") "the research is in")
                , (Nothing, Event.Stopped (Stop Blocked "out of options"))
+               , (Nothing, Retiered 5 Archive)
                ]
         )
   where

@@ -398,6 +398,7 @@ import State.Run.Stall (
     stallAfter,
     stalls,
  )
+import State.Run.Tier (Tier (..), tierChoice)
 import State.Run.Wake qualified as Wake
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
@@ -1850,7 +1851,7 @@ execute steps = \case
     ShowArtifact ref -> saying $ showArtifact ref
     MoveGap ref move -> saying $ moveGap ref move
     OnRun (Record (NeedDone ref note)) -> saying $ closeNeed ref note
-    Register location from by labels -> saying $ registerArtifact location from by labels
+    Register location from by labels tier -> saying $ registerArtifact location from by labels tier
     Dump run -> saying $ dump run
     Report kind window -> saying $ Right <$> Log.report kind window
     Sql statement -> saying $ Bifunctor.first sqlRefused <$> Log.sql statement
@@ -2173,7 +2174,7 @@ pathText :: AbsPath -> Text
 pathText = Text.pack . absPathText
 
 {- | @state artifact <path|url> --kind <k> [--from <seq>] [--span <seq>]
-[--label <l>]...@: the worktree's run registers a file or a URL. A file is read once, before
+[--label <l>]... --tier <tier>@: the worktree's run registers a file or a URL. A file is read once, before
 the lock, and its digest and blob come from those bytes, in the append that
 logs it; a file that may not be read logs a refusal.
 -}
@@ -2183,8 +2184,9 @@ registerArtifact ::
     Maybe Natural ->
     Maybe SpanId ->
     Set RunLabel ->
+    Tier ->
     Eff es (Either Failure Text)
-registerArtifact location from by labels = do
+registerArtifact location from by labels tier = do
     named <- traverse readAt location
     fmap (.text) . orNoRun
         <$> appendingOn
@@ -2195,13 +2197,13 @@ registerArtifact location from by labels = do
                         stamp
                         run
                         (repeat Cli)
-                        ( traverse readable named >>= \found -> unlogged (registerPlan run found from by labels)
+                        ( traverse readable named >>= \found -> unlogged (registerPlan run found from by labels tier)
                         )
                     )
             )
 
 {- | The artifact a location read gives, derived from the run's artifact of
-this seq and made by the agent of this span, if any, under these labels. A span is any the run
+this seq and made by the agent of this span, if any, under these labels, at this tier. A span is any the run
 started, open or ended: a lead often registers a report after its hand-back.
 -}
 registerPlan ::
@@ -2210,13 +2212,14 @@ registerPlan ::
     Maybe Natural ->
     Maybe SpanId ->
     Set RunLabel ->
+    Tier ->
     Either Failure Plan
-registerPlan run found from by labels = do
+registerPlan run found from by labels tier = do
     for_ from derivable
     for_ by spanned
     Right
         ( Plan
-            [ArtifactLogged artifact from by labels]
+            [ArtifactLogged artifact from by labels tier]
             ( \_ written ->
                 printed
                     ( foldMap
@@ -2243,7 +2246,10 @@ registerPlan run found from by labels = do
                     ("--from " <> tshow n)
                     ("line " <> tshow n <> " of run " <> runIdText run.state.run <> " is no artifact")
                     ( pure
-                        "state artifact <path|url> --kind <k> --from <the seq state artifact printed>"
+                        ( "state artifact <path|url> --kind <k> "
+                            <> tierChoice
+                            <> " --from <the seq state artifact printed>"
+                        )
                     )
                 )
     spanned span'
@@ -2260,7 +2266,10 @@ registerPlan run found from by labels = do
                         <> " starts no span"
                     )
                     ( pure
-                        "state artifact <path|url> --kind <k> --span <the seq of the agent's span_started>"
+                        ( "state artifact <path|url> --kind <k> "
+                            <> tierChoice
+                            <> " --span <the seq of the agent's span_started>"
+                        )
                     )
                 )
 
@@ -2357,15 +2366,21 @@ not yet readable is no skip: it waits for the next one.
 -}
 resnapshotOf :: Loaded -> Reread -> ([Event], [AbsPath])
 resnapshotOf run again =
-    ( [ ArtifactLogged (File fresh.file) from Nothing (foldMap labelsAt from)
+    ( [ ArtifactLogged
+            (File fresh.file)
+            (Just from)
+            Nothing
+            (labelsAt from)
+            (tierAt from)
       | fresh <- snapshots
-      , let from = fst <$> Map.lookup fresh.file.ref.path latest
+      , Just (from, _) <- [Map.lookup fresh.file.ref.path latest]
       ]
         <> [ ArtifactLogged
                 (File (register Transcript path bytes).file)
                 Nothing
                 Nothing
                 mempty
+                Archive
            | (path, Readable bytes) <- again.transcripts
            , path `elem` unregistered run
            ]
@@ -2373,11 +2388,18 @@ resnapshotOf run again =
     )
   where
     latest = newest (artifactsOf run.logged)
+    source n = filter ((== n) . (.seq)) (toList run.logged)
     -- A snapshot keeps the labels of the one it derives from.
-    labelsAt n =
-        foldMap
-            (Event.labelsOf . (.event))
-            (filter ((== n) . (.seq)) (toList run.logged))
+    labelsAt n = foldMap (Event.labelsOf . (.event)) (source n)
+    {- And its tier: the latest the run gave it, else, as a voided source
+    has none in the run's state, the one it was logged at. -}
+    tierAt n =
+        fromMaybe
+            Useful
+            ( Map.lookup n run.state.tiers
+                <|> listToMaybe
+                    [tier | line <- source n, ArtifactLogged _ _ _ _ tier <- [line.event]]
+            )
     (snapshots, skipped) =
         resnapshot
             [ (file, contents)
@@ -2691,7 +2713,7 @@ showArtifact ref =
             Left unread -> pure (Left (unreadRefusal ref.run unread))
             Right NoSuchRun -> pure (Left (noArtifact "no such run in the run store"))
             Right NoSuchLine -> pure (Left (noArtifact "the run has no such line"))
-            Right (StoredLine line) -> case [artifact | ArtifactLogged artifact _ _ _ <- [line.event]] of
+            Right (StoredLine line) -> case [artifact | ArtifactLogged artifact _ _ _ _ <- [line.event]] of
                 [] -> pure (Left (noArtifact ("it is a " <> eventType line.event <> " line")))
                 artifact : _ -> case artifact of
                     Url _ uri -> pure (Right (uriText uri <> "\n"))
@@ -3069,10 +3091,10 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
                 )
                 (\after written -> printed unread <> recordedAs after recording written)
             )
-    NoteOn topic text labels ->
+    NoteOn topic text labels tier ->
         Right
             ( Plan
-                [Noted topic text labels]
+                [Noted topic text labels tier]
                 ( \_ written ->
                     printed
                         ( foldMap
@@ -3311,8 +3333,16 @@ fileRead recording file = case recording of
                 <> pathText path
                 <> ": gone or unreadable, no artifact logged\n"
             )
+        -- Only @plan.done@ names a file, and a fresh agent must read its plan: core.
         Just (path, Readable bytes) ->
-            ( [ArtifactLogged (File (register kind path bytes).file) Nothing Nothing mempty]
+            (
+                [ ArtifactLogged
+                    (File (register kind path bytes).file)
+                    Nothing
+                    Nothing
+                    mempty
+                    Core
+                ]
             , ""
             )
         Nothing -> ([], "")

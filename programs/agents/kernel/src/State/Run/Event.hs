@@ -162,6 +162,7 @@ import State.Run.Id (
 import State.Run.Observation (Observation)
 import State.Run.SelfResume (SelfResume)
 import State.Run.Stopgap (StopgapAt)
+import State.Run.Tier (Tier)
 import State.Run.Trigger (Trigger)
 import State.Step.Artifact (
     Base (..),
@@ -320,11 +321,17 @@ data Event
       WorktreeMoved AbsPath (Maybe Repo)
     | {- | A file or URL the run registered, derived from the artifact of
       this seq in the same run, if any (@prov:wasDerivedFrom@), made by
-      the agent of this span, if any (@prov:wasGeneratedBy@), and its labels.
+      the agent of this span, if any (@prov:wasGeneratedBy@), its labels and its tier.
       -}
-      ArtifactLogged Artifact (Maybe Natural) (Maybe SpanId) (Set RunLabel)
-    | -- | A note under its topic, then its text and labels: context a fresh agent reads.
-      Noted Text Text (Set RunLabel)
+      ArtifactLogged Artifact (Maybe Natural) (Maybe SpanId) (Set RunLabel) Tier
+    | {- | A note under its topic, then its text, labels and tier: context a
+      fresh agent reads.
+      -}
+      Noted Text Text (Set RunLabel) Tier
+    | {- | The note or artifact logged at this seq of the run has this tier
+      from here on. Taken whatever state the run is in, a finished one too.
+      -}
+      Retiered Natural Tier
     | -- | The agent hands the run over to a fresh one, and why.
       HandedOver Handover
     | -- | A harness session started on the run (written by the session-start hook).
@@ -664,8 +671,9 @@ runLabelText (RunLabel text) = text
 labelsOf :: Event -> Set RunLabel
 labelsOf = \case
     Asked _ labels -> labels
-    ArtifactLogged _ _ _ labels -> labels
-    Noted _ _ labels -> labels
+    ArtifactLogged _ _ _ labels _ -> labels
+    Noted _ _ labels _ -> labels
+    Retiered {} -> mempty
     Started {} -> mempty
     Extended {} -> mempty
     Gapped {} -> mempty
@@ -728,6 +736,7 @@ isObservation = \case
     Asked {} -> False
     ArtifactLogged {} -> False
     Noted {} -> False
+    Retiered {} -> False
     Started {} -> False
     Extended {} -> False
     Gapped {} -> False
@@ -801,7 +810,7 @@ artifactsOf :: (Foldable t) => t Envelope -> [(Natural, Artifact)]
 artifactsOf logged =
     [ (e.seq, artifact)
     | e <- toList logged
-    , ArtifactLogged artifact _ _ _ <- [e.event]
+    , ArtifactLogged artifact _ _ _ _ <- [e.event]
     ]
 
 -- | Where these lines leave the run: the worktree and repo it last moved to, else its start's.
