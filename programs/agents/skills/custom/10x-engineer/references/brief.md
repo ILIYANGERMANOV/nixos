@@ -40,12 +40,18 @@ init` is refused. A named PR's branch that exists locally: reuse the worktree ho
 ## Brief
 
 `~/.10x/<run>/briefs/<task>.md`, with every field. No pasted research: paths.
-Its head is what `state brief engineer --task <id>` prints in the run
-directory, as printed; a retry's or a reopen's is what `state retry` prints.
+The kernel writes its head, never you: in the run directory, run
+
+```sh
+state brief engineer --task <id> >~/.10x/<run>/briefs/<id>.md
+```
+
+then append the sections below with `cat >>`. A retry's or a reopen's head
+is what `state retry` prints, written the same way. A head lost or retyped
+drops its `state init` line: the child then starts a root run yours never
+sees.
 
 ```markdown
-# <task>
-
 <`state brief engineer --task <id>`: the task's fields, then its `state init` line>
 
 ## The user's words
