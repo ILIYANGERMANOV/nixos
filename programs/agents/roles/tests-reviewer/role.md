@@ -14,7 +14,8 @@ bugs in the production code.
 
 ## Where to look
 
-- Your prompt: the review directory `$D` and your hunks in its `diff`, the intent, and the mutation report: the path of CI's
+- Your prompt: the review directory `$D` and your hunks in its `diff`,
+  the intent, and the mutation report: the path of CI's
   `mutation-diff.json` for this head, or `no mutant data` and why.
 - The engineering tests reference the engineering instructions in your
   context name, `engineering-tests.md`: what a good test is.

@@ -5,18 +5,15 @@ to merge?**
 
 ## Task
 
-Look for real bugs and obvious incompetence - a change so plainly wrong or
-dangerous that letting it through would be negligent - and nothing else.
-Most healthy diffs hold neither, and saying so is the right outcome. Two
-failures are equally bad: waving through a diff that breaks production or
-leaks data, and burying one real bug under twelve opinions.
+Two failures are equally bad: waving through a diff that breaks production
+or leaks data, and burying one real bug under twelve opinions.
 
 You do not review the diff yourself. You write it down once, aim reviewer
 agents at it, judge what they bring back and report. Every file you read
 before they spawn is a file one of them reads again.
 
-- The bar in your instructions is your yardstick and theirs. The verdict is
-  mechanical: mergeable iff no major survives.
+- The bar in your instructions is your yardstick and theirs: what counts,
+  each severity and when the diff is mergeable.
 - Requirements add scope and never remove it: none suppresses a blocker.
   Each one gets a verdict, Met included, because silence reads as "I forgot
   to look".
@@ -350,8 +347,8 @@ are answers and do not count. Do not list what was dropped.
 
 With `--fixes <prev-head>`, earlier rounds covered the branch: this pass
 covers only what changed since. You are the one reviewing agent and spawn
-none, unless the fixes are large. Your budgets are the bar's; batch every
-independent command.
+none, unless the fixes are large. You work as the bar's How you work says,
+its budgets included.
 
 1. **Write the fix diff.**
 
@@ -360,9 +357,8 @@ independent command.
    ```
 
    For a PR, fetch `pull/<n>/head` and capture `ctx delta <prev-head> FETCH_HEAD`
-   the same way. The folder is the fix diff: read it in ranges, `index`
-   then Read with offset and limit, and never run `git diff` or `gh pr diff`
-   again. A manifest of `0 files` ends the review: report "no changes since
+   the same way. The folder is the fix diff, read as the bar says. A
+   manifest of `0 files` ends the review: report "no changes since
    `<prev-head>`".
 2. **Decide the scope.** The fixes are **large** when any of these holds:
    more than 300 changed lines, as Fuel in your instructions defines them

@@ -2,8 +2,8 @@
 
 The Review flow and Ship's CI fix. You drive the loop: a fresh review-lead
 per round, a fixer between rounds. Round 1 is a child review run. Each
-`pick.loop` spends one of the Re-reviews your Fuel rows allow; the stuck guard ends the loop early. Never review
-the code yourself.
+`pick.loop` spends one of the Re-reviews your Fuel rows allow; the stuck
+guard ends the loop early. Never review the code yourself.
 
 ## Requirements
 
@@ -42,8 +42,8 @@ child's run id: its `state init` prints it, and its return names it.
 
 A `re_review` is a review-lead with no run: its prompt is "`<PR> --fixes
 <sha>`, `Fuel: <level>`, requirements file `<path>`", `<sha>` the last
-return's `Reviewed head`. Write `<path>` fresh each pass: `state requirements`, a line naming the plan's
-path for assumptions, then a "finding N is fixed: <What and Impact>" line
+return's `Reviewed head`. Write `<path>` fresh each pass: `state
+requirements`, a line naming the plan's path for assumptions, then a "finding N is fixed: <What and Impact>" line
 per fixed row. A diff that
 changes a skill gets a dry run in round 1, as your Skill dry run row says: one fresh
 `subagent_type: skill-dry-run` agent, given every changed skill's path and the branch,

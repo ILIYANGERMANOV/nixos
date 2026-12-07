@@ -25,8 +25,7 @@ let
   # the check until it gets one.
   roleLoads = lib.mapAttrs (
     _: role:
-    renderRole empty role.instructions
-    ++ map (skill: "${skills.${skill}}/SKILL.md") role.skills
+    renderRole empty role.instructions ++ map (skill: "${skills.${skill}}/SKILL.md") role.skills
   ) roles;
 
   # `<ceiling key> <subject> <bytes>` lines.

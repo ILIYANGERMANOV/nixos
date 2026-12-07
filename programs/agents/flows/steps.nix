@@ -57,12 +57,15 @@ let
     builtins.attrNames (builtins.readDir ../roles)
   );
 
-  # A reviewer's prose: the bar, the shared text its lane holds with the
-  # review-lead or a requirement group, and the engineering instructions.
+  # A review role's prose: the bar every review role judges at, the shared
+  # review texts it reads, and the engineering instructions.
+  reviewProse = texts: [ "shared/bar.md" ] ++ texts ++ engProse;
+
+  # A reviewer's shared text is the one its lane holds with the review-lead
+  # or a requirement group.
   reviewerProse =
     role:
-    [ "shared/bar.md" ]
-    ++ (
+    reviewProse (
       {
         blockers-reviewer = [ "shared/blockers.md" ];
         data-model-reviewer = [ "shared/data-model.md" ];
@@ -70,17 +73,13 @@ let
         requirement-reviewer = [ "shared/regressions.md" ];
       }
       .${role} or [ ]
-    )
-    ++ engProse;
+    );
 
-  # The review-lead's prose: the bar it judges at, and the Blockers and Data
-  # model texts its own sweeps and judging read.
-  reviewLeadProse = [
-    "shared/bar.md"
+  # The review-lead's own sweeps and judging read Blockers and Data model.
+  reviewLeadProse = reviewProse [
     "shared/blockers.md"
     "shared/data-model.md"
-  ]
-  ++ engProse;
+  ];
 
   # A research role's prose: researching.md, the rules every role that finds
   # facts follows, on top of the engineering instructions.
@@ -601,27 +600,22 @@ in
   # skill dry run, the 10x audit and the QA evidence check, each its own
   # family so the hooks leave its spawn and hand-back alone.
   offFlow =
-    builtins.listToAttrs (
-      map (role: {
+    let
+      # An `inspect` row run by `role`, reading `prose`.
+      inspectBy = prose: role: {
         name = role;
         value = inspect // {
-          inherit role;
-          prose = reviewerProse role;
+          inherit role prose;
         };
-      }) reviewerRoles
-      ++
-        map
-          (role: {
-            name = role;
-            value = inspect // {
-              inherit role;
-            };
-          })
-          [
-            "skill-dry-run"
-            "tenx-audit"
-            "qa-evidence"
-          ]
+      };
+    in
+    builtins.listToAttrs (
+      map (role: inspectBy (reviewerProse role) role) reviewerRoles
+      ++ map (inspectBy engProse) [
+        "skill-dry-run"
+        "tenx-audit"
+        "qa-evidence"
+      ]
     )
     // {
       # The full check, inside `ready` and wherever lead.md's Checks send it.

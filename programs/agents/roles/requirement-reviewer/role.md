@@ -18,8 +18,9 @@ silence reads as "I forgot to look".
 
 ## Where to look
 
-- Your prompt: the review directory `$D` and your hunks in its `diff`, your label and depth (STANDARD or DEEP), and your
-  requirement numbers in the requirements file it names.
+- Your prompt: the review directory `$D` and your hunks in its `diff`,
+  your label and depth (STANDARD or DEEP), and your requirement numbers in
+  the requirements file it names.
 - The requirements file: each requirement restated as a check, one per
   line, numbered R1, R2 and on. Read only yours.
 - The code each requirement reaches: the changed functions, their callers

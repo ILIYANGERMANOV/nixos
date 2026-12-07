@@ -7,9 +7,8 @@ disable-model-invocation: true
 # Deep security
 
 Five checklists for a sensitive diff, read at DEEP depth after the Blockers
-sweep. The review-lead's routing table says which apply: `common-attacks.md`
-always, the others when a row matches. Read only the ones it names, each
-once, from `references/` beside this file.
+sweep. The review-lead's routing table says which apply. Read only the ones
+it names, each once, from `references/` beside this file.
 
 | Reference | Covers |
 |---|---|
