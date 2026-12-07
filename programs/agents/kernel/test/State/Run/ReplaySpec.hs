@@ -11,15 +11,24 @@ import Data.Aeson.Types (Parser, parseEither)
 import Data.ByteString.Lazy qualified as LBS
 import Data.Entity.Event (EventRow (..))
 import Data.Foldable (toList)
+import Data.List (sort)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
+import Data.Maybe (mapMaybe)
+import Data.Projection (Table (..))
+import Data.Projection qualified as Projection
+import Data.Projection.Context qualified as Context
+import Data.Projection.Registry qualified as Registry
+import Data.Projection.Runs qualified as Runs
+import Data.Projection.Tasks qualified as Tasks
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8)
 import Data.Text.IO qualified as Text
 import Effects.Log (Logged (..), loggedUntil, shipped)
+import Effects.Store.Projected (inserted)
 import State.Category.Graph (OpenGraph)
 import State.Category.Step (eventText)
 import State.Cli.Packet (utf8Bytes)
@@ -102,6 +111,12 @@ spec = describe "an in-flight log, as stored" $ do
     -}
     beforeDerisk <- runIO (stored "engineer-finished-before-derisk")
     oldFlowSpec beforeDerisk textVerdicts
+    {- The same run with three gaps logged by hand in the dump's shape: at
+    seq 9, before plan.done, and at 23 and 27, past it; the last of source
+    code, the others harness.
+    -}
+    beforeDeriskGaps <- runIO (stored "engineer-finished-before-derisk-gaps")
+    oldFlowGapsSpec beforeDeriskGaps
     it "prints for each pinned run an advice no lint rule flags" $
         [ violation
         | (graph, rows) <-
@@ -280,6 +295,91 @@ oldFlowSpec old current = describe "a log of the flow before derisk" $ do
     refusedAt rows = case replay g (logOf rows) of
         Left (NoEdge _ event) -> Just (eventText event)
         _ -> Nothing
+
+{- | A log the graph refuses still tells what needs no edge of it: each gap
+it logged is projected, and takes a status or source event. Every other
+command still refuses the run ('oldFlowSpec').
+-}
+oldFlowGapsSpec :: Text -> Spec
+oldFlowGapsSpec old = describe "a log of the flow before derisk, with gaps" $ do
+    it "projects each gap it logged, and no row of a group that reads its steps" $
+        let inserts = Registry.rows (logOf old)
+         in ( gapRows inserts
+            , [t | (t, _) <- Set.toList (inserted inserts), t `elem` stepTables]
+            )
+                `shouldBe` (
+                               [
+                                   [ Projection.SqlInteger 9
+                                   , Projection.SqlText "harness"
+                                   , Projection.SqlText "open"
+                                   , Projection.SqlNull
+                                   ]
+                               ,
+                                   [ Projection.SqlInteger 23
+                                   , Projection.SqlText "harness"
+                                   , Projection.SqlText "open"
+                                   , Projection.SqlNull
+                                   ]
+                               ,
+                                   [ Projection.SqlInteger 27
+                                   , Projection.SqlText "code"
+                                   , Projection.SqlText "open"
+                                   , Projection.SqlNull
+                                   ]
+                               ]
+                           , []
+                           )
+    it "takes a gap's fix and source, each in the gap's row" $ do
+        world <- World.newWorld
+        run <- World.startedRun world
+        World.editLog
+            world
+            ( \rows ->
+                foldl
+                    (flip World.appendEvent)
+                    (take 1 rows)
+                    (map (.event) (NonEmpty.tail (logOf old)))
+            )
+        _ <-
+            World.succeeded
+                =<< World.state
+                    world
+                    ["gap", "fixed", run <> ":23", "--pr", "https://github.com/o/r/pull/2"]
+        _ <-
+            World.succeeded =<< World.state world ["gap", "source", run <> ":9", "code"]
+        after <- World.logged world
+        gapRows (Registry.rows (NonEmpty.fromList after))
+            `shouldBe` [
+                           [ Projection.SqlInteger 9
+                           , Projection.SqlText "code"
+                           , Projection.SqlText "open"
+                           , Projection.SqlNull
+                           ]
+                       ,
+                           [ Projection.SqlInteger 23
+                           , Projection.SqlText "harness"
+                           , Projection.SqlText "fixed"
+                           , Projection.SqlText "https://github.com/o/r/pull/2"
+                           ]
+                       ,
+                           [ Projection.SqlInteger 27
+                           , Projection.SqlText "code"
+                           , Projection.SqlText "open"
+                           , Projection.SqlNull
+                           ]
+                       ]
+  where
+    gapRows inserts =
+        sort
+            [ mapMaybe (`Map.lookup` columns) ["id", "source", "status", "fix_pr_url"]
+            | (t, columns) <- Set.toList (inserted inserts)
+            , t == "gaps"
+            ]
+    stepTables =
+        [ t.name
+        | p <- [Runs.projection, Tasks.projection, Context.projection]
+        , t <- toList p.tables
+        ]
 
 -- | The fixture's rows, as @state dump@ printed them.
 stored :: String -> IO Text

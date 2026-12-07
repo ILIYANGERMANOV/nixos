@@ -2130,13 +2130,16 @@ storedLine ref =
 
 {- | @state gap proposed|fixed|wontfix|source <run:seq>@: the gap's status
 or source event, appended to the gap's own run under its lock, in any state
-the run is in. A seq that is no gap, or a gap closed already, is refused
-there and logged; a run the store lacks is only told.
+the run is in, and in a run the flow's graph has changed under since too,
+replayed leniently ('replayedLeniently'). A seq that is no gap, or a gap
+closed already, is refused there and logged; a run the store lacks is only
+told.
 -}
 changeGap ::
     (Shell es) => EventRef -> Gap.GapChange -> Eff es (Either Failure Text)
 changeGap ref change =
     inRunOf
+        replayedLeniently
         ref
         ( case change of
             Gap.Moves move -> GapMoved ref.seq move
@@ -2164,6 +2167,7 @@ closeNeed ref note =
                         <&> Left . either id (outsideRunTree ref caller . Fold.openNeeds)
                 True ->
                     inRunOf
+                        replayed
                         ref
                         (UserNeededDone ref.seq note)
                         (Fold.NoOpenNeed ref.seq [])
@@ -2178,23 +2182,31 @@ rootRun run =
         >>= maybe (pure run) rootRun . (>>= parentRun . (.principal))
 
 {- | The event for the line @ref@ names, appended to that line's run under
-its lock, whichever run the worktree holds: refused there and logged as
-any event is. A run the store lacks is only told, with the code of
-@unknown@, what the run would refuse, and @fix@.
+its lock, as this replays it, whichever run the worktree holds: refused
+there and logged as any event is. A run the store lacks is only told, with
+the code of @unknown@, what the run would refuse, and @fix@.
 -}
 inRunOf ::
     (Shell es) =>
-    EventRef -> Event -> Fold.Refusal -> Text -> Eff es (Either Failure Text)
-inRunOf ref event unknown fix =
-    onRunLog
-        ( \stamp run ->
-            record
-                stamp
-                run
-                (repeat Cli)
-                (Right (Plan [event] (const recorded)))
-        )
+    (RunId -> NonEmpty Envelope -> Either Failure (OpenGraph, RunState)) ->
+    EventRef ->
+    Event ->
+    Fold.Refusal ->
+    Text ->
+    Eff es (Either Failure Text)
+inRunOf replaying ref event unknown fix = do
+    stamp <- now
+    Log.appending
         ref.run
+        ( loadedBy
+            replaying
+            ref.run
+            ( \run ->
+                Bifunctor.first
+                    eventsOnly
+                    (record stamp run (repeat Cli) (Right (Plan [event] (const recorded))))
+            )
+        )
         <&> \case
             NoRun ->
                 Left
@@ -4646,11 +4658,20 @@ loadedThen ::
     (Loaded -> (Appending, Either Failure a)) ->
     Either Log.Unread Log.Logged ->
     (Appending, Ran a)
-loadedThen run act = \case
+loadedThen = loadedBy replayed
+
+-- | 'loadedThen', the log replayed so.
+loadedBy ::
+    (RunId -> NonEmpty Envelope -> Either Failure (OpenGraph, RunState)) ->
+    RunId ->
+    (Loaded -> (Appending, Either Failure a)) ->
+    Either Log.Unread Log.Logged ->
+    (Appending, Ran a)
+loadedBy replaying run act = \case
     Left unread -> (eventsOnly [], Ran (Left (unreadRefusal run unread)))
     Right logged -> case logged.events of
         [] -> (eventsOnly [], NoRun)
-        first : rest -> case replayed run (first :| rest) of
+        first : rest -> case replaying run (first :| rest) of
             Left failure -> (eventsOnly [], Ran (Left failure))
             Right (g, state) ->
                 Ran
@@ -4728,11 +4749,26 @@ that replays it, which its appends then walk: the flow's current graph. A log
 it refuses tells why.
 -}
 replayed :: RunId -> NonEmpty Envelope -> Either Failure (OpenGraph, RunState)
-replayed run logged@(first :| _) = case Fold.runStart first.event of
+replayed = replayedBy replay
+
+{- | 'replayed', each line the flow's graph has no edge for dropped
+('Fold.replayLenient'): only a line that needs no edge, as a gap's status or
+source does, may be appended to the run it reaches.
+-}
+replayedLeniently ::
+    RunId -> NonEmpty Envelope -> Either Failure (OpenGraph, RunState)
+replayedLeniently = replayedBy Fold.replayLenient
+
+replayedBy ::
+    (OpenGraph -> NonEmpty Envelope -> Either Fold.Refusal RunState) ->
+    RunId ->
+    NonEmpty Envelope ->
+    Either Failure (OpenGraph, RunState)
+replayedBy replaying run logged@(first :| _) = case Fold.runStart first.event of
     Nothing -> Left (unreplayed run notStarted)
     Just start ->
         let current = graphOf (runFlowName start.flow)
-         in case replay current logged of
+         in case replaying current logged of
                 Right state -> Right (current, state)
                 -- Any Fuel: only what and why are read.
                 Left refusal -> Left (unreplayed run (explain current unrecorded Out refusal))
