@@ -34,7 +34,15 @@ import State.Category.Flow (AgentRole, qualify)
 import State.Category.Fuel (Fuel (Low))
 import State.Category.Graph (Node (At), OpenGraph (..), Place (..), placeName)
 import State.Category.Step (stateNameText)
-import State.Cli.Shell.World (nextIn, ownWorktreeNamed, reviewerRole)
+import State.Cli.Shell.World (
+    nextIn,
+    oneSliceTranscript,
+    ownWorktreeNamed,
+    ready,
+    reviewed,
+    reviewerRole,
+    simplified,
+ )
 import State.Cli.View qualified as View
 import State.Golden (golden)
 import State.Role (flowText, graphOf, roleText, runnerRole)
@@ -5635,11 +5643,6 @@ recorded = concatMap $ \line -> case Text.words line of
 researched :: Text
 researched = "The Index, ranked\n1. src/State.hs:12 - the fold\n"
 
-ready, reviewed, simplified :: Text -> Text
-ready _ = "READY\nDone.\n"
-reviewed sha = "| # | Finding |\n|---|---|\nReviewed head: " <> sha <> "\n"
-simplified sha = "READY\nSimplified: " <> sha <> "\n"
-
 -- | From the start through the draft PR, a first commit on it, one slice built and merged, and the diff cleaned.
 toImplement :: [Act]
 toImplement = atImplement <> built <> cleaned
@@ -5647,20 +5650,6 @@ toImplement = atImplement <> built <> cleaned
 -- | One slice drawn, its implementer sent, done and merged: from @slice@ past the slices' await.
 oneSlice :: [Act]
 oneSlice = drawn <> built <> cleaned
-
-{- | 'oneSlice''s path from the draft PR's done, the merge leaving the
-slices' await and its join by itself, then the cleanup.
--}
-oneSliceTranscript :: [Text]
-oneSliceTranscript =
-    [ "draft.done -> slice"
-    , "slice_added -> slice"
-    , "slice.done -> implementers"
-    , "slice_spawned -> implementers"
-    , "slice_handed_back -> implementers"
-    , "slice_merged -> cleanup"
-    , "cleanup.done -> skip_refactor"
-    ]
 
 -- | Slice s1 drawn and its implementer sent: from @slice@ to the slices' await.
 drawn :: [Act]

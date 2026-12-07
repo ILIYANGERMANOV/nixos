@@ -147,6 +147,7 @@ import State.Protocol.Record (
     depsOf,
     extend,
     extendOption,
+    gapSourceUsage,
     groupDone,
     recordCommand,
     recordFix,
@@ -1050,7 +1051,7 @@ commandInfo steps scope argv =
                                 "Who owns a gap's fix: the newest source wins"
                                 ( (\raw source -> ChangeGap <$> gapAt raw <*> (Gap.Sources <$> gapSourceOf source))
                                     <$> textArgument "<run:seq>"
-                                    <*> textArgument ("<" <> choices Gap.gapSourceText <> ">")
+                                    <*> textArgument gapSourceUsage
                                 )
                         )
                     )

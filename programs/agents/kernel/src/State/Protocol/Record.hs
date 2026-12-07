@@ -30,6 +30,7 @@ module State.Protocol.Record (
     groupDone,
     sliceAddUsage,
     requirementAddUsage,
+    gapSourceUsage,
     Slot (..),
     slotName,
     fillWith,
@@ -554,7 +555,7 @@ recordables =
             "gap"
             "<text>"
             []
-            [ Flag "source" sourceUsage Required
+            [ Flag "source" gapSourceUsage Required
             , Flag "kind" ("<" <> choices gapKindText <> ">") Optional
             , Flag "severity" ("<" <> choices severityText <> ">") Optional
             , Flag "area" "<area>" Optional
@@ -849,7 +850,7 @@ draftOf words' a = do
     let bare = Gap.draft text
     source <-
         maybe
-            (Left ("who owns the fix, as --source " <> sourceUsage))
+            (Left ("who owns the fix, as --source " <> gapSourceUsage))
             (allowed "gap source" gapSourceText)
             (option "source" a)
     kind <- traverse (allowed "gap kind" gapKindText) (option "kind" a)
@@ -880,8 +881,8 @@ draftOf words' a = do
         (Nothing, Nothing) -> Left (raw <> " is no <run>:<seq>, nor " <> uriRule)
 
 -- | The value @--source@ takes on a gap.
-sourceUsage :: Text
-sourceUsage = "<" <> choices gapSourceText <> ">"
+gapSourceUsage :: Text
+gapSourceUsage = "<" <> choices gapSourceText <> ">"
 
 -- | @--after@: the tasks a task waits on, or @none@ ('parseNamesOrNone').
 depsOf :: Text -> Either Text (Set TaskId)
