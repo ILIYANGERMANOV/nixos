@@ -97,7 +97,7 @@ type GatherS = ResearchLoopS '[ '("interview", 'Ctx)] '[CappedS (DoS Interview)]
 
 {- | The design discussion named @name@: spawn a researcher on a fact gap, or
 ask the user design questions, each explained before it is asked, then the
-other actions; @extend@ grants both budgets again at the user's yes.
+other actions; @extend@ grants every budget again at the user's yes.
 -}
 discuss ::
     ( Summands ('("enough", 'Ctx) ': '("research", 'Ctx) ': '("discuss", 'Ctx) ': ss)
