@@ -21,7 +21,7 @@ import State.Category.Flow (Name)
 import State.Category.Step
 import State.Category.Ty (TyOf (..))
 import State.Requirement.Id (RequirementId)
-import State.Review.Log (BodyKind (..))
+import State.Review.BodyKind (BodyKind (..))
 import State.Review.Seed (
     DiffFacts (..),
     Sweep (..),

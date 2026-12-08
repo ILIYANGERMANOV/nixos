@@ -104,6 +104,7 @@ library
     State.Protocol.Relay
     State.Requirement
     State.Requirement.Id
+    State.Review.BodyKind
     State.Review.Finding
     State.Review.Gather
     State.Review.Handback

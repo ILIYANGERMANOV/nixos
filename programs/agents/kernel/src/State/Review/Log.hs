@@ -45,6 +45,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import State.Category.Fuel (Fuel)
 import State.Requirement.Id (RequirementId)
+import State.Review.BodyKind (BodyKind (..), bodyKindText)
 import State.Review.Finding (
     Decision,
     Finding (..),
@@ -336,27 +337,6 @@ sourceKindText :: SourceKind -> Text
 sourceKindText = \case
     DiffIndexKind -> "diff_index"
     BodyOf kind -> bodyKindText kind
-
--- | A source the log holds as its text, which may be empty: none was found.
-data BodyKind
-    = PrBody
-    | LinkedIssue
-    | RepoRules
-    | SimilarPrs
-    | EarlierThreads
-    | CodeContext
-    | Risk
-    deriving stock (Eq, Ord, Show, Enum, Bounded)
-
-bodyKindText :: BodyKind -> Text
-bodyKindText = \case
-    PrBody -> "pr_body"
-    LinkedIssue -> "linked_issue"
-    RepoRules -> "repo_rules"
-    SimilarPrs -> "similar_prs"
-    EarlierThreads -> "earlier_threads"
-    CodeContext -> "code_context"
-    Risk -> "risk"
 
 -- | A file of the diff: how it changed, whether a tool generated it, and its hunks.
 data DiffFile = DiffFile {path :: Path, change :: Change, generated :: Bool, hunks :: [Hunk]}
