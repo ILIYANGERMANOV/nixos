@@ -218,6 +218,7 @@ kernelData =
     , "Data.Projection.Gaps"
     , "Data.Projection.Questions"
     , "Data.Projection.Registry"
+    , "Data.Projection.Review"
     , "Data.Projection.Runs"
     , "Data.Projection.Spans"
     , "Data.Projection.Tasks"
