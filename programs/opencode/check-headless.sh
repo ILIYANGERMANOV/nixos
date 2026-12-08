@@ -1,8 +1,10 @@
 # shellcheck shell=bash disable=SC2154,SC2312 # default.nix sets the inputs, and a masked failure fails the assertion around it
-# checks.opencode-headless: runs opencode-kategory-headless ($kategory)
-# offline in a fresh HOME, with nobody there, and asserts:
+# checks.opencode-headless: runs opencode-kategory-review ($kategory), the
+# headless flavor without browser QA, offline in a fresh HOME, with nobody
+# there, and asserts:
 #
-# - `debug config` denies the question tool;
+# - `debug config` denies the question tool and ignores the project's own
+#   opencode.json;
 # - the lead's AGENTS.md holds the headless profile's prose;
 # - its plugin ($plugin) runs this flavor's hooks ($hook_manifest): a lead may
 #   not edit before its run exists;
@@ -21,8 +23,11 @@ fail() {
   exit 1
 }
 
+# A reviewed PR's own config, which must not load.
+echo '{"username": "project-config-loaded"}' >opencode.json
 "$kategory" debug config >config.json
 jq -e '.permission.question == "deny"' config.json >/dev/null || fail "the question tool is not denied"
+jq -e '.username != "project-config-loaded"' config.json >/dev/null || fail "the project's opencode.json loaded"
 lead=$(jq -r '.instructions[0]' config.json)
 grep -qx '# No user is present' "$lead" || fail "the lead's $lead lacks the headless prose"
 

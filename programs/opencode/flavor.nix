@@ -1,7 +1,8 @@
 # One OpenCode flavor, `name`: the profiles it folds in OpenCode's format, on
 # DeepSeek, with OpenCode's own data, state and cache under ~/.<name>.
 # `permission` holds the rules it adds to the shared ones; a rule both set is
-# an eval error.
+# an eval error. `env` holds the variables it adds to the wrapper's
+# environment.
 #
 # codegen/ renders the profiles into one read-only config dir in the store,
 # which the wrapper hands OpenCode as OPENCODE_CONFIG_DIR. So there is no
@@ -18,6 +19,7 @@
   name,
   profiles,
   permission ? { },
+  env ? { },
 }:
 
 let
@@ -193,7 +195,8 @@ assert lib.assertMsg (lib.intersectAttrs shared permission == { })
       OPENCODE_DISABLE_EXTERNAL_SKILLS = "1";
       # The flows spawn subagents in the background.
       OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS = "true";
-    };
+    }
+    // env;
     text = lib.concatLines [
       (lib.toShellVars {
         kategory_dir = ".${name}";

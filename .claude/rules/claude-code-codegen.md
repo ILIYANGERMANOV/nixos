@@ -15,9 +15,9 @@ The backend contract: `.claude/rules/agents-backend.md`. Installing:
 `claude-code-install.md`; the hook adapter: `claude-code-hooks.md`.
 
 - `default.nix` - the flavors, each its list of profiles plus Claude settings:
-  `claude` and `claude-ts` get `base local`, `claude-web-ui`
-  `base web-ui local`, `claude-all` `base web-ui pm local`, `claude-factory`
-  `base factory`. The attr key
+  `claude` and `claude-ts` get `base qa local`, `claude-web-ui`
+  `base qa web-ui local`, `claude-all` `base qa web-ui pm local`,
+  `claude-factory` `base qa factory`. The attr key
   is the binary name, so a flavor's name is written once.
 - `kategory/` - `claude-kategory`, the flake package: the factory profile in
   `~/.claude-kategory` for anyone with Nix. It reuses `mkTarget` and
