@@ -10,11 +10,12 @@ module State.Cli.Shell (
     runArgvIO,
     storeDurability,
     recordedEvent,
+    gatherSources,
     childJudgement,
 ) where
 
 import Control.Applicative ((<|>))
-import Control.Exception (IOException)
+import Control.Exception (Exception, IOException)
 import Control.Monad ((<=<))
 import Control.Monad qualified as Monad
 import Data.Aeson qualified as Aeson
@@ -27,7 +28,7 @@ import Data.Either (fromRight, partitionEithers)
 import Data.Foldable (for_, toList, traverse_)
 import Data.Functor (($>), (<&>))
 import Data.List (find, genericLength)
-import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -46,12 +47,13 @@ import Data.Text.IO qualified as TextIO
 import Data.Time (UTCTime)
 import Effectful (Eff, IOE, runEff, (:>))
 import Effectful.Error.Static (Error, catchError, runErrorNoCallStack)
-import Effectful.Exception (throwIO, try, tryJust)
+import Effectful.Exception (Handler (..), catches, throwIO, try, tryJust)
 import Effects.Clock (Clock, runClockIO)
 import Effects.Clock qualified as Clock
 import Effects.Console (Console, runConsoleIO)
 import Effects.Console qualified as Console
 import Effects.Ctx (Ctx, runCtxIO)
+import Effects.Ctx qualified as Ctx
 import Effects.Environment (Environment, lookupEnv, runEnvironmentIO)
 import Effects.FileSystem (RoFileSystem, WrFileSystem, runFileSystemIO)
 import Effects.FileSystem qualified as FileSystem
@@ -304,7 +306,9 @@ import State.Protocol.Relay (ContextLimits)
 import State.Protocol.Relay qualified as Relay
 import State.Requirement (Requirements)
 import State.Requirement qualified as Requirement
+import State.Review.Gather qualified as Gather
 import State.Review.Handback (exampleBlock, renderBlock)
+import State.Review.Log qualified as ReviewLog
 import State.Review.Reviewer (ReviewerId, reviewerIdText)
 import State.Review.Seed (Tiered (..), lockedNames, lockedReviewers)
 import State.Role (RoleDef (..), graphOf)
@@ -422,8 +426,11 @@ import State.Run.Work.Task qualified as Task
 import State.Show (tshow)
 import State.Step.Artifact (
     PlanCall (ChildConfirms, ParentDecided),
+    PrAddress (..),
+    ReviewTarget (..),
     Shape (..),
     epicNameText,
+    prAddress,
     shellPathText,
     shellWord,
  )
@@ -3387,12 +3394,15 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
         {- The file registered first, then the reviewers the outcome plants,
         then the outcome that names the file: the reviewers' await it leads
         to finds them, or it would pass at once. Only @group.done@ plants,
-        and its event reads no seq, so @n@ stays the file's next.
+        and its event reads no seq, so @n@ stays the file's next. A review's
+        research loop's notes log its researchers' hand-backs as a source
+        first, so the gather's end finds it.
         -}
         Right
             ( Plan
                 ( registered
                     <> Fold.plantedBy g state n event
+                    <> Fold.gatheredBy kept n event
                     <> [event]
                 )
                 (\after written -> printed unread <> recordedAs after recording written)
@@ -5630,6 +5640,83 @@ readFacts = do
             Git.numstat pr.draft.base >>= \case
                 Right out -> pure (facts (Just (changedLinesOf out)) (Just pr), [])
                 Left why -> pure (facts Nothing (Just pr), ["changed lines unknown - " <> why])
+
+{- | Every source a review's gather reads itself, then the earlier findings
+of its PR: the events @state next@ logs at @gather@ with its @gather.done@,
+in one write, after reading them before the lock, as GitHub may take its
+whole timeout. A PR's sources come from GitHub, its base and head fetched
+first when the repo lacks them; a diff with no PR has none of a PR's, and
+asks GitHub nothing. A read that fails is an outage, and nothing is
+logged: a source is never empty for want of a read.
+-}
+gatherSources ::
+    (Gh :> es, Git :> es, Ctx :> es) => ReviewTarget -> Eff es (Either Failure [Event])
+gatherSources target =
+    (Right <$> gathering target)
+        `catches` [ Handler (\(Gh.GhOutage why) -> failed why)
+                  , Handler (\(Ctx.CtxFailed why) -> failed why)
+                  , Handler (\(GatherFailed why) -> failed why)
+                  ]
+  where
+    failed why =
+        pure
+            ( Left
+                ( Failure
+                    Outage
+                    "the review's gather"
+                    (Text.strip why)
+                    (pure "retry state next once GitHub, git and ctx work")
+                )
+            )
+
+-- | Why a gather's read failed past its effect's own outage: a reply or folder that does not read.
+newtype GatherFailed = GatherFailed Text
+    deriving stock (Show)
+
+instance Exception GatherFailed
+
+gathering ::
+    (Gh :> es, Git :> es, Ctx :> es) => ReviewTarget -> Eff es [Event]
+gathering = \case
+    ReviewsPr url -> do
+        pr <- readOr "a GitHub PR URL" (maybe (Left (Text.unpack (Codec.urlText url))) Right (prAddress url))
+        reply <- readOr "the Gather reply" . Gather.parseGather =<< Gh.graphql (Gather.gatherQuery pr)
+        fetched reply.baseOid Git.ShaOnOrigin
+        fetched reply.headOid (Git.PullHead pr.number)
+        diff <- Ctx.branchDiff (Event.Branch (Codec.shaText reply.baseOid)) reply.headOid
+        commits <- readOr "ctx's similar file" (Gather.parseSimilarCommits diff.similar)
+        similar <- case nonEmpty commits of
+            Nothing -> pure ""
+            Just found ->
+                fmap Gather.similarPrsBody
+                    . readOr "the SimilarPrs reply"
+                    . Gather.parseSimilarPrs found
+                    =<< Gh.graphql (Gather.similarPrsQuery pr.repo (fmap (.sha) found))
+        let fromPr = Gather.fromPr reply
+        mechanical diff similar fromPr.sources
+            <&> (<> [FindingRaised (ReviewLog.PostedIn e.posted) e.finding | e <- fromPr.earlier])
+    ReviewsFrom base -> do
+        head' <- maybe (throwIO (GatherFailed "HEAD has no commit")) pure =<< Git.headSha
+        diff <- Ctx.branchDiff base head'
+        commits <- readOr "ctx's similar file" (Gather.parseSimilarCommits diff.similar)
+        mechanical
+            diff
+            (Gather.similarCommitsBody commits)
+            [ReviewLog.Body kind "" | kind <- [ReviewLog.PrBody, ReviewLog.LinkedIssue, ReviewLog.EarlierThreads]]
+  where
+    mechanical diff similar fromPr = do
+        index <- readOr "ctx's diff folder" (Gather.diffIndex diff.folder)
+        pure
+            [ ReviewGathered ReviewLog.Gathered source
+            | source <-
+                ReviewLog.DiffIndex index
+                    : ReviewLog.Body ReviewLog.RepoRules diff.rules
+                    : ReviewLog.Body ReviewLog.SimilarPrs similar
+                    : fromPr
+            ]
+    fetched sha from =
+        Git.fetchCommit sha from >>= either (throwIO . GatherFailed) pure
+    readOr what = either (\why -> throwIO (GatherFailed (what <> ": " <> Text.pack why))) pure
 
 {- | Each child the worktree's run counts running, by its own log, read under
 its lock in turn: its run when over, else its run and its newest line's

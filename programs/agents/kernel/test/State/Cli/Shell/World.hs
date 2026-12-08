@@ -238,7 +238,7 @@ data World = World
     -- ^ The commits origin serves by sha that the repo lacks.
     , originPulls :: [(Natural, Sha)]
     -- ^ Origin's @pull/<n>/head@ refs, each at its PR's head.
-    , ctxDiffs :: [((Sha, Sha), CtxDiff)]
+    , ctxDiffs :: [((Branch, Sha), CtxDiff)]
     -- ^ What @ctx diff <base> <head>@ writes for each pair; any other fails.
     , clock :: UTCTime
     , entropy :: [Word8]

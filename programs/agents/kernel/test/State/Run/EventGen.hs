@@ -1167,6 +1167,7 @@ likeIn = \case
         ReReviewClean _ -> ReReviewClean <$> genSha
         ReReviewRows _ -> ReReviewRows <$> genSha
     ReviewRunLayer -> \case
+        GatherSourcesDone -> pure GatherSourcesDone
         TierDone _ ->
             fmap TierDone $
                 Tiered <$> genTier <*> genFacts

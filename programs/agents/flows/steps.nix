@@ -238,6 +238,10 @@ let
         // step;
     in
     {
+      # Taken by `state next` itself, which logs every source the shell reads.
+      gather = reviewStep {
+        task = "Review: run `state next`: it reads the PR, the diff and the repo's rules and logs each as a source.";
+      };
       tier = reviewStep {
         task = "Review: write the diff and judge its tier and facts as your role's Phase 1 says. Run `state record tier.done <docs-only|code|sensitive>` with the facts it names: `--changes-model`, `--changes-tests`, `--sweep-hit`, `--trivial`.";
       };
@@ -313,6 +317,7 @@ in
         "engineer"
         "10x"
         "architect"
+        "review"
       ];
     };
     derisk_interview = {

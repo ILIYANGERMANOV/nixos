@@ -22,6 +22,7 @@ import State.Review.Gather (
     parseSimilarCommits,
  )
 import State.Run.Event (Sha (..))
+import State.Run.Event qualified as Event
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec (Spec, around, describe, it, shouldBe)
@@ -31,7 +32,7 @@ spec = describe "Effects.Ctx" $ around withBranch $ do
     it
         "reads the folder ctx writes: each change, its rule files, earlier commits on its paths"
         $ \branch -> do
-            diff <- inRepo branch (branchDiff branch.base branch.head)
+            diff <- inRepo branch (branchDiff (baseRef branch) branch.head)
 
             ( diff.folder.status
                 , diff.rules
@@ -47,14 +48,18 @@ spec = describe "Effects.Ctx" $ around withBranch $ do
                 program =
                     traverse
                         (fmap outcome . try @CtxFailed . uncurry branchDiff)
-                        [(branch.base, branch.head), (branch.base, missing)]
-            diff <- inRepo branch (branchDiff branch.base branch.head)
+                        [(baseRef branch, branch.head), (baseRef branch, missing)]
+            diff <- inRepo branch (branchDiff (baseRef branch) branch.head)
 
             real <- inRepo branch program
 
             real `shouldBe` [Done, Failed]
             real
-                `shouldBe` runPureEff (runCtxScripted [((branch.base, branch.head), diff)] program)
+                `shouldBe` runPureEff (runCtxScripted [((baseRef branch, branch.head), diff)] program)
+
+-- | The base as a ref: ctx takes its sha as git does any ref.
+baseRef :: Branch -> Event.Branch
+baseRef branch = let Sha sha = branch.base in Event.Branch sha
 
 data Outcome = Done | Failed
     deriving stock (Eq, Show)

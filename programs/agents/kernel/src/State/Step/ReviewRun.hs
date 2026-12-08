@@ -35,11 +35,12 @@ import State.Step.Artifact (
     requirementGroupOf,
  )
 
-type data ReviewRunStep = TierS | GroupS | ReviewGroup | Judge | HandBack
+type data ReviewRunStep = GatherSources | TierS | GroupS | ReviewGroup | Judge | HandBack
 
 instance StepSet ReviewRunStep where
     type Raises s = '[]
 
+    type Sig GatherSources = '( 'Ctx, 'Nothing, 'Ctx)
     type Sig TierS = '( 'Ctx, 'Nothing, 'Diff)
     type Sig GroupS = '( 'Diff, 'Nothing, 'List 'Diff)
     type Sig ReviewGroup = '( 'Diff, 'Nothing, 'Findings)
@@ -47,6 +48,7 @@ instance StepSet ReviewRunStep where
     type Sig HandBack = '( 'Findings, 'Nothing, 'Findings)
 
     data Sing s where
+        GatherSources :: Sing GatherSources
         TierS :: Sing TierS
         GroupS :: Sing GroupS
         ReviewGroup :: Sing ReviewGroup
@@ -54,6 +56,10 @@ instance StepSet ReviewRunStep where
         HandBack :: Sing HandBack
 
     data Outcome s l where
+        {- \| Every source the shell reads is logged, in the same write
+        ("State.Review.Gather"): @state next@ takes it, no lead records it.
+        -}
+        GatherSourcesDone :: Outcome GatherSources 'Continued
         -- \| The diff's tier and the facts the seed rule reads ("State.Review.Seed").
         TierDone :: Tiered -> Outcome TierS 'Continued
         {- \| The requirement groups the lead drew, each one reviewer's: they
@@ -67,7 +73,8 @@ instance StepSet ReviewRunStep where
         HandBackDone :: Outcome HandBack 'Continued
 
     layerSteps =
-        [ SomeStep TierS
+        [ SomeStep GatherSources
+        , SomeStep TierS
         , SomeStep GroupS
         , SomeStep ReviewGroup
         , SomeStep Judge
@@ -76,6 +83,7 @@ instance StepSet ReviewRunStep where
       where
         _listsEvery :: Sing (s :: ReviewRunStep) -> ()
         _listsEvery = \case
+            GatherSources -> ()
             TierS -> ()
             GroupS -> ()
             ReviewGroup -> ()
@@ -84,6 +92,7 @@ instance StepSet ReviewRunStep where
 
     stepName =
         StateName . \case
+            GatherSources -> "gather"
             TierS -> "tier"
             GroupS -> "group"
             ReviewGroup -> "review_group"
@@ -91,6 +100,7 @@ instance StepSet ReviewRunStep where
             HandBack -> "handback"
 
     outcomes = \case
+        GatherSources -> Continues (OutcomeName "done")
         TierS -> Continues (OutcomeName "done")
         GroupS -> Continues (OutcomeName "done")
         ReviewGroup -> ChildDone (OutcomeName "done")
@@ -98,6 +108,7 @@ instance StepSet ReviewRunStep where
         HandBack -> Continues (OutcomeName "done")
 
     pack = \case
+        o@GatherSourcesDone -> packed GatherSources o
         o@(TierDone _) -> packed TierS o
         o@(GroupDone _) -> packed GroupS o
         o@ReviewGroupDone -> packed ReviewGroup o
@@ -105,6 +116,7 @@ instance StepSet ReviewRunStep where
         o@HandBackDone -> packed HandBack o
 
     encodeOutcome = \case
+        GatherSourcesDone -> mempty
         TierDone (Tiered tier facts) ->
             "tier" .= tierText tier
                 <> "changes_model" .= facts.changesModel
@@ -117,7 +129,8 @@ instance StepSet ReviewRunStep where
         HandBackDone -> mempty
 
     decoders =
-        [ Decoder TierS tierOf
+        [ Decoder GatherSources (const (pure GatherSourcesDone))
+        , Decoder TierS tierOf
         , Decoder GroupS groupsOf
         , Decoder ReviewGroup (const (pure ReviewGroupDone))
         , Decoder Judge (fmap JudgeDone . picksOf)

@@ -29,10 +29,16 @@ module State.Review.Gather (
     SimilarPr (..),
     parseSimilarPrs,
     similarPrsBody,
+    similarCommitsBody,
 
     -- * The diff index
     DiffFolder (..),
     diffIndex,
+
+    -- * The agents' sources
+    contextLoop,
+    riskLoop,
+    loopSource,
 ) where
 
 import Control.Monad (join, when, zipWithM)
@@ -54,6 +60,7 @@ import Data.Text.Read (decimal)
 import Data.Traversable (for)
 import Numeric (readOct)
 import Numeric.Natural (Natural)
+import State.Category.Flow (Name)
 import State.Review.Finding (
     Finding (..),
     FindingId,
@@ -444,19 +451,23 @@ similarPrsBody = \case
     commits ->
         Text.intercalate "\n" $
             "Earlier commits on the changed paths, newest first, each with the first PR that carries it:\n"
-                : [ "- `"
-                        <> Text.take 7 (shaText c.sha)
-                        <> "` "
-                        <> c.subject
-                        <> ": "
-                        <> prText found
-                  | (c, found) <- commits
-                  ]
+                : [commitLine c <> ": " <> prText found | (c, found) <- commits]
   where
     prText = \case
         Just pr ->
             "#" <> tshow pr.number <> " " <> pr.title <> " (" <> pr.state <> ") " <> pr.url
         Nothing -> "no PR"
+
+-- | Each commit, newest first, with no PR looked up: a diff with no PR asks GitHub nothing.
+similarCommitsBody :: [SimilarCommit] -> Text
+similarCommitsBody = \case
+    [] -> ""
+    commits ->
+        Text.intercalate "\n" $
+            "Earlier commits on the changed paths, newest first:\n" : map commitLine commits
+
+commitLine :: SimilarCommit -> Text
+commitLine c = "- `" <> Text.take 7 (shaText c.sha) <> "` " <> c.subject
 
 -- * The diff index
 
@@ -573,3 +584,24 @@ gitPath raw = case Text.stripPrefix "\"" raw >>= Text.stripSuffix "\"" of
         , ('"', '"')
         , ('\\', '\\')
         ]
+
+-- * The agents' sources
+
+{- | The research loop of a review's gather whose researchers read the code
+around the change: their hand-backs become its @code_context@.
+-}
+contextLoop :: Name
+contextLoop = "context"
+
+{- | The pre-mortem loop of a review's gather, its last: the skeptic's and
+its researchers' hand-backs become its @risk@, and its notes end the gather.
+-}
+riskLoop :: Name
+riskLoop = "risk"
+
+-- | The source a loop of a review's gather writes from its researchers' hand-backs.
+loopSource :: Name -> Maybe BodyKind
+loopSource loop
+    | loop == contextLoop = Just CodeContext
+    | loop == riskLoop = Just Risk
+    | otherwise = Nothing

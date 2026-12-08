@@ -28,13 +28,14 @@ import Effectful (
 import Effectful.Dispatch.Dynamic (interpret, send)
 import Effectful.Exception (throwIO)
 import State.Review.Gather (DiffFolder (..))
+import State.Run.Event (Branch (..))
 import State.Step.Artifact (Sha, shaText)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import System.Process (readProcessWithExitCode)
 
 data Ctx :: Effect where
-    BranchDiff :: Sha -> Sha -> Ctx m CtxDiff
+    BranchDiff :: Branch -> Sha -> Ctx m CtxDiff
 
 type instance DispatchOf Ctx = Dynamic
 
@@ -54,17 +55,19 @@ newtype CtxFailed = CtxFailed Text
 
 instance Exception CtxFailed
 
--- | @ctx diff <base> <head>@: merge-base(base, head) .. head, committed files only.
-branchDiff :: (Ctx :> es) => Sha -> Sha -> Eff es CtxDiff
+{- | @ctx diff <base> <head>@: merge-base(base, head) .. head, committed
+files only. The base is any ref git reads: a branch or a sha.
+-}
+branchDiff :: (Ctx :> es) => Branch -> Sha -> Eff es CtxDiff
 branchDiff base = send . BranchDiff base
 
 runCtxIO :: (IOE :> es) => Eff (Ctx : es) a -> Eff es a
 runCtxIO = interpret $ \_ -> \case
-    BranchDiff base head' ->
+    BranchDiff (Branch base) head' ->
         liftIO
             ( readProcessWithExitCode
                 "ctx"
-                ["diff", Text.unpack (shaText base), Text.unpack (shaText head')]
+                ["diff", Text.unpack base, Text.unpack (shaText head')]
                 ""
             )
             >>= \case

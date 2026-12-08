@@ -3,11 +3,11 @@ module State.Run.FoldSpec (spec) where
 import Control.Monad (foldM, void)
 import Data.Either (isLeft, isRight)
 import Data.Foldable (for_, toList)
-import Data.List (inits, intercalate)
+import Data.List (find, genericLength, inits, intercalate)
 import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust, isNothing)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -36,7 +36,7 @@ import State.Artifact qualified as Registry
 import State.Category.Flow (
     Flow (..),
     Group (..),
-    Name,
+    Name (..),
     Runner (..),
     scopePath,
     unqualify,
@@ -209,6 +209,7 @@ import State.Step.Fan (
  )
 import State.Step.Fuel (Outcome (LevelSet), Sing (Fuel))
 import State.Step.Gather (Outcome (..))
+import State.Step.ReviewRun (Outcome (GatherSourcesDone))
 import State.Step.Plan (Outcome (..), Sing (PlanS))
 import State.Step.Review (Outcome (..))
 import State.Step.Ship (Outcome (..), Sing (SimplifyPR))
@@ -354,6 +355,57 @@ spec = describe "State.Run.Fold" $ do
             later <- forAll (Gen.filter (/= earlier) ofKind)
             reviewed (map (uncurry ReviewGathered) [earlier, later])
                 === Left (ReviewRefused (Log.GatheredTwice kind))
+
+    describe "a review's gather block" $ do
+        let gatherGraph = either (error . show) id (graph Block.reviewGather)
+            -- Each event as its write logs it: a loop's notes after the source its hand-backs make.
+            written =
+                foldl
+                    ( \logged event ->
+                        logged
+                            <> Fold.gatheredBy
+                                (toList (logOf (started :| logged)))
+                                (genericLength logged + 1)
+                                event
+                            <> [event]
+                    )
+                    []
+            gathered events = (.review.sources) <$> replay gatherGraph (logOf (started :| written events))
+            mechanical =
+                ReviewGathered Log.Gathered (Log.DiffIndex [])
+                    : [ ReviewGathered Log.Gathered (Log.Body kind "")
+                      | kind <- [Log.PrBody, Log.LinkedIssue, Log.RepoRules, Log.SimilarPrs, Log.EarlierThreads]
+                      ]
+            researcher = AgentRole "researcher"
+            -- The spawn and its span, logged together, then its hand-back: the span is seq n.
+            handedBack n scope text =
+                [ tookIn (scopePath scope) ResearchSpawned
+                , SpanStarted (SpanStart researcher researcher (Harness "claude-code") "Read it." Nothing Nothing)
+                , SpanEnded (SpanId n) (WithHandback ReadyWord text) unreported
+                ]
+            -- The span's seq: after the sources logged first.
+            -- The block is in no flow yet, so no flow draws its picks: the block's own.
+            pick step way =
+                fromMaybe
+                    (error ("no pick " <> show step))
+                    ( find
+                        ((== EventName (StateName step) (OutcomeName way)) . outcomeEvent)
+                        (concatMap flowOutcomes (termSteps Block.reviewGather))
+                    )
+            enough loop = [Took mempty (pick loop "enough"), tookIn (scopePath (Name loop)) NotesDone]
+            throughContext span' =
+                stepTook GatherSourcesDone
+                    : Took mempty (pick "context" "research")
+                    : handedBack span' "context" "READY callers of parse"
+                        <> enough "context"
+        it "logs each loop's hand-backs as its source at its notes, and ends with every kind" $
+            fmap (Map.lookup (Log.BodyOf Log.CodeContext))
+                (gathered (mechanical <> throughContext 10 <> enough "risk"))
+                `shouldBe` Right
+                    (Just (Log.Gathered, Log.Body Log.CodeContext "## researcher\n\nREADY callers of parse"))
+        it "refuses the gather's end while any kind of source is missing" $
+            gathered (drop 1 mechanical <> throughContext 9 <> enough "risk")
+                `shouldBe` Left (ReviewRefused (Log.GatherIncomplete (Log.DiffIndexKind :| [])))
 
     describe "the 10x's fan-out" $ do
         let tenXLog events = logOf (Started (startOf TenX (ByUser OwnPr)) :| events)
