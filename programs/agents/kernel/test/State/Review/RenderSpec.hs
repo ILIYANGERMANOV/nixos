@@ -136,7 +136,7 @@ spec = describe "State.Review.Render" $ do
                         AtLine file at ->
                             f.id.round == current
                                 && any
-                                    (\h -> lineNumber at `elem` [h.start .. h.start + h.count - 1])
+                                    (\h -> h.start <= lineNumber at && lineNumber at < h.start + h.count)
                                     (Map.findWithDefault [] file hunks)
                         InFile _ -> False
                 annotate (Text.unpack (markdownText review.summary))

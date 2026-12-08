@@ -14,9 +14,8 @@ module State.Requirement.Id (
 
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Text.Read (decimal)
 import Numeric.Natural (Natural)
-import State.Show (tshow)
+import State.Show (parsePositive, tshow)
 
 -- | @R<n>@, n from 1: built by 'parseRequirementId', 'firstId' and 'nextAfter' alone.
 newtype RequirementId = RequirementId Natural
@@ -33,12 +32,7 @@ requirementIdText (RequirementId n) = "R" <> tshow n
 
 -- | @R@ and a number from 1, with no leading zero: one id has one spelling.
 parseRequirementId :: Text -> Maybe RequirementId
-parseRequirementId raw = case decimal <$> Text.stripPrefix "R" raw of
-    Just (Right (n, ""))
-        | n > 0
-        , requirementIdText (RequirementId n) == raw ->
-            Just (RequirementId n)
-    _ -> Nothing
+parseRequirementId raw = RequirementId <$> (Text.stripPrefix "R" raw >>= parsePositive)
 
 -- | A requirement's text's version: 1 when added, one more on each change.
 newtype Version = Version Natural

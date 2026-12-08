@@ -357,8 +357,9 @@ collapsed title body =
         <> Text.intercalate "\n" body
         <> "\n\n</details>"
 
-{- | A path or a run id in a code span. Trap: one holding a backtick would end
-the span early; a repository path or run id with one is rare enough to skip.
+{- | A path or a run id in a code span, as written: neither holds a backtick
+to end the span early. 'parsePath' refuses one, and the kernel mints a run id
+as hex digits alone.
 -}
 codeSpan :: Text -> Text
 codeSpan text = "`" <> text <> "`"

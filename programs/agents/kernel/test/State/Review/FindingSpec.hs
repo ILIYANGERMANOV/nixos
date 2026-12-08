@@ -112,6 +112,10 @@ spec = describe "State.Review.Finding" $ do
             map (fmap pathText . parsePath) ["", "a b", "a:b", "a\x2028"]
                 `shouldBe` [Nothing, Nothing, Nothing, Nothing]
 
+        it "refuses a path that could end a code span or open HTML in the posted review" $
+            map (fmap pathText . parsePath) ["a`<details>", "a`b", "a<b"]
+                `shouldBe` [Nothing, Nothing, Nothing]
+
         it "refuses a location whose line is not a number from 1" $
             map parseLocation ["a.ts:0", "a.ts:x", ":3", "a.ts:"]
                 `shouldBe` [Nothing, Nothing, Nothing, Nothing]

@@ -51,11 +51,10 @@ import Data.Char (isSpace)
 import Data.Semigroup qualified as Semigroup
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Text.Read (decimal)
 import Numeric.Natural (Natural)
 import State.Category.Fuel (parseByName)
 import State.Review.Reviewer (ReviewerId, parseReviewerId, reviewerIdText)
-import State.Show (tshow)
+import State.Show (parsePositive, tshow)
 import State.Step.Artifact (NonBlank, breaksLine)
 
 -- | Ordered best to worst, like 'MergeVerdict', so the worst is the 'max'.
@@ -126,15 +125,11 @@ positive n
     | n > 0 = Just n
     | otherwise = Nothing
 
--- | A decimal from 1 with no leading zero: one number has one spelling.
-parsePositive :: Text -> Maybe Natural
-parsePositive raw = case decimal raw of
-    Right (n, "") | n > 0, tshow n == raw -> Just n
-    _ -> Nothing
-
 {- | A file's path in the repository, as a reviewer writes it. No space, so a
 hand-back line splits on spaces, and no colon, so @path:line@ reads one way.
-A path with a colon is rare enough to refuse.
+No backtick and no @<@, so a path in the posted review's code span can
+neither end the span nor open raw HTML that folds or hides the summary.
+A path with any of these is rare enough to refuse.
 -}
 newtype Path = Path Text
     deriving stock (Eq, Ord, Show)
@@ -147,7 +142,7 @@ parsePath raw
     | Text.null raw || Text.any unfit raw = Nothing
     | otherwise = Just (Path raw)
   where
-    unfit c = isSpace c || breaksLine c || c == ':'
+    unfit c = isSpace c || breaksLine c || c `elem` [':', '`', '<']
 
 -- | Where a finding sits: a whole file, or one line of it.
 data Location = InFile Path | AtLine Path Line
