@@ -320,13 +320,7 @@ def build(repo: Path, target: Range) -> Files:
     heads and work tree snapshots take the same path."""
     start, tree = from_commit(target), target.head.tree
     patch = git(repo, "diff", *DIFF_FLAGS, start, tree)
-    names = [
-        n
-        for n in git(repo, "diff", *DIFF_FLAGS, "--name-only", "-z", start, tree).split(
-            b"\0"
-        )
-        if n
-    ]
+    names = nul_split(git(repo, "diff", *DIFF_FLAGS, "--name-only", "-z", start, tree))
     files: Files = {
         "index": index_of(patch, names),
         "status": git(repo, "diff", *DIFF_FLAGS, "--name-status", start, tree),
@@ -387,6 +381,11 @@ def split_lines(data: bytes) -> list[bytes]:
     return lines[:-1] if lines[-1] == b"" else lines
 
 
+def nul_split(data: bytes) -> list[bytes]:
+    """The names in git's `-z` output, which ends each in a NUL."""
+    return [name for name in data.split(b"\0") if name]
+
+
 # ---- Rules, similar commits and generated paths -----------------------------
 
 
@@ -439,9 +438,9 @@ def rules(repo: Path, tree: str, touched: list[PurePosixPath]) -> list[str]:
     """The rule files in `tree` that apply to `touched`, each once: instruction
     files root first and nearest last (agents.md: the nearest wins), then
     CONTRIBUTING, then `.claude/rules` files, then lint configs."""
-    listed = git(repo, "ls-tree", "-r", "-z", "--name-only", tree).split(b"\0")
+    listed = nul_split(git(repo, "ls-tree", "-r", "-z", "--name-only", tree))
     by_dir: dict[PurePosixPath, list[PurePosixPath]] = {}
-    for path in sorted(PurePosixPath(os.fsdecode(p)) for p in listed if p):
+    for path in sorted(PurePosixPath(os.fsdecode(p)) for p in listed):
         by_dir.setdefault(path.parent, []).append(path)
     present = {path for paths in by_dir.values() for path in paths}
     dirs = sorted(
@@ -459,7 +458,7 @@ def rules(repo: Path, tree: str, touched: list[PurePosixPath]) -> list[str]:
     )
     found = [
         *[d / name for d in dirs for name in INSTRUCTIONS if d / name in present],
-        *contributing(by_dir)[:1],
+        *contributing(by_dir),
         *[p for p, text in path_rules.items() if applies(text, touched)],
         *[
             p
@@ -474,13 +473,14 @@ def rules(repo: Path, tree: str, touched: list[PurePosixPath]) -> list[str]:
 def contributing(
     by_dir: dict[PurePosixPath, list[PurePosixPath]],
 ) -> list[PurePosixPath]:
-    """CONTRIBUTING files, in GitHub's order: any case, any or no extension."""
+    """The CONTRIBUTING file GitHub shows, if any: the first found in its order,
+    any case, any or no extension."""
     return [
         p
         for d in CONTRIBUTING_DIRS
         for p in by_dir.get(PurePosixPath(d), [])
         if p.name.partition(".")[0].lower() == "contributing"
-    ]
+    ][:1]
 
 
 def applies(rule: bytes, touched: list[PurePosixPath]) -> bool:
