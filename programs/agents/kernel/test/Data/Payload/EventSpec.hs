@@ -641,8 +641,9 @@ spec = describe "Data.Payload.Event" $ do
         map ((.eventType) . eventRow) flowPicks
             `shouldBe` ["architect.prompt", "prompt_kind.10x"]
 
-    it "reads a pick no flow draws any more typed, as an old log's architect.issue and architect.engineer" $
-        map
+    it
+        "reads a pick no flow draws any more typed, as an old log's architect.issue and architect.engineer"
+        $ map
             ( \old ->
                 (.eventType) . eventRow
                     <$> decodeLine

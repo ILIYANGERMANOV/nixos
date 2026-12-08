@@ -113,11 +113,11 @@ deriving stock instance Show (Sing (s :: TicketStep))
 deriving stock instance Show (Outcome (s :: TicketStep) l)
 deriving stock instance Eq (Outcome (s :: TicketStep) l)
 
-{- | Each engineer's prompt written, printed or handed to a child engineer.
-One per run; another needs the user's yes.
+{- | Each prompt written for a child engineer the architect spawns. One per
+run; another needs the user's yes. A given prompt is not capped.
 -}
 instance Meter Brief where
-    meterName Brief = "Engineer prompts"
+    meterName Brief = "Spawned engineers"
     spends Brief = \case
         Ends _ (BriefWritten _) -> 1
         Asks -> 0
