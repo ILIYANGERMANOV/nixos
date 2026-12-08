@@ -137,7 +137,6 @@ import State.Protocol.Hook (HookName, hookName, hookPurpose)
 import State.Protocol.Record (
     Args (..),
     Arity (..),
-    decisionUsage,
     Flag (..),
     Option (..),
     Recordable (..),
@@ -2881,7 +2880,7 @@ explain g fuel at = \case
                            ]
                     )
             )
-            `commented` ("each " <> decisionUsage <> "; with the --row and --verdict flags it had")
+            `commented` "each kept with a severity or dropped with a reason, as state record --help says; with the --row and --verdict flags it had"
     {- The line that records this outcome of a review run's step, at that
     step: a run elsewhere is moved there first. -}
     atStep done line =

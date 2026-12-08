@@ -29,7 +29,6 @@ module State.Protocol.Record (
     capFixes,
     reviewPlanDone,
     triageDone,
-    decisionUsage,
     sliceAddUsage,
     requirementAddUsage,
     gapSourceUsage,
