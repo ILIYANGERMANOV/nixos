@@ -3904,6 +3904,62 @@ spec = describe "the state binary" $ do
                             `shouldReturn` ["status_code\tsaid", "ok\t1"]
 
                 it
+                    "keep each worker's model and provider on its span, and the lead's in its session"
+                    $ \repo -> do
+                        _ <- initBound bin hookBin repo Null repo ["--notes", repo.notes]
+                        _ <-
+                            succeeded
+                                =<< hook
+                                    hookBin
+                                    repo
+                                    "resume"
+                                    ( hookEvent
+                                        repo
+                                        Null
+                                        [ "event" .= String "sessionStart"
+                                        , "source" .= String "compact"
+                                        , "request_model" .= String "claude-opus-5-5"
+                                        , "provider_name" .= String "anthropic"
+                                        ]
+                                    )
+                        let spawn child provider =
+                                succeeded
+                                    =<< hook
+                                        hookBin
+                                        repo
+                                        "spawn"
+                                        ( hookEvent
+                                            repo
+                                            Null
+                                            ( [ "event" .= String "beforeTool"
+                                              , "tool" .= String "delegate"
+                                              , "call" .= spawnCall child
+                                              , "input"
+                                                    .= object
+                                                        [ "subagent_type" .= String "Explore"
+                                                        , "prompt" .= String "state brief"
+                                                        , "model" .= String "deepseek-v4"
+                                                        ]
+                                              , "history" .= ([] :: [Text])
+                                              , "usage" .= Null
+                                              ]
+                                                <> provider
+                                            )
+                                        )
+                        _ <- spawn "e1" ["provider_name" .= String "deepseek"]
+                        _ <- spawn "e2" ["provider_name" .= Null]
+                        _ <- spawn "e3" []
+                        let sql query = succeeded =<< state bin repo ["sql", query]
+                        sql "SELECT request_model, provider_name FROM spans ORDER BY id"
+                            `shouldReturn` [ "request_model\tprovider_name"
+                                           , "deepseek-v4\tdeepseek"
+                                           , "deepseek-v4\t\\N"
+                                           , "deepseek-v4\t\\N"
+                                           ]
+                        sql "SELECT request_model, provider_name FROM v_sessions"
+                            `shouldReturn` ["request_model\tprovider_name", "claude-opus-5-5\tanthropic"]
+
+                it
                     "records failed agents' errors in their session's run, ending their spans, a foreground one's at its bind, then the session's end"
                     $ \repo -> do
                         run <- initBound bin hookBin repo Null repo ["--notes", repo.notes]

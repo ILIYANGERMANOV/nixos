@@ -124,6 +124,8 @@ import State.Run.Codec (
     handoverReasonText,
     ijsonNatural,
     instructionKindText,
+    modelData,
+    modelOf,
     reasonText,
     sliceEndingText,
     taskStateKind,
@@ -478,7 +480,7 @@ eventData = \case
             <> foldMap (("transcript_path" .=) . absPathText) session.transcript
             <> foldMap (("launch_dir" .=) . absPathText) session.launchDir
             <> "source" .= triggerText session.trigger
-            <> foldMap ("request_model" .=) session.model
+            <> modelData session.model
     -- The gap is its line's seq in this run, as a void names its line.
     GapMoved n move ->
         "gap" .= n <> case move of
@@ -496,7 +498,7 @@ eventData = \case
             <> "harness" .= (\(Harness name) -> name) start.harness
             <> "brief" .= start.brief
             <> foldMap (("parent_span" .=) . (.spanSeq)) start.parent
-            <> foldMap ("request_model" .=) start.model
+            <> modelData start.model
     SpanEnded ended ending usage -> "span" .= ended.spanSeq <> endingData ending <> usageData usage
     EpicMoved epic move ->
         "epic" .= Artifact.epicNameText epic <> case move of
@@ -657,7 +659,7 @@ eventOf kind obj = case kind of
                     <*> (obj .:? "transcript_path" >>= traverse pathOf)
                     <*> (obj .:? "launch_dir" >>= traverse pathOf)
                     <*> (obj .: "source" >>= named "source" parseTrigger)
-                    <*> obj .:? "request_model"
+                    <*> modelOf obj
                 )
     "gap_fix_proposed" -> GapMoved <$> gapSeq <*> (Propose <$> prUri)
     "gap_fixed" -> GapMoved <$> gapSeq <*> (Close . Fixed <$> prUri)
@@ -672,7 +674,7 @@ eventOf kind obj = case kind of
                     <$> (obj .: "harness" >>= named "harness" parseHarness)
                     <*> obj .: "brief"
                     <*> (obj .:? "parent_span" >>= traverse spanIdOf)
-                    <*> obj .:? "request_model"
+                    <*> modelOf obj
                 )
     "span_ended" -> SpanEnded <$> (obj .: "span" >>= spanIdOf) <*> endingOf obj <*> usageOf obj
     "epic_opened" ->

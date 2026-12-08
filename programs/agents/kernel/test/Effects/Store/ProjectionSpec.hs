@@ -161,6 +161,7 @@ import State.Run.Event (
     Handover (..),
     HandoverReason (Context),
     Harness (..),
+    Model (..),
     Need (..),
     Repo (..),
     RunId,
@@ -568,7 +569,7 @@ spec = describe "Effects.Store.Projection" $ do
                            )
 
         it
-            "times a span from its start and end lines, its harness's agent and provider unknown (D7)"
+            "times a span from its start and end lines, its model and provider as told, its harness's agent unknown (D7)"
             $ columnsOf
                 "spans"
                 [ "id"
@@ -577,6 +578,7 @@ spec = describe "Effects.Store.Projection" $ do
                 , "ended_at"
                 , "status_code"
                 , "harness_agent_id"
+                , "request_model"
                 , "provider_name"
                 ]
                 `shouldBe` [
@@ -586,7 +588,8 @@ spec = describe "Effects.Store.Projection" $ do
                                , at' 7
                                , Just (SqlText "ok")
                                , Just SqlNull
-                               , Just SqlNull
+                               , Just (SqlText "deepseek-v4")
+                               , Just (SqlText "deepseek")
                                ]
                            ,
                                [ Just (SqlInteger 4)
@@ -595,6 +598,7 @@ spec = describe "Effects.Store.Projection" $ do
                                , at' 8
                                , Just (SqlText "error")
                                , Just SqlNull
+                               , Just (SqlText "deepseek-v4")
                                , Just SqlNull
                                ]
                            ]
@@ -659,6 +663,15 @@ spec = describe "Effects.Store.Projection" $ do
             it "v_sessions: each session's lines, hand-overs and harness" $
                 viewed "SELECT session_id, event_count, handover_count, harness FROM v_sessions"
                     `shouldReturn` [("s1" :: Text, 3 :: Int, 1 :: Int, Just ("claude-code" :: Text))]
+
+            it "v_sessions: the model its lead asked for and that model's provider" $
+                viewed "SELECT session_id, request_model, provider_name FROM v_sessions"
+                    `shouldReturn` [
+                                       ( "s1" :: Text
+                                       , Just ("claude-opus-5-5" :: Text)
+                                       , Just ("anthropic" :: Text)
+                                       )
+                                   ]
 
     modifyMaxSuccess (const 50) $ do
         it "keeps, after each append, the rows a full rebuild makes" . hedgehog $ do
@@ -1210,7 +1223,7 @@ spanRow n parent =
             (Harness "claude-code")
             "a brief"
             parent
-            (Just "a-model")
+            (Just (Model "a-model" Nothing))
         )
         epoch
 

@@ -85,6 +85,7 @@ module State.Run.EventGen (
     genArtifact,
     genSpanEnding,
     genUsage,
+    genModel,
     genObservation,
     genWakeDecision,
     aWait,
@@ -292,7 +293,7 @@ genEvent =
                     <*> Gen.maybe genAbsPath
                     <*> Gen.maybe genAbsPath
                     <*> Gen.choice [pure ByInit, ByHarness <$> Gen.enumBounded]
-                    <*> Gen.maybe genText
+                    <*> Gen.maybe genModel
                 )
         , GapMoved <$> genIJsonNatural <*> genGapMove
         , GapSourced <$> genIJsonNatural <*> Gen.enumBounded
@@ -305,7 +306,7 @@ genEvent =
                         <$> Gen.mapMaybe parseHarness genText
                         <*> genText
                         <*> Gen.maybe (SpanId <$> genIJsonNatural)
-                        <*> Gen.maybe genText
+                        <*> Gen.maybe genModel
                     )
         , SpanEnded . SpanId <$> genIJsonNatural <*> genSpanEnding <*> genUsage
         , EpicMoved <$> genEpicName <*> genEpicMove
@@ -584,6 +585,10 @@ genUsage =
         <*> Gen.maybe genIJsonNatural
         <*> Gen.maybe genIJsonNatural
         <*> Gen.maybe genIJsonNatural
+
+-- | A model, its provider told or not.
+genModel :: Gen Model
+genModel = Model <$> genText <*> Gen.maybe (Provider <$> genText)
 
 -- | Any epic move: an open on a repo and branch, a ready with its PR, a merge.
 genEpicMove :: Gen EpicMove
