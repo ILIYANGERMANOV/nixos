@@ -46,6 +46,7 @@ module State.Run.EventGen (
     genSlice,
     genShardId,
     genShardRef,
+    genRaisedIn,
     Split (..),
     splitPlan,
     genSplitRef,
@@ -360,7 +361,7 @@ genEvent =
         , ShardPlanned <$> genShard
         , FileReviewed <$> Review.genReviewerId <*> genShardRef <*> Review.genPath
         , FindingRaised
-            <$> genShardRef
+            <$> genRaisedIn
             <*> Review.genFinding Review.genFindingId Review.genLocation
         , FindingTriaged <$> Review.genFindingId <*> Review.genDecision
         , Observed <$> genObservation
@@ -730,6 +731,9 @@ shardId = either (error . show) id . newShardId
 
 genShardRef :: Gen Log.ShardRef
 genShardRef = Gen.choice [pure Log.WholeDiff, Log.Planned <$> genShardId]
+
+genRaisedIn :: Gen Log.RaisedIn
+genRaisedIn = Gen.choice [Log.ThisRound <$> genShardRef, Log.PostedIn <$> Review.genRound]
 
 -- | How a review reads the diff: whole, or in the shards the lead plans.
 data Split = Whole | Sharded

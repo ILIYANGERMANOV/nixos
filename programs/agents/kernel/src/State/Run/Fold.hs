@@ -1235,7 +1235,7 @@ applyArm g state n = \case
     ReviewGathered origin source -> going (inReview (Log.gathered origin source))
     ShardPlanned shard -> going (inReview (Log.planned shard))
     FileReviewed reviewer shard path -> going (inReview (Log.reviewed reviewer shard path))
-    FindingRaised shard finding -> going (inReview (Log.raised shard finding))
+    FindingRaised raisedIn finding -> going (inReview (Log.raised raisedIn finding))
     FindingTriaged fid decision -> going (inReview (Log.triaged fid decision))
     -- A replay drops every void, so only an 'append' that is no 'appendTo' meets one.
     Voided target _ -> Left (NotVoidable target)

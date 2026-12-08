@@ -20,6 +20,7 @@ module State.Review.Gather (
     Anchor (..),
     parseGather,
     FromPr (..),
+    Earlier (..),
     fromPr,
 
     -- * Similar PRs
@@ -267,14 +268,19 @@ bodyOf o = Text.replace "\r\n" "\n" <$> o .: "body"
 {- | The PR's three sources, and our earlier findings: what triage decides
 this round.
 -}
-data FromPr = FromPr {sources :: [Source], earlier :: [Finding FindingId]}
+data FromPr = FromPr {sources :: [Source], earlier :: [Earlier]}
+    deriving stock (Eq, Show)
+
+-- | A finding an earlier round posted, and the latest round that posted it.
+data Earlier = Earlier {posted :: Round, finding :: Finding FindingId}
     deriving stock (Eq, Show)
 
 {- | Ours is a comment the query's account wrote that ends in a marker: an
 inline thread's first comment, or a bullet of a summary review. Each reads
-back into a finding, once per id: an inline thread wins over the bullets
-that raised it again, and among bullets the latest round's wins. A comment
-that does not read back is no finding: its text stays in the
+back into a finding, once per id: an inline thread's text wins over the
+bullets that raised it again. Its round is the latest of every marker that
+posted it, so a round that only raised earlier findings again still counts.
+A comment that does not read back is no finding: its text stays in the
 @earlier_threads@ body for the lead to read.
 -}
 fromPr :: GatherReply -> FromPr
@@ -287,9 +293,16 @@ fromPr reply =
             ]
         , earlier =
             Map.elems
-                ( Map.union
-                    (Map.fromListWith (\_ first -> first) [(f.id, f) | (_, _, Just f) <- threads])
-                    (Map.map summaryFinding (Map.fromListWith later [(b.id, b) | b <- bullets]))
+                ( Map.unionWith
+                    inlineText
+                    ( Map.fromListWith
+                        later
+                        [(f.id, Earlier posted f) | (_, (_, posted), Just f) <- threads]
+                    )
+                    ( Map.fromListWith
+                        later
+                        [(b.id, Earlier b.posted (summaryFinding b)) | b <- bullets]
+                    )
                 )
         }
   where
@@ -305,6 +318,7 @@ fromPr reply =
                 [parseBullets body | Comment {author = Viewer, body} <- reply.reviews.nodes]
             )
     later a b = if a.posted >= b.posted then a else b
+    inlineText inline bullet = Earlier (max inline.posted bullet.posted) inline.finding
 
 readInline :: Thread -> Text -> Maybe (Finding FindingId)
 readInline thread body = do

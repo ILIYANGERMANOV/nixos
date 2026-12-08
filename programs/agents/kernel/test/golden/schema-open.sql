@@ -764,8 +764,12 @@ CREATE TABLE findings (
   finding_id      TEXT    NOT NULL,
   -- The reviewer that raised it: a lane, or a group of requirements.
   reviewer        TEXT    NOT NULL,
-  -- The shard it was raised in: a shard id, or 'whole diff' when the lead planned none.
-  shard           TEXT    NOT NULL,
+  -- The shard it was raised in this round: a shard id, or 'whole diff' when the lead planned none.
+  -- Set only when no earlier round posted it.
+  shard           TEXT,
+  -- The latest earlier round that posted it on the PR, from 1. Set only when no shard is.
+  posted          INTEGER
+                  CONSTRAINT findings_posted_positive CHECK (posted > 0),
   -- The file it sits in.
   path            TEXT    NOT NULL,
   -- The line on the diff's new side, from 1. Optional: none for a finding on the whole file.
@@ -786,6 +790,7 @@ CREATE TABLE findings (
   -- What is wrong, in a line.
   title           TEXT    NOT NULL,
   PRIMARY KEY (run_id, finding_id),
+  CONSTRAINT findings_shard_xor_posted CHECK ((shard IS NULL) = (posted IS NOT NULL)),
   CONSTRAINT findings_triage_severity_iff_kept CHECK ((triage_severity IS NOT NULL) = (decision IS 'kept')),
   CONSTRAINT findings_drop_reason_iff_dropped CHECK ((drop_reason IS NOT NULL) = (decision IS 'dropped'))
 ) STRICT;
@@ -866,7 +871,8 @@ SELECT
   run_id,                               -- the run
   finding_id,                           -- <round>.<reviewer>.<n>, such as 2.blockers.1
   reviewer,                             -- the reviewer that raised it
-  shard,                                -- the shard it was raised in: a shard id, or 'whole diff'
+  shard,                                -- the shard it was raised in this round: a shard id, or 'whole diff'
+  posted,                               -- the latest earlier round that posted it. NULL: raised this round
   path,                                 -- the file it sits in
   line,                                 -- the line on the diff's new side. NULL: the whole file
   severity,                             -- how bad the reviewer said it is

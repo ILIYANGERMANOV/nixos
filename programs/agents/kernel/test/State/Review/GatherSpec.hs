@@ -17,12 +17,14 @@ import State.Review.Finding (
     Path,
     Severity (..),
     pathText,
+    roundNumber,
  )
 import State.Review.FindingGen (genPath)
 import State.Review.Fixtures (findingId, line, path, text)
 import State.Review.Gather (
     Anchor (..),
     DiffFolder (..),
+    Earlier (..),
     FromPr (..),
     GatherReply (..),
     GraphQl (..),
@@ -142,6 +144,18 @@ spec = describe "State.Review.Gather" $ do
         it "keeps the inline finding over its bullet raised again" $
             earlierOf [ours raisedAgain] [thread [ours inlineResets]] `shouldBe` [resets]
 
+        it "carries the round its marker says posted it" $ do
+            postedRounds [] [thread [ours inlineResets]] `shouldBe` [1]
+            postedRounds [ours summaryWithTestGap] [] `shouldBe` [1]
+
+        it "carries the latest round that posted it, over the inline thread's" $
+            postedRounds [ours raisedAgain] [thread [ours inlineResets]] `shouldBe` [2]
+
+        it "carries the latest round among threads with one id, in either order" $ do
+            let again = Text.replace "round:1" "round:3" inlineResets
+            postedRounds [] [thread [ours inlineResets], thread [ours again]] `shouldBe` [3]
+            postedRounds [] [thread [ours again], thread [ours inlineResets]] `shouldBe` [3]
+
         it "strips Raised again from a bullet alone" $
             map (.title) (earlierOf [ours raisedAgain] [])
                 `shouldBe` [text "The limit resets."]
@@ -248,7 +262,9 @@ spec = describe "State.Review.Gather" $ do
             diffIndex (DiffFolder index status diff "")
                 === Right [DiffFile p Modified False hunks | (p, hunks) <- files]
   where
-    earlierOf reviews threads = either (const []) ((.earlier) . fromPr) (parseGather (reply reviews threads))
+    earlierOf reviews threads = map (.finding) (postedOf reviews threads)
+    postedOf reviews threads = either (const []) ((.earlier) . fromPr) (parseGather (reply reviews threads))
+    postedRounds reviews threads = [roundNumber e.posted | e <- postedOf reviews threads]
     threadsText reviews threads = case (.sources) . fromPr <$> parseGather (reply reviews threads) of
         Right [_, _, Body EarlierThreads body] -> body
         other -> Text.pack (show other)

@@ -843,8 +843,9 @@ genReview = do
         Map.fromList
             <$> Gen.list
                 (Range.linear 1 4)
-                ( (\shard finding -> (finding.id, FindingRaised shard finding))
-                    <$> genSplitRef split
+                ( (\raisedIn finding -> (finding.id, FindingRaised raisedIn finding))
+                    <$> Gen.choice
+                        [Log.ThisRound <$> genSplitRef split, Log.PostedIn <$> FindingGen.genRound]
                     <*> FindingGen.genFinding FindingGen.genFindingId FindingGen.genLocation
                 )
     let triage = FindingTriaged <$> Gen.element (Map.keys raises) <*> FindingGen.genDecision
@@ -956,13 +957,17 @@ reviewRun =
     ui = Log.Planned (shardId "ui")
     blockers = LaneId BlockersLane
     libHs = Review.path "src/Lib.hs"
-    raised shard fid location severity = FindingRaised shard (Review.findingAt fid location severity)
+    raised shard fid location severity =
+        FindingRaised (Log.ThisRound shard) (Review.findingAt fid location severity)
 
--- | Blockers' finding at the location, under each call the lead can make, and none.
+{- | Blockers' finding at the location, raised this round or posted by an
+earlier one, under each call the lead can make, and none.
+-}
 loggedFindings :: [Log.Logged]
 loggedFindings =
-    [ Log.Logged (aFinding location) Log.WholeDiff triage
+    [ Log.Logged (aFinding location) raisedIn triage
     | location <- [Review.InFile mainHs, Review.AtLine mainHs (Review.line 3)]
+    , raisedIn <- [Log.ThisRound Log.WholeDiff, Log.PostedIn (Review.round' 2)]
     , triage <-
         [ Log.Untriaged
         , Log.Triaged (Review.Kept Review.Minor)
@@ -1209,6 +1214,18 @@ refusals =
         ( "findings_line_positive"
         , withValue "line" (SqlInteger 0) (findingOf Log.Untriaged)
         )
+    ,
+        ( "findings_posted_positive"
+        , withValue "posted" (SqlInteger 0) (findingOf Log.Untriaged)
+        )
+    ,
+        ( "findings_shard_xor_posted"
+        , withValue "posted" (SqlInteger 2) (findingOf Log.Untriaged)
+        )
+    ,
+        ( "findings_shard_xor_posted"
+        , withValue "shard" SqlNull (findingOf Log.Untriaged)
+        )
     , ("findings_severity_enum", with "severity" "Major" (findingOf Log.Untriaged))
     , ("findings_decision_enum", with "decision" "maybe" (findingOf Log.Untriaged))
     ,
@@ -1236,7 +1253,9 @@ refusals =
   where
     findingOf =
         findingInsert run
-            . Log.Logged (aFinding (Review.AtLine mainHs (Review.line 3))) Log.WholeDiff
+            . Log.Logged
+                (aFinding (Review.AtLine mainHs (Review.line 3)))
+                (Log.ThisRound Log.WholeDiff)
     kept = Log.Triaged (Review.Kept Review.Minor)
     dropped = Log.Triaged (Review.Dropped Review.Fixed)
     openGap = GapRow run 1 (Tracked (bareGap "a gap") Gap.Open)

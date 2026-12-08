@@ -420,10 +420,11 @@ data Event
       ShardPlanned Log.Shard
     | -- | A reviewer read a file of the diff, in its shard.
       FileReviewed ReviewerId Log.ShardRef Review.Path
-    | {- | A reviewer raised a finding, in its shard: the same again is a
-      no-op, another under its id is refused.
+    | {- | A finding raised by a reviewer in its shard, or posted by an
+      earlier round: the same again is a no-op, another under its id is
+      refused.
       -}
-      FindingRaised Log.ShardRef (Review.Finding Review.FindingId)
+      FindingRaised Log.RaisedIn (Review.Finding Review.FindingId)
     | -- | The lead's call on a raised finding from here on: the latest wins.
       FindingTriaged Review.FindingId Review.Decision
     | -- | What the harness saw, logged only: the fold takes it as a no-op ("State.Run.Observation").
