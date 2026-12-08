@@ -101,6 +101,10 @@ let
     models = removeAttrs models [ "lead" ];
   };
   roleSources = renderRoles agents.roles profile.instructions;
+  # Each role's rung, `lead` or `worker`, for launch.sh's model overlay:
+  # KATEGORY_LEAD_MODEL sets the leads', KATEGORY_WORKER_MODEL the rest's.
+  leadRoles = lib.attrValues agents.leads;
+  roleRungs = lib.mapAttrs (role: _: if lib.elem role leadRoles then "lead" else "worker") agents.roles;
 
   # The lead's model, as the OPENCODE_CONFIG file. OpenCode 1.19.5 merges that
   # file before a project's opencode.json and .opencode/ dirs, and
@@ -204,6 +208,7 @@ assert lib.assertMsg (lib.intersectAttrs shared permission == { })
         moved_xdg = movedXdg;
         user_xdg_defaults = userXdgDefaults;
         user_xdg_var = userXdgVar;
+        role_rungs = roleRungs;
       })
       (shellCheck.fragment ./launch.sh)
     ];
