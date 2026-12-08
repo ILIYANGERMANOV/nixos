@@ -497,12 +497,15 @@ field() {
 
 # GraphQL's shapes of a stored PR's comments and review threads, as jq
 # functions. The viewer is the owner, who posts every review a flow makes.
-# Review threads are stored as {path, line, subjectType, diffSide,
-# isResolved, isOutdated, comments: [{author: {login}, body}]}.
+# Comments are stored gh-shaped, {author: {login}, createdAt, body}; a stored
+# review has submittedAt instead, which stands for GitHub's createdAt. Review
+# threads are stored as {path, line, subjectType, diffSide, isResolved,
+# isOutdated, comments}.
 # shellcheck disable=SC2016 # jq functions, $owner is jq's
 graphql_shapes='
   def connection(f): {totalCount: length, nodes: map(f)};
-  def comment: {viewerDidAuthor: (.author.login == $owner), author: {login: .author.login}, body};
+  def comment: {viewerDidAuthor: (.author.login == $owner), author: {login: .author.login},
+    createdAt: (.createdAt // .submittedAt), body};
   def comments: .comments // [] | connection(comment);
   def threads: .reviewThreads // [] | connection({path, line, subjectType, diffSide, isResolved, isOutdated,
     comments: comments});'

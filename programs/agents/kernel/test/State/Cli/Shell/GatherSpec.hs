@@ -43,7 +43,10 @@ spec = describe "State.Cli.Shell gather" $ do
                 Right (Just body) ->
                     all
                         (`Text.isInfixOf` body)
-                        ["## #12 Add a limiter (MERGED)", "Counts in memory.", "**@alice**: Ship it."]
+                        [ "## #12 Add a limiter (MERGED)"
+                        , "Counts in memory."
+                        , "**@alice** (2026-01-02T03:04:05Z): Ship it."
+                        ]
                 _ -> False
     it "logs a diff with no PR's three PR sources empty, and asks GitHub nothing" $ do
         world <- newWorld
@@ -129,6 +132,7 @@ withSimilar w =
                                                                 [ object
                                                                     [ "viewerDidAuthor" .= False
                                                                     , "author" .= object ["login" .= ("alice" :: Text)]
+                                                                    , "createdAt" .= ("2026-01-02T03:04:05Z" :: Text)
                                                                     , "body" .= ("Ship it." :: Text)
                                                                     ]
                                                                 ]

@@ -9,6 +9,8 @@ import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Time (UTCTime (..), addUTCTime, fromGregorian)
+import Data.Traversable (for)
 import Hedgehog (Gen, forAll, (===))
 import Hedgehog qualified
 import Hedgehog.Gen qualified as Gen
@@ -113,23 +115,91 @@ spec = describe "State.Review.Gather" $ do
                     ]
 
         it
-            "gives the description, then every comment, review and thread but ours, each by its author"
+            "gives the description, then every comment, review and thread but ours, each by its author and time"
             $ prBodyOf
-                ["comments" .= connection 2 [theirs "Why not Redis?", ours "Memory is enough."]]
+                [ "comments"
+                    .= connection
+                        2
+                        [theirs "Why not Redis?", comment True "github-actions" 61 "Memory is enough."]
+                ]
                 [theirs "Looks fine.", ours ""]
                 [thread [theirs "Rename it."], thread [ours inlineResets]]
                 `shouldBe` Text.intercalate
                     "\n\n"
                     [ "Adds a limiter.\nIt counts requests."
                     , "## Comments"
-                    , "**@alice**: Why not Redis?"
-                    , "**us**: Memory is enough."
+                    , "**@alice** (2026-01-02T03:04:05Z): Why not Redis?"
+                    , "**us** (2026-01-02T03:05:06Z): Memory is enough."
                     , "## Reviews"
-                    , "**@alice**: Looks fine."
+                    , "**@alice** (2026-01-02T03:04:05Z): Looks fine."
                     , "## Review threads"
                     , "**Review thread on `src/limiter.ts:42`**"
-                    , "**@alice**: Rename it."
+                    , "**@alice** (2026-01-02T03:04:05Z): Rename it."
                     ]
+
+        it "lists each kind oldest first, whatever order GitHub gave" $
+            prBodyOf
+                [ "comments"
+                    .= connection
+                        2
+                        [comment False "alice" 60 "Second.", comment False "bob" 0 "First."]
+                ]
+                [comment False "alice" 60 "Approved.", comment False "bob" 0 "Changes needed."]
+                [ thread [comment False "bob" 90 "Later thread."]
+                , thread [comment False "bob" 50 "Fixed?", comment False "alice" 10 "Rename it."]
+                ]
+                `shouldSatisfy` ( `inOrder`
+                                    [ "First."
+                                    , "Second."
+                                    , "Changes needed."
+                                    , "Approved."
+                                    , "Rename it."
+                                    , "Fixed?"
+                                    , "Later thread."
+                                    ]
+                                )
+
+        it "keeps each kind oldest first in the PR body, for any order GitHub gives" $
+            hedgehog $ do
+                conversation <- forAll genConversation
+                given <- forAll (shuffled conversation)
+                let body =
+                        prBodyOf
+                            [ "comments"
+                                .= connection
+                                    (length given.comments)
+                                    (stampedComments given.comments)
+                            ]
+                            (stampedComments given.reviews)
+                            (map (thread . stampedComments) given.threads)
+                Hedgehog.annotate (Text.unpack body)
+                Hedgehog.assert
+                    ( body
+                        `inOrder` map
+                            snd
+                            ( conversation.comments
+                                <> conversation.reviews
+                                <> concat conversation.threads
+                            )
+                    )
+
+        it "keeps a linked issue's comments oldest first, for any order GitHub gives" $
+            hedgehog $ do
+                conversation <- forAll genConversation
+                given <- forAll (shuffled conversation)
+                let body = case (.sources) . fromPr
+                        <$> parseGather
+                            ( reply'
+                                [ "closingIssuesReferences"
+                                    .= connection 1 [issue (stampedComments given.comments)]
+                                ]
+                                []
+                                []
+                            ) of
+                        Right (_ : Body LinkedIssue issueBody : _) -> issueBody
+                        other -> Text.pack (show other)
+                Hedgehog.annotate (Text.unpack body)
+                Hedgehog.assert (body `inOrder` map snd conversation.comments)
 
         it "names the comments a page left out" $
             prBodyOf ["comments" .= connection 101 [theirs "First."]] [] []
@@ -155,7 +225,7 @@ spec = describe "State.Review.Gather" $ do
                 `shouldBe` Right
                     [ Body
                         LinkedIssue
-                        "## #7 Rate limit the API\nhttps://github.com/acme/api/issues/7\n\nClients flood us.\n\n**@alice**: Me too."
+                        "## #7 Rate limit the API\nhttps://github.com/acme/api/issues/7\n\nClients flood us.\n\n**@alice** (2026-01-02T03:04:05Z): Me too."
                     ]
 
     describe "the cap" $
@@ -175,6 +245,10 @@ spec = describe "State.Review.Gather" $ do
     describe "earlier findings" $ do
         it "reads our inline thread back into its finding at the thread's line" $
             earlierOf [] [thread [ours inlineResets]] `shouldBe` [resets]
+
+        it "reads our inline thread whose reply GitHub listed before it" $
+            earlierOf [] [thread [comment False "alice" 60 "Why?", ours inlineResets]]
+                `shouldBe` [resets]
 
         it "reads our inline thread whose body has CRLF line ends" $
             earlierOf [] [thread [ours (Text.replace "\n" "\r\n" inlineResets)]]
@@ -240,7 +314,7 @@ spec = describe "State.Review.Gather" $ do
                         , Gen.text (Range.linear 0 200) Gen.unicode
                         ]
                     )
-            let others = comment False login body
+            let others = comment False login 0 body
             earlierOf [others] [thread [others, ours inlineResets]] === []
 
         it "keeps a resolved, outdated thread as a finding and marks it" $ do
@@ -258,7 +332,7 @@ spec = describe "State.Review.Gather" $ do
                         (`Text.isInfixOf` body)
                         [ "not read as a finding"
                         , "Keep the counter in Redis."
-                        , "**@alice**: It does not reset"
+                        , "**@alice** (2026-01-02T03:04:05Z): It does not reset"
                         ]
 
         it "names the threads a page left out" $
@@ -296,11 +370,35 @@ spec = describe "State.Review.Gather" $ do
                         [ "Earlier commits on the changed paths, newest first, each with the first PR that carries it:\n\n- `aaaaaaa` Add a limiter: #12 Add a limiter (MERGED) https://github.com/acme/api/pull/12\n- `bbbbbbb` Fix the limiter: #12 Add a limiter (MERGED) https://github.com/acme/api/pull/12"
                         , "## #12 Add a limiter (MERGED) https://github.com/acme/api/pull/12"
                         , "Counts in memory."
-                        , "**@alice**: Ship it."
+                        , "**@alice** (2026-01-02T03:04:05Z): Ship it."
                         , "**Review thread on `src/limiter.ts:42`**, resolved"
-                        , "**@alice**: Why a map?"
-                        , "**us**: It is small."
+                        , "**@alice** (2026-01-02T03:04:05Z): Why a map?"
+                        , "**us** (2026-01-02T03:04:05Z): It is small."
                         ]
+                    )
+
+        it
+            "keeps a similar PR's comments and threads oldest first, for any order GitHub gives"
+            $ hedgehog
+            $ do
+                conversation <- forAll genConversation
+                given <- forAll (shuffled conversation)
+                let body =
+                        either Text.pack similarPrsBody $
+                            parseSimilarPrs
+                                (SimilarCommit shaA "Add a limiter" :| [])
+                                ( similarAnswer
+                                    [ withPrs
+                                        [ similarPrWith
+                                            (stampedComments given.comments)
+                                            (map (thread . stampedComments) given.threads)
+                                        ]
+                                    ]
+                                )
+                Hedgehog.annotate (Text.unpack body)
+                Hedgehog.assert
+                    ( body
+                        `inOrder` map snd (conversation.comments <> concat conversation.threads)
                     )
 
     describe "the diff index" $ do
@@ -410,16 +508,76 @@ thread :: [Value] -> Value
 thread = thread' []
 
 ours, theirs :: Text -> Value
-ours = comment True "github-actions"
-theirs = comment False "alice"
+ours = comment True "github-actions" 0
+theirs = comment False "alice" 0
 
-comment :: Bool -> Text -> Text -> Value
-comment viewer login body =
+-- | A comment by the login given, written that many seconds after 'epoch'.
+comment :: Bool -> Text -> Integer -> Text -> Value
+comment viewer login seconds body =
     object
         [ "viewerDidAuthor" .= viewer
         , "author" .= object ["login" .= login]
+        , "createdAt" .= addUTCTime (fromInteger seconds) epoch
         , "body" .= body
         ]
+
+-- | 2026-01-02T03:04:05Z, as the comments show it.
+epoch :: UTCTime
+epoch = UTCTime (fromGregorian 2026 1 2) (3 * 3600 + 4 * 60 + 5)
+
+-- * Order
+
+{- | A conversation as GitHub stamped it, each kind oldest first: comments,
+reviews, and threads by their first comment, each thread's comments oldest
+first. Each body is unique and holds no other.
+-}
+data Conversation = Conversation
+    { comments :: [Stamped]
+    , reviews :: [Stamped]
+    , threads :: [[Stamped]]
+    }
+    deriving stock (Show)
+
+-- | Seconds after 'epoch', and a body.
+type Stamped = (Integer, Text)
+
+genConversation :: Gen Conversation
+genConversation =
+    Conversation <$> kind "c" <*> kind "r" <*> (genThreads =<< ascending)
+  where
+    kind label = zipWith (\i s -> (s, bracket label i)) [0 :: Int ..] <$> ascending
+    genThreads starts = for (zip [0 :: Int ..] starts) $ \(i, start) -> do
+        offsets <- ascending
+        pure
+            [ (start + offset, bracket ("t" <> tshow i <> ".") j)
+            | (j, offset) <- zip [0 :: Int ..] (0 : offsets)
+            ]
+    bracket label i = "[" <> label <> tshow i <> "]"
+
+-- | Up to 4 seconds counts, each later than the one before.
+ascending :: Gen [Integer]
+ascending =
+    scanl1 (+)
+        <$> Gen.list (Range.linear 0 4) (Gen.integral (Range.linear 1 100000))
+
+-- | The same conversation in any order GitHub might give it.
+shuffled :: Conversation -> Gen Conversation
+shuffled c =
+    Conversation
+        <$> Gen.shuffle c.comments
+        <*> Gen.shuffle c.reviews
+        <*> (Gen.shuffle =<< traverse Gen.shuffle c.threads)
+
+stampedComments :: [Stamped] -> [Value]
+stampedComments = map (uncurry (comment False "alice"))
+
+-- | Whether each body shows in the text, each after the one before it.
+inOrder :: Text -> [Text] -> Bool
+inOrder source bodies =
+    all (`Text.isInfixOf` source) bodies
+        && and (zipWith (<) positions (drop 1 positions))
+  where
+    positions = [Text.length (fst (Text.breakOn b source)) | b <- bodies]
 
 -- | An inline comment as round 1 posted it.
 inlineResets :: Text
@@ -464,17 +622,21 @@ withPrs prs = object ["associatedPullRequests" .= object ["nodes" .= prs]]
 -- | PR #12, merged, with a comment and a resolved thread.
 similarPr :: Value
 similarPr =
+    similarPrWith
+        [theirs "Ship it."]
+        [thread' ["isResolved" .= True] [theirs "Why a map?", ours "It is small."]]
+
+-- | PR #12, merged, with the comments and threads given.
+similarPrWith :: [Value] -> [Value] -> Value
+similarPrWith comments threads =
     object
         [ "number" .= (12 :: Int)
         , "title" .= ("Add a limiter" :: Text)
         , "url" .= ("https://github.com/acme/api/pull/12" :: Text)
         , "state" .= ("MERGED" :: Text)
         , "body" .= ("Counts in memory." :: Text)
-        , "comments" .= connection 1 [theirs "Ship it."]
-        , "reviewThreads"
-            .= connection
-                1
-                [thread' ["isResolved" .= True] [theirs "Why a map?", ours "It is small."]]
+        , "comments" .= connection (length comments) comments
+        , "reviewThreads" .= connection (length threads) threads
         ]
 
 -- * The diff

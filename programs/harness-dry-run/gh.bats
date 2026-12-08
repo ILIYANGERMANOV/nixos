@@ -717,20 +717,32 @@ seed() {
 @test "api graphql Gather gives the reviews, the owner's as the viewer's" {
   pr_adding a
   HARNESS_DRY_RUN_AS_OWNER=1 gh pr review 1 --approve 2>/dev/null
-  seed '.reviews += [{author: {login: "someone"}, body: "theirs"}]'
+  seed '.reviews += [{author: {login: "someone"}, submittedAt: "2026-01-02T03:04:05Z", body: "theirs"}]'
 
-  run gather 1 --jq .data.repository.pullRequest.reviews
+  run gather 1 --jq '.data.repository.pullRequest.reviews | del(.nodes[0].createdAt)'
 
-  [ "$output" = '{"totalCount":2,"nodes":[{"viewerDidAuthor":true,"author":{"login":"harness-dry-run"},"body":""},{"viewerDidAuthor":false,"author":{"login":"someone"},"body":"theirs"}]}' ]
+  [ "$output" = '{"totalCount":2,"nodes":[{"viewerDidAuthor":true,"author":{"login":"harness-dry-run"},"body":""},{"viewerDidAuthor":false,"author":{"login":"someone"},"createdAt":"2026-01-02T03:04:05Z","body":"theirs"}]}' ]
 }
 
-@test "api graphql Gather gives the stored comments, each by its author" {
+@test "api graphql Gather stamps a review with the time it was submitted" {
   pr_adding a
-  seed '.comments = [{author: {login: "someone"}, body: "why?"}, {author: {login: "harness-dry-run"}, body: "because"}]'
+  HARNESS_DRY_RUN_AS_OWNER=1 gh pr review 1 --approve 2>/dev/null
+
+  run gather 1 --jq '.data.repository.pullRequest.reviews.nodes[0].createdAt'
+
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(jq -r '.reviews[0].submittedAt' "$HARNESS_DRY_RUN_GH_STATE/prs/1.json")" ]
+  [[ $output =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
+}
+
+@test "api graphql Gather gives the stored comments, each by its author and time" {
+  pr_adding a
+  seed '.comments = [{author: {login: "someone"}, createdAt: "2026-01-02T03:04:05Z", body: "why?"},
+    {author: {login: "harness-dry-run"}, createdAt: "2026-01-02T03:05:06Z", body: "because"}]'
 
   run gather 1 --jq .data.repository.pullRequest.comments
 
-  [ "$output" = '{"totalCount":2,"nodes":[{"viewerDidAuthor":false,"author":{"login":"someone"},"body":"why?"},{"viewerDidAuthor":true,"author":{"login":"harness-dry-run"},"body":"because"}]}' ]
+  [ "$output" = '{"totalCount":2,"nodes":[{"viewerDidAuthor":false,"author":{"login":"someone"},"createdAt":"2026-01-02T03:04:05Z","body":"why?"},{"viewerDidAuthor":true,"author":{"login":"harness-dry-run"},"createdAt":"2026-01-02T03:05:06Z","body":"because"}]}' ]
 }
 
 @test "api graphql Gather gives each stored issue the PR closes, with its comments" {
@@ -738,24 +750,26 @@ seed() {
   mkdir "$HARNESS_DRY_RUN_GH_STATE/issues"
   for n in 7 8; do
     jq -n -c --argjson n "$n" '{number: $n, title: "t\($n)", body: "b\($n)",
-      url: "https://github.com/harness-dry-run/toy/issues/\($n)", comments: [{author: {login: "someone"}, body: "me too"}]}' \
+      url: "https://github.com/harness-dry-run/toy/issues/\($n)",
+      comments: [{author: {login: "someone"}, createdAt: "2026-01-02T03:04:05Z", body: "me too"}]}' \
       >"$HARNESS_DRY_RUN_GH_STATE/issues/$n.json"
   done
   seed '.closingIssuesReferences = [{number: 7}]'
 
   run gather 1 --jq .data.repository.pullRequest.closingIssuesReferences
 
-  [ "$output" = '{"totalCount":1,"nodes":[{"number":7,"title":"t7","body":"b7","url":"https://github.com/harness-dry-run/toy/issues/7","comments":{"totalCount":1,"nodes":[{"viewerDidAuthor":false,"author":{"login":"someone"},"body":"me too"}]}}]}' ]
+  [ "$output" = '{"totalCount":1,"nodes":[{"number":7,"title":"t7","body":"b7","url":"https://github.com/harness-dry-run/toy/issues/7","comments":{"totalCount":1,"nodes":[{"viewerDidAuthor":false,"author":{"login":"someone"},"createdAt":"2026-01-02T03:04:05Z","body":"me too"}]}}]}' ]
 }
 
 @test "api graphql Gather gives the stored review threads in GitHub's shape" {
   pr_adding a
   seed '.reviewThreads = [{path: "a.txt", line: null, subjectType: "FILE", diffSide: "RIGHT", isResolved: true, isOutdated: false,
-    comments: [{author: {login: "harness-dry-run"}, body: "mine"}, {author: {login: "someone"}, body: "reply"}]}]'
+    comments: [{author: {login: "harness-dry-run"}, createdAt: "2026-01-02T03:04:05Z", body: "mine"},
+      {author: {login: "someone"}, createdAt: "2026-01-02T03:05:06Z", body: "reply"}]}]'
 
   run gather 1 --jq .data.repository.pullRequest.reviewThreads
 
-  [ "$output" = '{"totalCount":1,"nodes":[{"path":"a.txt","line":null,"subjectType":"FILE","diffSide":"RIGHT","isResolved":true,"isOutdated":false,"comments":{"totalCount":2,"nodes":[{"viewerDidAuthor":true,"author":{"login":"harness-dry-run"},"body":"mine"},{"viewerDidAuthor":false,"author":{"login":"someone"},"body":"reply"}]}}]}' ]
+  [ "$output" = '{"totalCount":1,"nodes":[{"path":"a.txt","line":null,"subjectType":"FILE","diffSide":"RIGHT","isResolved":true,"isOutdated":false,"comments":{"totalCount":2,"nodes":[{"viewerDidAuthor":true,"author":{"login":"harness-dry-run"},"createdAt":"2026-01-02T03:04:05Z","body":"mine"},{"viewerDidAuthor":false,"author":{"login":"someone"},"createdAt":"2026-01-02T03:05:06Z","body":"reply"}]}}]}' ]
 }
 
 @test "api graphql Gather of a PR with no stored threads has none" {
@@ -797,15 +811,15 @@ seed() {
 
 @test "api graphql SimilarPrs gives the merged PR's body, comments and review threads" {
   pr_adding a
-  seed '.comments = [{author: {login: "someone"}, body: "ship it"}]
+  seed '.comments = [{author: {login: "someone"}, createdAt: "2026-01-02T03:04:05Z", body: "ship it"}]
     | .reviewThreads = [{path: "a.txt", line: 1, subjectType: "LINE", diffSide: "RIGHT", isResolved: false, isOutdated: false,
-      comments: [{author: {login: "someone"}, body: "why?"}]}]'
+      comments: [{author: {login: "someone"}, createdAt: "2026-01-02T03:05:06Z", body: "why?"}]}]'
   gh pr merge 1 --squash --match-head-commit "$(origin rev-parse a)" 2>/dev/null
 
   run similar "$(origin rev-parse main)"
 
   [ "$status" -eq 0 ]
-  [ "$(jq -c '.data.repository.c0.associatedPullRequests.nodes[] | [.body, .comments, .reviewThreads.nodes[0].comments.nodes[0].body]' <<<"$output")" = '["b",{"totalCount":1,"nodes":[{"viewerDidAuthor":false,"author":{"login":"someone"},"body":"ship it"}]},"why?"]' ]
+  [ "$(jq -c '.data.repository.c0.associatedPullRequests.nodes[] | [.body, .comments, .reviewThreads.nodes[0].comments.nodes[0].createdAt]' <<<"$output")" = '["b",{"totalCount":1,"nodes":[{"viewerDidAuthor":false,"author":{"login":"someone"},"createdAt":"2026-01-02T03:04:05Z","body":"ship it"}]},"2026-01-02T03:05:06Z"]' ]
 }
 
 @test "api graphql SimilarPrs gives a commit no merge made no PR, and an unknown one null" {

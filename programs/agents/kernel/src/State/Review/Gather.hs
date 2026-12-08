@@ -46,6 +46,7 @@ import Data.ByteString qualified as ByteString
 import Data.Char (isOctDigit, ord)
 import Data.Containers.ListUtils (nubOrdOn)
 import Data.Either (partitionEithers)
+import Data.List (sortOn)
 import Data.List.NonEmpty (NonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
@@ -55,9 +56,12 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8', encodeUtf8)
 import Data.Text.Read (decimal)
+import Data.Time (UTCTime)
+import Data.Time.Format.ISO8601 (iso8601Show)
 import Data.Traversable (for)
 import Numeric (readOct)
 import Numeric.Natural (Natural)
+import State.Review.BodyKind (BodyKind (..))
 import State.Review.Finding (
     Finding (..),
     FindingId,
@@ -70,7 +74,7 @@ import State.Review.Finding (
     parsePath,
     roundText,
  )
-import State.Review.Log (BodyKind (..), Change (..), DiffFile (..), Source (..))
+import State.Review.Log (Change (..), DiffFile (..), Source (..))
 import State.Review.Render (
     Hunk (..),
     PostedBullet (..),
@@ -131,12 +135,12 @@ gatherDocument =
         , "}"
         ]
 
--- | A PR's or an issue's first 100 comments, oldest first.
+-- | A PR's or an issue's first 100 comments.
 commentsField :: Text
 commentsField = "comments(first: 100) { totalCount nodes { " <> commentFields <> " } }"
 
 commentFields :: Text
-commentFields = "viewerDidAuthor author { login } body"
+commentFields = "viewerDidAuthor author { login } createdAt body"
 
 -- | A PR's first 100 review threads, each with its first 100 comments.
 threadsField :: Text
@@ -188,7 +192,10 @@ repoVariables repo = [("owner", StringVariable repo.owner), ("name", StringVaria
 
 -- * The pull request
 
--- | What 'gatherQuery' reads of the PR. Every body has its CRLF line ends made LF.
+{- | What 'gatherQuery' reads of the PR. Every body has its CRLF line ends
+made LF. Each list of comments is oldest first, and the threads by their
+first comment: 'parseGather' sorts them, whatever order GitHub gave.
+-}
 data GatherReply = GatherReply
     { body :: Text
     , baseOid :: Sha
@@ -215,7 +222,7 @@ data Issue = Issue
     deriving stock (Eq, Show)
 
 -- | A comment on a PR or an issue, a review's body or a comment of a thread.
-data Comment = Comment {author :: Author, body :: Text}
+data Comment = Comment {author :: Author, createdAt :: UTCTime, body :: Text}
     deriving stock (Eq, Show)
 
 -- | The account the query ran as, or another by login.
@@ -248,7 +255,7 @@ parseGather = parseEither $ withObject "reply" $ \reply -> do
         <*> (pr .: "headRefOid" >>= sha)
         <*> commentsOf pr
         <*> (pr .: "closingIssuesReferences" >>= page issue)
-        <*> (pr .: "reviews" >>= page comment)
+        <*> (pr .: "reviews" >>= fmap oldestFirst . page comment)
         <*> threadsOf pr
   where
     sha raw = maybe (fail ("not a commit sha: " <> Text.unpack raw)) pure (parseSha raw)
@@ -261,10 +268,13 @@ parseGather = parseEither $ withObject "reply" $ \reply -> do
             <*> commentsOf o
 
 commentsOf :: Object -> Parser (Page Comment)
-commentsOf o = o .: "comments" >>= page comment
+commentsOf o = oldestFirst <$> (o .: "comments" >>= page comment)
 
+-- | Threads ordered by their first comment, each oldest first ('commentsOf').
 threadsOf :: Object -> Parser (Page Thread)
-threadsOf o = o .: "reviewThreads" >>= page thread
+threadsOf o =
+    sortPage (fmap (.createdAt) . listToMaybe . (.comments.nodes))
+        <$> (o .: "reviewThreads" >>= page thread)
   where
     thread = withObject "thread" $ \t ->
         Thread
@@ -274,12 +284,22 @@ threadsOf o = o .: "reviewThreads" >>= page thread
             <*> t .: "isOutdated"
             <*> commentsOf t
 
+{- | Sorted in code, not trusted to GitHub's order. A stable sort: comments
+stamped alike keep GitHub's order.
+-}
+oldestFirst :: Page Comment -> Page Comment
+oldestFirst = sortPage (.createdAt)
+
+sortPage :: (Ord k) => (a -> k) -> Page a -> Page a
+sortPage key p = p {nodes = sortOn key p.nodes}
+
 comment :: Value -> Parser Comment
 comment = withObject "comment" $ \o -> do
     viewer <- o .: "viewerDidAuthor"
     login <- o .:? "author" >>= traverse (.: "login")
+    createdAt <- o .: "createdAt"
     body <- bodyOf o
-    pure Comment {author = authorOf viewer login, body}
+    pure Comment {author = authorOf viewer login, createdAt, body}
 
 {- | A deleted account's comments have a null author, which GitHub shows as
 @ghost@.
@@ -394,7 +414,7 @@ summaryFinding b =
 
 {- | The description, then the conversation: every comment, every review
 with a body, and every review thread but ours, which @earlier_threads@
-holds. GitHub lists each oldest first.
+holds. Each kind oldest first, as 'GatherReply' holds it.
 -}
 prBody :: GatherReply -> [Thread] -> Text
 prBody reply others =
@@ -487,8 +507,15 @@ threadComments thread =
     map commentText thread.comments.nodes
         <> unreadLine thread.comments "comment" "comments"
 
+-- | A comment by its author, stamped in ISO 8601.
 commentText :: Comment -> Text
-commentText c = "**" <> authorText <> "**: " <> capped c.body
+commentText c =
+    "**"
+        <> authorText
+        <> "** ("
+        <> Text.pack (iso8601Show c.createdAt)
+        <> "): "
+        <> capped c.body
   where
     authorText = case c.author of
         Viewer -> "us"
