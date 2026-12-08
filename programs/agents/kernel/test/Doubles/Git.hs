@@ -22,7 +22,7 @@ import Effectful (Eff, (:>))
 import Effectful.Dispatch.Dynamic (interpret)
 import Effectful.Exception (throwIO)
 import Effectful.State.Static.Local (State, get, gets, modify)
-import Effects.Git (Fetch (..), Git (..))
+import Effects.Git (Fetch (..), Git (..), fetchRef)
 import Numeric.Natural (Natural)
 import State.Run.Event (Branch (..), Sha (..))
 import System.FilePath (splitDirectories, takeDirectory, (</>))
@@ -165,9 +165,7 @@ runGitScripted worktree = interpret $ \_ -> \case
                             <> ref
                         )
       where
-        ref = case from of
-            ShaOnOrigin -> text
-            PullHead n -> "pull/" <> Text.pack (show n) <> "/head"
+        ref = fetchRef sha from
 
 -- | The git dir of the worktree the current directory is in.
 gitDirHere ::

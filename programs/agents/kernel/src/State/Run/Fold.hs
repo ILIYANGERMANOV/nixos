@@ -181,7 +181,6 @@ import State.Category.Step (
 import State.FlowName (FlowName (..))
 import State.Requirement (RequirementId, Requirements)
 import State.Requirement qualified as Requirement
-import State.Review.Gather qualified as Gather
 import State.Review.Log qualified as Log
 import State.Review.Reviewer (Lane, Reviewer (..), ReviewerId, laneOf)
 import State.Review.Seed (
@@ -300,7 +299,7 @@ import State.Step.Review (
     ReviewStep (Review),
     Sing (PickRows, Review),
  )
-import State.Step.ReviewRun (Outcome (..), ReviewRunStep, riskLoop)
+import State.Step.ReviewRun (Outcome (..), ReviewRunStep, loopSource, riskLoop)
 import State.Step.Ship (Outcome (..), ShipStep, Sing (Ready))
 import State.Step.Ticket (Outcome (..), TicketStep)
 
@@ -2081,7 +2080,7 @@ plantedBy g state n event = case (outcomeOf event, applyEvent g state n event) o
     (Just _, Left _) -> []
     (Nothing, _) -> []
 
-{- | The source a review's research loop gathers ('Gather.loopSource'),
+{- | The source a review's research loop gathers ('loopSource'),
 logged in the write of the loop's @notes.done@, before it: the hand-back of
 each of the loop's researchers, in the order they were spawned. A
 researcher is the loop's by the spawn logged with its span, on the line
@@ -2092,7 +2091,7 @@ gatheredBy :: [Envelope] -> Natural -> Event -> [Event]
 gatheredBy logged n event = case outcomeOf event of
     Just (scope, outcome)
         | Just loop <- (effects n scope outcome).notesOf
-        , Just kind <- Gather.loopSource loop ->
+        , Just kind <- loopSource loop ->
             [ReviewGathered Log.Gathered (Log.Body kind (handbacksIn loop))]
     _ -> []
   where

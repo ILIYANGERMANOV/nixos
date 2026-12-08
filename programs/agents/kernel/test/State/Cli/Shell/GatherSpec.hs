@@ -46,14 +46,12 @@ spec = describe "State.Cli.Shell gather" $ do
                 , ("linked_issue", "")
                 , ("earlier_threads", "")
                 ]
-    it "fails, logging nothing, when GitHub, a git fetch or ctx fails" $ do
-        let failing =
-                [ \w -> w {graphql = []}
-                , \w -> w {originShas = []}
-                , \w -> w {ctxDiffs = []}
-                ]
-        outcomes <- mapM gatherWith failing
-        outcomes `shouldSatisfy` all isLeft
+    it "fails, logging nothing, when GitHub fails" $
+        gatherWith (\w -> w {graphql = []}) >>= (`shouldSatisfy` isLeft)
+    it "fails, logging nothing, when a git fetch fails" $
+        gatherWith (\w -> w {originShas = []}) >>= (`shouldSatisfy` isLeft)
+    it "fails, logging nothing, when ctx fails" $
+        gatherWith (\w -> w {ctxDiffs = []}) >>= (`shouldSatisfy` isLeft)
   where
     gatherWith broken = do
         world <- newWorld
@@ -63,9 +61,13 @@ spec = describe "State.Cli.Shell gather" $ do
 pr :: Url
 pr = Url "https://github.com/o/r/pull/1"
 
+hexBase, hexHead :: Text
+hexBase = Text.replicate 40 "a"
+hexHead = Text.replicate 40 "b"
+
 base, head' :: Sha
-base = Sha (Text.replicate 40 "a")
-head' = Sha (Text.replicate 40 "b")
+base = Sha hexBase
+head' = Sha hexHead
 
 -- | GitHub holding the PR, origin both its commits, and ctx their diff.
 onGitHub :: World -> World
@@ -75,7 +77,7 @@ onGitHub w =
         , origin = Just "https://github.com/o/r"
         , originShas = [base]
         , originPulls = [(1, head')]
-        , ctxDiffs = [((Branch (Text.replicate 40 "a"), head'), diff)]
+        , ctxDiffs = [((Branch hexBase, head'), diff)]
         }
   where
     repo = fromMaybe (error "a repo") (parseRepo "o/r")
@@ -95,8 +97,8 @@ reply =
                         [ "pullRequest"
                             .= object
                                 [ "body" .= ("Fixes the parser." :: Text)
-                                , "baseRefOid" .= ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" :: Text)
-                                , "headRefOid" .= ("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" :: Text)
+                                , "baseRefOid" .= hexBase
+                                , "headRefOid" .= hexHead
                                 , "closingIssuesReferences" .= none
                                 , "reviews" .= none
                                 , "reviewThreads" .= none

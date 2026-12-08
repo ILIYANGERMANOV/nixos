@@ -3,6 +3,7 @@ module State.Review.GatherSpec (spec) where
 
 import Data.Aeson (Value, object, (.=))
 import Data.Aeson.Types (Pair)
+import Data.Either (isLeft)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
@@ -44,6 +45,7 @@ import State.Review.Gather (
  )
 import State.Review.Log (BodyKind (..), Change (..), DiffFile (..), Source (..))
 import State.Review.Render (Hunk (..))
+import State.Show (tshow)
 import State.Step.Artifact (
     PrAddress (..),
     Repo (..),
@@ -96,7 +98,7 @@ spec = describe "State.Review.Gather" $ do
                 ( object
                     ["data" .= object ["repository" .= object ["pullRequest" .= Nothing @Int]]]
                 )
-                `shouldSatisfy` either (const True) (const False)
+                `shouldSatisfy` isLeft
 
         it "gives the PR body and linked issues as sources" $
             fmap (take 2 . (.sources)) (fromPr <$> parseGather (reply [] []))
@@ -248,7 +250,7 @@ spec = describe "State.Review.Gather" $ do
 
         it "refuses a folder whose index and status disagree" $
             diffIndex folder {status = "M\tsrc/limiter.ts\n"}
-                `shouldSatisfy` either (const True) (const False)
+                `shouldSatisfy` isLeft
 
         it "reads back the hunks of any diff" $ hedgehog $ do
             files <-
@@ -400,15 +402,13 @@ diffOf files = (Text.concat indexRows, Text.unlines (concat sections))
     indexRows =
         [ pathText p
             <> " "
-            <> tshow' first
+            <> tshow first
             <> " "
-            <> tshow' (first + length section - 1)
+            <> tshow (first + length section - 1)
             <> "\n"
         | ((p, _), section, first) <- zip3 files sections starts
         ]
-    header h = "@@ -1,3 +" <> tshow' h.start <> "," <> tshow' h.count <> " @@"
-    tshow' :: (Show a) => a -> Text
-    tshow' = Text.pack . show
+    header h = "@@ -1,3 +" <> tshow h.start <> "," <> tshow h.count <> " @@"
 
 genHunk :: Gen Hunk
 genHunk =

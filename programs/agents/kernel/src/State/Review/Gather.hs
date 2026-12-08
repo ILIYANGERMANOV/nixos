@@ -34,9 +34,6 @@ module State.Review.Gather (
     -- * The diff index
     DiffFolder (..),
     diffIndex,
-
-    -- * The agents' sources
-    loopSource,
 ) where
 
 import Control.Monad (join, when, zipWithM)
@@ -58,7 +55,6 @@ import Data.Text.Read (decimal)
 import Data.Traversable (for)
 import Numeric (readOct)
 import Numeric.Natural (Natural)
-import State.Category.Flow (Name)
 import State.Review.Finding (
     Finding (..),
     FindingId,
@@ -87,7 +83,6 @@ import State.Step.Artifact (
     parseSha,
     shaText,
  )
-import State.Step.ReviewRun (contextLoop, riskLoop)
 
 -- * Queries
 
@@ -583,12 +578,3 @@ gitPath raw = case Text.stripPrefix "\"" raw >>= Text.stripSuffix "\"" of
         , ('"', '"')
         , ('\\', '\\')
         ]
-
--- * The agents' sources
-
--- | The source a loop of a review's gather writes from its researchers' hand-backs.
-loopSource :: Name -> Maybe BodyKind
-loopSource loop
-    | loop == contextLoop = Just CodeContext
-    | loop == riskLoop = Just Risk
-    | otherwise = Nothing

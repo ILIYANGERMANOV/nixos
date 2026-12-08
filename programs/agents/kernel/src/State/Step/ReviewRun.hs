@@ -10,6 +10,7 @@ module State.Step.ReviewRun (
     Outcome (..),
     contextLoop,
     riskLoop,
+    loopSource,
 ) where
 
 import Data.Aeson (Object, (.:), (.=))
@@ -20,6 +21,7 @@ import State.Category.Flow (Name)
 import State.Category.Step
 import State.Category.Ty (TyOf (..))
 import State.Requirement.Id (RequirementId)
+import State.Review.Log (BodyKind (..))
 import State.Review.Seed (
     DiffFacts (..),
     Sweep (..),
@@ -173,6 +175,13 @@ its researchers' hand-backs become its @risk@, and its notes end the gather.
 -}
 riskLoop :: Name
 riskLoop = "risk"
+
+-- | The source a loop of a review's gather writes from its researchers' hand-backs.
+loopSource :: Name -> Maybe BodyKind
+loopSource loop
+    | loop == contextLoop = Just CodeContext
+    | loop == riskLoop = Just Risk
+    | otherwise = Nothing
 
 deriving stock instance Show (Sing (s :: ReviewRunStep))
 deriving stock instance Show (Outcome (s :: ReviewRunStep) l)

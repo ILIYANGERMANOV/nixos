@@ -14,6 +14,7 @@ module Effects.Git (
     worktreePrune,
     Fetch (..),
     fetchCommit,
+    fetchRef,
     runGitIO,
 ) where
 
@@ -34,7 +35,7 @@ import Effectful (
 import Effectful.Dispatch.Dynamic (interpret, send)
 import Numeric.Natural (Natural)
 import State.Run.Event (Branch (..), Sha (..))
-import State.Show (firstLine)
+import State.Show (firstLine, tshow)
 import State.Step.Artifact (shaText)
 import System.Exit (ExitCode (..))
 import System.Process (readProcessWithExitCode)
@@ -131,9 +132,13 @@ runGitIO = interpret $ \_ -> \case
                             True -> pure (Right ())
                             False -> pure (Left (shaText sha <> " is not on origin's " <> ref))
       where
-        ref = case from of
-            ShaOnOrigin -> shaText sha
-            PullHead n -> "pull/" <> Text.pack (show n) <> "/head"
+        ref = fetchRef sha from
+
+-- | The ref @git fetch origin@ asks for to get the commit.
+fetchRef :: Sha -> Fetch -> Text
+fetchRef sha = \case
+    ShaOnOrigin -> shaText sha
+    PullHead n -> "pull/" <> tshow n <> "/head"
 
 hasCommit :: (IOE :> es) => Sha -> Eff es Bool
 hasCommit sha = isRight <$> git ["cat-file", "-e", shaText sha <> "^{commit}"]
