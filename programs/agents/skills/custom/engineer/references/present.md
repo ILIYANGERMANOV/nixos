@@ -65,7 +65,8 @@ cover the whole breakdown.
 
 ## A design (architect)
 
-The plan is a design in `deliver.md`'s sections. Replace items 4 to 6 with
-its diagram and its Design section, at the levels the talk settled. Item 7
+The plan is a design in
+`~/.claude/skills/architect/references/deliver.md`'s sections. Replace
+items 4 to 6 with its diagram and its Design section, at the levels the talk settled. Item 7
 reads the `## Considered options` table in your notes. Item 8 holds its
 Acceptance criteria.

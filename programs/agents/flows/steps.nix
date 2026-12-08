@@ -196,7 +196,7 @@ let
         ];
       };
       brief = architectStep {
-        task = "Brief: write the prompt for an engineer or a 10x to a markdown file in your notes directory, named `prompt-` and its topic, as the skill's Prompt says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.";
+        task = "Brief: write the prompt for an engineer or a 10x to `<notes>/prompt-<topic>.md`, `<topic>` a short name for what it builds, as the skill's Prompt says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.";
         tools = [
           "read"
           "edit"

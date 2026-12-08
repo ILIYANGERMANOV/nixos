@@ -536,6 +536,40 @@ spec = describe "State.Protocol.Advice" $ do
                                     ]
                                )
 
+        {- Every entry point (state next, state ask, resume, the spawn hook)
+        commits what 'due' names until it names nothing ("State.Cli.Shell"'s
+        settledRun), with GitHub's facts or none: so each entry here is one
+        such settle, under its own facts.
+        -}
+        it "appends_adopt_done_once_however_many_entry_points_settle_a_confirmed_design"
+            . hedgehog
+            $ do
+                talk <-
+                    concat
+                        <$> forAll
+                            ( Gen.list
+                                (Range.linear 0 3)
+                                ( Gen.element
+                                    [ [Took mempty (pickOf "architect" "explain"), stepTook ExplainDone]
+                                    , ticketWritten
+                                    ]
+                                )
+                            )
+                entries <-
+                    forAll (Gen.list (Range.linear 1 4) (Gen.choice [pure nothingRead, genFacts]))
+                let confirmed = knobs Balanced <> talk <> init (finalized "design.md")
+                    adopts = length . filter (== stepTook AdoptDone)
+                    -- Bounded, so a 'due' that never settles fails rather than hangs.
+                    settle facts = go (10 :: Int)
+                      where
+                        go 0 events = events
+                        go n events = case due facts (architectOf events) of
+                            Nothing -> events
+                            Just event -> go (n - 1) (events <> [event])
+                    settled = foldl (flip settle) confirmed entries
+                adopts settled - adopts confirmed === 1
+                settle nothingRead settled === settled
+
         it "writes the issue at the ticket step, its url recorded" $
             next
                 noFacts

@@ -365,7 +365,7 @@ RUN state record brief.written <path>
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
   Spawned engineers: 0 of 1 used, 1 left
-Brief: write the prompt for an engineer or a 10x to a markdown file in your notes directory, named `prompt-` and its topic, as the skill's Prompt says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
+Brief: write the prompt for an engineer or a 10x to `notes/prompt-<topic>.md`, `<topic>` a short name for what it builds, as the skill's Prompt says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
 
 == spawn/brief
 RUN state record spawn/brief.written <path>
@@ -378,7 +378,7 @@ RUN state record spawn/brief.written <path>
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
   Spawned engineers: 0 of 1 used, 1 left
-Brief: write the prompt for an engineer or a 10x to a markdown file in your notes directory, named `prompt-` and its topic, as the skill's Prompt says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
+Brief: write the prompt for an engineer or a 10x to `notes/prompt-<topic>.md`, `<topic>` a short name for what it builds, as the skill's Prompt says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
 
 == spawn_delegates
 RUN state brief engineer
@@ -403,7 +403,7 @@ RUN state record 10x/brief.written <path>
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
   Spawned engineers: 0 of 1 used, 1 left
-Brief: write the prompt for an engineer or a 10x to a markdown file in your notes directory, named `prompt-` and its topic, as the skill's Prompt says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
+Brief: write the prompt for an engineer or a 10x to `notes/prompt-<topic>.md`, `<topic>` a short name for what it builds, as the skill's Prompt says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
 
 == review/reviewers
 RUN end your turn
@@ -787,7 +787,7 @@ RUN state record brief.written <path>
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
   Spawned engineers: 0 of 1 used, 1 left
-Brief: write the prompt for an engineer or a 10x to a markdown file in your notes directory, named `prompt-` and its topic, as the skill's Prompt says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
+Brief: write the prompt for an engineer or a 10x to `notes/prompt-<topic>.md`, `<topic>` a short name for what it builds, as the skill's Prompt says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
 
 == spawn/brief
 RUN state record spawn/brief.written <path>
@@ -800,7 +800,7 @@ RUN state record spawn/brief.written <path>
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
   Spawned engineers: 0 of 1 used, 1 left
-Brief: write the prompt for an engineer or a 10x to a markdown file in your notes directory, named `prompt-` and its topic, as the skill's Prompt says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
+Brief: write the prompt for an engineer or a 10x to `notes/prompt-<topic>.md`, `<topic>` a short name for what it builds, as the skill's Prompt says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
 
 == spawn_delegates
 RUN state brief engineer
@@ -825,7 +825,7 @@ RUN state record 10x/brief.written <path>
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
   Spawned engineers: 0 of 1 used, 1 left
-Brief: write the prompt for an engineer or a 10x to a markdown file in your notes directory, named `prompt-` and its topic, as the skill's Prompt says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
+Brief: write the prompt for an engineer or a 10x to `notes/prompt-<topic>.md`, `<topic>` a short name for what it builds, as the skill's Prompt says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
 
 == review/reviewers
 RUN end your turn
@@ -1209,7 +1209,7 @@ RUN state record brief.written <path>
   Discussion questions: 0 of 500 used, 500 left
   Reviewers: 0 of 30 used, 30 left
   Spawned engineers: 0 of 1 used, 1 left
-Brief: write the prompt for an engineer or a 10x to a markdown file in your notes directory, named `prompt-` and its topic, as the skill's Prompt says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
+Brief: write the prompt for an engineer or a 10x to `notes/prompt-<topic>.md`, `<topic>` a short name for what it builds, as the skill's Prompt says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
 
 == spawn/brief
 RUN state record spawn/brief.written <path>
@@ -1222,7 +1222,7 @@ RUN state record spawn/brief.written <path>
   Discussion questions: 0 of 500 used, 500 left
   Reviewers: 0 of 30 used, 30 left
   Spawned engineers: 0 of 1 used, 1 left
-Brief: write the prompt for an engineer or a 10x to a markdown file in your notes directory, named `prompt-` and its topic, as the skill's Prompt says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
+Brief: write the prompt for an engineer or a 10x to `notes/prompt-<topic>.md`, `<topic>` a short name for what it builds, as the skill's Prompt says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
 
 == spawn_delegates
 RUN state brief engineer
@@ -1247,7 +1247,7 @@ RUN state record 10x/brief.written <path>
   Discussion questions: 0 of 500 used, 500 left
   Reviewers: 0 of 30 used, 30 left
   Spawned engineers: 0 of 1 used, 1 left
-Brief: write the prompt for an engineer or a 10x to a markdown file in your notes directory, named `prompt-` and its topic, as the skill's Prompt says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
+Brief: write the prompt for an engineer or a 10x to `notes/prompt-<topic>.md`, `<topic>` a short name for what it builds, as the skill's Prompt says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
 
 == review/reviewers
 RUN end your turn

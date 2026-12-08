@@ -201,9 +201,10 @@ engineer's Propose on the design, then hands it back to the talk.
    notes so far, then the questions the talk skipped.
 2. **Propose.** Write the design in
    `${CLAUDE_SKILL_DIR}/references/deliver.md`'s sections, at the levels the
-   talk settled. `plan.done <path>` registers it as the run's plan. The
-   refine passes review it. You alone edit the design. A finding you reject
-   for a real alternative goes into its `## Alternatives considered`. Log
+   talk settled. `state record plan.done <path>` registers it as the run's
+   plan. The refine passes review it. You alone edit the design. A finding
+   you reject for a real alternative goes into its `## Alternatives
+   considered`. Log
    every row, taken or not, in your notes' `## Considered options` table,
    `| Pass | Finding | Taken? | Why |`. `present` follows
    `~/.claude/skills/engineer/references/present.md` and its design
@@ -243,10 +244,16 @@ none, it is the talk's settled decisions.
    it. Given prompts have no cap. One spawned engineer per run: another
    needs the user's yes, then `state record extend <why>`. A 10x prompt is
    always given: you never spawn a 10x.
-3. **Brief.** Write the prompt as `brief` says and `deliver.md`'s Prompt
-   lists. The design was confirmed at finalize, so there is no second
-   confirm: record `written` with the file's path. A given prompt ends your
-   turn: the prompt in one code block, then its path.
+3. **Brief.** Write the prompt to `<notes>/prompt-<topic>.md` as `brief`
+   says and `${CLAUDE_SKILL_DIR}/references/deliver.md`'s Prompt lists. The
+   design was confirmed at finalize, so there is no second confirm. Record
+   the file's path with the command for its kind:
+   - a given engineer's prompt: `state record brief.written <path>`
+   - a spawned engineer's prompt: `state record spawn/brief.written <path>`
+   - a 10x prompt: `state record 10x/brief.written <path>`
+
+   A given prompt ends your turn: the prompt in one code block, then its
+   path.
 4. **Spawn.** At `spawn_delegates`, spawn the engineer as its option says,
    with the prompt as its brief, naming its worktree.
    - `Base:` the branch its PR merges into, `main` unless the talk names one.
