@@ -1,5 +1,6 @@
-{- | A worktree as git reports it: its git dir, HEAD, branch, and the
-@--numstat@ of HEAD against each base that origin has. Or no git on the
+{- | A worktree as git reports it: its git dir, HEAD, branch, the
+@--numstat@ of HEAD against each base that origin has, and the commits it
+has and origin can send. Or no git on the
 @PATH@ at all. A directory in one of the other worktrees ('OtherTops') is
 in that one; a worktree added or removed joins or leaves them, its
 directories on the disk with it. Every worktree shares HEAD and branch.
@@ -21,7 +22,8 @@ import Effectful (Eff, (:>))
 import Effectful.Dispatch.Dynamic (interpret)
 import Effectful.Exception (throwIO)
 import Effectful.State.Static.Local (State, get, gets, modify)
-import Effects.Git (Git (..))
+import Effects.Git (Fetch (..), Git (..))
+import Numeric.Natural (Natural)
 import State.Run.Event (Branch (..), Sha (..))
 import System.FilePath (splitDirectories, takeDirectory, (</>))
 import System.IO.Error (doesNotExistErrorType, mkIOError)
@@ -35,6 +37,12 @@ data Worktree = Worktree
     -- ^ By base branch; a base origin lacks fails as git does.
     , origin :: Maybe Text
     -- ^ The URL of the remote @origin@ every worktree shares, if there is one.
+    , history :: [Sha]
+    -- ^ The repo's commits besides HEAD.
+    , onOrigin :: [Sha]
+    -- ^ The commits origin serves by sha.
+    , pullHeads :: [(Natural, Sha)]
+    -- ^ Origin's @pull/<n>/head@ refs, each at its PR's head.
     }
 
 -- | The other worktrees' tops, each with its git dir at its top's @.git@.
@@ -127,6 +135,39 @@ runGitScripted worktree = interpret $ \_ -> \case
         dirs <- gets @Disk (.dirs)
         Right ()
             <$ modify (\(OtherTops tops) -> OtherTops (filter (`Set.member` dirs) tops))
+    -- A fetched commit is not kept: a second fetch of it fetches again, to the same end.
+    FetchCommit sha@(Sha text) from
+        | Just sha == worktree.head || sha `elem` worktree.history -> pure (Right ())
+        | otherwise -> pure $ case (worktree.origin, from) of
+            (Nothing, _) ->
+                Left
+                    ( "git fetch --quiet origin "
+                        <> ref
+                        <> ": fatal: 'origin' does not appear to be a git repository"
+                    )
+            (Just _, ShaOnOrigin)
+                | sha `elem` worktree.onOrigin -> Right ()
+                | otherwise ->
+                    Left
+                        ( "git fetch --quiet origin "
+                            <> ref
+                            <> ": fatal: remote error: upload-pack: not our ref "
+                            <> text
+                        )
+            (Just _, PullHead n) -> case lookup n worktree.pullHeads of
+                Just tip | tip == sha -> Right ()
+                Just _ -> Left (text <> " is not on origin's " <> ref)
+                Nothing ->
+                    Left
+                        ( "git fetch --quiet origin "
+                            <> ref
+                            <> ": fatal: couldn't find remote ref "
+                            <> ref
+                        )
+      where
+        ref = case from of
+            ShaOnOrigin -> text
+            PullHead n -> "pull/" <> Text.pack (show n) <> "/head"
 
 -- | The git dir of the worktree the current directory is in.
 gitDirHere ::

@@ -1,6 +1,6 @@
 {- | What the shell reads of the worktree from git, and the worktrees it
-adds and removes for child runs: the git on PATH, run in the current
-directory. A failed git command is the first line of why.
+adds and removes for child runs, and the commits it fetches for a review:
+the git on PATH, run in the current directory. A failed git command is the first line of why.
 -}
 module Effects.Git (
     Git (..),
@@ -12,9 +12,12 @@ module Effects.Git (
     worktreeAdd,
     worktreeRemove,
     worktreePrune,
+    Fetch (..),
+    fetchCommit,
     runGitIO,
 ) where
 
+import Data.Either (isRight)
 import Data.Field qualified as Field
 import Data.Functor (void)
 import Data.Text (Text)
@@ -29,8 +32,10 @@ import Effectful (
     (:>),
  )
 import Effectful.Dispatch.Dynamic (interpret, send)
+import Numeric.Natural (Natural)
 import State.Run.Event (Branch (..), Sha (..))
 import State.Show (firstLine)
+import State.Step.Artifact (shaText)
 import System.Exit (ExitCode (..))
 import System.Process (readProcessWithExitCode)
 
@@ -43,8 +48,17 @@ data Git :: Effect where
     WorktreeAdd :: FilePath -> Sha -> Git m (Either Text ())
     WorktreeRemove :: FilePath -> Git m (Either Text ())
     WorktreePrune :: Git m (Either Text ())
+    FetchCommit :: Sha -> Fetch -> Git m (Either Text ())
 
 type instance DispatchOf Git = Dynamic
+
+-- | What to fetch from origin to get a commit.
+data Fetch
+    = -- | The commit by its sha, as GitHub serves any commit a ref reaches.
+      ShaOnOrigin
+    | -- | GitHub's ref @pull/<n>/head@, which reaches a PR's head: from a fork too.
+      PullHead Natural
+    deriving stock (Eq, Show)
 
 -- | The worktree's absolute top directory, or why git found none.
 toplevel :: (Git :> es) => Eff es (Either Text FilePath)
@@ -85,6 +99,12 @@ worktreeRemove = send . WorktreeRemove
 worktreePrune :: (Git :> es) => Eff es (Either Text ())
 worktreePrune = send WorktreePrune
 
+{- | The commit in this repo: already here, or fetched from origin. Or why
+not, as for a ref origin lacks or one that no longer reaches the commit.
+-}
+fetchCommit :: (Git :> es) => Sha -> Fetch -> Eff es (Either Text ())
+fetchCommit sha = send . FetchCommit sha
+
 runGitIO :: (IOE :> es) => Eff (Git : es) a -> Eff es a
 runGitIO = interpret $ \_ -> \case
     Toplevel -> fmap (Text.unpack . Text.strip) <$> git ["rev-parse", "--show-toplevel"]
@@ -100,6 +120,23 @@ runGitIO = interpret $ \_ -> \case
         void <$> git ["worktree", "add", "--detach", Text.pack path, sha]
     WorktreeRemove path -> void <$> git ["worktree", "remove", "--force", Text.pack path]
     WorktreePrune -> void <$> git ["worktree", "prune"]
+    FetchCommit sha from ->
+        hasCommit sha >>= \case
+            True -> pure (Right ())
+            False ->
+                git ["fetch", "--quiet", "origin", ref] >>= \case
+                    Left why -> pure (Left why)
+                    Right _ ->
+                        hasCommit sha >>= \case
+                            True -> pure (Right ())
+                            False -> pure (Left (shaText sha <> " is not on origin's " <> ref))
+      where
+        ref = case from of
+            ShaOnOrigin -> shaText sha
+            PullHead n -> "pull/" <> Text.pack (show n) <> "/head"
+
+hasCommit :: (IOE :> es) => Sha -> Eff es Bool
+hasCommit sha = isRight <$> git ["cat-file", "-e", shaText sha <> "^{commit}"]
 
 -- | Stdout, or the first line of why git failed.
 git :: (IOE :> es) => [Text] -> Eff es (Either Text Text)

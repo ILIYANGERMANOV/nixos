@@ -156,6 +156,7 @@ import Data.Time (NominalDiffTime, UTCTime (..), addUTCTime, fromGregorian)
 import Data.Word (Word8)
 import Doubles.Clock (runClockFixed)
 import Doubles.Console (Streams (..), runConsoleCaptured)
+import Doubles.Ctx (runCtxScripted)
 import Doubles.Environment (runEnvironmentGiven)
 import Doubles.FileSystem (Disk (..), runFileSystemInMemory)
 import Doubles.Gh (printedPr, runGhScripted)
@@ -178,6 +179,7 @@ import Doubles.Random (runRandomFixed)
 import Effectful (Eff, runPureEff)
 import Effectful.Error.Static (runErrorNoCallStack)
 import Effectful.State.Static.Local (runState)
+import Effects.Ctx (CtxDiff)
 import Effects.Store.Connection (OpenRefusal)
 import Numeric.Natural (Natural)
 import State.Category.Flow (roleText)
@@ -186,6 +188,7 @@ import State.Cli.Shell qualified as Shell
 import State.Protocol.Advice (PrView (..), PullRequest (..), Readiness (..))
 import State.Protocol.Record (Slot, fillWith)
 import State.Protocol.SlotFill (filler)
+import State.Review.Gather (GraphQl)
 import State.Review.Reviewer (parseReviewerId)
 import State.Run.Codec (eventType)
 import State.Run.Event (
@@ -229,6 +232,14 @@ data World = World
     , branch :: Maybe Branch
     , commits :: Int
     , pr :: PrView
+    , graphql :: [(GraphQl, Value)]
+    -- ^ GitHub's reply to each GraphQL query; any other is an outage.
+    , originShas :: [Sha]
+    -- ^ The commits origin serves by sha that the repo lacks.
+    , originPulls :: [(Natural, Sha)]
+    -- ^ Origin's @pull/<n>/head@ refs, each at its PR's head.
+    , ctxDiffs :: [((Sha, Sha), CtxDiff)]
+    -- ^ What @ctx diff <base> <head>@ writes for each pair; any other fails.
     , clock :: UTCTime
     , entropy :: [Word8]
     }
@@ -259,6 +270,10 @@ newWorld = do
             , branch = Just (Branch "feat")
             , commits = 0
             , pr = PrViewFailed "no pull requests found for branch \"feat\"\n"
+            , graphql = []
+            , originShas = []
+            , originPulls = []
+            , ctxDiffs = []
             , clock = UTCTime (fromGregorian 2026 11 13) 0
             , entropy = cycle [0 .. 255]
             }
@@ -340,7 +355,8 @@ withDoubles input program w =
                 . runState w.disk
                 . runState (OtherTops w.others)
                 . runFileSystemInMemory
-                . runGhScripted w.branch w.pr
+                . runCtxScripted w.ctxDiffs
+                . runGhScripted w.branch w.pr w.graphql
                 . (if w.gitOnPath then runGitScripted (worktreeOf w) else runGitMissing)
                 . runErrorNoCallStack @OpenRefusal
                 . runState w.runs
@@ -364,6 +380,9 @@ worktreeOf w =
                 )
             ]
         , origin = w.origin
+        , history = map headOf [0 .. w.commits - 1]
+        , onOrigin = w.originShas
+        , pullHeads = w.originPulls
         }
 
 -- | HEAD after this many commits on @feat@; 0 is @main@'s.

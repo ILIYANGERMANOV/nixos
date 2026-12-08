@@ -51,6 +51,7 @@ import Effects.Clock (Clock, runClockIO)
 import Effects.Clock qualified as Clock
 import Effects.Console (Console, runConsoleIO)
 import Effects.Console qualified as Console
+import Effects.Ctx (Ctx, runCtxIO)
 import Effects.Environment (Environment, lookupEnv, runEnvironmentIO)
 import Effects.FileSystem (RoFileSystem, WrFileSystem, runFileSystemIO)
 import Effects.FileSystem qualified as FileSystem
@@ -442,6 +443,7 @@ import System.Posix.Env.ByteString qualified as Posix
 type Shell es =
     ( Clock :> es
     , Console :> es
+    , Ctx :> es
     , Environment :> es
     , Error OpenRefusal :> es
     , Gh :> es
@@ -471,7 +473,7 @@ runArgvIO program = do
             let (durability, rest) = storeDurability decoded
              in runShellIO durability (program rest)
 
--- | A shell program against the real world: the process, its files, git and GitHub.
+-- | A shell program against the real world: the process, its files, git, ctx and GitHub.
 runShellIO ::
     Durability ->
     Eff
@@ -480,6 +482,7 @@ runShellIO ::
          , Error OpenRefusal
          , Git
          , Gh
+         , Ctx
          , WrFileSystem
          , RoFileSystem
          , Environment
@@ -496,6 +499,7 @@ runShellIO durability =
             . runConsoleIO
             . runEnvironmentIO
             . runFileSystemIO
+            . runCtxIO
             . runGhIO
             . runGitIO
             . runErrorNoCallStack

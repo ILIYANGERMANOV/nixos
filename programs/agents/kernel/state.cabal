@@ -57,6 +57,7 @@ library
     Data.Tsv
     Effects.Clock
     Effects.Console
+    Effects.Ctx
     Effects.Environment
     Effects.FileSystem
     Effects.Gh
@@ -200,12 +201,14 @@ test-suite state-test
     Data.TsvSpec
     Doubles.Clock
     Doubles.Console
+    Doubles.Ctx
     Doubles.Environment
     Doubles.FileSystem
     Doubles.Gh
     Doubles.Git
     Doubles.Log
     Doubles.Random
+    Effects.CtxSpec
     Effects.FileSystemSpec
     Effects.GitSpec
     Effects.LogSpec
@@ -215,6 +218,7 @@ test-suite state-test
     Effects.Store.Projected
     Effects.Store.ProjectionSpec
     Effects.Store.ReadSpec
+    Effects.TempRepo
     SpecHook
     State.ArchitectureSpec
     State.ArtifactSpec

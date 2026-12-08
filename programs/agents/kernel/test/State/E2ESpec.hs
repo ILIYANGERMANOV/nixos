@@ -6064,6 +6064,8 @@ withRepo test = withSystemTempDirectory "state-e2e" $ \root -> do
             , ("GIT_AUTHOR_EMAIL", "e2e@example.com")
             , ("GIT_COMMITTER_NAME", "e2e")
             , ("GIT_COMMITTER_EMAIL", "e2e@example.com")
+            , -- ctx's store, own to the test: a darwin build shares /tmp.
+              ("CTX_STORE", root </> "ctx")
             ]
         -- An agent session running the suite exports these; a test needing
         -- one sets it with `exporting`.

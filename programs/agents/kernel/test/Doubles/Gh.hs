@@ -1,16 +1,17 @@
 {- | GitHub as scripted: what @gh pr view@ does, which the shell reads with the
-real parser.
+real parser, and the replies to GraphQL queries.
 -}
 module Doubles.Gh (runGhScripted, printedPr) where
 
-import Data.Aeson (encode, object, (.=))
+import Data.Aeson (Value, encode, object, (.=))
 import Data.ByteString.Lazy qualified as LBS
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8)
 import Effectful (Eff)
 import Effectful.Dispatch.Dynamic (interpret)
-import Effects.Gh (Gh (..))
+import Effectful.Exception (throwIO)
+import Effects.Gh (Gh (..), GhOutage (..))
 import State.Protocol.Advice (
     PrRef (..),
     PrView (..),
@@ -18,16 +19,21 @@ import State.Protocol.Advice (
     Readiness (..),
     pullRequestOf,
  )
+import State.Review.Gather (GraphQl)
 import State.Run.Event (Branch (..), DraftPr (..), Url (..))
 
 {- | GitHub holding this PR view, read in a worktree on this branch, or on a
 detached HEAD for 'Nothing'. A branch read on a detached HEAD fails as gh
 does. A read by URL gets the PR only when it is that PR's, else gh's
 not-found; a view that names no PR (a failure, a timeout) is what any read
-gets.
+gets. A GraphQL query gets its scripted reply; any other is an outage.
 -}
-runGhScripted :: Maybe Branch -> PrView -> Eff (Gh : es) a -> Eff es a
-runGhScripted branch reply = interpret $ \_ -> \case
+runGhScripted ::
+    Maybe Branch -> PrView -> [(GraphQl, Value)] -> Eff (Gh : es) a -> Eff es a
+runGhScripted branch reply replies = interpret $ \_ -> \case
+    GraphQlQuery query -> case lookup query replies of
+        Just answer -> pure answer
+        Nothing -> throwIO (GhOutage "gh api graphql: HTTP 502: Bad Gateway\n")
     PrView BranchPr -> pure $ case branch of
         Just _ -> reply
         Nothing ->
