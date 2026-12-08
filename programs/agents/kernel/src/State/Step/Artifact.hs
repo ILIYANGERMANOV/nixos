@@ -65,6 +65,7 @@ module State.Step.Artifact (
     topicText,
     judgementText,
     judgementName,
+    judgementLabel,
     areaText,
     areaName,
     planName,
@@ -548,6 +549,13 @@ judgementName = \case
     Met -> "met"
     NotMet -> "not_met"
     Unverified -> "unverified"
+
+-- | As a reviewer's hand-back and the posted review spell it, for people.
+judgementLabel :: Judgement -> Text
+judgementLabel = \case
+    Met -> "Met"
+    NotMet -> "Not met"
+    Unverified -> "Unverified"
 
 -- | As the CLI and a hand-back spell it.
 areaText :: Area -> Text

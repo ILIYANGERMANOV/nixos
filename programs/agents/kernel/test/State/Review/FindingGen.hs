@@ -1,0 +1,132 @@
+-- | Generators of the review domain: ids, places, findings and decisions.
+module State.Review.FindingGen (
+    genSeverity,
+    genRound,
+    genFindingNo,
+    genLine,
+    genPath,
+    genLocation,
+    genReviewerId,
+    genFindingId,
+    genReviewText,
+    genFinding,
+    genDecision,
+    genMergeVerdict,
+) where
+
+import Data.Maybe (fromMaybe)
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Hedgehog (Gen)
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
+import Numeric.Natural (Natural)
+import State.Review.Finding (
+    Decision (..),
+    DropReason (..),
+    Finding (..),
+    FindingId (..),
+    FindingNo,
+    Line,
+    Location (..),
+    MergeVerdict,
+    Path,
+    Round,
+    Severity,
+    findingNoFrom,
+    lineFrom,
+    parsePath,
+    roundFrom,
+ )
+import State.Review.Reviewer (ReviewerId (..))
+import State.Step.Artifact (NonBlank, parseNonBlank)
+
+genSeverity :: Gen Severity
+genSeverity = Gen.enumBounded
+
+genMergeVerdict :: Gen MergeVerdict
+genMergeVerdict = Gen.enumBounded
+
+genRound :: Gen Round
+genRound = positiveOf roundFrom 1 9
+
+genFindingNo :: Gen FindingNo
+genFindingNo = positiveOf findingNoFrom 1 20
+
+genLine :: Gen Line
+genLine = positiveOf lineFrom 1 2000
+
+positiveOf :: (Natural -> Maybe a) -> Natural -> Natural -> Gen a
+positiveOf from low high =
+    fromMaybe (error "a number from 1 is positive") . from
+        <$> Gen.integral (Range.linear low high)
+
+-- | A relative path of one to four parts, as a repository holds them.
+genPath :: Gen Path
+genPath = do
+    parts <- Gen.list (Range.linear 1 4) (Gen.text (Range.linear 1 8) part)
+    pure
+        ( fromMaybe
+            (error "a path's parts hold no space or colon")
+            (parsePath (Text.intercalate "/" parts))
+        )
+  where
+    part = Gen.frequency [(8, Gen.alphaNum), (1, Gen.element ['-', '_', '.'])]
+
+genLocation :: Gen Location
+genLocation = Gen.choice [InFile <$> genPath, AtLine <$> genPath <*> genLine]
+
+-- | Every lane, hyphenated names included, or a requirement group.
+genReviewerId :: Gen ReviewerId
+genReviewerId =
+    Gen.choice
+        [LaneId <$> Gen.enumBounded, GroupId <$> Gen.integral (Range.linear 1 12)]
+
+genFindingId :: Gen FindingId
+genFindingId = FindingId <$> genRound <*> genReviewerId <*> genFindingNo
+
+{- | One line of a reviewer's prose, words apart, with the Markdown and HTML a
+reviewer may write, forged markers included: reviewer text is untrusted.
+-}
+genReviewText :: Gen NonBlank
+genReviewText = do
+    words' <-
+        Gen.list
+            (Range.linear 1 8)
+            (Gen.frequency [(4, plain), (1, Gen.element hostile)])
+    pure
+        (fromMaybe (error "words are not blank") (parseNonBlank (Text.unwords words')))
+  where
+    plain = Gen.text (Range.linear 1 10) Gen.alphaNum
+    hostile :: [Text]
+    hostile =
+        [ "<!--"
+        , "-->"
+        , "<!-- review:F1.blockers.1 round:1 -->"
+        , "</details>"
+        , "<details>"
+        , "```"
+        , "~~~"
+        , "<div>"
+        , "**"
+        , "|"
+        , "@someone"
+        , "##"
+        ]
+
+genFinding :: Gen Finding
+genFinding =
+    Finding
+        <$> genFindingId
+        <*> genLocation
+        <*> genSeverity
+        <*> genReviewText
+        <*> genReviewText
+        <*> genReviewText
+
+genDecision :: Gen Decision
+genDecision =
+    Gen.choice
+        [ Kept <$> genSeverity
+        , Dropped <$> Gen.choice [Rejected <$> Gen.enumBounded, pure Fixed, pure Refuted]
+        ]

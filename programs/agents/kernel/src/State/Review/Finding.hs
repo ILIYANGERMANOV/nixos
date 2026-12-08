@@ -1,0 +1,272 @@
+{-# LANGUAGE DerivingVia #-}
+
+{- | A review's findings: where each sits, how bad it is, what the lead
+decided, and the merge verdict the kept ones give. Also the marker a posted
+comment carries, so a later round reads its own threads back.
+-}
+module State.Review.Finding (
+    Severity (..),
+    severityText,
+    parseSeverity,
+    Round,
+    roundFrom,
+    roundNumber,
+    roundText,
+    parseRound,
+    FindingNo,
+    findingNoFrom,
+    findingNoText,
+    parseFindingNo,
+    Line,
+    lineFrom,
+    lineNumber,
+    lineText,
+    parseLine,
+    Path,
+    pathText,
+    parsePath,
+    Location (..),
+    locationText,
+    parseLocation,
+    FindingId (..),
+    findingIdText,
+    parseFindingId,
+    Origin (..),
+    origin,
+    Finding (..),
+    lane,
+    Decision (..),
+    DropReason (..),
+    NewReason (..),
+    NewDecision (..),
+    newDecision,
+    MergeVerdict (..),
+    severityVerdict,
+    mergeVerdict,
+    renderMarker,
+    parseMarker,
+) where
+
+import Data.Char (isSpace)
+import Data.Semigroup qualified as Semigroup
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Read (decimal)
+import Numeric.Natural (Natural)
+import State.Category.Fuel (parseByName)
+import State.Review.Reviewer (ReviewerId, parseReviewerId, reviewerIdText)
+import State.Show (tshow)
+import State.Step.Artifact (NonBlank, breaksLine)
+
+-- | Ordered best to worst, like 'MergeVerdict', so the worst is the 'max'.
+data Severity = Nit | Minor | Major | Blocker
+    deriving stock (Eq, Ord, Show, Enum, Bounded)
+
+-- | As a hand-back and the posted review spell it: @Major@.
+severityText :: Severity -> Text
+severityText = \case
+    Nit -> "Nit"
+    Minor -> "Minor"
+    Major -> "Major"
+    Blocker -> "Blocker"
+
+-- | The exact word in any case: @major@ reads as 'Major', @maj@ as nothing.
+parseSeverity :: Text -> Maybe Severity
+parseSeverity = parseByName (Text.toLower . severityText) . Text.toLower
+
+-- | A review round of one PR, from 1. Built by 'roundFrom' and 'parseRound' alone.
+newtype Round = Round Natural
+    deriving stock (Eq, Ord, Show)
+
+roundFrom :: Natural -> Maybe Round
+roundFrom = fmap Round . positive
+
+roundNumber :: Round -> Natural
+roundNumber (Round n) = n
+
+roundText :: Round -> Text
+roundText = tshow . roundNumber
+
+parseRound :: Text -> Maybe Round
+parseRound = fmap Round . parsePositive
+
+-- | A finding's number within its reviewer's findings of one round, from 1.
+newtype FindingNo = FindingNo Natural
+    deriving stock (Eq, Ord, Show)
+
+findingNoFrom :: Natural -> Maybe FindingNo
+findingNoFrom = fmap FindingNo . positive
+
+findingNoText :: FindingNo -> Text
+findingNoText (FindingNo n) = tshow n
+
+parseFindingNo :: Text -> Maybe FindingNo
+parseFindingNo = fmap FindingNo . parsePositive
+
+{- | A line of a file on the diff's new (right) side, from 1, as a unified
+diff's @+start@ counts it.
+-}
+newtype Line = Line Natural
+    deriving stock (Eq, Ord, Show)
+
+lineFrom :: Natural -> Maybe Line
+lineFrom = fmap Line . positive
+
+lineNumber :: Line -> Natural
+lineNumber (Line n) = n
+
+lineText :: Line -> Text
+lineText = tshow . lineNumber
+
+parseLine :: Text -> Maybe Line
+parseLine = fmap Line . parsePositive
+
+positive :: Natural -> Maybe Natural
+positive n
+    | n > 0 = Just n
+    | otherwise = Nothing
+
+-- | A decimal from 1 with no leading zero: one number has one spelling.
+parsePositive :: Text -> Maybe Natural
+parsePositive raw = case decimal raw of
+    Right (n, "") | n > 0, tshow n == raw -> Just n
+    _ -> Nothing
+
+{- | A file's path in the repository, as a reviewer writes it. No space, so a
+hand-back line splits on spaces, and no colon, so @path:line@ reads one way.
+A path with a colon is rare enough to refuse.
+-}
+newtype Path = Path Text
+    deriving stock (Eq, Ord, Show)
+
+pathText :: Path -> Text
+pathText (Path text) = text
+
+parsePath :: Text -> Maybe Path
+parsePath raw
+    | Text.null raw || Text.any unfit raw = Nothing
+    | otherwise = Just (Path raw)
+  where
+    unfit c = isSpace c || breaksLine c || c == ':'
+
+-- | Where a finding sits: a whole file, or one line of it.
+data Location = InFile Path | AtLine Path Line
+    deriving stock (Eq, Show)
+
+-- | @path@ or @path:line@.
+locationText :: Location -> Text
+locationText = \case
+    InFile path -> pathText path
+    AtLine path line -> pathText path <> ":" <> lineText line
+
+parseLocation :: Text -> Maybe Location
+parseLocation raw = case Text.breakOnEnd ":" raw of
+    ("", _) -> InFile <$> parsePath raw
+    (pathColon, line) -> AtLine <$> parsePath (Text.dropEnd 1 pathColon) <*> parseLine line
+
+{- | A finding's id across the whole review: the round it was raised in, its
+reviewer and its number there. Spelled @<round>.<reviewer>.<n>@, @2.blockers.1@.
+-}
+data FindingId = FindingId {round :: Round, reviewer :: ReviewerId, n :: FindingNo}
+    deriving stock (Eq, Ord, Show)
+
+findingIdText :: FindingId -> Text
+findingIdText fid =
+    Text.intercalate
+        "."
+        [roundText fid.round, reviewerIdText fid.reviewer, findingNoText fid.n]
+
+-- | A reviewer's id holds no dot, so the parts split one way.
+parseFindingId :: Text -> Maybe FindingId
+parseFindingId raw = case Text.splitOn "." raw of
+    [r, slot, k] -> FindingId <$> parseRound r <*> parseReviewerId slot <*> parseFindingNo k
+    _ -> Nothing
+
+-- | Whether a finding was raised in the round under review or an earlier one.
+data Origin = ThisRound | Earlier Round
+    deriving stock (Eq, Show)
+
+-- | Derived from the id, so it cannot contradict it. The id's round is never past the current one.
+origin :: Round -> FindingId -> Origin
+origin current fid
+    | fid.round == current = ThisRound
+    | otherwise = Earlier fid.round
+
+-- | One problem a reviewer raised, with the severity the reviewer gave it.
+data Finding = Finding
+    { id :: FindingId
+    , location :: Location
+    , severity :: Severity
+    , title :: NonBlank
+    , why :: NonBlank
+    , fix :: NonBlank
+    }
+    deriving stock (Eq, Show)
+
+-- | The reviewer, its lane or group, that raised the finding.
+lane :: Finding -> ReviewerId
+lane finding = finding.id.reviewer
+
+-- | The lead's call on one finding, this round's or earlier: kept with a severity it may change, or dropped.
+data Decision = Kept Severity | Dropped DropReason
+    deriving stock (Eq, Show)
+
+{- | Why a finding is dropped: a new finding the lead rejects, or an earlier
+thread fixed since or refuted by the author's reply.
+-}
+data DropReason = Rejected NewReason | Fixed | Refuted
+    deriving stock (Eq, Show)
+
+-- | Why the lead rejects a finding raised this round.
+data NewReason = NotReproduced | Duplicate | OutOfScope | NoRule
+    deriving stock (Eq, Show, Enum, Bounded)
+
+{- | The lead's call on a finding raised this round: nothing has changed
+since it was raised, so it cannot be fixed or refuted.
+-}
+data NewDecision = KeepNew Severity | Reject NewReason
+    deriving stock (Eq, Show)
+
+newDecision :: NewDecision -> Decision
+newDecision = \case
+    KeepNew severity -> Kept severity
+    Reject reason -> Dropped (Rejected reason)
+
+{- | What the kept findings say about merging, best to worst. Joining takes
+the worse, and 'Mergeable' is the identity: no finding, nothing blocks.
+Requirement verdicts never enter it.
+-}
+data MergeVerdict = Mergeable | ChangesNeeded | DontMerge
+    deriving stock (Eq, Ord, Show, Enum, Bounded)
+    deriving (Semigroup, Monoid) via (Semigroup.Max MergeVerdict)
+
+severityVerdict :: Severity -> MergeVerdict
+severityVerdict = \case
+    Blocker -> DontMerge
+    Major -> ChangesNeeded
+    Minor -> Mergeable
+    Nit -> Mergeable
+
+-- | The worst verdict the kept severities give.
+mergeVerdict :: (Foldable t) => t Severity -> MergeVerdict
+mergeVerdict = foldMap severityVerdict
+
+{- | The HTML comment that closes a posted finding: its id, and the round that
+posted it. @<!-- review:F2.blockers.1 round:3 -->@. No part holds @--@ or
+@>@, so the comment is well formed.
+-}
+renderMarker :: FindingId -> Round -> Text
+renderMarker fid posted =
+    "<!-- review:F" <> findingIdText fid <> " round:" <> roundText posted <> " -->"
+
+{- | The marker on a comment body's last line that is not blank, and nothing
+else on it. A marker inside the reviewer's text above it is never read.
+-}
+parseMarker :: Text -> Maybe (FindingId, Round)
+parseMarker body = case reverse (filter (not . Text.all isSpace) (Text.lines body)) of
+    final : _ -> do
+        inner <- Text.stripPrefix "<!-- review:F" final >>= Text.stripSuffix " -->"
+        case Text.splitOn " round:" inner of
+            [fid, posted] -> (,) <$> parseFindingId fid <*> parseRound posted
+            _ -> Nothing
+    [] -> Nothing

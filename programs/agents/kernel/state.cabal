@@ -102,6 +102,7 @@ library
     State.Protocol.Relay
     State.Requirement
     State.Requirement.Id
+    State.Review.Finding
     State.Review.Reviewer
     State.Review.Seed
     State.Role
@@ -261,6 +262,8 @@ test-suite state-test
     State.Protocol.RelaySpec
     State.Protocol.SlotFill
     State.RequirementSpec
+    State.Review.FindingGen
+    State.Review.FindingSpec
     State.Review.SeedSpec
     State.RoleSpec
     State.Run.AskSpec
