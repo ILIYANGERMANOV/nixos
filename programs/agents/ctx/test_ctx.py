@@ -4,7 +4,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from ctx import Files, main, materialize, repo_slug
+from ctx import Files, main, matches, materialize, repo_slug, rule_paths
+from hypothesis import given
+from hypothesis import strategies as st
 
 IDENTITY = ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false")
 
@@ -81,7 +83,16 @@ def test_manifest_counts_each_files_lines(
     assert rows == {
         name: len((folder / name).read_text().splitlines()) for name in rows
     }
-    assert set(rows) == {"index", "status", "stat", "log", "diff"}
+    assert set(rows) == {
+        "index",
+        "status",
+        "stat",
+        "log",
+        "rules",
+        "similar",
+        "generated",
+        "diff",
+    }
 
 
 def test_folder_holds_the_branch_diff_its_status_and_log(
@@ -231,9 +242,13 @@ def test_an_empty_diff_has_empty_files_and_zero_counts(
 ) -> None:
     code, out, _ = run(repo, tmp_path / "store", capsys, "delta", "HEAD", "HEAD")
 
+    folder = folder_of(out)
     assert code == 0
     assert out.splitlines()[2] == "0 files, +0 -0, cached: no"
-    assert (folder_of(out) / "diff").read_text() == ""
+    assert {
+        name: (folder / name).read_text()
+        for name in ("diff", "rules", "similar", "generated")
+    } == {"diff": "", "rules": "", "similar": "", "generated": ""}
 
 
 def test_an_unknown_ref_exits_2_with_a_fix_line(
@@ -314,3 +329,313 @@ def test_a_store_another_account_owns_is_refused(
 
     assert (code, out) == (1, "")
     assert "belongs to another account" in err
+
+
+# ---- rules, similar, generated ------------------------------------------------
+
+
+def topic(repo: Path, base: dict[str, str], change: dict[str, str]) -> None:
+    """main gains `base`; branch `topic` off it makes `change`."""
+    _ = git(repo, "switch", "--quiet", "main")
+    if base:
+        _ = commit(repo, base, "base files")
+    _ = git(repo, "switch", "--quiet", "--create", "topic")
+    _ = commit(repo, change, "change")
+
+
+def source(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
+) -> list[str]:
+    _, out, _ = run(repo, tmp_path / "store", capsys, "diff", "main", "HEAD")
+    return (folder_of(out) / name).read_text().splitlines()
+
+
+def test_rules_list_instruction_files_root_first_nearest_last_then_contributing_rules_and_lint(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    topic(
+        repo,
+        {
+            "AGENTS.md": "",
+            "CLAUDE.md": "",
+            "a/b/AGENTS.md": "",
+            "a/.claude/CLAUDE.md": "",
+            "a/AGENTS.md": "",
+            "other/AGENTS.md": "",
+            "CONTRIBUTING.md": "",
+            ".claude/rules/always.md": "no frontmatter\n",
+            "a/ruff.toml": "",
+            ".editorconfig": "",
+        },
+        {"a/b/x.py": "x\n"},
+    )
+
+    assert source(repo, tmp_path, capsys, "rules") == [
+        "CLAUDE.md",
+        "AGENTS.md",
+        "a/.claude/CLAUDE.md",
+        "a/AGENTS.md",
+        "a/b/AGENTS.md",
+        "CONTRIBUTING.md",
+        ".claude/rules/always.md",
+        ".editorconfig",
+        "a/ruff.toml",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("files", "found"),
+    [
+        (
+            ["CONTRIBUTING.md", "docs/contributing.md", ".github/Contributing.rst"],
+            ".github/Contributing.rst",
+        ),
+        (["docs/CONTRIBUTING.md", "CONTRIBUTING"], "CONTRIBUTING"),
+        (["docs/contributing.md"], "docs/contributing.md"),
+    ],
+)
+def test_rules_hold_the_contributing_file_github_finds_first(
+    files: list[str],
+    found: str,
+    repo: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    topic(repo, dict.fromkeys(files, ""), {"x.py": "x\n"})
+
+    assert source(repo, tmp_path, capsys, "rules") == [found]
+
+
+@pytest.mark.parametrize(
+    ("changed", "found"),
+    [
+        (
+            "src/x.py",
+            [
+                ".claude/rules/always.md",
+                ".claude/rules/deep/src.md",
+                ".claude/rules/py.md",
+            ],
+        ),
+        ("lib/a.nix", [".claude/rules/always.md", ".claude/rules/nix.md"]),
+    ],
+)
+def test_rules_hold_claude_rules_whose_paths_match_or_that_have_none(
+    changed: str,
+    found: list[str],
+    repo: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    topic(
+        repo,
+        {
+            ".claude/rules/always.md": "# Always\n",
+            ".claude/rules/py.md": '---\n# why\npaths:\n  - "**/*.py"\n---\nbody\n',
+            ".claude/rules/nix.md": '---\npaths: "*.nix, docs/**"\n---\n',
+            ".claude/rules/deep/src.md": "---\npaths:\n  - src/**\n---\n",
+        },
+        {changed: "x\n"},
+    )
+
+    assert source(repo, tmp_path, capsys, "rules") == found
+
+
+@pytest.mark.parametrize(
+    ("changed", "listed"), [("src/a.py", True), ("lib/b.py", False)]
+)
+def test_a_symlinked_rule_is_read_through_its_link_and_one_out_of_the_repo_is_skipped(
+    changed: str,
+    listed: bool,  # noqa: FBT001
+    repo: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (repo / ".claude/rules").mkdir(parents=True)
+    (repo / ".claude/rules/vision.md").symlink_to("../../docs/VISION.md")
+    (repo / ".claude/rules/out.md").symlink_to("../../../outside.md")
+    _ = (tmp_path / "outside.md").write_text("no paths: always\n")
+    topic(repo, {"docs/VISION.md": "---\npaths:\n  - src/**\n---\n"}, {changed: "x\n"})
+
+    rules = source(repo, tmp_path, capsys, "rules")
+
+    assert rules == ([".claude/rules/vision.md"] if listed else [])
+
+
+def test_similar_lists_earlier_commits_on_the_changed_paths_not_the_branch_commits(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    topic(repo, {"z.txt": "z\n"}, {"a.txt": "changed\n"})
+    base = git(repo, "rev-list", "--max-count=1", "main", "--", "a.txt").strip()
+
+    assert source(repo, tmp_path, capsys, "similar") == [f"{base} base"]
+
+
+def test_similar_skips_merges_and_stops_at_ten(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _ = git(repo, "switch", "--quiet", "main")
+    for n in range(11):
+        _ = commit(repo, {"a.txt": f"{n}\n"}, f"edit {n}")
+    _ = git(repo, "switch", "--quiet", "--create", "side")
+    _ = commit(repo, {"a.txt": "side\n"}, "side edit")
+    _ = git(repo, "switch", "--quiet", "main")
+    # A merge that edits a.txt itself, so path-limited history keeps it.
+    _ = git(repo, "merge", "--quiet", "--strategy=ours", "--no-commit", "side")
+    _ = commit(repo, {"a.txt": "merged\n"}, "merge side")
+    topic(repo, {}, {"a.txt": "topic\n"})
+
+    subjects = [
+        line.split(" ", 1)[1] for line in source(repo, tmp_path, capsys, "similar")
+    ]
+
+    assert len(subjects) == 10
+    assert "merge side" not in subjects
+
+
+def test_generated_holds_changed_paths_the_head_gitattributes_mark_deleted_ones_too(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    topic(
+        repo,
+        {
+            ".gitattributes": "\n".join(
+                [
+                    "gen/** linguist-generated",
+                    "old.txt linguist-generated=true",
+                    "keep.txt -linguist-generated",
+                ]
+            ),
+            "old.txt": "old\n",
+            "keep.txt": "keep\n",
+        },
+        {"gen/a.js": "a\n", "keep.txt": "edit\n"},
+    )
+    (repo / "old.txt").unlink()
+    _ = commit(repo, {}, "delete old")
+
+    assert source(repo, tmp_path, capsys, "generated") == ["gen/a.js", "old.txt"]
+
+
+@pytest.mark.parametrize(
+    ("pattern", "path", "hit"),
+    [
+        # The docs' table (code.claude.com memory.md, "Path-specific rules").
+        ("**/*.ts", "a/b/c.ts", True),
+        ("**/*.ts", "c.ts", True),
+        ("src/**/*", "src/a/b.ts", True),
+        ("src/**/*", "lib/src/a.ts", False),
+        ("*.md", "a/b/c.md", True),
+        ("*.md", "c.md", True),
+        ("/*.md", "c.md", True),
+        ("/*.md", "a/c.md", False),
+        ("src/components/*.tsx", "src/components/a.tsx", True),
+        ("src/components/*.tsx", "src/components/x/a.tsx", False),
+        ("src/components/*.tsx", "app/src/components/a.tsx", False),
+        # Braces, escapes and brackets.
+        ("src/**/*.{ts,tsx}", "src/a/b.tsx", True),
+        ("src/**/*.{ts,tsx}", "src/a/b.js", False),
+        ("{a,b}/{c,d}/*.ts", "b/d/x.ts", True),
+        ("{a}/x", "{a}/x", True),
+        ("x.{ts", "x.{ts", True),
+        ("photos \\[2024/**", "photos [2024/x", True),
+        ("photos [2024/**", "photos [2024/x", False),
+        ("[ab].md", "b.md", True),
+        ("", "a", False),
+        # This repo's rule kinds.
+        ("programs/**", "programs/x/default.nix", True),
+        ("programs/**", "modules2/programs/x", False),
+        ("programs/**", "programsx/a", False),
+        ("Justfile", "Justfile", True),
+        ("Justfile", "Justfile.bak", False),
+        ("docs/adr/0009-*", "docs/adr/0009-foo.md", True),
+        ("docs/adr/0009-*", "docs/adr/0010-foo.md", False),
+        ("modules/home/claude*", "modules/home/claude-code.nix", True),
+        ("modules/home/claude*", "modules/home/claude/x.nix", False),
+        ("**/*.hs", "Main.hs", True),
+        ("**/*.hs", "a.hs.md", False),
+        (".github/dependabot.yml", ".github/dependabot.yaml", False),
+    ],
+)
+def test_a_rule_glob_matches_as_claude_code_documents(
+    pattern: str,
+    path: str,
+    hit: bool,  # noqa: FBT001
+) -> None:
+    assert matches(pattern, path) == hit
+
+
+names = st.text(alphabet="ab.", min_size=1).filter(lambda s: s not in {".", ".."})
+
+
+@given(st.text(alphabet="ab*?.[]!{,}", min_size=1), st.lists(names, min_size=1), names)
+def test_a_slash_free_glob_matches_at_any_depth(
+    pattern: str, dirs: list[str], name: str
+) -> None:
+    assert matches(pattern, "/".join([*dirs, name])) == matches(pattern, name)
+
+
+@given(
+    st.text(alphabet="ab*?.[]!", min_size=1).filter(lambda p: "**" not in p),
+    st.lists(names, min_size=1),
+    names,
+)
+def test_a_leading_slash_anchors_a_glob_at_the_root(
+    pattern: str, dirs: list[str], name: str
+) -> None:
+    assert not matches(f"/{pattern}", "/".join([*dirs, name]))
+
+
+@pytest.mark.parametrize(
+    ("text", "paths"),
+    [
+        # The shape of this repo's .claude/rules/agents-vision.md.
+        (
+            "\n".join(
+                [
+                    "---",
+                    "# Loaded in full.",
+                    "# guards that.",
+                    "paths:",
+                    '  - "programs/agents/**"',
+                    '  - "adapters/agents.nix"',
+                    "---",
+                    "# Vision",
+                ]
+            ),
+            ["programs/agents/**", "adapters/agents.nix"],
+        ),
+        ("---\ndescription: x\npaths:\n- a\n- 'b' # c\nother: y\n---\n", ["a", "b"]),
+        ("---\npaths: src/*.{ts,tsx}, lib/**\n---\n", ["src/*.{ts,tsx}", "lib/**"]),
+        ("# no frontmatter\npaths:\n  - a\n", None),
+        ("---\npaths:\n---\n", None),
+        ("---\npaths:\n  - a\n", None),
+        ("---\ndescription: x\n---\n", None),
+    ],
+)
+def test_rule_paths_reads_a_yaml_list_or_comma_string_else_none(
+    text: str, paths: list[str] | None
+) -> None:
+    assert rule_paths(text) == paths
+
+
+globs = st.lists(st.text(alphabet="abz/*._-[]!", min_size=1), min_size=1)
+
+
+@given(globs, st.data())
+def test_paths_written_as_a_yaml_block_list_parse_back(
+    paths: list[str], data: st.DataObject
+) -> None:
+    lines: list[str] = []
+    for path in paths:
+        if data.draw(st.booleans()):
+            lines.append("  # a comment")
+        quote = data.draw(st.sampled_from(['"', "'", ""]))
+        lines.append(f"  - {quote}{path}{quote}")
+
+    assert rule_paths("\n".join(["---", "paths:", *lines, "---", "body"])) == paths
+
+
+@given(globs)
+def test_paths_written_as_a_comma_string_parse_back(paths: list[str]) -> None:
+    assert rule_paths(f"---\npaths: {', '.join(paths)}\n---\n") == paths
