@@ -462,7 +462,7 @@ def test_a_symlinked_rule_is_read_through_its_link_and_one_out_of_the_repo_is_sk
     assert rules == ([".claude/rules/vision.md"] if listed else [])
 
 
-def test_similar_lists_earlier_commits_on_the_changed_paths_not_the_branchs_own(
+def test_similar_lists_earlier_commits_on_the_changed_paths_not_the_branch_commits(
     repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     topic(repo, {"z.txt": "z\n"}, {"a.txt": "changed\n"})
