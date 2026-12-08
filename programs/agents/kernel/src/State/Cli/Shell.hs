@@ -922,8 +922,8 @@ tokenOf message = either (const Nothing) (.token) (parseHandback message)
 
 {- | A reviewer's hand-back the lead pipes in when the hook missed it: it
 ends that reviewer's worker by its token, a findings table with none as
-@READY@ ('handbackWord'). One the hook or the lead recorded already logs
-nothing.
+@READY@ ('handbackWord'), and keeps the text on the event. One the hook or
+the lead recorded already logs nothing.
 -}
 reviewerHandback :: RunState -> ReviewerId -> Text -> Plan
 reviewerHandback state reviewer message
@@ -932,7 +932,7 @@ reviewerHandback state reviewer message
     | otherwise =
         Plan [ReviewerMoved reviewer move] (\_ new -> printed (recordedLines new))
   where
-    move = ReviewerHandedBack (handbackWord (tokenOf message))
+    move = ReviewerHandedBack (handbackWord (tokenOf message)) (Just message)
 
 -- | The span ended with a hand-back in this log.
 endedWithHandback :: [Envelope] -> SpanId -> Bool
@@ -3277,7 +3277,7 @@ reviewerAlready reviewer move =
   where
     moveText = case move of
         ReviewerSent -> "spawned"
-        ReviewerHandedBack word -> "handed back " <> Codec.tokenWordName word
+        ReviewerHandedBack word _ -> "handed back " <> Codec.tokenWordName word
 
 -- | A slice's move as @state slice@ spells it, its version after a spawn.
 sliceMoveText :: SliceMove -> Text

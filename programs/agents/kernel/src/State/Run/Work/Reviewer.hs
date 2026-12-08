@@ -237,7 +237,7 @@ moved ::
 moved fuel reviewer move work =
     first SpanRefused $ case move of
         ReviewerSent -> Work.sent kind fuel reviewer version work
-        ReviewerHandedBack word -> Work.ended kind reviewer version (endingOf word) work
+        ReviewerHandedBack word _ -> Work.ended kind reviewer version (endingOf word) work
   where
     version = Work.versionOf work reviewer
 

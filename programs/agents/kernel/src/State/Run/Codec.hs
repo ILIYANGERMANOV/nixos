@@ -158,7 +158,7 @@ eventType = \case
     ReviewerDropped _ -> "reviewer_dropped"
     ReviewerMoved _ move -> case move of
         ReviewerSent -> "reviewer_spawned"
-        ReviewerHandedBack _ -> "reviewer_handed_back"
+        ReviewerHandedBack _ _ -> "reviewer_handed_back"
     Observed observation -> observationType observation
     SelfResumed step -> selfResumeType step
 
