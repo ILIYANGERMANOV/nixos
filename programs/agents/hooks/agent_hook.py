@@ -4,7 +4,8 @@ A hook is a program. It reads one event as JSON on stdin and prints one result
 as JSON on stdout, or nothing, which allows:
 
     stdin:  {event, session, cwd, agent: {id, role} | null, harness, transcript_path,
-             launch_dir, tool, call, input, output, source, request_model, history, context,
+             launch_dir, tool, call, input, output, source, request_model, provider_name,
+             history, context,
              skill, running, usage, final_message, error_type, detail, reason,
              context_peak_tokens, waits}
     stdout: beforeTool: {decision: allow | deny, reason, context, updatedInput}
@@ -29,7 +30,14 @@ harness gives none, the session's transcript file (`transcript_path`, an
 absolute path) and the directory the session was launched in (`launch_dir`,
 an absolute path that stays put when the agent's shell changes directory,
 OpenTelemetry's `process.working_directory` of the harness). A sessionStart
-also names the model it asked for (`request_model`, `null` when none).
+also names the model it asked for (`request_model`, `null` when none). A
+model is named as OpenTelemetry's GenAI conventions do: `request_model` is the
+provider's own id of it (`gen_ai.request.model`), never `provider/model`, and
+`provider_name` its provider (`gen_ai.provider.name`), `null` when the harness
+does not tell it or names no model. A spawn's beforeTool names its agent's
+model as Claude Code's `Agent` call does, `input.model`, and its provider as
+`provider_name`; every other beforeTool's `provider_name` is `null`. A wire
+that leaves `provider_name` out reads as `null`.
 
 A beforeTool or afterTool names its tool call (`call`, the harness's own id of
 it, OpenTelemetry's `gen_ai.tool.call.id`), `null` when the harness gives none:
@@ -108,6 +116,8 @@ HookName = NewType("HookName", str)
 CallId = NewType("CallId", str)
 Harness = NewType("Harness", str)
 SkillName = NewType("SkillName", str)
+ModelId = NewType("ModelId", str)
+ProviderName = NewType("ProviderName", str)
 
 
 class EventName(StrEnum):
@@ -222,6 +232,15 @@ def watchdog_wait(
 
 
 @dataclass(frozen=True, slots=True)
+class Model:
+    """A model a request names: `name` is its provider's own id of it, never
+    `provider/model`; `provider` is None when the harness does not tell it."""
+
+    name: ModelId
+    provider: ProviderName | None
+
+
+@dataclass(frozen=True, slots=True)
 class SessionStart:
     """A session starts. `transcript` and `launch_dir` are absolute; they and
     `model` are None when the harness gives none. Every other event names
@@ -233,14 +252,17 @@ class SessionStart:
     source: Source
     harness: Harness
     transcript: Path | None
-    model: str | None
+    model: Model | None
     launch_dir: Path | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
 class BeforeTool:
     """A tool is about to run. `call` is the harness's id of the call, None
-    when it gives none; `usage` is a hand-back's, None for every other tool."""
+    when it gives none; `usage` is a hand-back's, None for every other tool.
+    `provider` is a spawn's: that of the model its `input.model` names, None
+    when the harness does not tell it, and for every other tool. A provider
+    with no string `input.model` is no wire's: parsing refuses it."""
 
     session: SessionId
     cwd: Path
@@ -253,6 +275,7 @@ class BeforeTool:
     launch_dir: Path | None = field(default=None, kw_only=True)
     call: CallId | None = field(default=None, kw_only=True)
     usage: Usage | None = field(default=None, kw_only=True)
+    provider: ProviderName | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -509,10 +532,14 @@ def matches(hook: Hook, event: Event) -> bool:
 
 
 def threaded(event: BeforeTool, verdict: Verdict) -> BeforeTool:
-    """The event the next hook sees: `event`'s input, as `verdict` rewrote it."""
+    """The event the next hook sees: `event`'s input, as `verdict` rewrote it.
+    The provider is that of `input.model`: a rewrite that drops the model
+    drops it too."""
     match verdict:
-        case Allow(updated_input=dict() as updated):
+        case Allow(updated_input={"model": str()} as updated):
             return replace(event, input=updated)
+        case Allow(updated_input=dict() as updated):
+            return replace(event, input=updated, provider=None)
         case Allow() | Deny():
             return event
 
@@ -620,8 +647,8 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "transcript_path": transcript,
             "launch_dir": launch_dir,
             "source": str(source),
-            "request_model": None | str() as model,
-        }:
+            "request_model": model,
+        } as wire:
             return SessionStart(
                 SessionId(session),
                 Path(cwd),
@@ -629,7 +656,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
                 Source(source),
                 Harness(harness),
                 parse_transcript(transcript),
-                model,
+                parse_model(model, wire.get("provider_name")),
                 launch_dir=parse_launch_dir(launch_dir),
             )
         case {
@@ -645,7 +672,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "input": dict() as tool_input,
             "history": list() as history,
             "usage": usage,
-        }:
+        } as wire:
             return BeforeTool(
                 SessionId(session),
                 Path(cwd),
@@ -658,6 +685,9 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
                 launch_dir=parse_launch_dir(launch_dir),
                 call=None if call is None else CallId(call),
                 usage=parse_usage(usage),
+                provider=parse_spawn_provider(
+                    tool_input.get("model"), wire.get("provider_name")
+                ),
             )
         case {
             "event": "afterTool",
@@ -857,6 +887,39 @@ USAGE_KEYS = (
 )
 
 
+def parse_model(model: Json, provider: Json) -> Model | None:
+    """A provider names no model alone: one with no model is an error."""
+    match model, parse_provider(provider):
+        case None, None:
+            return None
+        case str(name), named:
+            return Model(ModelId(name), named)
+        case _:
+            raise ValueError(f"not a model and its provider: {model!r}, {provider!r}")
+
+
+def parse_spawn_provider(model: Json, provider: Json) -> ProviderName | None:
+    """A spawn's provider is that of its `input.model`: one with no model is
+    an error. A tool's `input.model` with no provider stays the tool's own."""
+    match model, parse_provider(provider):
+        case _, None:
+            return None
+        case str(), named:
+            return named
+        case _:
+            raise ValueError(f"provider_name {provider!r} names no input.model")
+
+
+def parse_provider(provider: Json) -> ProviderName | None:
+    match provider:
+        case None:
+            return None
+        case str(name):
+            return ProviderName(name)
+        case _:
+            raise ValueError(f"provider_name {provider!r} is not a string")
+
+
 def parse_usage(usage: Json) -> Usage | None:
     """The tokens an agent used: each count a non-negative integer, or left out."""
     match usage:
@@ -961,9 +1024,14 @@ def emit_event(event: Event) -> str:  # noqa: PLR0911 - one return per event
                 }
             )
         case SessionStart(source=source, model=model):
-            return json.dumps(common | {"source": source.value, "request_model": model})
+            return json.dumps(common | {"source": source.value} | emit_model(model))
         case BeforeTool(
-            tool=tool, call=call, input=tool_input, history=history, usage=usage
+            tool=tool,
+            call=call,
+            input=tool_input,
+            history=history,
+            usage=usage,
+            provider=provider,
         ):
             return json.dumps(
                 common
@@ -973,6 +1041,7 @@ def emit_event(event: Event) -> str:  # noqa: PLR0911 - one return per event
                     "input": tool_input,
                     "history": list(history),
                     "usage": emit_usage(usage),
+                    "provider_name": provider,
                 }
             )
         case AfterTool(
@@ -1005,6 +1074,14 @@ def caller(event: Event) -> Agent | None:
             | AgentError()
         ):
             return event.agent
+
+
+def emit_model(model: Model | None) -> JsonObject:
+    match model:
+        case None:
+            return {"request_model": None, "provider_name": None}
+        case Model(name=name, provider=provider):
+            return {"request_model": name, "provider_name": provider}
 
 
 def emit_agent(agent: Agent | None) -> Json:

@@ -6,7 +6,8 @@ paths:
 
 ## QA tooling (`programs/playwright`)
 
-`base` puts `programs/playwright`'s `qa` on PATH: `qa-node` (Node resolving
+The `qa` profile (`programs/agents/profiles/qa`) puts `programs/playwright`'s
+`qa` on PATH: `qa-node` (Node resolving
 `playwright` with nixpkgs' Chromium, `viem` and the `qa-wallet` helper from any
 directory) and `qa-mp4` (ffmpeg). The environment lives inside `qa-node`, never
 the session, so a project's own Playwright keeps its own browsers.

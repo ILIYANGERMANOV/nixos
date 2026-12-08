@@ -13,9 +13,11 @@ flavor lists the ones it gets. `mkProfile` and `append` are in `agents-lib.md`.
 
 - `base` - every flavor: the shared skills, `agent.md`, `roles/shared/common.md`
   in `forRole` for every subagent role, `lead.md`, `fuel.md`, `fuel-lead.md`,
-  `glossary.md`, `state-lead.md`, `runtime` (listed in `base/profile.nix`),
-  `secretFiles` and the state hooks
-  (`kernel/hooks.nix`).
+  `glossary.md`, `state-lead.md`, `runtime` (listed in `base/profile.nix`)
+  and the state hooks (`kernel/hooks.nix`).
+- `qa` - /qa's browser tooling on PATH (`qa-node`, `qa-mp4`, ~2.3 GiB) and
+  its wallet key's `secretFiles`: every flavor but the OpenCode review one.
+  The `qa` skill stays in `base`, as every flavor's prose names it.
 - `web-ui` - figma.
 - `pm` - amplitude, linear.
 - `local` - `10x-engineer` and its `lead.md` for the lead only: every
@@ -25,6 +27,7 @@ flavor lists the ones it gets. `mkProfile` and `append` are in `agents-lib.md`.
 - `headless` - its `lead.md` for the lead only: no user is present, so the
   lead answers every question itself and never ends its turn while work
   remains. A CI flavor adds it on top of `local`; no Claude flavor lists it.
+  The OpenCode review flavor is `base local headless`, without `qa`.
 
 Every flavor gets every shared skill. An optional skill (`agents-skills.md`)
 stays installed in every profile whose prose names its path; one with no

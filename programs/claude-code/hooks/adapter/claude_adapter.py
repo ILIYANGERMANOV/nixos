@@ -60,6 +60,8 @@ from agent_hook import (
     Json,
     JsonObject,
     Manifest,
+    Model,
+    ModelId,
     Note,
     Observed,
     PromptExpansion,
@@ -400,11 +402,14 @@ def error_detail(payload: JsonObject) -> str:
             return ""
 
 
-def parse_model(model: Json) -> str | None:
-    """The model a session start names; Claude leaves it out at some starts."""
+def parse_model(model: Json) -> Model | None:
+    """The model a session start names; Claude leaves it out at some starts.
+    Claude names no provider."""
     match model:
-        case None | str():
-            return model
+        case None:
+            return None
+        case str(name):
+            return Model(ModelId(name), None)
         case _:
             raise ValueError(f"model {model!r} is not a string")
 

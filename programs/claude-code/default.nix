@@ -86,10 +86,12 @@ let
     web-ui
     pm
     local
+    qa
     ;
   baseProfiles = [ base ];
   factoryProfiles = [
     base
+    qa
     agents.profiles.factory
   ];
   baseProfile = agents.fold baseProfiles;
@@ -195,17 +197,19 @@ rec {
   applies = import ./load/applies.nix { inherit lib; };
 
   # One entry per flavor; the attr name is the binary name. Only `profiles` is
-  # required - `claude` is the base profile plus `local`, the delta every
-  # non-factory flavor gets.
+  # required - `claude` is the base and qa profiles plus `local`, the delta
+  # every non-factory flavor gets.
   packages = mkClaudeFlavors {
     claude.profiles = [
       base
+      qa
       local
     ];
 
     claude-ts = {
       profiles = [
         base
+        qa
         local
       ];
       extraSettings.enabledPlugins = {
@@ -216,6 +220,7 @@ rec {
     claude-web-ui = {
       profiles = [
         base
+        qa
         web-ui
         local
       ];
@@ -231,6 +236,7 @@ rec {
     claude-all = {
       profiles = [
         base
+        qa
         web-ui
         pm
         local

@@ -408,6 +408,9 @@ in
   # The subagent roles, by name, as records. Each agent program renders them its
   # own way.
   inherit roles;
+  # Each flow by its wire name, and the role that leads it. Not every lead is a
+  # role: `10x` and `architect` have no record in `roles`.
+  inherit (flows) leads;
 
   # What one setup places under $HOME, target path -> store path, combined
   # only through this fold: two sources for one target throw. See

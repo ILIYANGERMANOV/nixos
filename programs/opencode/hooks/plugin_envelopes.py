@@ -30,16 +30,31 @@ def in_child(payload: JsonObject, agent: Json = "implementer") -> JsonObject:
     return payload | {"sessionID": CHILD, "agent": agent}
 
 
-def before(
+def before(  # noqa: PLR0913 - one parameter per envelope field
     tool: str,
     args: JsonObject,
     history: Sequence[str] = (),
     directory: Path = CWD,
     call: str = CALL,
+    model: Json = None,
+    agent_models: JsonObject | None = None,
 ) -> JsonObject:
     return envelope(
-        "before", directory, tool=tool, args=args, callID=call, history=[*history]
+        "before",
+        directory,
+        tool=tool,
+        args=args,
+        callID=call,
+        history=[*history],
+        model=model,
+        agentModels={} if agent_models is None else agent_models,
     )
+
+
+def model_of(provider: str, model: str) -> JsonObject:
+    """A model as a message names it: message.updated's assistant info, or
+    chat.message's `message.model`."""
+    return {"providerID": provider, "modelID": model}
 
 
 def after(  # noqa: PLR0913 - one parameter per envelope field
