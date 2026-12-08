@@ -421,11 +421,9 @@ prBody reply others =
   where
     conversation =
         timeline
-            reply.comments.nodes
+            reply.comments
             [r | r <- reply.reviews.nodes, not (Text.null (Text.strip r.body))]
             others
-            <> unreadLine reply.comments "comment" "comments"
-            <> threadsUnread others
 
 -- | Each issue's number, title, URL, body and comments as a 'timeline'.
 issuesBody :: Page Issue -> Text
@@ -445,8 +443,7 @@ issuesBody issues =
             <> "\n\n"
             <> capped i.body
         )
-            : timeline i.comments.nodes [] []
-                <> unreadLine i.comments "comment" "comments"
+            : timeline i.comments [] []
 
 {- | Each of our threads with every reply, and the summary bullets that did
 not read back. Resolved and outdated threads are marked: the lead decides
@@ -477,32 +474,32 @@ threadsBody reply threads unread =
             <> threadMarks thread
             <> maybe ", not read as a finding" (const "") read'
         )
-            : threadComments thread
+            : map (stampedText []) thread.comments.nodes
+                <> unreadLine thread.comments "comment" "comments"
 
 {- | A conversation's comments, review bodies and review threads' comments
-merged into one list, oldest first, each labelled with its kind. Sorted
-here, never trusted to GitHub's order. A stable sort: comments stamped alike
-keep the order given.
+merged into one list, oldest first, each labelled with its kind, then a
+line per page that left comments out. Sorted here, never trusted to
+GitHub's order. A stable sort: comments stamped alike keep the order given.
 -}
-timeline :: [Comment] -> [Comment] -> [Thread] -> [Text]
+timeline :: Page Comment -> [Comment] -> [Thread] -> [Text]
 timeline comments reviews threads =
     map
         (\(label, c) -> stampedText [label] c)
         ( sortOn
             ((.createdAt) . snd)
-            ( map ("comment",) comments
+            ( map ("comment",) comments.nodes
                 <> map ("review",) reviews
                 <> [(threadLabel t, c) | t <- threads, c <- t.comments.nodes]
             )
         )
+        <> unreadLine comments "comment" "comments"
+        <> concatMap threadUnread threads
   where
     threadLabel t = "thread on `" <> threadPlace t <> "`" <> threadMarks t
-
--- | A line per thread whose page left comments out.
-threadsUnread :: [Thread] -> [Text]
-threadsUnread = concatMap $ \t ->
-    let place = " in thread `" <> threadPlace t <> "`"
-     in unreadLine t.comments ("comment" <> place) ("comments" <> place)
+    threadUnread t =
+        let place = " in thread `" <> threadPlace t <> "`"
+         in unreadLine t.comments ("comment" <> place) ("comments" <> place)
 
 -- | A thread's file, and its line if it sits on one.
 threadPlace :: Thread -> Text
@@ -516,11 +513,6 @@ threadMarks :: Thread -> Text
 threadMarks thread =
     Text.concat [", resolved" | thread.resolved]
         <> Text.concat [", outdated" | thread.outdated]
-
-threadComments :: Thread -> [Text]
-threadComments thread =
-    map (stampedText []) thread.comments.nodes
-        <> unreadLine thread.comments "comment" "comments"
 
 -- | A comment by its author, stamped in ISO 8601 and followed by the labels given.
 stampedText :: [Text] -> Comment -> Text
@@ -634,9 +626,7 @@ similarPrsBody = \case
     prPart pr =
         ("## " <> prLine pr)
             : [capped pr.body | not (Text.null pr.body)]
-                <> timeline pr.comments.nodes [] pr.threads.nodes
-                <> unreadLine pr.comments "comment" "comments"
-                <> threadsUnread pr.threads.nodes
+                <> timeline pr.comments [] pr.threads.nodes
                 <> unreadLine pr.threads "review thread" "review threads"
 
 -- | Each commit, newest first, with no PR looked up: a diff with no PR asks GitHub nothing.

@@ -153,18 +153,8 @@ spec = describe "State.Review.Gather" $ do
         it "gives a linked issue's comments oldest first, losing and repeating none" $
             hedgehog $ do
                 given <- forAll genConversation
-                let body = case (.sources) . fromPr
-                        <$> parseGather
-                            ( reply'
-                                [ "closingIssuesReferences"
-                                    .= connection 1 [issue (stampedComments given.comments)]
-                                ]
-                                []
-                                []
-                            ) of
-                        Right (_ : Body LinkedIssue issueBody : _) -> issueBody
-                        other -> Text.pack (show other)
-                body `isTimelineOf` given.comments
+                issueBodyOf (stampedComments given.comments)
+                    `isTimelineOf` given.comments
 
         it "names the thread comments a page left out" $
             prBodyOf
@@ -188,21 +178,8 @@ spec = describe "State.Review.Gather" $ do
             long `shouldSatisfy` (not . Text.isInfixOf (Text.replicate bodyCap "x"))
 
         it "gives each linked issue with its comments" $
-            fmap
-                (take 1 . drop 1 . (.sources))
-                ( fromPr
-                    <$> parseGather
-                        ( reply'
-                            ["closingIssuesReferences" .= connection 1 [issue [theirs "Me too."]]]
-                            []
-                            []
-                        )
-                )
-                `shouldBe` Right
-                    [ Body
-                        LinkedIssue
-                        "## #7 Rate limit the API\nhttps://github.com/acme/api/issues/7\n\nClients flood us.\n\n**@alice** (2026-01-02T03:04:05Z, comment): Me too."
-                    ]
+            issueBodyOf [theirs "Me too."]
+                `shouldBe` "## #7 Rate limit the API\nhttps://github.com/acme/api/issues/7\n\nClients flood us.\n\n**@alice** (2026-01-02T03:04:05Z, comment): Me too."
 
     describe "the cap" $
         it "never lets a body past the cap, and leaves a short one as it is" $
@@ -415,6 +392,12 @@ spec = describe "State.Review.Gather" $ do
     prBodyOf changed reviews threads = case (.sources) . fromPr <$> parseGather (reply' changed reviews threads) of
         Right (Body PrBody body : _) -> body
         other -> Text.pack (show other)
+    issueBodyOf comments =
+        case (.sources) . fromPr
+            <$> parseGather
+                (reply' ["closingIssuesReferences" .= connection 1 [issue comments]] [] []) of
+            Right (_ : Body LinkedIssue body : _) -> body
+            other -> Text.pack (show other)
 
 -- * Replies
 
