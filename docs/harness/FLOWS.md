@@ -315,17 +315,21 @@ stateDiagram-v2
 One review of a PR, or of the diff from a base, led by the review-lead:
 
 1. Set the Fuel.
-2. **Tier** the diff and record its facts: the kernel seeds the locked
-   reviewers from them by one rule.
-3. **Group** the requirements (`R1`, `R2`, ...), one reviewer per group.
-   A child run reads its parent's. A standalone run adds them first, with
-   `state requirement add`.
+2. **Gather**: `state next` logs the PR, its diff and the repo's rules.
+   The `context` and `risk` loops research what is still open.
+3. **Plan the review** at `review_plan`: the tier and facts of the diff,
+   then the requirements (`R1`, `R2`, ...) in groups, one reviewer per
+   group. A child run reads its parent's requirements. A standalone run
+   adds them first, with `state requirement add`. The kernel seeds the
+   locked reviewers from the tier and facts by one rule.
 4. **Fork** a reviewer per locked lane and per group. Their await goes on
    by itself once every reviewer is done.
-5. **Judge** their findings, a verdict per requirement.
+5. **Triage** at `triage`: keep or drop each finding, a verdict per
+   requirement. The kernel refuses it while a logged finding is undecided,
+   and derives from it the judgement a parent engineer picks from.
 6. **Hand back** once.
 
-Source: [`Review.hs`](../../programs/agents/kernel/src/State/Flow/Role/Review.hs),
+Source: `reviewRun` in [`Block.hs`](../../programs/agents/kernel/src/State/Flow/Block.hs),
 the seed rule in [`Seed.hs`](../../programs/agents/kernel/src/State/Review/Seed.hs).
 It runs three ways:
 
@@ -342,15 +346,33 @@ says when it leads a run.
 
 stateDiagram-v2
   direction TB
+  state "context/researchers" as context__researchers
+  state "context/notes" as context__notes
+  state "context/research" as context__research
+  state "risk/researchers" as risk__researchers
+  state "risk/notes" as risk__notes
+  state "risk/derisk_research" as risk__derisk_research
   [*] --> fuel
-  fuel --> tier: set
-  tier --> group: done
-  group --> review_group: done
+  fuel --> gather: set
+  gather --> context: done
+  context --> context__researchers: enough
+  context --> context__research: research
+  context__researchers --> context__notes: done
+  context__researchers --> context__researchers: handed_back
+  context__notes --> risk: done
+  context__research --> context: spawned
+  risk --> risk__researchers: enough
+  risk --> risk__derisk_research: research
+  risk__researchers --> risk__notes: done
+  risk__researchers --> risk__researchers: handed_back
+  risk__notes --> review_plan: done
+  risk__derisk_research --> risk: spawned
+  review_plan --> review_group: done
   review_group --> review_agents: each_done
   review_group --> review_group: spawned
-  review_agents --> judge: done
+  review_agents --> triage: done
   review_agents --> review_agents: handed_back
-  judge --> handback: done
+  triage --> handback: done
   handback --> [*]: done
   classDef scheduler fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
   class review_group,review_agents scheduler
@@ -361,7 +383,7 @@ stateDiagram-v2
 
 | Runner | States | What it does |
 |---|---|---|
-| lead (`you` in `state render states`) | `fuel`, `gather`, `interview`, `plan`, `present`, `confirm`, `draft`, `slice`, `pick`, `await_ci`, `ready`, `gaps`, `breakdown`, `merge`, `tier`, `group`, `judge`, `handback`, ... | decides, asks the user, records outcomes |
+| lead (`you` in `state render states`) | `fuel`, `gather`, `interview`, `plan`, `present`, `confirm`, `draft`, `slice`, `pick`, `await_ci`, `ready`, `gaps`, `breakdown`, `merge`, `review_plan`, `triage`, `handback`, ... | decides, asks the user, records outcomes |
 | `researcher` | `research`, `derisk_research` | finds facts |
 | `skeptic` (researcher family) | `derisk_research` | runs a pre-mortem on the notes so far: how could the work fail? |
 | `simplify-plan` | `simplify_plan` | reports where a plan could be simpler |
