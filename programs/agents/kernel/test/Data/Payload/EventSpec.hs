@@ -697,6 +697,24 @@ spec = describe "Data.Payload.Event" $ do
             )
             `shouldSatisfy` malformed
 
+    it "refuses a session start whose provider names no model" $
+        decodeLine
+            ( encodeLine
+                reviewRows
+                    { event =
+                        SessionStarted
+                            ( Session
+                                (Harness "opencode")
+                                Nothing
+                                Nothing
+                                (ByHarness Trigger.Resumed)
+                                (Just (Model "glm-5" (Just (Provider "zhipuai"))))
+                            )
+                    }
+                `replacing` ("\"request_model\":\"glm-5\",", "")
+            )
+            `shouldSatisfy` malformed
+
     it "refuses a handover whose summary or a next step is blank" $
         let handedOver =
                 encodeLine
