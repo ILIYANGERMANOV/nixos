@@ -10,6 +10,8 @@ module State.Cli.Shell (
     runArgvIO,
     storeDurability,
     recordedEvent,
+    AtGather (..),
+    gatherAt,
     gatherSources,
     childJudgement,
 ) where
@@ -100,9 +102,10 @@ import State.Artifact (
     uriText,
     urlKindText,
  )
+import State.Category.Flow (ScopePath)
 import State.Category.Fuel (Fuel, unrecorded)
-import State.Category.Graph (Node (..), OpenGraph (..))
-import State.Category.Step (StateName, stateNameText)
+import State.Category.Graph (Node (..), OpenGraph (..), Place (..))
+import State.Category.Step (StateName, stateNameText, stepName)
 import State.Cli.Command (
     Block (..),
     BriefPart (..),
@@ -379,6 +382,7 @@ import State.Run.Event (
     runFlowName,
     runIdText,
     spansOf,
+    tookIn,
     verbatimText,
  )
 import State.Run.Event qualified as Event
@@ -436,6 +440,7 @@ import State.Step.Artifact (
  )
 import State.Step.Catalog (outcome)
 import State.Step.Fuel (Outcome (LevelSet))
+import State.Step.ReviewRun qualified as ReviewRun
 import State.Table (Steps, familyOf, parseRoles, parseSteps)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath (equalFilePath, takeDirectory)
@@ -1914,15 +1919,22 @@ execute steps = \case
         (facts, told) <- readFacts
         top <- either (const Nothing) Just <$> Git.toplevel
         -- Next reads no registered file: what it decides comes from the fold.
-        orNoRun
-            <$> handingBack
-                steps
-                ( \stamp run -> case untaken stamp run of
-                    Just failure -> (eventsOnly [], Left failure)
-                    Nothing ->
-                        let (new, _, out) = adviceOf steps facts told top stamp run
-                         in (eventsOnly new, Right out)
-                )
+        gatheredHere >>= \case
+            Left failure -> pure (Left failure)
+            Right gathered ->
+                orNoRun
+                    <$> handingBack
+                        steps
+                        ( \stamp run -> case untaken stamp run of
+                            Just failure -> (eventsOnly [], Left failure)
+                            Nothing -> case commit stamp run (map (Cli,) (stillAtGather run.state gathered)) of
+                                Left refusal -> (eventsOnly [], Left (explainIn run.g run.state refusal))
+                                Right (written, after) ->
+                                    let (new, _, out) = adviceOf steps facts told top stamp after
+                                     in ( eventsOnly (map (.envelope) written <> new)
+                                        , Right (printed (recordedLines written) <> out)
+                                        )
+                        )
     HandbackOf role child worked -> saying $ do
         input <- Console.readStdin
         case decodeUtf8' input of
@@ -5641,19 +5653,58 @@ readFacts = do
                 Right out -> pure (facts (Just (changedLinesOf out)) (Just pr), [])
                 Left why -> pure (facts Nothing (Just pr), ["changed lines unknown - " <> why])
 
+{- | The write @state next@ logs at a review's @gather@, read before the
+lock, as GitHub may take its whole timeout: none when the run here stands
+elsewhere, or there is no run here, which the locked read tells.
+-}
+gatheredHere :: (Shell es) => Eff es (Either Failure [Event])
+gatheredHere =
+    runHere >>= \case
+        Nothing -> pure (Right [])
+        Just run ->
+            startedAs run >>= \case
+                Just Start {flow = Reviews _} ->
+                    replayedRun run >>= \case
+                        Right state -> maybe (pure (Right [])) gatherSources (gatherAt state)
+                        -- The locked read tells a log that does not replay.
+                        Left _ -> pure (Right [])
+                Just Start {flow = Leads _} -> pure (Right [])
+                Nothing -> pure (Right [])
+
+{- | The gather's write as the lock finds the run: none once another
+@state next@ took it past @gather@, which logged it then.
+-}
+stillAtGather :: RunState -> [Event] -> [Event]
+stillAtGather state gathered = maybe [] (const gathered) (gatherAt state)
+
+-- | A review run standing at its @gather@: the target it reviews, and the scopes the step sits in.
+data AtGather = AtGather {target :: ReviewTarget, scope :: ScopePath}
+
+gatherAt :: RunState -> Maybe AtGather
+gatherAt state = case state.start.flow of
+    Leads _ -> Nothing
+    Reviews target -> case state.at of
+        At place
+            | place.name == stepName ReviewRun.GatherSources ->
+                Just (AtGather target place.scope)
+            | otherwise -> Nothing
+        Out -> Nothing
+        Exit -> Nothing
+
 {- | Every source a review's gather reads itself, then the earlier findings
-of its PR: the events @state next@ logs at @gather@ with its @gather.done@,
-in one write, after reading them before the lock, as GitHub may take its
-whole timeout. A PR's sources come from GitHub, its base and head fetched
-first when the repo lacks them; a diff with no PR has none of a PR's, and
-asks GitHub nothing. A read that fails is an outage, and nothing is
-logged: a source is never empty for want of a read.
+of its PR, then its @gather.done@: the events @state next@ logs at
+@gather@, in one write. A PR's sources come from GitHub, its base and head
+fetched first when the repo lacks them; a diff with no PR has none of a
+PR's, and asks GitHub nothing. A read that fails is an outage, and nothing
+is logged: a source is never empty for want of a read.
 -}
 gatherSources ::
     (Gh :> es, Git :> es, Ctx :> es) =>
-    ReviewTarget -> Eff es (Either Failure [Event])
-gatherSources target =
-    (Right <$> gathering target)
+    AtGather -> Eff es (Either Failure [Event])
+gatherSources at =
+    ( Right . (<> [tookIn at.scope ReviewRun.GatherSourcesDone])
+        <$> gathering at.target
+    )
         `catches` [ Handler (\(Gh.GhOutage why) -> failed why)
                   , Handler (\(Ctx.CtxFailed why) -> failed why)
                   , Handler (\(GatherFailed why) -> failed why)
@@ -5710,9 +5761,7 @@ gathering = \case
         mechanical
             diff
             (Gather.similarCommitsBody commits)
-            [ ReviewLog.Body kind ""
-            | kind <- [ReviewLog.PrBody, ReviewLog.LinkedIssue, ReviewLog.EarlierThreads]
-            ]
+            [ReviewLog.Body kind "" | kind <- Gather.prKinds]
   where
     mechanical diff similar fromPr = do
         index <- readOr "ctx's diff folder" (Gather.diffIndex diff.folder)

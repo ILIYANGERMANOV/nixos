@@ -55,6 +55,8 @@ import State.Requirement.Id (
     parseRequirementId,
     requirementIdText,
  )
+import State.Review.BodyKind (bodyKindText)
+import State.Review.BodyKind qualified as BodyKind
 import State.Step.Artifact (
     Judgement,
     Label,
@@ -76,8 +78,8 @@ sourceText = \case
     Plan -> "plan"
     Decision -> "decision"
     Security -> "security"
-    PrBody -> "pr_body"
-    LinkedIssue -> "linked_issue"
+    PrBody -> bodyKindText BodyKind.PrBody
+    LinkedIssue -> bodyKindText BodyKind.LinkedIssue
 
 -- | What must hold, one line, and where it comes from: a change keeps the source.
 data Requirement = Requirement {source :: Source, text :: NonBlank}

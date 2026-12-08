@@ -197,15 +197,15 @@ spec = describe "State.Review.Gather" $ do
 
     describe "earlier findings" $ do
         it "reads our inline thread back into its finding at the thread's line" $
-            earlierOf [] [thread [ours inlineResets]] `shouldBe` [resets]
+            earlierOf [] [thread [ours inlineResets]] `shouldBe` Right [resets]
 
         it "reads our inline thread whose reply GitHub listed before it" $
             earlierOf [] [thread [comment False "alice" 60 "Why?", ours inlineResets]]
-                `shouldBe` [resets]
+                `shouldBe` Right [resets]
 
         it "reads our inline thread whose body has CRLF line ends" $
             earlierOf [] [thread [ours (Text.replace "\n" "\r\n" inlineResets)]]
-                `shouldBe` [resets]
+                `shouldBe` Right [resets]
 
         it "reads an escaped title back as the reviewer wrote it" $
             earlierOf
@@ -219,44 +219,49 @@ spec = describe "State.Review.Gather" $ do
                         )
                     ]
                 ]
-                `shouldBe` [resets {title = text "Ends </details> -->"}]
+                `shouldBe` Right [resets {title = text "Ends </details> -->"}]
 
         it "reads a summary bullet into a finding that points at its summary" $
             earlierOf [ours summaryWithTestGap] []
-                `shouldBe` [ Finding
-                                { id = findingId "1.tests.1"
-                                , location = InFile (path "src/api.test.ts")
-                                , severity = Minor
-                                , title = text "No test covers the 429 reply."
-                                , why = text "Raised in round 1 summary."
-                                , fix = text "See round 1 summary."
-                                }
-                           ]
+                `shouldBe` Right
+                    [ Finding
+                        { id = findingId "1.tests.1"
+                        , location = InFile (path "src/api.test.ts")
+                        , severity = Minor
+                        , title = text "No test covers the 429 reply."
+                        , why = text "Raised in round 1 summary."
+                        , fix = text "See round 1 summary."
+                        }
+                    ]
 
         it "keeps the inline finding over its bullet raised again" $
-            earlierOf [ours raisedAgain] [thread [ours inlineResets]] `shouldBe` [resets]
+            earlierOf [ours raisedAgain] [thread [ours inlineResets]]
+                `shouldBe` Right [resets]
 
         it "carries the round its marker says posted it" $ do
-            postedRounds [] [thread [ours inlineResets]] `shouldBe` [1]
-            postedRounds [ours summaryWithTestGap] [] `shouldBe` [1]
+            postedRounds [] [thread [ours inlineResets]] `shouldBe` Right [1]
+            postedRounds [ours summaryWithTestGap] [] `shouldBe` Right [1]
 
         it "carries the latest round that posted it, over the inline thread's" $
-            postedRounds [ours raisedAgain] [thread [ours inlineResets]] `shouldBe` [2]
+            postedRounds [ours raisedAgain] [thread [ours inlineResets]]
+                `shouldBe` Right [2]
 
         it "carries the latest round among threads with one id, in either order" $ do
             let again = Text.replace "round:1" "round:3" inlineResets
-            postedRounds [] [thread [ours inlineResets], thread [ours again]] `shouldBe` [3]
-            postedRounds [] [thread [ours again], thread [ours inlineResets]] `shouldBe` [3]
+            postedRounds [] [thread [ours inlineResets], thread [ours again]]
+                `shouldBe` Right [3]
+            postedRounds [] [thread [ours again], thread [ours inlineResets]]
+                `shouldBe` Right [3]
 
         it "strips Raised again from a bullet alone" $
-            map (.title) (earlierOf [ours raisedAgain] [])
-                `shouldBe` [text "The limit resets."]
+            fmap (map (.title)) (earlierOf [ours raisedAgain] [])
+                `shouldBe` Right [text "The limit resets."]
 
         it "takes no comment of another author, nor one of ours without a marker" $
             earlierOf
                 [theirs summaryWithTestGap, ours "LGTM"]
                 [thread [theirs inlineResets], thread [ours "A note.", ours inlineResets]]
-                `shouldBe` []
+                `shouldBe` Right []
 
         it "never takes another author's comment, review or thread as a finding" $ hedgehog $ do
             login <- forAll (Gen.text (Range.linear 1 12) Gen.alphaNum)
@@ -268,17 +273,17 @@ spec = describe "State.Review.Gather" $ do
                         ]
                     )
             let others = comment False login 0 body
-            earlierOf [others] [thread [others, ours inlineResets]] === []
+            earlierOf [others] [thread [others, ours inlineResets]] === Right []
 
         it "keeps a resolved, outdated thread as a finding and marks it" $ do
             let resolved = thread' ["isResolved" .= True, "isOutdated" .= True] [ours inlineResets]
-            earlierOf [] [resolved] `shouldBe` [resets]
+            earlierOf [] [resolved] `shouldBe` Right [resets]
             threadsText [] [resolved] `shouldSatisfy` Text.isInfixOf ", resolved, outdated"
 
         it "degrades a comment that does not read back to its text, with its replies" $ do
             let garbled = Text.replace "**Fix:** " "" inlineResets
                 comments = [ours garbled, theirs "It does not reset: see the store."]
-            earlierOf [] [thread comments] `shouldBe` []
+            earlierOf [] [thread comments] `shouldBe` Right []
             threadsText [] [thread comments]
                 `shouldSatisfy` \body ->
                     all
@@ -383,9 +388,9 @@ spec = describe "State.Review.Gather" $ do
             diffIndex (DiffFolder index status diff "")
                 === Right [DiffFile p Modified False hunks | (p, hunks) <- files]
   where
-    earlierOf reviews threads = map (.finding) (postedOf reviews threads)
-    postedOf reviews threads = either (const []) ((.earlier) . fromPr) (parseGather (reply reviews threads))
-    postedRounds reviews threads = [roundNumber e.posted | e <- postedOf reviews threads]
+    earlierOf reviews threads = map (.finding) <$> postedOf reviews threads
+    postedOf reviews threads = (.earlier) . fromPr <$> parseGather (reply reviews threads)
+    postedRounds reviews threads = map (roundNumber . (.posted)) <$> postedOf reviews threads
     threadsText reviews threads = case (.sources) . fromPr <$> parseGather (reply reviews threads) of
         Right [_, _, Body EarlierThreads body] -> body
         other -> Text.pack (show other)

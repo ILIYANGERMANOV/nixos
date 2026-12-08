@@ -22,6 +22,7 @@ module State.Review.Gather (
     FromPr (..),
     Earlier (..),
     fromPr,
+    prKinds,
     bodyCap,
     capped,
 
@@ -344,10 +345,10 @@ fromPr :: GatherReply -> FromPr
 fromPr reply =
     FromPr
         { sources =
-            [ Body PrBody (prBody reply others)
-            , Body LinkedIssue (issuesBody reply.issues)
-            , Body EarlierThreads (threadsBody reply threads unread)
-            ]
+            zipWith
+                Body
+                prKinds
+                [prBody reply others, issuesBody reply.issues, threadsBody reply threads unread]
         , earlier =
             Map.elems
                 ( Map.unionWith
@@ -376,6 +377,10 @@ fromPr reply =
             )
     later a b = if a.posted >= b.posted then a else b
     inlineText inline bullet = Earlier (max inline.posted bullet.posted) inline.finding
+
+-- | The kinds of a PR's own sources, in the order 'fromPr' builds them: a diff with no PR logs each empty.
+prKinds :: [BodyKind]
+prKinds = [PrBody, LinkedIssue, EarlierThreads]
 
 -- | Our thread's first comment and the marker it ends in.
 ourMarker :: Thread -> Maybe (Text, (FindingId, Round))
