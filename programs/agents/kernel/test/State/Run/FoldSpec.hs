@@ -209,9 +209,9 @@ import State.Step.Fan (
  )
 import State.Step.Fuel (Outcome (LevelSet), Sing (Fuel))
 import State.Step.Gather (Outcome (..))
-import State.Step.ReviewRun (Outcome (GatherSourcesDone))
 import State.Step.Plan (Outcome (..), Sing (PlanS))
 import State.Step.Review (Outcome (..))
+import State.Step.ReviewRun (Outcome (GatherSourcesDone))
 import State.Step.Ship (Outcome (..), Sing (SimplifyPR))
 import State.Step.Ticket (Outcome (..))
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
@@ -237,6 +237,8 @@ spec = describe "State.Run.Fold" $ do
                 , outcome ReviewCodeHandedBack
                 , outcome (ReviewClean sha)
                 , outcome (ReviewRows sha)
+                , -- The review's gather block is in no flow until k4 places it in the review run.
+                  outcome GatherSourcesDone
                 ]
                 <> unrecordedEvents
             )
@@ -374,13 +376,22 @@ spec = describe "State.Run.Fold" $ do
             mechanical =
                 ReviewGathered Log.Gathered (Log.DiffIndex [])
                     : [ ReviewGathered Log.Gathered (Log.Body kind "")
-                      | kind <- [Log.PrBody, Log.LinkedIssue, Log.RepoRules, Log.SimilarPrs, Log.EarlierThreads]
+                      | kind <-
+                            [Log.PrBody, Log.LinkedIssue, Log.RepoRules, Log.SimilarPrs, Log.EarlierThreads]
                       ]
             researcher = AgentRole "researcher"
             -- The spawn and its span, logged together, then its hand-back: the span is seq n.
             handedBack n scope text =
                 [ tookIn (scopePath scope) ResearchSpawned
-                , SpanStarted (SpanStart researcher researcher (Harness "claude-code") "Read it." Nothing Nothing)
+                , SpanStarted
+                    ( SpanStart
+                        researcher
+                        researcher
+                        (Harness "claude-code")
+                        "Read it."
+                        Nothing
+                        Nothing
+                    )
                 , SpanEnded (SpanId n) (WithHandback ReadyWord text) unreported
                 ]
             -- The span's seq: after the sources logged first.
@@ -398,11 +409,17 @@ spec = describe "State.Run.Fold" $ do
                     : Took mempty (pick "context" "research")
                     : handedBack span' "context" "READY callers of parse"
                         <> enough "context"
-        it "logs each loop's hand-backs as its source at its notes, and ends with every kind" $
-            fmap (Map.lookup (Log.BodyOf Log.CodeContext))
+        it
+            "logs each loop's hand-backs as its source at its notes, and ends with every kind"
+            $ fmap
+                (Map.lookup (Log.BodyOf Log.CodeContext))
                 (gathered (mechanical <> throughContext 10 <> enough "risk"))
                 `shouldBe` Right
-                    (Just (Log.Gathered, Log.Body Log.CodeContext "## researcher\n\nREADY callers of parse"))
+                    ( Just
+                        ( Log.Gathered
+                        , Log.Body Log.CodeContext "## researcher\n\nREADY callers of parse"
+                        )
+                    )
         it "refuses the gather's end while any kind of source is missing" $
             gathered (drop 1 mechanical <> throughContext 9 <> enough "risk")
                 `shouldBe` Left (ReviewRefused (Log.GatherIncomplete (Log.DiffIndexKind :| [])))

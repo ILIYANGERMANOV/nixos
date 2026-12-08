@@ -5650,7 +5650,8 @@ asks GitHub nothing. A read that fails is an outage, and nothing is
 logged: a source is never empty for want of a read.
 -}
 gatherSources ::
-    (Gh :> es, Git :> es, Ctx :> es) => ReviewTarget -> Eff es (Either Failure [Event])
+    (Gh :> es, Git :> es, Ctx :> es) =>
+    ReviewTarget -> Eff es (Either Failure [Event])
 gatherSources target =
     (Right <$> gathering target)
         `catches` [ Handler (\(Gh.GhOutage why) -> failed why)
@@ -5679,11 +5680,17 @@ gathering ::
     (Gh :> es, Git :> es, Ctx :> es) => ReviewTarget -> Eff es [Event]
 gathering = \case
     ReviewsPr url -> do
-        pr <- readOr "a GitHub PR URL" (maybe (Left (Text.unpack (Codec.urlText url))) Right (prAddress url))
-        reply <- readOr "the Gather reply" . Gather.parseGather =<< Gh.graphql (Gather.gatherQuery pr)
+        pr <-
+            readOr
+                "a GitHub PR URL"
+                (maybe (Left (Text.unpack (Codec.urlText url))) Right (prAddress url))
+        reply <-
+            readOr "the Gather reply" . Gather.parseGather
+                =<< Gh.graphql (Gather.gatherQuery pr)
         fetched reply.baseOid Git.ShaOnOrigin
         fetched reply.headOid (Git.PullHead pr.number)
-        diff <- Ctx.branchDiff (Event.Branch (Codec.shaText reply.baseOid)) reply.headOid
+        diff <-
+            Ctx.branchDiff (Event.Branch (Codec.shaText reply.baseOid)) reply.headOid
         commits <- readOr "ctx's similar file" (Gather.parseSimilarCommits diff.similar)
         similar <- case nonEmpty commits of
             Nothing -> pure ""
@@ -5696,13 +5703,16 @@ gathering = \case
         mechanical diff similar fromPr.sources
             <&> (<> [FindingRaised (ReviewLog.PostedIn e.posted) e.finding | e <- fromPr.earlier])
     ReviewsFrom base -> do
-        head' <- maybe (throwIO (GatherFailed "HEAD has no commit")) pure =<< Git.headSha
+        head' <-
+            maybe (throwIO (GatherFailed "HEAD has no commit")) pure =<< Git.headSha
         diff <- Ctx.branchDiff base head'
         commits <- readOr "ctx's similar file" (Gather.parseSimilarCommits diff.similar)
         mechanical
             diff
             (Gather.similarCommitsBody commits)
-            [ReviewLog.Body kind "" | kind <- [ReviewLog.PrBody, ReviewLog.LinkedIssue, ReviewLog.EarlierThreads]]
+            [ ReviewLog.Body kind ""
+            | kind <- [ReviewLog.PrBody, ReviewLog.LinkedIssue, ReviewLog.EarlierThreads]
+            ]
   where
     mechanical diff similar fromPr = do
         index <- readOr "ctx's diff folder" (Gather.diffIndex diff.folder)

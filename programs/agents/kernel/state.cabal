@@ -240,6 +240,7 @@ test-suite state-test
     State.Cli.Shell.ContextSpec
     State.Cli.Shell.FeedbackSpec
     State.Cli.Shell.FixSpec
+    State.Cli.Shell.GatherSpec
     State.Cli.Shell.HookSpec
     State.Cli.Shell.MainSpec
     State.Cli.Shell.RequirementSpec
