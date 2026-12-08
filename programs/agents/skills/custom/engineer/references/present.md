@@ -29,8 +29,8 @@ In this order:
 
 ## Trade-offs & gaps
 
-plan.md's `## Trade-offs & gaps` section, the source of the message and the
-draft PR body. The draft PR body shows it visible, as item 3, never in
+The plan's `## Trade-offs & gaps` section, the source of the message and, for
+an engineer, the draft PR body. The draft PR body shows it visible, as item 3, never in
 `<details>`. R0 adds its trade-offs and gaps to the PR's `Known gaps` and
 copies its Out of scope list to the PR's `Out of scope`. Three lists in this
 order. Each entry is one line: the item, a hyphen, then its cost or why it is
@@ -62,3 +62,10 @@ task, in the plan's order: its goal, Fuel, its file tree, its Slices, and any
 open choice left to the user, with its options. Then the pre-flight table.
 Item 3 holds each task's three lists under its task id. Items 2, 7 and 8
 cover the whole breakdown.
+
+## A design (architect)
+
+The plan is a design in `deliver.md`'s sections. Replace items 4 to 6 with
+its diagram and its Design section, at the levels the talk settled. Item 7
+reads the `## Considered options` table in your notes. Item 8 holds its
+Acceptance criteria.

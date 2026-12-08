@@ -116,7 +116,7 @@ let
   # pass name gives the file, so the lead finds each pass's table.
   refineRules =
     pass:
-    "You report findings and never edit the plan: the engineer decides each row. Keep the plan's goals and intent: a change still meets every goal and every decision the user made, and a design issue's settled Decisions stand as written. Write the table to `<notes>/refine-${pass}.md`, `<notes>` the directory your prompt names.";
+    "You report findings and never edit the plan: the lead decides each row. Keep the plan's goals and intent: a change still meets every goal and every decision the user made, and the settled Decisions of a design issue or a parent's brief stand as written. Write the table to `<notes>/refine-${pass}.md`, `<notes>` the directory your prompt names.";
 
   # The findings every refine pass hands back, one table the lead applies to
   # the plan. GFM splits a row on a bare pipe, hence the escape.
@@ -196,7 +196,7 @@ let
         ];
       };
       brief = architectStep {
-        task = "Brief: write the prompt for an engineer or a 10x to a markdown file in your notes directory, named `prompt-` and its topic, as the skill says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.";
+        task = "Brief: write the prompt for an engineer or a 10x to a markdown file in your notes directory, named `prompt-` and its topic, as the skill's Prompt says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.";
         tools = [
           "read"
           "edit"
@@ -299,8 +299,8 @@ in
     };
     derisk_research = {
       runner = "researcher";
-      lead = "Derisk: spawn one skeptic first, ${spawnMode}, naming the gather's notes; then a researcher per fact group it opens, merging groups to fit your Derisk researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each one's task:";
-      task = "Derisk the research before the plan is written, as your role says: a skeptic runs a pre-mortem on the notes, a researcher answers the fact group your prompt names. ${researchPrompt "the gather's notes paths"}";
+      lead = "Derisk: spawn one skeptic first, ${spawnMode}, naming the notes so far; then a researcher per fact group it opens, merging groups to fit your Derisk researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each one's task:";
+      task = "Derisk the research before the plan is written, as your role says: a skeptic runs a pre-mortem on the notes, a researcher answers the fact group your prompt names. ${researchPrompt "the notes paths so far"}";
       tools = [
         "read"
         "shell"
@@ -320,7 +320,7 @@ in
       task = researchInterview {
         loop = "derisk";
         step = "derisk_interview";
-        what = "Derisk: ask the user what the gather's interview skipped - the product, the approach, missing information - and turn each unknown that costs a lot to find out into a question; note each fact no one can settle now as a known unknown for the plan. Interview";
+        what = "Derisk: ask the user what earlier questions skipped - the product, the approach, missing information - and turn each unknown that costs a lot to find out into a question; note each fact no one can settle now as a known unknown for the plan. Interview";
       };
       tools = [ "read" ];
       skills = [ "engineer" ];
@@ -447,7 +447,7 @@ in
     };
     confirm = {
       runner = "inline";
-      task = "Propose: one message, `<notes>/present.md` (back from questions: `<notes>/answers.md`), then one Confirm question as its final text with exactly three options: \"Yes, build it (Recommended)\" (10x: \"Yes, start (Recommended)\"), \"No, adjust\", \"Ask questions first\". Record the answer: yes `state record confirm.confirmed`; adjust `state record confirm.adjusted`; questions `state record confirm.questions`, with the user's questions kept for `present`; if they did not say, ask them first. At the Questions cap, \"Ask questions first\" is the user's yes to go on: run `state record extend <why>` first, then `state record confirm.questions`. Confirm already answered (after extend): record its answer, ask nothing.";
+      task = "Propose: one message, `<notes>/present.md` (back from questions: `<notes>/answers.md`), then one Confirm question as its final text with exactly three options: \"Yes, build it (Recommended)\" (10x: \"Yes, start (Recommended)\"; architect: \"Yes, adopt it (Recommended)\"), \"No, adjust\", \"Ask questions first\". Record the answer: yes `state record confirm.confirmed`; adjust `state record confirm.adjusted`; questions `state record confirm.questions`, with the user's questions kept for `present`; if they did not say, ask them first. At the Questions cap, \"Ask questions first\" is the user's yes to go on: run `state record extend <why>` first, then `state record confirm.questions`. Confirm already answered (after extend): record its answer, ask nothing.";
       tools = [ ];
       skills = [ "engineer" ];
       prose = leadProse;
@@ -460,7 +460,7 @@ in
     };
     adjust = {
       runner = "inline";
-      task = "Propose: record what the user wants changed, in their words. The quoted heredoc keeps the shell from expanding them:\n```\nstate record adjust.done \"$(cat <<'EOF'\n<the user's correction, in one line>\nEOF\n)\"\n```\nIf they did not say, ask them first. The next gather and plan are for that correction only.";
+      task = "Propose: record what the user wants changed, in their words. The quoted heredoc keeps the shell from expanding them:\n```\nstate record adjust.done \"$(cat <<'EOF'\n<the user's correction, in one line>\nEOF\n)\"\n```\nIf they did not say, ask them first. The next research round and plan are for that correction only.";
       tools = [ ];
       skills = [ "engineer" ];
       prose = leadProse;
@@ -473,7 +473,7 @@ in
     };
     adopt = {
       runner = "inline";
-      task = "Finalize: the design is confirmed; back to the talk.";
+      task = "Finalize: the design is confirmed and becomes the talk's design. Run its `done` option; `deliver` comes next, as the skill's Finalize says.";
       tools = [ ];
       skills = [ ];
       prose = leadProse;

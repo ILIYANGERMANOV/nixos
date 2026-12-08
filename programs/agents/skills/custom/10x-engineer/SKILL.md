@@ -243,8 +243,8 @@ Pass `--repo` and `--worktree <absolute path>` (`~` expanded): the path
 spawn. Never a `--detach` placeholder, and never removed before its PR merges.
 `--shape round_on:<url>` makes a round task on that PR: its child skips
 `ready`, and its READY settles it `kept`. `--plan parent_decided` marks a
-task whose plan is already settled: its child skips the refine passes and
-present, and confirms without asking you. `<base>` is what the task's
+task whose plan is already settled: its child skips present and confirms
+without asking you. It still runs the refine passes on its own plan. `<base>` is what the task's
 branch starts from, one of:
 
 - `on_default`: the repo's default branch.

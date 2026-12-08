@@ -225,12 +225,16 @@ Design > Architecture > Code. Each round the agent picks one:
 - ask the user design questions;
 - spawn a researcher on a fact gap, or a review-lead on code, in the
   background;
-- write or edit an issue, or a markdown doc in the repo or its notes;
-- brief one child engineer, which starts once the user confirms the brief.
+- finalize a settled design: derisk, plan, refine, present and confirm, as
+  the engineer does, into `design-<slug>.md`; `adopt` hands it back to the
+  talk, which delivers it as an issue, a repo doc or notes only;
+- write a prompt for an engineer or a 10x: given to the user, or, for an
+  engineer, spawned as a child run with no second confirm. Given prompts
+  have no cap; a second spawned engineer needs the user's yes.
 
-`enough` waits for every researcher and merges their notes, then waits for
-every review-lead and the child engineer. The end names the notes, the
-issue and the child's PR.
+One run yields many designs and prompts. `enough` waits for every researcher
+and merges their notes, then waits for every review-lead and child engineer.
+The end names the notes, each design, issue and prompt, and each child's PR.
 Source: [`Architect.hs`](../../programs/agents/kernel/src/State/Flow/Role/Architect.hs).
 
 ```mermaid
@@ -359,7 +363,7 @@ stateDiagram-v2
 |---|---|---|
 | lead (`you` in `state render states`) | `fuel`, `gather`, `interview`, `plan`, `present`, `confirm`, `draft`, `slice`, `pick`, `await_ci`, `ready`, `gaps`, `breakdown`, `merge`, `tier`, `group`, `judge`, `handback`, ... | decides, asks the user, records outcomes |
 | `researcher` | `research`, `derisk_research` | finds facts |
-| `skeptic` (researcher family) | `derisk_research` | runs a pre-mortem on the gather's notes: how could the plan fail? |
+| `skeptic` (researcher family) | `derisk_research` | runs a pre-mortem on the notes so far: how could the plan fail? |
 | `simplify-plan` | `simplify_plan` | reports where a plan could be simpler |
 | `generalizer` | `generalize_plan` | reports special cases one clean concept could cover |
 | `standards-plan` | `standards_plan` | reports where a plan could follow a standard |
@@ -391,7 +395,7 @@ see [ARCHITECTURE](ARCHITECTURE.md)).
 
 | Step | Low | Balanced | Max | Also skipped when |
 |---|---|---|---|---|
-| `refine` (`simplify_plan`, `generalize_plan`, `standards_plan`, `align_plan`) | agent's call, on a trivial task | runs | runs | the plan is settled without the user (`present` is skipped too): a parent run decided it, or it is feedback with no Design or Scope question open |
+| `refine` (`simplify_plan`, `generalize_plan`, `standards_plan`, `align_plan`) | agent's call, on a trivial task | runs | runs | never: a child run whose parent decided its plan still runs it; only its `present` and `confirm` settle without the user |
 | `refactor` | agent's call, on a trivial task | skipped at 100 changed lines or fewer | runs | - |
 | `derisk`, `cleanup`, `describe`, `visual`, `simplify_pr`, `ready`, `gaps` | never skipped | never skipped | never skipped | - |
 

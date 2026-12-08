@@ -1,7 +1,8 @@
 # Deliver
 
-What the talk hands on: an issue, a doc or a child engineer's brief. All
-three share one layout, the sections of a Google design doc ("Design Docs at
+What the talk hands on: a design and a prompt. A design is delivered as an
+issue, a doc or notes only. A prompt is for an engineer or a 10x. All share
+one layout, the sections of a Google design doc ("Design Docs at
 Google", industrialempathy.com). This file is its only source; no
 `.github/ISSUE_TEMPLATE` copies it.
 
@@ -75,7 +76,7 @@ mid-deploy), observability, cost. `None` if none apply>
 ## Issue
 
 The title says what, in the domain's words. One issue per deliverable a
-single PR can close. The skill's Deliver says how it is filed.
+single PR can close. The skill's Finalize says how it is filed.
 
 ## Doc
 
@@ -84,10 +85,16 @@ dir, where the user asks. A decision record follows the repo's ADR shape
 instead, as `levels.md`'s Decisions says. A section added to an existing
 file, such as a README, follows that file's shape.
 
-## Engineer brief
+## Prompt
 
-The `## Plan` of what `state brief engineer` prints holds these sections,
-from Context and scope to Trade-offs & gaps. Its own
-`## Acceptance criteria` takes the criteria. Its `## The user's words`
-quotes the request that started the build, verbatim. An open question blocks the brief: settle it in the
-talk first.
+A prompt is a markdown file, `<notes>/prompt-<topic>.md`.
+
+- **Engineer:** fill in what `state brief engineer` prints. Its `## Plan`
+  holds these sections, from Context and scope to Trade-offs & gaps. Its own
+  `## Acceptance criteria` takes the criteria. Its `## The user's words`
+  quotes the request that started the build, verbatim. A given prompt
+  starts with `/engineer`.
+- **10x:** `/10x-engineer`, then these sections and the user's words. The
+  breakdown into tasks is the 10x's job.
+
+An open question blocks a prompt: settle it in the talk first.

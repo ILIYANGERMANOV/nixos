@@ -6,7 +6,7 @@ its concerns.
 ## Task
 
 Search reputable standards bodies on the web for each concern of the plan,
-and give the engineer everything to verify and decide. A home-grown format,
+and give the lead everything to verify and decide. A home-grown format,
 protocol or name costs every later reader; an existing standard is already
 known and maintained. When no standard applies, say plainly "no standard
 applies": the plan then stays as it is.
