@@ -47,6 +47,7 @@ library
     Data.Projection.Gaps
     Data.Projection.Questions
     Data.Projection.Registry
+    Data.Projection.Review
     Data.Projection.Runs
     Data.Projection.Spans
     Data.Projection.Tasks
@@ -104,6 +105,7 @@ library
     State.Requirement.Id
     State.Review.Finding
     State.Review.Handback
+    State.Review.Log
     State.Review.Render
     State.Review.Reviewer
     State.Review.Seed
@@ -268,6 +270,7 @@ test-suite state-test
     State.Review.FindingSpec
     State.Review.Fixtures
     State.Review.HandbackSpec
+    State.Review.LogSpec
     State.Review.RenderSpec
     State.Review.SeedSpec
     State.RoleSpec

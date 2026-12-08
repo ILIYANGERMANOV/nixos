@@ -142,6 +142,16 @@ reviewer_exists
   fix: state next
 reviewer_dropped
   fix: state next
+unknown_finding
+  fix: state next
+finding_id_taken
+  fix: state next
+shard_id_taken
+  fix: state next
+unknown_shard
+  fix: state next
+mixed_shards
+  fix: state next
 requirement_unjudged
   fix: state record pick.final --verdict R1="<verdict>"  # with the --row and --verdict flags it had
 grouped_not_live

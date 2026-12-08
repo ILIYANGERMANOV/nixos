@@ -1,0 +1,9 @@
+[
+{"finding":"1.blockers.1","decision":"kept","severity":"major"},
+{"finding":"1.blockers.1","decision":"dropped","reason":"not_reproduced"},
+{"finding":"1.blockers.1","decision":"dropped","reason":"duplicate"},
+{"finding":"1.blockers.1","decision":"dropped","reason":"out_of_scope"},
+{"finding":"1.blockers.1","decision":"dropped","reason":"no_rule"},
+{"finding":"1.blockers.1","decision":"dropped","reason":"fixed"},
+{"finding":"1.blockers.1","decision":"dropped","reason":"refuted"}
+]

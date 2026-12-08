@@ -78,6 +78,9 @@ import State.Flow.Collect (Sing (Collect))
 import State.Flow.Combinator qualified as Combinator
 import State.Flow.Role.Engineer (engineer)
 import State.Protocol.Advice (due, nothingRead)
+import State.Review.Finding qualified as Review
+import State.Review.Fixtures qualified as Review
+import State.Review.Log qualified as Log
 import State.Review.Reviewer (Reviewer (Grouped), ReviewerId (GroupId))
 import State.Role (drawnOutcomes, fuelTakes)
 import State.Role qualified as Role
@@ -127,6 +130,7 @@ import State.Run.EventGen (
     requirementId,
     run,
     runId,
+    shardId,
     sliceId,
     sliceOf,
     started,
@@ -241,6 +245,74 @@ spec = describe "State.Run.Fold" $ do
                 , isNothing (unrecorded flow place)
                 , isNothing (childFork flow place)
                 ]
+
+    describe "a review's log" $ do
+        let reviewed events = (.review) <$> replay g (logOf (started :| events))
+            fid = Review.findingId "1.blockers.1"
+            raisedAt location =
+                FindingRaised
+                    Log.WholeDiff
+                    (Review.findingAt "1.blockers.1" location Review.Major)
+            raised = raisedAt (Review.InFile (Review.path "src/Main.hs"))
+        it "refuses a decision on a finding the review never raised" $
+            reviewed [FindingTriaged fid (Review.Kept Review.Minor)]
+                `shouldBe` Left (ReviewRefused (Log.UnknownFinding fid))
+        it "refuses another finding under a raised finding's id" $
+            reviewed
+                [raised, raisedAt (Review.AtLine (Review.path "src/Main.hs") (Review.line 3))]
+                `shouldBe` Left (ReviewRefused (Log.FindingTaken fid))
+        it "takes the same finding raised again as a no-op that keeps its decision" $
+            reviewed [raised, FindingTriaged fid (Review.Kept Review.Minor), raised]
+                `shouldBe` reviewed [raised, FindingTriaged fid (Review.Kept Review.Minor)]
+        let api = shardId "api"
+            plannedFor file =
+                ShardPlanned
+                    ( Log.Shard
+                        api
+                        (titled "the API")
+                        (titled "its handlers change together")
+                        (Review.path file :| [])
+                        []
+                        []
+                    )
+        it "refuses another shard under a planned shard's id" $
+            reviewed [plannedFor "src/Api.hs", plannedFor "src/Ui.hs"]
+                `shouldBe` Left (ReviewRefused (Log.ShardTaken api))
+        it "takes the same shard planned again as a no-op" $
+            reviewed [plannedFor "src/Api.hs", plannedFor "src/Api.hs"]
+                `shouldBe` reviewed [plannedFor "src/Api.hs"]
+        let readIn shard = FileReviewed (GroupId 1) shard (Review.path "src/Api.hs")
+            raisedIn shard =
+                FindingRaised
+                    shard
+                    ( Review.findingAt
+                        "1.blockers.1"
+                        (Review.InFile (Review.path "src/Api.hs"))
+                        Review.Major
+                    )
+        it "refuses a file read in a shard the lead never planned" $
+            reviewed [readIn (Log.Planned api)]
+                `shouldBe` Left (ReviewRefused (Log.UnknownShard api))
+        it "refuses a finding raised in a shard the lead never planned" $
+            reviewed [raisedIn (Log.Planned api)]
+                `shouldBe` Left (ReviewRefused (Log.UnknownShard api))
+        it "takes a file read and a finding raised in a planned shard" $
+            Map.keys . (.found)
+                <$> reviewed
+                    [plannedFor "src/Api.hs", readIn (Log.Planned api), raisedIn (Log.Planned api)]
+                `shouldBe` Right [fid]
+        it "refuses a file read in the whole diff once a shard is planned" $
+            reviewed [plannedFor "src/Api.hs", readIn Log.WholeDiff]
+                `shouldBe` Left (ReviewRefused Log.MixedShards)
+        it "refuses a finding raised in the whole diff once a shard is planned" $
+            reviewed [plannedFor "src/Api.hs", raisedIn Log.WholeDiff]
+                `shouldBe` Left (ReviewRefused Log.MixedShards)
+        it "refuses a shard planned after a file read in the whole diff" $
+            reviewed [readIn Log.WholeDiff, plannedFor "src/Api.hs"]
+                `shouldBe` Left (ReviewRefused Log.MixedShards)
+        it "refuses a shard planned after a finding raised in the whole diff" $
+            reviewed [raisedIn Log.WholeDiff, plannedFor "src/Api.hs"]
+                `shouldBe` Left (ReviewRefused Log.MixedShards)
 
     describe "the 10x's fan-out" $ do
         let tenXLog events = logOf (Started (startOf TenX (ByUser OwnPr)) :| events)

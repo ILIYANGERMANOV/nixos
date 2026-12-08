@@ -79,6 +79,8 @@ import State.Run.Event (
     Handover (..),
     HandoverReason (Context),
     Harness (..),
+    Model (..),
+    Provider (..),
     Session (..),
     SessionId (..),
     SpanEnding (..),
@@ -99,6 +101,7 @@ import State.Run.EventGen (
     genGap,
     genGapMove,
     genIJson,
+    genModel,
     genNonBlank,
     genObservation,
     genOneLine,
@@ -210,7 +213,7 @@ asking events = do
                             (Harness "claude-code")
                             <$> genText
                             <*> Gen.maybe (SpanId <$> Gen.element (dangling : spans'))
-                            <*> Gen.maybe genText
+                            <*> Gen.maybe genModel
                         )
               , Gapped <$> genGap
               , StopgapSet
@@ -293,8 +296,8 @@ contextRun =
         (1 :| [2 ..])
         ( (Nothing, started)
             :| [ (Nothing, fuelSet Balanced)
-               , (Nothing, SpanStarted (spanStart Nothing))
-               , (Nothing, SpanStarted (spanStart (Just (SpanId 3))))
+               , (Nothing, SpanStarted (spanStart Nothing (Just (Provider "deepseek"))))
+               , (Nothing, SpanStarted (spanStart (Just (SpanId 3)) Nothing))
                ,
                    ( Nothing
                    , ArtifactLogged
@@ -318,7 +321,13 @@ contextRun =
                ,
                    ( s1
                    , SessionStarted
-                        (Session (Harness "claude-code") Nothing Nothing (ByHarness Startup) Nothing)
+                        ( Session
+                            (Harness "claude-code")
+                            Nothing
+                            Nothing
+                            (ByHarness Startup)
+                            (Just (Model "claude-opus-5-5" (Just (Provider "anthropic"))))
+                        )
                    )
                , (s1, Noted "traps" "cold cache" mempty Useful)
                ,
@@ -362,14 +371,14 @@ contextRun =
         )
   where
     s1 = Just (SessionId "s1")
-    spanStart parent =
+    spanStart parent provider =
         SpanStart
             (AgentRole "researcher")
             (AgentRole "researcher")
             (Harness "claude-code")
             "a brief"
             parent
-            Nothing
+            (Just (Model "deepseek-v4" provider))
 
 -- | The file the fixtures' plan artifact registers.
 fileRef :: FileRef

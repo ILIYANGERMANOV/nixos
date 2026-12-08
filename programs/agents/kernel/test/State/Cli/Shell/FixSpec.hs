@@ -727,6 +727,26 @@ neverReached =
         ( "span_not_open"
         , "every writer of a span's end asks endSpan first, which ends only an open span"
         )
+    ,
+        ( "unknown_finding"
+        , "no command writes a review event yet"
+        )
+    ,
+        ( "finding_id_taken"
+        , "no command writes a review event yet"
+        )
+    ,
+        ( "shard_id_taken"
+        , "no command writes a review event yet"
+        )
+    ,
+        ( "unknown_shard"
+        , "no command writes a review event yet"
+        )
+    ,
+        ( "mixed_shards"
+        , "no command writes a review event yet"
+        )
     ]
 
 -- | Reviewer G1 sent a worker, then handed back so, this many times.

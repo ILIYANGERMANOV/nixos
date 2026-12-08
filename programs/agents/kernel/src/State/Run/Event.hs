@@ -29,6 +29,9 @@ module State.Run.Event (
     Session (..),
     Harness (..),
     parseHarness,
+    Model (..),
+    namedModel,
+    Provider (..),
     SpanId (..),
     SpanStart (..),
     SpanEnding (..),
@@ -128,6 +131,8 @@ import State.Category.Flow (ScopePath, qualifyEvent)
 import State.Category.Step (EventName, Outcome, StateName (..))
 import State.FlowName (LedFlow (..))
 import State.Requirement qualified as Requirement
+import State.Review.Finding qualified as Review
+import State.Review.Log qualified as Log
 import State.Review.Reviewer (Reviewer, ReviewerId)
 import State.Role (AgentRole (..), FlowName (..), roleText)
 import State.Run.Ask (
@@ -409,6 +414,18 @@ data Event
       spawned@, @state handback reviewer --reviewer@): a hook missed it.
       -}
       ReviewerMoved ReviewerId ReviewerMove
+    | -- | A source the review's reviewers read: gathered by this run, or inherited.
+      ReviewGathered Log.SourceOrigin Log.Source
+    | -- | A shard joins the review's plan: the same shard again is a no-op.
+      ShardPlanned Log.Shard
+    | -- | A reviewer read a file of the diff, in its shard.
+      FileReviewed ReviewerId Log.ShardRef Review.Path
+    | {- | A reviewer raised a finding, in its shard: the same again is a
+      no-op, another under its id is refused.
+      -}
+      FindingRaised Log.ShardRef (Review.Finding Review.FindingId)
+    | -- | The lead's call on a raised finding from here on: the latest wins.
+      FindingTriaged Review.FindingId Review.Decision
     | -- | What the harness saw, logged only: the fold takes it as a no-op ("State.Run.Observation").
       Observed Observation
     | -- | A step of a self-resume, logged only: the fold takes it as a no-op ("State.Run.SelfResume").
@@ -478,7 +495,7 @@ data Session = Session
     -}
     , trigger :: Trigger
     -- ^ Why the session started on this run. Not @source@: an envelope's is who wrote it.
-    , model :: Maybe Text
+    , model :: Maybe Model
     -- ^ The model the harness asked for, when the hook names it.
     }
     deriving stock (Eq, Show)
@@ -489,6 +506,30 @@ newtype Harness = Harness Text
 
 parseHarness :: Text -> Maybe Harness
 parseHarness raw = if Text.null raw then Nothing else Just (Harness raw)
+
+{- | A model a request names, as OpenTelemetry's GenAI conventions do
+(<https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/client-invoke-agent.md>):
+@name@ is its provider's own id of it (@gen_ai.request.model@), never
+@provider/model@, and its provider (@gen_ai.provider.name@) is none when the
+harness does not tell it. A provider names no model alone.
+-}
+data Model = Model {name :: Text, provider :: Maybe Provider}
+    deriving stock (Eq, Show)
+
+{- | The model a request names and its provider, each none when unknown.
+Refused, as the provider alone, when it names a provider and no model.
+-}
+namedModel :: Maybe Text -> Maybe Provider -> Either Provider (Maybe Model)
+namedModel name provider = case (name, provider) of
+    (Just named, _) -> Right (Just (Model named provider))
+    (Nothing, Nothing) -> Right Nothing
+    (Nothing, Just alone) -> Left alone
+
+{- | A provider as the harness names it, such as @anthropic@: open, as the
+kernel maps no harness's ids to OpenTelemetry's well-known values.
+-}
+newtype Provider = Provider Text
+    deriving stock (Eq, Show)
 
 {- | A subagent as its spawn saw it: its role and that role's family, its
 harness, its brief in full, the span of the agent that spawned it, and the
@@ -503,7 +544,7 @@ data SpanStart = SpanStart
     , brief :: Text
     , parent :: Maybe SpanId
     -- ^ None when the run's lead spawned it, which has no span.
-    , model :: Maybe Text
+    , model :: Maybe Model
     -- ^ The model the spawn named, when it named one.
     }
     deriving stock (Eq, Show)
@@ -755,6 +796,11 @@ labelsOf = \case
     ReviewerPlanted {} -> mempty
     ReviewerDropped {} -> mempty
     ReviewerMoved {} -> mempty
+    ReviewGathered {} -> mempty
+    ShardPlanned {} -> mempty
+    FileReviewed {} -> mempty
+    FindingRaised {} -> mempty
+    FindingTriaged {} -> mempty
     Observed _ -> mempty
     SelfResumed _ -> mempty
 
@@ -820,6 +866,11 @@ isObservation = \case
     ReviewerPlanted {} -> False
     ReviewerDropped {} -> False
     ReviewerMoved {} -> False
+    ReviewGathered {} -> False
+    ShardPlanned {} -> False
+    FileReviewed {} -> False
+    FindingRaised {} -> False
+    FindingTriaged {} -> False
     SelfResumed {} -> False
 
 -- | What an instruction sets: the run's goal, its scope, a rule to keep, or a permission.

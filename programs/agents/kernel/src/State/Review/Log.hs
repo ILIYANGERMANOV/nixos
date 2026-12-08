@@ -1,0 +1,340 @@
+{- | A review as its run's log holds it: the sources gathered, the shards
+the diff is split into, the files each reviewer read, the findings raised
+and the lead's latest decision on each. The fold's transitions over it, and
+the view the posted review shows ("State.Review.Render").
+-}
+module State.Review.Log (
+    ReviewLog (..),
+    empty,
+    Logged (..),
+    Triage (..),
+    Refusal (..),
+    gathered,
+    planned,
+    reviewed,
+    raised,
+    triaged,
+    reviewView,
+    ShardRef (..),
+    shardRefText,
+    Shard (..),
+    SourceOrigin (..),
+    sourceOriginText,
+    Source (..),
+    SourceKind (..),
+    sourceKind,
+    sourceKindText,
+    BodyKind (..),
+    bodyKindText,
+    DiffFile (..),
+    Change (..),
+    ChangeCase (..),
+    changeCase,
+    changeCaseText,
+) where
+
+import Data.Either (partitionEithers)
+import Data.List.NonEmpty (NonEmpty (..))
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
+import Data.Set (Set)
+import Data.Set qualified as Set
+import Data.Text (Text)
+import State.Category.Fuel (Fuel)
+import State.Requirement.Id (RequirementId)
+import State.Review.Finding (Decision, Finding (..), FindingId, Path, Round)
+import State.Review.Render (Hunk, ReviewView (..))
+import State.Review.Reviewer (ReviewerId)
+import State.Run.Id (ShardId, shardIdText)
+import State.Step.Artifact (Judgement, NonBlank)
+
+-- | A review run's log of its review: empty before its first review event.
+data ReviewLog = ReviewLog
+    { sources :: [(SourceOrigin, Source)]
+    -- ^ Oldest first.
+    , plan :: Map ShardId Shard
+    -- ^ The shards the lead split the diff into: none when it reviews the diff whole.
+    , coverage :: Map (ReviewerId, ShardRef) (Set Path)
+    -- ^ The files each reviewer read in each shard it reviewed.
+    , found :: Map FindingId Logged
+    }
+    deriving stock (Eq, Show)
+
+empty :: ReviewLog
+empty =
+    ReviewLog
+        { sources = []
+        , plan = Map.empty
+        , coverage = Map.empty
+        , found = Map.empty
+        }
+
+-- | A finding as raised, in the shard that raised it, and the lead's call on it.
+data Logged = Logged {finding :: Finding FindingId, shard :: ShardRef, triage :: Triage}
+    deriving stock (Eq, Show)
+
+-- | The lead's latest call on a finding: a re-triage replaces it.
+data Triage = Untriaged | Triaged Decision
+    deriving stock (Eq, Show)
+
+data Refusal
+    = -- | A decision on a finding the review never raised.
+      UnknownFinding FindingId
+    | -- | Another finding under an id a finding holds already: an id is raised once.
+      FindingTaken FindingId
+    | -- | Another shard under an id a shard holds already: an id is planned once.
+      ShardTaken ShardId
+    | -- | A file read or a finding raised in a shard the lead never planned.
+      UnknownShard ShardId
+    | {- | A review that reads the diff whole and in planned shards: a
+      whole-diff read or finding once a shard is planned, or a shard planned
+      after one.
+      -}
+      MixedShards
+    deriving stock (Eq, Show)
+
+gathered :: SourceOrigin -> Source -> ReviewLog -> ReviewLog
+gathered origin source log' = log' {sources = log'.sources <> [(origin, source)]}
+
+{- | A shard joins the plan, unless a file was read or a finding raised in
+the whole diff. The same shard again is a no-op.
+-}
+planned :: Shard -> ReviewLog -> Either Refusal ReviewLog
+planned shard log'
+    | readWhole = Left MixedShards
+    | otherwise =
+        (\plan -> log' {plan})
+            <$> loggedOnce (ShardTaken shard.id) id shard.id shard log'.plan
+  where
+    readWhole =
+        any ((== WholeDiff) . snd) (Map.keys log'.coverage)
+            || any ((== WholeDiff) . (.shard)) log'.found
+
+{- | The reviewer read the file in the shard: the whole diff while none is
+planned, or a planned one. Coverage is a set: any order or repeat of the same reads gives the
+same coverage.
+-}
+reviewed ::
+    ReviewerId -> ShardRef -> Path -> ReviewLog -> Either Refusal ReviewLog
+reviewed reviewer shard path log' =
+    log'
+        { coverage =
+            Map.insertWith Set.union (reviewer, shard) (Set.singleton path) log'.coverage
+        }
+        <$ inPlan shard log'.plan
+
+{- | A reviewer raised the finding in the shard, the whole diff while none
+is planned or a planned one, untriaged. The same finding again, as a retried write logs it, is a
+no-op: it keeps its decision.
+-}
+raised :: ShardRef -> Finding FindingId -> ReviewLog -> Either Refusal ReviewLog
+raised shard finding log' =
+    inPlan shard log'.plan
+        *> ( (\found -> log' {found})
+                <$> loggedOnce
+                    (FindingTaken finding.id)
+                    (\logged -> (logged.finding, logged.shard))
+                    finding.id
+                    (Logged finding shard Untriaged)
+                    log'.found
+           )
+
+-- | Refused unless the shard is the whole diff of an empty plan, or one the plan holds.
+inPlan :: ShardRef -> Map ShardId Shard -> Either Refusal ()
+inPlan ref plan = case ref of
+    WholeDiff
+        | Map.null plan -> Right ()
+        | otherwise -> Left MixedShards
+    Planned shard
+        | Map.member shard plan -> Right ()
+        | otherwise -> Left (UnknownShard shard)
+
+-- | The lead's call on the finding from here on: the latest wins, every call stays in the log.
+triaged :: FindingId -> Decision -> ReviewLog -> Either Refusal ReviewLog
+triaged fid decision log' = case Map.lookup fid log'.found of
+    Nothing -> Left (UnknownFinding fid)
+    Just logged ->
+        Right
+            log'
+                { found = Map.insert fid logged {triage = Triaged decision} log'.found
+                }
+
+{- | The entry under its key, logged once: the same again, as compared, is a
+no-op, another under the key is refused.
+-}
+loggedOnce ::
+    (Ord k, Eq a) =>
+    Refusal -> (v -> a) -> k -> v -> Map k v -> Either Refusal (Map k v)
+loggedOnce taken compared key new entries = case Map.lookup key entries of
+    Nothing -> Right (Map.insert key new entries)
+    Just old
+        | compared old == compared new -> Right entries
+        | otherwise -> Left taken
+
+{- | The view the posted review shows: the round, fuel, run, the lead's
+assessment, the requirements' verdicts and the generated files no reviewer
+read, given, and the rest from the log. The shards and reviewers counted
+are those that read a file. Refused, with their ids, while any finding is
+untriaged: the review shows a decision on each.
+-}
+reviewView ::
+    Round ->
+    Fuel ->
+    Text ->
+    NonBlank ->
+    Map RequirementId (Judgement, NonBlank) ->
+    [Path] ->
+    ReviewLog ->
+    Either (NonEmpty FindingId) ReviewView
+reviewView current fuel run assessment requirements skipped log' =
+    case partitionEithers (map decided (Map.elems log'.found)) of
+        ([], findings) ->
+            Right
+                ReviewView
+                    { round = current
+                    , fuel
+                    , run
+                    , shards = count (Set.map snd (Map.keysSet log'.coverage))
+                    , reviewers = count (Map.keysSet log'.coverage)
+                    , assessment
+                    , findings
+                    , requirements
+                    , checked = Map.mapKeysWith Set.union fst log'.coverage
+                    , skipped
+                    }
+        (first : rest, _) -> Left (first :| rest)
+  where
+    decided logged = case logged.triage of
+        Untriaged -> Left logged.finding.id
+        Triaged decision -> Right (logged.finding, decision)
+    count = fromIntegral . Set.size
+
+{- | The shard a file is read or a finding raised in: the whole diff, when
+the lead plans no shards, or one it planned. A review never holds both.
+-}
+data ShardRef = WholeDiff | Planned ShardId
+    deriving stock (Eq, Ord, Show)
+
+{- | As the store's NOT NULL @shard@ column spells it. 'WholeDiff' has a
+space, which no shard id holds, so it never reads as a planned one.
+-}
+shardRefText :: ShardRef -> Text
+shardRefText = \case
+    WholeDiff -> "whole diff"
+    Planned shard -> shardIdText shard
+
+{- | A part of the diff the lead gives its own reviewers: the files they
+review, the files they read for context, and the shards whose findings
+they see first.
+-}
+data Shard = Shard
+    { id :: ShardId
+    , title :: NonBlank
+    , why :: NonBlank
+    , assigned :: NonEmpty Path
+    , context :: [Path]
+    , after :: [ShardId]
+    }
+    deriving stock (Eq, Show)
+
+-- | Read by this run, or inherited from an earlier round's run.
+data SourceOrigin = Gathered | Inherited
+    deriving stock (Eq, Show, Enum, Bounded)
+
+sourceOriginText :: SourceOrigin -> Text
+sourceOriginText = \case
+    Gathered -> "gathered"
+    Inherited -> "inherited"
+
+-- | What the reviewers read besides the code: the diff's index, or a text of one kind.
+data Source = DiffIndex [DiffFile] | Body BodyKind Text
+    deriving stock (Eq, Show)
+
+-- | A 'Source''s kind alone, without its files or text.
+data SourceKind = DiffIndexKind | BodyOf BodyKind
+    deriving stock (Eq, Show)
+
+-- | 'DiffIndexKind', then each 'BodyKind' in order, so 'parseByName' reads every kind.
+instance Bounded SourceKind where
+    minBound = DiffIndexKind
+    maxBound = BodyOf maxBound
+
+instance Enum SourceKind where
+    fromEnum = \case
+        DiffIndexKind -> 0
+        BodyOf kind -> 1 + fromEnum kind
+    toEnum = \case
+        0 -> DiffIndexKind
+        n -> BodyOf (toEnum (n - 1))
+
+    -- The default runs past 'maxBound': it counts up 'Int's.
+    enumFrom from = enumFromTo from maxBound
+
+sourceKind :: Source -> SourceKind
+sourceKind = \case
+    DiffIndex _ -> DiffIndexKind
+    Body kind _ -> BodyOf kind
+
+-- | As the log's @source@ key spells it.
+sourceKindText :: SourceKind -> Text
+sourceKindText = \case
+    DiffIndexKind -> "diff_index"
+    BodyOf kind -> bodyKindText kind
+
+-- | A source the log holds as its text, which may be empty: none was found.
+data BodyKind
+    = PrBody
+    | LinkedIssue
+    | RepoRules
+    | SimilarPrs
+    | EarlierThreads
+    | CodeContext
+    | Risk
+    deriving stock (Eq, Show, Enum, Bounded)
+
+bodyKindText :: BodyKind -> Text
+bodyKindText = \case
+    PrBody -> "pr_body"
+    LinkedIssue -> "linked_issue"
+    RepoRules -> "repo_rules"
+    SimilarPrs -> "similar_prs"
+    EarlierThreads -> "earlier_threads"
+    CodeContext -> "code_context"
+    Risk -> "risk"
+
+-- | A file of the diff: how it changed, whether a tool generated it, and its hunks.
+data DiffFile = DiffFile {path :: Path, change :: Change, generated :: Bool, hunks :: [Hunk]}
+    deriving stock (Eq, Show)
+
+-- | A file's change as @git diff --name-status@ tells it: a rename or copy from its source path.
+data Change = Added | Modified | Deleted | Renamed Path | Copied Path | TypeChanged
+    deriving stock (Eq, Show)
+
+-- | A 'Change''s case alone, without its source path.
+data ChangeCase
+    = AddedCase
+    | ModifiedCase
+    | DeletedCase
+    | RenamedCase
+    | CopiedCase
+    | TypeChangedCase
+    deriving stock (Eq, Show, Enum, Bounded)
+
+changeCase :: Change -> ChangeCase
+changeCase = \case
+    Added -> AddedCase
+    Modified -> ModifiedCase
+    Deleted -> DeletedCase
+    Renamed _ -> RenamedCase
+    Copied _ -> CopiedCase
+    TypeChanged -> TypeChangedCase
+
+-- | As the log's @status@ key spells it.
+changeCaseText :: ChangeCase -> Text
+changeCaseText = \case
+    AddedCase -> "added"
+    ModifiedCase -> "modified"
+    DeletedCase -> "deleted"
+    RenamedCase -> "renamed"
+    CopiedCase -> "copied"
+    TypeChangedCase -> "type_changed"

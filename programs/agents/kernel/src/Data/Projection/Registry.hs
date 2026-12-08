@@ -10,6 +10,7 @@ import Data.Projection.Context qualified as Context
 import Data.Projection.Feedback qualified as Feedback
 import Data.Projection.Gaps qualified as Gaps
 import Data.Projection.Questions qualified as Questions
+import Data.Projection.Review qualified as Review
 import Data.Projection.Runs qualified as Runs
 import Data.Projection.Spans qualified as Spans
 import Data.Projection.Tasks qualified as Tasks
@@ -27,6 +28,7 @@ groups =
     , (Context.projection, StepsToo, Context.rows)
     , (Spans.projection, GraphFree, Spans.rows)
     , (Feedback.projection, GraphFree, Feedback.rows)
+    , (Review.projection, GraphFree, Review.rows)
     ]
 
 {- | What a group's rows read of a trace: lines that need no edge of the

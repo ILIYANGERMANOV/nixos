@@ -8,6 +8,7 @@ module State.Review.Finding (
     Severity (..),
     severityText,
     parseSeverity,
+    severityName,
     Round,
     roundFrom,
     roundNumber,
@@ -36,7 +37,13 @@ module State.Review.Finding (
     Finding (..),
     lane,
     Decision (..),
+    DecisionCase (..),
+    decisionCase,
+    decisionCaseText,
     DropReason (..),
+    dropReasons,
+    dropReasonText,
+    parseDropReason,
     NewReason (..),
     NewDecision (..),
     newDecision,
@@ -71,7 +78,11 @@ severityText = \case
 
 -- | The exact word in any case: @major@ reads as 'Major', @maj@ as nothing.
 parseSeverity :: Text -> Maybe Severity
-parseSeverity = parseByName (Text.toLower . severityText) . Text.toLower
+parseSeverity = parseByName severityName . Text.toLower
+
+-- | As the log and the store spell it, lowercase: @major@.
+severityName :: Severity -> Text
+severityName = Text.toLower . severityText
 
 -- | A review round of one PR, from 1. Built by 'roundFrom' and 'parseRound' alone.
 newtype Round = Round Natural
@@ -209,11 +220,43 @@ lane finding = finding.id.reviewer
 data Decision = Kept Severity | Dropped DropReason
     deriving stock (Eq, Show)
 
+-- | A 'Decision''s case alone, without its data.
+data DecisionCase = KeptCase | DroppedCase
+    deriving stock (Eq, Show, Enum, Bounded)
+
+decisionCase :: Decision -> DecisionCase
+decisionCase = \case
+    Kept _ -> KeptCase
+    Dropped _ -> DroppedCase
+
+-- | As the log's and the store's @decision@ spell it: @kept@.
+decisionCaseText :: DecisionCase -> Text
+decisionCaseText = \case
+    KeptCase -> "kept"
+    DroppedCase -> "dropped"
+
 {- | Why a finding is dropped: a new finding the lead rejects, or an earlier
 thread fixed since or refuted by the author's reply.
 -}
 data DropReason = Rejected NewReason | Fixed | Refuted
     deriving stock (Eq, Ord, Show)
+
+-- | Every drop reason, in order: the store's CHECK lists them.
+dropReasons :: [DropReason]
+dropReasons = map Rejected [minBound .. maxBound] <> [Fixed, Refuted]
+
+-- | As the log and the store spell it, flat: @not_reproduced@, @fixed@.
+dropReasonText :: DropReason -> Text
+dropReasonText = \case
+    Rejected NotReproduced -> "not_reproduced"
+    Rejected Duplicate -> "duplicate"
+    Rejected OutOfScope -> "out_of_scope"
+    Rejected NoRule -> "no_rule"
+    Fixed -> "fixed"
+    Refuted -> "refuted"
+
+parseDropReason :: Text -> Maybe DropReason
+parseDropReason raw = lookup raw [(dropReasonText reason, reason) | reason <- dropReasons]
 
 -- | Why the lead rejects a finding raised this round.
 data NewReason = NotReproduced | Duplicate | OutOfScope | NoRule

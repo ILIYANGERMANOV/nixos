@@ -674,7 +674,8 @@ CREATE TABLE spans (
   -- The id the harness gave this agent. Not unique: a continued agent keeps it in a new span.
   -- Always NULL for now: no event carries it.
   harness_agent_id         TEXT,
-  -- gen_ai.provider.name, such as anthropic. Always NULL for now: no event carries it.
+  -- gen_ai.provider.name, such as anthropic, as the harness names it. NULL: the harness did not tell it.
+  -- https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/client-invoke-agent.md
   provider_name            TEXT,
   -- gen_ai.request.model: the model asked for.
   request_model            TEXT,
@@ -739,6 +740,55 @@ CREATE TABLE feedback (
   PRIMARY KEY (run_id, id),
   FOREIGN KEY (run_id, id) REFERENCES events (run_id, seq)
 ) STRICT;
+CREATE TABLE files_reviewed (
+  -- A file a reviewer read in a shard of a run's review: what the review covered.
+
+  -- The run.
+  run_id   TEXT NOT NULL REFERENCES runs (id),
+  -- The reviewer: a lane, such as blockers, or a group of requirements, such as G1.
+  reviewer TEXT NOT NULL,
+  -- The shard it read the file in: a shard id, or 'whole diff' when the lead planned none.
+  shard    TEXT NOT NULL,
+  -- The file, by its path in the repository.
+  path     TEXT NOT NULL,
+  -- What the reviewer looks for, as the posted review counts it.
+  aspect   TEXT NOT NULL,
+  PRIMARY KEY (run_id, reviewer, shard, path)
+) STRICT;
+CREATE TABLE findings (
+  -- A finding a reviewer raised in a run's review, and the lead's latest call on it.
+
+  -- The run.
+  run_id          TEXT    NOT NULL REFERENCES runs (id),
+  -- The finding: <round>.<reviewer>.<n>, such as 2.blockers.1.
+  finding_id      TEXT    NOT NULL,
+  -- The reviewer that raised it: a lane, or a group of requirements.
+  reviewer        TEXT    NOT NULL,
+  -- The shard it was raised in: a shard id, or 'whole diff' when the lead planned none.
+  shard           TEXT    NOT NULL,
+  -- The file it sits in.
+  path            TEXT    NOT NULL,
+  -- The line on the diff's new side, from 1. Optional: none for a finding on the whole file.
+  line            INTEGER
+                  CONSTRAINT findings_line_positive CHECK (line > 0),
+  -- How bad the reviewer said it is.
+  severity        TEXT    NOT NULL
+                  CONSTRAINT findings_severity_enum CHECK (severity IN ('nit', 'minor', 'major', 'blocker')),
+  -- The lead's latest call: kept or dropped. Optional: none while untriaged.
+  decision        TEXT
+                  CONSTRAINT findings_decision_enum CHECK (decision IN ('kept', 'dropped')),
+  -- How bad the lead says it is. Set only when kept.
+  triage_severity TEXT
+                  CONSTRAINT findings_triage_severity_enum CHECK (triage_severity IN ('nit', 'minor', 'major', 'blocker')),
+  -- Why the lead dropped it. Set only when dropped.
+  drop_reason     TEXT
+                  CONSTRAINT findings_drop_reason_enum CHECK (drop_reason IN ('not_reproduced', 'duplicate', 'out_of_scope', 'no_rule', 'fixed', 'refuted')),
+  -- What is wrong, in a line.
+  title           TEXT    NOT NULL,
+  PRIMARY KEY (run_id, finding_id),
+  CONSTRAINT findings_triage_severity_iff_kept CHECK ((triage_severity IS NOT NULL) = (decision IS 'kept')),
+  CONSTRAINT findings_drop_reason_iff_dropped CHECK ((drop_reason IS NOT NULL) = (decision IS 'dropped'))
+) STRICT;
 CREATE VIEW v_sessions AS
 -- One row per harness session of a run, from the event envelope. Events with no session are left out.
 SELECT
@@ -750,8 +800,13 @@ SELECT
   sum(type = 'handover') AS handover_count,  -- how many handovers it wrote
   max(CASE WHEN type = 'session_started' THEN data ->> '$.harness' END) AS harness,
                                         -- the harness, from session_started. NULL: no such event
-  max(CASE WHEN type = 'session_started' THEN data ->> '$.transcript_path' END) AS transcript_path
+  max(CASE WHEN type = 'session_started' THEN data ->> '$.transcript_path' END) AS transcript_path,
                                         -- the session's transcript file, from session_started
+  max(CASE WHEN type = 'session_started' THEN data ->> '$.request_model' END) AS request_model,
+                                        -- gen_ai.request.model: the model the lead asked for, from session_started.
+                                        -- The lead has no span: this is where its model shows
+  max(CASE WHEN type = 'session_started' THEN data ->> '$.provider_name' END) AS provider_name
+                                        -- gen_ai.provider.name of that model, from session_started
 FROM events
 WHERE session_id IS NOT NULL
 GROUP BY run_id, session_id;
@@ -796,3 +851,27 @@ SELECT
   ), 0) END AS agent_seconds            -- span time inside the visit, summed over parallel agents:
                                         -- it can pass duration_seconds. NULL while open
 FROM step_visits;
+CREATE VIEW v_coverage AS
+-- What a run's review covered: one row per file a reviewer read in a shard.
+SELECT
+  run_id,                               -- the run
+  path,                                 -- the file read
+  aspect,                               -- what the reviewer looks for, as the posted review counts it
+  reviewer,                             -- the reviewer: a lane such as blockers, or a group such as G1
+  shard                                 -- the shard it read the file in: a shard id, or 'whole diff'
+FROM files_reviewed;
+CREATE VIEW v_findings AS
+-- The findings of a run's review, each with the lead's latest call on it.
+SELECT
+  run_id,                               -- the run
+  finding_id,                           -- <round>.<reviewer>.<n>, such as 2.blockers.1
+  reviewer,                             -- the reviewer that raised it
+  shard,                                -- the shard it was raised in: a shard id, or 'whole diff'
+  path,                                 -- the file it sits in
+  line,                                 -- the line on the diff's new side. NULL: the whole file
+  severity,                             -- how bad the reviewer said it is
+  decision,                             -- kept or dropped. NULL: untriaged
+  triage_severity,                      -- how bad the lead says it is. Set only when kept
+  drop_reason,                          -- why the lead dropped it. Set only when dropped
+  title                                 -- what is wrong, in a line
+FROM findings;

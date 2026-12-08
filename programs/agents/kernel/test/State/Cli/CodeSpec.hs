@@ -30,6 +30,8 @@ import State.Golden (golden)
 import State.Protocol.Record (slotName)
 import State.Protocol.SlotFill (fill)
 import State.Requirement qualified as Requirement
+import State.Review.Fixtures qualified as Review
+import State.Review.Log qualified as Log
 import State.Review.Reviewer (Lane (BlockersLane), ReviewerId (LaneId))
 import State.Role (Rung (..))
 import State.Run.Ask (Above (..), Kind (..), QId (..), Reply (..), qidText)
@@ -55,6 +57,7 @@ import State.Run.EventGen (
     oneLine,
     requirementId,
     runId,
+    shardId,
     sliceId,
     uri,
  )
@@ -203,7 +206,7 @@ linesProblems steps refusal fixes =
 {- | Where the remedy is to go on with the run or wait for a worker: its fix
 is @state next@ (D3), and only these codes' may be. A wrong child's or
 reviewer's id gets it too: the refusal holds only the id given, and @next@
-names the run's own. A gap or need to close gets it only when the run has
+names the run's own. So does a review event's: no command writes one yet. A gap or need to close gets it only when the run has
 none open; an event refused, only at a state that records none; a void,
 only of the run's started line.
 -}
@@ -237,6 +240,11 @@ continues =
     , "unknown_reviewer"
     , "reviewer_exists"
     , "reviewer_dropped"
+    , "unknown_finding"
+    , "finding_id_taken"
+    , "shard_id_taken"
+    , "unknown_shard"
+    , "mixed_shards"
     , "not_at_fan"
     , "void_breaks"
     , "span_not_open"
@@ -456,6 +464,11 @@ constructorSamples given =
             (Reviewer.SpanRefused (Work.SpanGraph (Work.Exists given.reviewer)))
         , ReviewerRefused
             (Reviewer.SpanRefused (Work.SpanGraph (Work.Dropped given.reviewer)))
+        , ReviewRefused (Log.UnknownFinding (Review.findingId "1.blockers.1"))
+        , ReviewRefused (Log.FindingTaken (Review.findingId "1.blockers.1"))
+        , ReviewRefused (Log.ShardTaken (shardId "api"))
+        , ReviewRefused (Log.UnknownShard (shardId "api"))
+        , ReviewRefused Log.MixedShards
         , Unjudged
             (EventName (StateName "pick") (OutcomeName "final"))
             (requirement :| [])
