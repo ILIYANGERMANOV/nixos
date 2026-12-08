@@ -128,6 +128,8 @@ import State.Category.Flow (ScopePath, qualifyEvent)
 import State.Category.Step (EventName, Outcome, StateName (..))
 import State.FlowName (LedFlow (..))
 import State.Requirement qualified as Requirement
+import State.Review.Finding qualified as Review
+import State.Review.Log qualified as Log
 import State.Review.Reviewer (Reviewer, ReviewerId)
 import State.Role (AgentRole (..), FlowName (..), roleText)
 import State.Run.Ask (
@@ -409,6 +411,18 @@ data Event
       spawned@, @state handback reviewer --reviewer@): a hook missed it.
       -}
       ReviewerMoved ReviewerId ReviewerMove
+    | -- | A source the review's reviewers read: gathered by this run, or inherited.
+      ReviewGathered Log.SourceOrigin Log.Source
+    | -- | A shard joins the review's plan: the same shard again is a no-op.
+      ShardPlanned Log.Shard
+    | -- | A reviewer read a file of the diff, in its shard.
+      FileReviewed ReviewerId Log.ShardRef Review.Path
+    | {- | A reviewer raised a finding, in its shard: the same again is a
+      no-op, another under its id is refused.
+      -}
+      FindingRaised Log.ShardRef (Review.Finding Review.FindingId)
+    | -- | The lead's call on a raised finding from here on: the latest wins.
+      FindingTriaged Review.FindingId Review.Decision
     | -- | What the harness saw, logged only: the fold takes it as a no-op ("State.Run.Observation").
       Observed Observation
     | -- | A step of a self-resume, logged only: the fold takes it as a no-op ("State.Run.SelfResume").
@@ -755,6 +769,11 @@ labelsOf = \case
     ReviewerPlanted {} -> mempty
     ReviewerDropped {} -> mempty
     ReviewerMoved {} -> mempty
+    ReviewGathered {} -> mempty
+    ShardPlanned {} -> mempty
+    FileReviewed {} -> mempty
+    FindingRaised {} -> mempty
+    FindingTriaged {} -> mempty
     Observed _ -> mempty
     SelfResumed _ -> mempty
 
@@ -820,6 +839,11 @@ isObservation = \case
     ReviewerPlanted {} -> False
     ReviewerDropped {} -> False
     ReviewerMoved {} -> False
+    ReviewGathered {} -> False
+    ShardPlanned {} -> False
+    FileReviewed {} -> False
+    FindingRaised {} -> False
+    FindingTriaged {} -> False
     SelfResumed {} -> False
 
 -- | What an instruction sets: the run's goal, its scope, a rule to keep, or a permission.

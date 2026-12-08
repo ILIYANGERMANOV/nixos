@@ -178,6 +178,7 @@ import State.Category.Step (
 import State.FlowName (FlowName (..))
 import State.Requirement (RequirementId, Requirements)
 import State.Requirement qualified as Requirement
+import State.Review.Log qualified as Log
 import State.Review.Reviewer (Lane, Reviewer (..), ReviewerId, laneOf)
 import State.Review.Seed (
     GroupCount (..),
@@ -370,6 +371,8 @@ data RunState = RunState
     -- ^ A review run's tier and diff facts, recorded last at @tier@: none before.
     , judgement :: Maybe Picks
     -- ^ A review run's findings and verdicts, recorded last at @judge@: none before.
+    , review :: Log.ReviewLog
+    -- ^ A review run's sources, shards, coverage and findings, as its review events logged them.
     , endedUnreported :: Map SliceId (Maybe Text)
     {- ^ The slices whose worker's span ended with no hand-back, and no
     worker or move of the slice recorded since, each with the worker's
@@ -563,6 +566,7 @@ data Refusal
       NoSlice
     | RequirementRefused Requirement.Refusal
     | ReviewerRefused Reviewer.Refusal
+    | ReviewRefused Log.Refusal
     | -- | A pick or judge, the event named, no verdict of which judges these live requirements at their version now.
       Unjudged EventName (NonEmpty RequirementId)
     | {- | Requirement groups that are no partition of the live requirements,
@@ -784,6 +788,7 @@ begin g envelope = case runStart envelope.event of
                 , grouping = []
                 , tiered = Nothing
                 , judgement = Nothing
+                , review = Log.empty
                 , endedUnreported = Map.empty
                 , messageEnded = []
                 , ticket = Nothing
@@ -857,6 +862,11 @@ runStart = \case
     ReviewerPlanted _ -> Nothing
     ReviewerDropped _ -> Nothing
     ReviewerMoved _ _ -> Nothing
+    ReviewGathered _ _ -> Nothing
+    ShardPlanned _ -> Nothing
+    FileReviewed {} -> Nothing
+    FindingRaised _ _ -> Nothing
+    FindingTriaged _ _ -> Nothing
     Observed _ -> Nothing
     SelfResumed _ -> Nothing
 
@@ -921,6 +931,11 @@ outcomeOf = \case
     ReviewerPlanted _ -> Nothing
     ReviewerDropped _ -> Nothing
     ReviewerMoved _ _ -> Nothing
+    ReviewGathered _ _ -> Nothing
+    ShardPlanned _ -> Nothing
+    FileReviewed {} -> Nothing
+    FindingRaised _ _ -> Nothing
+    FindingTriaged _ _ -> Nothing
     Observed _ -> Nothing
     SelfResumed _ -> Nothing
 
@@ -1216,6 +1231,12 @@ applyArm g state n = \case
     ReviewerPlanted reviewer -> going (inReviewers (Reviewer.planted (fuelOf state) n reviewer))
     ReviewerDropped reviewer -> going (inReviewers (Reviewer.dropped reviewer))
     ReviewerMoved reviewer move -> going (inReviewers (Reviewer.moved (fuelOf state) reviewer move))
+    -- A review's event is taken at any step: its steps log what their workers did.
+    ReviewGathered origin source -> going (inReview (Right . Log.gathered origin source))
+    ShardPlanned shard -> going (inReview (Log.planned shard))
+    FileReviewed reviewer shard path -> going (inReview (Right . Log.reviewed reviewer shard path))
+    FindingRaised shard finding -> going (inReview (Log.raised shard finding))
+    FindingTriaged fid decision -> going (inReview (Log.triaged fid decision))
     -- A replay drops every void, so only an 'append' that is no 'appendTo' meets one.
     Voided target _ -> Left (NotVoidable target)
   where
@@ -1229,6 +1250,9 @@ applyArm g state n = \case
     inSlices change =
         (\slices -> state {slices})
             <$> Bifunctor.first SliceRefused (change state.slices)
+    inReview change =
+        (\review -> state {review})
+            <$> Bifunctor.first ReviewRefused (change state.review)
     afterMove scoped fan task = \case
         Event.Round _ -> reopened g n scoped
         InCi _ -> Right

@@ -65,7 +65,19 @@ import State.Category.Flow (scopePath, unqualify)
 import State.Category.Fuel (Fuel (..), fuelName)
 import State.Golden (golden)
 import State.Requirement (Version (..))
-import State.Review.Reviewer (ReviewerId (..))
+import State.Review.Finding (
+    Finding (..),
+    Location (..),
+    dropReasonText,
+    dropReasons,
+    severityName,
+ )
+import State.Review.Finding qualified as Review
+import State.Review.Fixtures qualified as Review
+import State.Review.Log (bodyKindText, changeText, sourceOriginText)
+import State.Review.Log qualified as Log
+import State.Review.Render (Hunk (..))
+import State.Review.Reviewer (Lane (..), ReviewerId (..))
 import State.Review.Seed (Tier (..), Tiered (..), Triviality (..), noFacts)
 import State.Run.Ask (
     Above (..),
@@ -176,6 +188,7 @@ import State.Run.EventGen (
     requirementId,
     runId,
     runLabels,
+    shardId,
     stopgapKey,
     titled,
     unlabelled,
@@ -925,6 +938,19 @@ enumSpellings =
         , map sessionEndReasonText [minBound ..]
         , map spawnRefusalText [minBound ..]
         , map relayRefusalText [minBound ..]
+        , map sourceOriginText [minBound ..]
+        , map bodyKindText [minBound ..]
+        , map
+            changeText
+            [ Log.Added
+            , Log.Modified
+            , Log.Deleted
+            , Log.Renamed (Review.path "a")
+            , Log.Copied (Review.path "a")
+            , Log.TypeChanged
+            ]
+        , map severityName [minBound ..]
+        , map dropReasonText dropReasons
         ]
 
 -- | Lowercase snake_case: words of @a-z@ and @0-9@, joined by single underscores.
@@ -1288,8 +1314,72 @@ eventGoldens =
     , SelfResumed (RelayRefused StoppedRun)
         :| map (SelfResumed . RelayRefused) [FinishedRun ..]
     , SelfResumed PredecessorEnded :| []
+    , ReviewGathered
+        Log.Gathered
+        ( Log.DiffIndex
+            [ Log.DiffFile (Review.path "src/new.hs") Log.Added False [Hunk 1 12]
+            , Log.DiffFile
+                (Review.path "src/Main.hs")
+                Log.Modified
+                False
+                [Hunk 3 2, Hunk 40 0]
+            , Log.DiffFile (Review.path "src/old.hs") Log.Deleted False []
+            , Log.DiffFile
+                (Review.path "src/To.hs")
+                (Log.Renamed (Review.path "src/From.hs"))
+                False
+                [Hunk 7 1]
+            , Log.DiffFile
+                (Review.path "src/Copy.hs")
+                (Log.Copied (Review.path "src/Main.hs"))
+                False
+                []
+            , Log.DiffFile (Review.path "bin/run") Log.TypeChanged False []
+            , Log.DiffFile (Review.path "package-lock.json") Log.Modified True [Hunk 1 300]
+            ]
+        )
+        :| [ ReviewGathered origin (Log.Body kind body)
+           | (origin, kind, body) <-
+                (Log.Inherited, Log.EarlierThreads, "")
+                    : [(Log.Gathered, kind, "the text gathered") | kind <- [minBound ..]]
+           ]
+    , ShardPlanned
+        ( Log.Shard
+            (shardId "api")
+            (titled "the HTTP layer")
+            (titled "its handlers change together")
+            (Review.path "src/Api.hs" :| [Review.path "src/Api/Auth.hs"])
+            [Review.path "src/Db.hs"]
+            [shardId "db"]
+        )
+        :| []
+    , FileReviewed (LaneId BlockersLane) Log.WholeDiff (Review.path "src/Main.hs")
+        :| [ FileReviewed
+                (GroupId 2)
+                (Log.Planned (shardId "api"))
+                (Review.path "src/Api.hs")
+           ]
+    , FindingRaised
+        Log.WholeDiff
+        (raisedAt "1.blockers.1" (AtLine (Review.path "src/Main.hs") (Review.line 42)))
+        :| [ FindingRaised
+                (Log.Planned (shardId "api"))
+                (raisedAt "2.G1.3" (InFile (Review.path "src/Api.hs")))
+           ]
+    , FindingTriaged (Review.findingId "1.blockers.1") (Review.Kept Review.Major)
+        :| [ FindingTriaged (Review.findingId "1.blockers.1") (Review.Dropped reason)
+           | reason <- dropReasons
+           ]
     ]
   where
+    raisedAt fid location =
+        Finding
+            (Review.findingId fid)
+            location
+            Review.Blocker
+            (titled "the limiter resets on restart")
+            (titled "its count lives in memory")
+            (titled "keep the count in the store")
     qid = QId child 3
     parent = runId "r7f2"
     child = runId "c1"

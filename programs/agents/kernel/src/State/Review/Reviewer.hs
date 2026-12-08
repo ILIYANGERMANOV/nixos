@@ -17,6 +17,7 @@ module State.Review.Reviewer (
     ReviewerId (..),
     reviewerId,
     reviewerIdText,
+    aspectText,
     parseReviewerId,
     originText,
 ) where
@@ -120,6 +121,12 @@ reviewerIdText :: ReviewerId -> Text
 reviewerIdText = \case
     LaneId lane -> laneText lane
     GroupId n -> "G" <> tshow n
+
+{- | The aspect a reviewer checks, as the posted review, the store's
+coverage and a SARIF rule name it: its id, a group's too.
+-}
+aspectText :: ReviewerId -> Text
+aspectText = reviewerIdText
 
 -- | A lane's name, or @G@ and a number from 1 with no leading zero: one id has one spelling.
 parseReviewerId :: Text -> Maybe ReviewerId

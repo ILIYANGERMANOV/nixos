@@ -159,6 +159,8 @@ import State.Protocol.Record (
     usageOf,
  )
 import State.Requirement qualified as Requirement
+import State.Review.Finding (findingIdText)
+import State.Review.Log qualified as Log
 import State.Review.Reviewer (ReviewerId, parseReviewerId, reviewerIdText)
 import State.Review.Seed (
     GroupCount (..),
@@ -261,6 +263,7 @@ import State.Run.Id (
     newSliceId,
     parseEventId,
     parseEventRef,
+    shardIdText,
     sliceIdText,
  )
 import State.Run.Job (BriefPart (..))
@@ -2530,6 +2533,26 @@ explain g fuel at = \case
                 "a requirement of the run has this id already, live or dropped: an id is taken once"
                 (requirementAdd `commented` "it takes the next free id")
     ReviewerRefused refusal -> reviewerRefused refusal
+    -- No command writes a review event yet: its steps' writers fix what they log.
+    ReviewRefused refusal -> case refusal of
+        Log.UnknownFinding fid ->
+            refused
+                "unknown_finding"
+                ( "the review raised no finding "
+                    <> findingIdText fid
+                    <> ": a decision names a raised one"
+                )
+                goOn
+        Log.FindingTaken fid ->
+            refused
+                (findingIdText fid)
+                "another finding holds this id already: a finding id is raised once"
+                goOn
+        Log.ShardTaken shard ->
+            refused
+                (shardIdText shard)
+                "another shard holds this id already: a shard id is planned once"
+                goOn
     -- The command that judges them varies by step: the requirements file names each to judge.
     Unjudged event missing ->
         refused
@@ -3092,6 +3115,10 @@ refusalCode =
             ReviewerRefused inner -> case inner of
                 Reviewer.KeptLocked {} -> "reviewer_locked"
                 Reviewer.SpanRefused spanned -> spanCode Reviewer.kind.noun spanned
+            ReviewRefused inner -> case inner of
+                Log.UnknownFinding {} -> "unknown_finding"
+                Log.FindingTaken {} -> "finding_id_taken"
+                Log.ShardTaken {} -> "shard_id_taken"
             Unjudged {} -> "requirement_unjudged"
             Ungroupable _ inner -> case inner of
                 Requirement.NotLive {} -> "grouped_not_live"

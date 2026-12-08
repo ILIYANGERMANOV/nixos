@@ -78,6 +78,9 @@ import State.Flow.Collect (Sing (Collect))
 import State.Flow.Combinator qualified as Combinator
 import State.Flow.Role.Engineer (engineer)
 import State.Protocol.Advice (due, nothingRead)
+import State.Review.Finding qualified as Review
+import State.Review.Fixtures qualified as Review
+import State.Review.Log qualified as Log
 import State.Review.Reviewer (Reviewer (Grouped), ReviewerId (GroupId))
 import State.Role (drawnOutcomes, fuelTakes)
 import State.Role qualified as Role
@@ -241,6 +244,32 @@ spec = describe "State.Run.Fold" $ do
                 , isNothing (unrecorded flow place)
                 , isNothing (childFork flow place)
                 ]
+
+    describe "a review's log" $ do
+        let reviewed events = (.review) <$> replay g (logOf (started :| events))
+            fid = Review.findingId "1.blockers.1"
+            raisedAt location =
+                FindingRaised
+                    Log.WholeDiff
+                    ( Review.Finding
+                        fid
+                        location
+                        Review.Major
+                        (titled "the limiter resets on restart")
+                        (titled "its count lives in memory")
+                        (titled "keep the count in the store")
+                    )
+            raised = raisedAt (Review.InFile (Review.path "src/Main.hs"))
+        it "refuses a decision on a finding the review never raised" $
+            reviewed [FindingTriaged fid (Review.Kept Review.Minor)]
+                `shouldBe` Left (ReviewRefused (Log.UnknownFinding fid))
+        it "refuses another finding under a raised finding's id" $
+            reviewed
+                [raised, raisedAt (Review.AtLine (Review.path "src/Main.hs") (Review.line 3))]
+                `shouldBe` Left (ReviewRefused (Log.FindingTaken fid))
+        it "takes the same finding raised again as a no-op that keeps its decision" $
+            reviewed [raised, FindingTriaged fid (Review.Kept Review.Minor), raised]
+                `shouldBe` reviewed [raised, FindingTriaged fid (Review.Kept Review.Minor)]
 
     describe "the 10x's fan-out" $ do
         let tenXLog events = logOf (Started (startOf TenX (ByUser OwnPr)) :| events)

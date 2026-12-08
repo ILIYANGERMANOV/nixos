@@ -44,6 +44,11 @@ module State.Run.EventGen (
     genTaskRef,
     genSliceId,
     genSlice,
+    genShardId,
+    genShardRef,
+    genShard,
+    genSource,
+    shardId,
     genRequirementId,
     genRequirement,
     genReviewer,
@@ -137,6 +142,9 @@ import State.Protocol.Advice qualified as Advice
 import State.Protocol.Record (Option, commandOption)
 import State.Requirement (Version (..))
 import State.Requirement qualified as Requirement
+import State.Review.FindingGen qualified as Review
+import State.Review.Log qualified as Log
+import State.Review.Render (Hunk (..))
 import State.Review.Reviewer (LockedReviewer (..), Reviewer (..), reviewerId)
 import State.Review.Seed (
     DiffFacts (..),
@@ -176,7 +184,9 @@ import State.Run.IJson (IJson, ijsonOf, parseIJson)
 import State.Run.Id (
     EventRef (..),
     Key (..),
+    ShardId,
     breaksLine,
+    newShardId,
     newSliceId,
     parseEventId,
  )
@@ -338,6 +348,13 @@ genEvent =
                 [ pure ReviewerSent
                 , ReviewerHandedBack <$> Gen.enumBounded <*> Gen.maybe genText
                 ]
+        , ReviewGathered <$> Gen.enumBounded <*> genSource
+        , ShardPlanned <$> genShard
+        , FileReviewed <$> Review.genReviewerId <*> genShardRef <*> Review.genPath
+        , FindingRaised
+            <$> genShardRef
+            <*> Review.genFinding Review.genFindingId Review.genLocation
+        , FindingTriaged <$> Review.genFindingId <*> Review.genDecision
         , Observed <$> genObservation
         , SelfResumed <$> genSelfResume
         ]
@@ -677,6 +694,49 @@ genSliceId = sliceId <$> Gen.element ["s1", "s2", "s3", "s4", "s5"]
 genSlice :: Gen Slice
 genSlice =
     Slice <$> genSliceId <*> Gen.list (Range.linear 0 3) genSliceId <*> genNonBlank
+
+genShardId :: Gen ShardId
+genShardId = shardId <$> Gen.element ["api", "ui", "db", "docs"]
+
+shardId :: Text -> ShardId
+shardId = either (error . show) id . newShardId
+
+genShardRef :: Gen Log.ShardRef
+genShardRef = Gen.choice [pure Log.WholeDiff, Log.Planned <$> genShardId]
+
+-- | A shard of one to three files, reading a few more, after none to a few others.
+genShard :: Gen Log.Shard
+genShard =
+    Log.Shard
+        <$> genShardId
+        <*> genNonBlank
+        <*> genNonBlank
+        <*> Gen.nonEmpty (Range.linear 1 3) Review.genPath
+        <*> Gen.list (Range.linear 0 2) Review.genPath
+        <*> Gen.list (Range.linear 0 2) genShardId
+
+-- | The diff's index of a few files, or a text of any kind, empty too.
+genSource :: Gen Log.Source
+genSource =
+    Gen.choice
+        [ Log.DiffIndex <$> Gen.list (Range.linear 0 3) genDiffFile
+        , Log.Body <$> Gen.enumBounded <*> genText
+        ]
+
+genDiffFile :: Gen Log.DiffFile
+genDiffFile =
+    Log.DiffFile
+        <$> Review.genPath
+        <*> Gen.choice
+            [ pure Log.Added
+            , pure Log.Modified
+            , pure Log.Deleted
+            , Log.Renamed <$> Review.genPath
+            , Log.Copied <$> Review.genPath
+            , pure Log.TypeChanged
+            ]
+        <*> Gen.bool
+        <*> Gen.list (Range.linear 0 3) (Hunk <$> genIJsonNatural <*> genIJsonNatural)
 
 -- | The slice of this id waiting on these, briefed to build it.
 sliceOf :: Text -> [Text] -> Slice

@@ -1,0 +1,4 @@
+[
+{"reviewer":"blockers","path":"src/Main.hs"},
+{"reviewer":"G2","shard":"api","path":"src/Api.hs"}
+]

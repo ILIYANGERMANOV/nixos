@@ -159,6 +159,11 @@ eventType = \case
     ReviewerMoved _ move -> case move of
         ReviewerSent -> "reviewer_spawned"
         ReviewerHandedBack _ _ -> "reviewer_handed_back"
+    ReviewGathered _ _ -> "gathered"
+    ShardPlanned _ -> "shard"
+    FileReviewed {} -> "file_reviewed"
+    FindingRaised _ _ -> "finding"
+    FindingTriaged _ _ -> "triaged"
     Observed observation -> observationType observation
     SelfResumed step -> selfResumeType step
 

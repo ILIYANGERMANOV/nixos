@@ -1,0 +1,3 @@
+[
+{"shard":"api","title":"the HTTP layer","why":"its handlers change together","assigned":["src/Api.hs","src/Api/Auth.hs"],"context":["src/Db.hs"],"after":["db"]}
+]

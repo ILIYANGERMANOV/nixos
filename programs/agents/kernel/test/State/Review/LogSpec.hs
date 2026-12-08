@@ -1,0 +1,161 @@
+module State.Review.LogSpec (spec) where
+
+import Control.Monad (foldM)
+import Data.List (nubBy)
+import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty qualified as NonEmpty
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
+import Data.Text (Text)
+import Hedgehog (forAll, (===))
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
+import State.Category.Fuel (Fuel (..))
+import State.Requirement.Id (RequirementId)
+import State.Review.Finding (
+    Decision (..),
+    DropReason (..),
+    Finding (..),
+    FindingId,
+    Location (..),
+    Path,
+    Severity (..),
+ )
+import State.Review.FindingGen (
+    genDecision,
+    genFinding,
+    genFindingId,
+    genLocation,
+    genPath,
+    genReviewerId,
+ )
+import State.Review.Fixtures (findingId, line, path, round', text)
+import State.Review.Log (
+    Logged (..),
+    Refusal,
+    ReviewLog (..),
+    ShardRef (..),
+    Triage (..),
+    empty,
+    raised,
+    reviewView,
+    reviewed,
+    triaged,
+ )
+import State.Review.Render (ReviewView (..))
+import State.Review.Reviewer (Lane (..), ReviewerId (..))
+import State.Run.EventGen (genShardRef, shardId)
+import State.Step.Artifact (Judgement, NonBlank)
+import Test.Hspec (Spec, describe, it, shouldBe)
+import Test.Hspec.Hedgehog (hedgehog)
+
+spec :: Spec
+spec = describe "State.Review.Log" $ do
+    describe "the fold" $ do
+        it "gives the same coverage for any order or repeat of the same reads"
+            . hedgehog
+            $ do
+                reads' <-
+                    forAll
+                        ( Gen.list
+                            (Range.linear 0 12)
+                            ((,,) <$> genReviewerId <*> genShardRef <*> genPath)
+                        )
+                repeats <- forAll (Gen.subsequence reads')
+                reordered <- forAll (Gen.shuffle (reads' <> repeats))
+                (readAll reordered).coverage === (readAll reads').coverage
+
+        it "folds findings of distinct ids the same in any order" . hedgehog $ do
+            findings <-
+                nubBy (\(_, a) (_, b) -> a.id == b.id)
+                    <$> forAll
+                        ( Gen.list
+                            (Range.linear 0 8)
+                            ((,) <$> genShardRef <*> genFinding genFindingId genLocation)
+                        )
+            reordered <- forAll (Gen.shuffle findings)
+            raiseAll reordered === raiseAll findings
+
+        it "keeps the last of any decisions on one finding" . hedgehog $ do
+            finding <- forAll (genFinding genFindingId genLocation)
+            decisions <- forAll (Gen.nonEmpty (Range.linear 1 6) genDecision)
+            let decided =
+                    raised WholeDiff finding empty
+                        >>= \start -> foldM (flip (triaged finding.id)) start decisions
+            (fmap (.triage) . Map.lookup finding.id . (.found) <$> decided)
+                === Right (Just (Triaged (NonEmpty.last decisions)))
+
+    describe "the view" $ do
+        it
+            "shows the facts given, the files each reviewer read, and the shards and reviewers that read one"
+            $ view
+                ( readAll
+                    [ (LaneId BlockersLane, WholeDiff, limiter)
+                    , (LaneId BlockersLane, Planned (shardId "api"), api)
+                    , (GroupId 1, WholeDiff, limiter)
+                    ]
+                )
+                `shouldBe` Right
+                    ReviewView
+                        { round = round' 2
+                        , fuel = Balanced
+                        , run = "r7f2"
+                        , shards = 2
+                        , reviewers = 3
+                        , assessment = text "the limiter is sound"
+                        , findings = []
+                        , requirements = noVerdicts
+                        , checked =
+                            Map.fromList
+                                [ (LaneId BlockersLane, Set.fromList [limiter, api])
+                                , (GroupId 1, Set.singleton limiter)
+                                ]
+                        , skipped = [lockfile]
+                        }
+
+        it "shows each finding with the lead's decision" $
+            fmap (.findings) (view (decide resets (Dropped Fixed) (raise resets empty)))
+                `shouldBe` Right [(resets, Dropped Fixed)]
+
+        it "is refused, naming them, while findings are untriaged" $
+            fmap
+                (.findings)
+                (view (raise leaks (decide resets (Kept Major) (raise resets empty))))
+                `shouldBe` Left (leaks.id :| [])
+  where
+    view =
+        reviewView
+            (round' 2)
+            Balanced
+            "r7f2"
+            (text "the limiter is sound")
+            noVerdicts
+            [lockfile]
+    readAll =
+        foldl (\log' (reviewer, shard, file) -> reviewed reviewer shard file log') empty
+    raise finding = either (error . show) id . raised WholeDiff finding
+    decide finding decision = either (error . show) id . triaged finding.id decision
+    resets = findingAt "2.blockers.1" (AtLine limiter (line 42))
+    leaks = findingAt "2.G1.1" (InFile (path "src/Pool.hs"))
+
+raiseAll :: [(ShardRef, Finding FindingId)] -> Either Refusal ReviewLog
+raiseAll = foldM (\log' (shard, finding) -> raised shard finding log') empty
+
+findingAt :: Text -> Location -> Finding FindingId
+findingAt fid location =
+    Finding
+        (findingId fid)
+        location
+        Major
+        (text "a title")
+        (text "a reason")
+        (text "a fix")
+
+noVerdicts :: Map RequirementId (Judgement, NonBlank)
+noVerdicts = Map.empty
+
+limiter, api, lockfile :: Path
+limiter = path "src/Limiter.hs"
+api = path "src/Api.hs"
+lockfile = path "package-lock.json"

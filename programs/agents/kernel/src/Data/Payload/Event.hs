@@ -80,6 +80,19 @@ import State.Category.Fuel (parseByName)
 import State.Category.Step (eventText)
 import State.FlowName (ledOf)
 import State.Requirement qualified as Requirement
+import State.Review.Finding qualified as Review
+import State.Review.Log (
+    Change (..),
+    DiffFile (..),
+    Shard (..),
+    ShardRef (..),
+    bodyKindText,
+    changeText,
+    sourceKindText,
+    sourceOriginText,
+ )
+import State.Review.Log qualified as Log
+import State.Review.Render (Hunk (..))
 import State.Review.Reviewer (
     Depth,
     Lane (..),
@@ -198,11 +211,14 @@ import State.Run.Gap qualified as Gap
 import State.Run.IJson (ijsonOf, ijsonValue)
 import State.Run.Id (
     Key (..),
+    ShardId,
     eventIdText,
     eventRefText,
+    newShardId,
     newSliceId,
     parseEventId,
     parseEventRef,
+    shardIdText,
     sliceIdText,
  )
 import State.Run.Observation (
@@ -533,6 +549,34 @@ eventData = \case
             ReviewerSent -> mempty
             ReviewerHandedBack word handback ->
                 "handback_token" .= tokenWordName word <> foldMap ("handback" .=) handback
+    ReviewGathered origin source ->
+        "source" .= sourceKindText source
+            <> "origin" .= sourceOriginText origin
+            <> case source of
+                Log.DiffIndex files -> pair "files" (list diffFileEncoding files)
+                Log.Body _ body -> "body" .= body
+    ShardPlanned shard ->
+        "shard" .= shardIdText shard.id
+            <> "title" .= Artifact.nonBlankText shard.title
+            <> "why" .= Artifact.nonBlankText shard.why
+            <> "assigned" .= fmap Review.pathText shard.assigned
+            <> "context" .= map Review.pathText shard.context
+            <> "after" .= map shardIdText shard.after
+    FileReviewed reviewer shard path ->
+        reviewerIdData reviewer <> shardRefData shard <> "path" .= Review.pathText path
+    FindingRaised shard finding ->
+        findingIdData finding.id
+            <> shardRefData shard
+            <> "location" .= Review.locationText finding.location
+            <> "severity" .= Review.severityName finding.severity
+            <> "title" .= Artifact.nonBlankText finding.title
+            <> "why" .= Artifact.nonBlankText finding.why
+            <> "fix" .= Artifact.nonBlankText finding.fix
+    FindingTriaged fid decision ->
+        findingIdData fid <> case decision of
+            Review.Kept severity -> "decision" .= ("kept" :: Text) <> "severity" .= Review.severityName severity
+            Review.Dropped reason ->
+                "decision" .= ("dropped" :: Text) <> "reason" .= Review.dropReasonText reason
     Observed observation -> observationData observation
     SelfResumed step -> selfResumeData step
   where
@@ -724,6 +768,50 @@ eventOf kind obj = case kind of
             <*> ( ReviewerHandedBack
                     <$> (obj .: "handback_token" >>= named "handback token" (parseByName tokenWordName))
                     <*> obj .:? "handback"
+                )
+    "gathered" ->
+        ReviewGathered
+            <$> (obj .: "origin" >>= named "source origin" (parseByName sourceOriginText))
+            <*> ( obj .: "source" >>= \case
+                    "diff_index" -> Log.DiffIndex <$> (obj .: "files" >>= traverse diffFileOf)
+                    other ->
+                        Log.Body <$> named "source" (parseByName bodyKindText) other <*> obj .: "body"
+                )
+    "shard" ->
+        ShardPlanned
+            <$> ( Shard
+                    <$> (obj .: "shard" >>= shardIdNamed)
+                    <*> nonBlankAt "title"
+                    <*> nonBlankAt "why"
+                    <*> (obj .: "assigned" >>= traverse pathNamed)
+                    <*> (obj .: "context" >>= traverse pathNamed)
+                    <*> (obj .: "after" >>= traverse shardIdNamed)
+                )
+    "file_reviewed" ->
+        FileReviewed
+            <$> reviewerIdAt obj
+            <*> shardRefAt obj
+            <*> (obj .: "path" >>= pathNamed)
+    "finding" ->
+        FindingRaised
+            <$> shardRefAt obj
+            <*> ( Review.Finding
+                    <$> findingIdAt obj
+                    <*> (obj .: "location" >>= named "location, path[:line]" Review.parseLocation)
+                    <*> findingSeverityAt obj
+                    <*> nonBlankAt "title"
+                    <*> nonBlankAt "why"
+                    <*> nonBlankAt "fix"
+                )
+    "triaged" ->
+        FindingTriaged
+            <$> findingIdAt obj
+            <*> ( obj .: "decision" >>= \case
+                    "kept" -> Review.Kept <$> findingSeverityAt obj
+                    "dropped" ->
+                        Review.Dropped
+                            <$> (obj .: "reason" >>= named "drop reason" Review.parseDropReason)
+                    other -> unknownCase "decision" other
                 )
     "agent_error" ->
         fmap Observed $
@@ -988,6 +1076,73 @@ reviewerIdData reviewer = "reviewer" .= reviewerIdText reviewer
 
 reviewerIdAt :: Object -> Parser ReviewerId
 reviewerIdAt obj = obj .: "reviewer" >>= named "reviewer id" parseReviewerId
+
+findingIdData :: Review.FindingId -> Series
+findingIdData fid = "finding" .= Review.findingIdText fid
+
+findingIdAt :: Object -> Parser Review.FindingId
+findingIdAt obj =
+    obj .: "finding"
+        >>= named "finding id, <round>.<reviewer>.<n>" Review.parseFindingId
+
+findingSeverityAt :: Object -> Parser Review.Severity
+findingSeverityAt obj = obj .: "severity" >>= named "severity" (parseByName Review.severityName)
+
+-- | The whole diff leaves the @shard@ key out: a review that plans no shards names none.
+shardRefData :: ShardRef -> Series
+shardRefData = \case
+    WholeDiff -> mempty
+    Planned shard -> "shard" .= shardIdText shard
+
+shardRefAt :: Object -> Parser ShardRef
+shardRefAt obj = maybe WholeDiff Planned <$> (obj .:? "shard" >>= traverse shardIdNamed)
+
+shardIdNamed :: Text -> Parser ShardId
+shardIdNamed = either (fail . Text.unpack) pure . newShardId
+
+pathNamed :: Text -> Parser Review.Path
+pathNamed = named "path, no space or colon" Review.parsePath
+
+{- | A file of the diff. Its @status@ is the union's discriminator, as
+@git diff --name-status@ names it: a rename or copy adds its @from@ path.
+-}
+diffFileEncoding :: DiffFile -> Encoding
+diffFileEncoding file =
+    pairs $
+        "path" .= Review.pathText file.path
+            <> "status" .= changeText file.change
+            <> case file.change of
+                Renamed from -> "from" .= Review.pathText from
+                Copied from -> "from" .= Review.pathText from
+                Added -> mempty
+                Modified -> mempty
+                Deleted -> mempty
+                TypeChanged -> mempty
+            <> "generated" .= file.generated
+            <> pair "hunks" (list hunkEncoding file.hunks)
+
+diffFileOf :: Value -> Parser DiffFile
+diffFileOf = withObject "diff file" $ \obj ->
+    DiffFile
+        <$> (obj .: "path" >>= pathNamed)
+        <*> ( obj .: "status" >>= \case
+                "added" -> pure Added
+                "modified" -> pure Modified
+                "deleted" -> pure Deleted
+                "renamed" -> Renamed <$> (obj .: "from" >>= pathNamed)
+                "copied" -> Copied <$> (obj .: "from" >>= pathNamed)
+                "type_changed" -> pure TypeChanged
+                other -> unknownCase "file status" other
+            )
+        <*> obj .: "generated"
+        <*> (obj .: "hunks" >>= traverse hunkOf)
+
+hunkEncoding :: Hunk -> Encoding
+hunkEncoding hunk = pairs ("start" .= hunk.start <> "count" .= hunk.count)
+
+hunkOf :: Value -> Parser Hunk
+hunkOf = withObject "hunk" $ \obj ->
+    Hunk <$> (obj .: "start" >>= ijsonNatural) <*> (obj .: "count" >>= ijsonNatural)
 
 sliceIdAt :: Object -> Parser SliceId
 sliceIdAt obj = obj .: "slice" >>= sliceIdNamed

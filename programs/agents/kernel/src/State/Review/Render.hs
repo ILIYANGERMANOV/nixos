@@ -51,7 +51,7 @@ import State.Review.Finding (
     roundText,
     severityText,
  )
-import State.Review.Reviewer (ReviewerId, reviewerIdText)
+import State.Review.Reviewer (ReviewerId, aspectText, reviewerIdText)
 import State.Show (tshow)
 import State.Step.Artifact (
     Judgement (..),
@@ -244,7 +244,7 @@ coverageLine view =
 
 checkedLine :: (ReviewerId, Set Path) -> Text
 checkedLine (aspect, files) =
-    "- " <> reviewerIdText aspect <> ": " <> counted (Set.size files) "file" "files"
+    "- " <> aspectText aspect <> ": " <> counted (Set.size files) "file" "files"
 
 -- | The earlier findings' fate this round: raised again, fixed or withdrawn.
 sinceLastReview :: [Decision] -> [Text]

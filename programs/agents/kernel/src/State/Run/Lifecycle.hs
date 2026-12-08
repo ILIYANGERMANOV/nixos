@@ -112,6 +112,11 @@ effectOf = \case
     ReviewerPlanted _ -> Works
     ReviewerDropped _ -> Works
     ReviewerMoved _ _ -> Works
+    ReviewGathered _ _ -> Works
+    ShardPlanned _ -> Works
+    FileReviewed {} -> Works
+    FindingRaised _ _ -> Works
+    FindingTriaged _ _ -> Works
 
 -- | The standing an effect leaves, or why the run takes it no more.
 transition :: Effect -> Standing -> Either Barred Standing

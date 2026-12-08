@@ -8,6 +8,9 @@ module State.Run.Id (
     SliceId,
     sliceIdText,
     newSliceId,
+    ShardId,
+    shardIdText,
+    newShardId,
     AgentId (..),
     Key (..),
     SpanId (..),
@@ -61,16 +64,38 @@ newtype SliceId = SliceId Text
 sliceIdText :: SliceId -> Text
 sliceIdText (SliceId slice) = slice
 
-{- | A slice's id, or why it is none: one word with no comma, as @--after@
-lists ids comma-separated, and not @none@ (@--after none@).
--}
 newSliceId :: Text -> Either Text SliceId
-newSliceId raw
+newSliceId = fmap SliceId . planWord "slice"
+
+{- | A review's shard, by the id the lead gives it when it splits the diff.
+Built only by 'newShardId', by a slice id's rule.
+-}
+newtype ShardId = ShardId Text
+    deriving stock (Eq, Ord, Show)
+
+shardIdText :: ShardId -> Text
+shardIdText (ShardId shard) = shard
+
+newShardId :: Text -> Either Text ShardId
+newShardId = fmap ShardId . planWord "shard"
+
+{- | The id of a plan's part, the noun naming the part, or why it is none:
+one word with no comma, as @--after@ lists ids comma-separated, and not
+@none@ (@--after none@).
+-}
+planWord :: Text -> Text -> Either Text Text
+planWord noun raw
     | Text.null raw || Text.any (\c -> isSpace c || c == ',') raw =
-        Left "a slice id is one word with no comma"
+        Left ("a " <> noun <> " id is one word with no comma")
     | raw == "none" =
-        Left "the word none stands for no slice in --after: name the slice otherwise"
-    | otherwise = Right (SliceId raw)
+        Left
+            ( "the word none stands for no "
+                <> noun
+                <> " in --after: name the "
+                <> noun
+                <> " otherwise"
+            )
+    | otherwise = Right raw
 
 -- | A subagent's id, as its agent gives it: Claude Code's are hex.
 newtype AgentId = AgentId {agentIdText :: Text}
