@@ -46,10 +46,10 @@ spec :: Spec
 spec = describe "a review run under an engineer run" $ before newWorld $ do
     it "lists the parent's requirements and groups against them" $ \world -> do
         engineer <- engineerWithRequirements world
-        reviewUnder world engineer "balanced" ["code"]
+        reviewUnder world engineer "balanced"
         listed <- succeeded =<< state world ["requirements"]
-        partial <- state world ["record", "group.done", "R1"]
-        _ <- succeeded =<< state world ["record", "group.done", "R1,R2"]
+        partial <- state world ["record", "review_plan.done", "code", "R1"]
+        _ <- succeeded =<< state world ["record", "review_plan.done", "code", "R1,R2"]
 
         listed `shouldBe` ["- R1 (v1): One", "- R2 (v1): Two"]
         (partial.code, take 1 partial.err)
@@ -59,15 +59,15 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                            ]
                        )
 
-    it "refuses a judgement lacking a verdict on a parent's requirement" $ \world -> do
+    it "refuses a triage lacking a verdict on a parent's requirement" $ \world -> do
         engineer <- engineerWithRequirements world
         sweptAlone world engineer
-        partial <- state world ["record", "judge.done", "--verdict", "R1=met"]
+        partial <- state world ["record", "triage.done", "--verdict", "R1=met"]
         (partial.code, any ("R2" `Text.isInfixOf`) partial.err) `shouldBe` (2, True)
 
     it "keeps no requirements of its own: an edit is refused" $ \world -> do
         engineer <- engineerWithRequirements world
-        reviewUnder world engineer "balanced" ["code"]
+        reviewUnder world engineer "balanced"
         added <- state world ["requirement", "add", "--source", "plan", "Three"]
         changed <- state world ["requirement", "change", "R1", "Uno"]
         map (.code) [added, changed] `shouldBe` [2, 2]
@@ -76,7 +76,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                        ]
 
     describe "the parent reads the child's judgement" $ do
-        it "as the child recorded it at judge" $ \world -> do
+        it "as the child's triage derived it" $ \world -> do
             engineer <- engineerWithRequirements world
             sweptAlone world engineer
             _ <-
@@ -84,7 +84,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                     =<< state
                         world
                         [ "record"
-                        , "judge.done"
+                        , "triage.done"
                         , "--row"
                         , "B1"
                         , "--verdict"
@@ -106,7 +106,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                         )
                     )
 
-        it "as none before the child judged" $ \world -> do
+        it "as none before the child triaged" $ \world -> do
             engineer <- engineerWithRequirements world
             sweptAlone world engineer
             judged <- inWorld world (Shell.childJudgement engineer)
@@ -344,11 +344,11 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
             lastEvent world
                 `shouldReturn` stepTook (PickFinal (Picks Set.empty (verdicts Met Met)))
 
-        it "takes a typed first pick after a child stopped before it judged" $ \world -> do
+        it "takes a typed first pick after a child stopped before it triaged" $ \world -> do
             engineer <- engineerAtReview world
             parent <-
                 maybe (fail ("no run id: " <> show engineer)) pure (parseRunId engineer)
-            reviewUnder world parent "low" ["code"]
+            reviewUnder world parent "low"
             _ <- succeeded =<< state world ["stop", "blocked", "no", "access"]
             atWorktree world "/work"
             picked <-
@@ -636,10 +636,11 @@ engineerWithRequirements world = do
     maybe (fail ("no run id: " <> show engineer)) pure (parseRunId engineer)
 
 {- | A review run of the PR started under this run, in the worktree
-@state@ gives it, where later calls run, past its Fuel and tier.
+@state@ gives it, where later calls run, past its Fuel and moved past its
+gather, at @review_plan@.
 -}
-reviewUnder :: IORef World -> RunId -> Text -> [Text] -> IO ()
-reviewUnder world parent fuel tier = do
+reviewUnder :: IORef World -> RunId -> Text -> IO ()
+reviewUnder world parent fuel = do
     _ <-
         startedIn
             world
@@ -653,12 +654,15 @@ reviewUnder world parent fuel tier = do
             , prUrl
             ]
     _ <- succeeded =<< state world ["record", "fuel.set", fuel]
-    _ <- succeeded =<< state world (["record", "tier.done"] <> tier)
+    _ <-
+        succeeded
+            =<< state world ["override", "review_plan", "the sources are gathered"]
     pure ()
 
--- | A review run under this run at its judge: a trivial diff at Low is swept alone, so no reviewer is planted.
+-- | A review run under this run at its triage: a trivial diff at Low is swept alone, so no reviewer is planted.
 sweptAlone :: IORef World -> RunId -> IO ()
 sweptAlone world parent = do
-    reviewUnder world parent "low" ["code", "--trivial"]
-    _ <- succeeded =<< state world ["record", "group.done"]
+    reviewUnder world parent "low"
+    _ <-
+        succeeded =<< state world ["record", "review_plan.done", "code", "--trivial"]
     pure ()

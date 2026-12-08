@@ -1,5 +1,5 @@
 {- | The rule that seeds a review run's locked reviewers: from the run's
-Fuel, the tier and the diff's facts the review-lead records at @tier@, and
+Fuel, the tier and the diff's facts the review-lead records at @review_plan@, and
 how many requirement groups it draws. The one place it lives:
 the review-lead reads the set off the run, never this rule.
 -}
@@ -47,7 +47,7 @@ data Sweep = SweepClean | SweepHit
 data Triviality = NotTrivial | Trivial
     deriving stock (Eq, Show, Enum, Bounded)
 
--- | As @state record tier.done@ takes it.
+-- | As @state record review_plan.done@ takes it.
 tierText :: Tier -> Text
 tierText = \case
     DocsOnly _ _ -> "docs-only"
@@ -97,7 +97,7 @@ data DiffFacts = DiffFacts
     }
     deriving stock (Eq, Show)
 
--- | A diff's tier and its facts, as the review-lead records them at @tier@.
+-- | A diff's tier and its facts, as the review-lead records them at @review_plan@.
 data Tiered = Tiered {tier :: Tier, facts :: DiffFacts}
     deriving stock (Eq, Show)
 
@@ -112,7 +112,7 @@ data TierRefusal
     deriving stock (Eq, Show)
 
 {- | The tier of this name and the facts whose switches are on, each by
-its name in 'factSwitches': how @tier.done@ and @state reviewers@ read them.
+its name in 'factSwitches': how @review_plan.done@ and @state reviewers@ read them.
 -}
 tieredBy :: (Text -> Bool) -> Text -> Either TierRefusal Tiered
 tieredBy on raw = case tierNamed sweep trivial raw of
@@ -135,7 +135,7 @@ tieredBy on raw = case tierNamed sweep trivial raw of
 noFacts :: DiffFacts
 noFacts = DiffFacts False False
 
--- | The switch of each fact, as @tier.done@ and @state reviewers@ take them.
+-- | The switch of each fact, as @review_plan.done@ and @state reviewers@ take them.
 factSwitches :: [Text]
 factSwitches = map switchText [minBound .. maxBound]
 

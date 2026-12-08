@@ -103,8 +103,8 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
                            ]
             for_ fixes (ranAsWritten world)
 
-    describe "the requirement groups no partition: regrouped at group" $ do
-        let judged = ["record", "judge.done", "--verdict", "R1=met", "--verdict", "R2=met"]
+    describe "the requirement groups no partition: regrouped at review_plan" $ do
+        let judged = ["record", "triage.done", "--verdict", "R1=met", "--verdict", "R2=met"]
         it "requirement_ungrouped: a requirement added after the groups" $ \world -> do
             judging world
             _ <-
@@ -117,15 +117,19 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
             fixedAfter
                 world
                 "grouped_not_live"
-                ["record", "judge.done", "--verdict", "R1=met"]
+                ["record", "triage.done", "--verdict", "R1=met"]
 
-        {- Past group, the groups are the planted reviewers': a regroup drops
-        each old one (Reviewer.hs), so no two overlap. Only group.done itself
-        overlaps them, at group, where the fix needs no override. -}
-        it "groups_overlap: at group, one requirement in two groups" $ \world -> do
+        {- Past review_plan, the groups are the planted reviewers': a regroup
+        drops each old one (Reviewer.hs), so no two overlap. Only
+        review_plan.done itself overlaps them, at review_plan, where the fix
+        needs no override. -}
+        it "groups_overlap: at review_plan, one requirement in two groups" $ \world -> do
             groupedIn world ["R1,R2"]
-            _ <- succeeded =<< state world ["override", "group", "regroup"]
-            fixedAfter world "groups_overlap" ["record", "group.done", "R1,R2", "R2"]
+            _ <- succeeded =<< state world ["override", "review_plan", "regroup"]
+            fixedAfter
+                world
+                "groups_overlap"
+                ["record", "review_plan.done", "code", "R1,R2", "R2"]
 
         it "too_many_groups: the Fuel lowered under the groups' count" $ \world -> do
             judgingIn world ["R1", "R2"]
@@ -133,7 +137,7 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
             for_
                 [ ["override", "fuel", "less", "time"]
                 , ["record", "fuel.set", "low"]
-                , ["override", "judge", "the", "reviews", "are", "in"]
+                , ["override", "triage", "the", "reviews", "are", "in"]
                 ]
                 (succeeded <=< state world)
             fixedAfter world "too_many_groups" judged
@@ -507,6 +511,23 @@ goingOn =
             fixedAfter world code ["answer", qid, "no"]
         )
     ,
+        ( "unknown_finding"
+        , \code world -> do
+            judging world
+            fixedAfter
+                world
+                code
+                [ "record"
+                , "triage.done"
+                , "--decide"
+                , "1.blockers.1=kept:minor"
+                , "--verdict"
+                , "R1=met"
+                , "--verdict"
+                , "R2=met"
+                ]
+        )
+    ,
         ( "not_at_fan"
         , \code world -> do
             _ <- startedRun world
@@ -728,10 +749,6 @@ neverReached =
         , "every writer of a span's end asks endSpan first, which ends only an open span"
         )
     ,
-        ( "unknown_finding"
-        , "no command writes a review event yet"
-        )
-    ,
         ( "finding_id_taken"
         , "no command writes a review event yet"
         )
@@ -754,6 +771,10 @@ neverReached =
     ,
         ( "gather_incomplete"
         , "no step checks a gather is complete yet"
+        )
+    ,
+        ( "not_this_round"
+        , "no command raises a finding yet: k6 parses the reviewers' findings"
         )
     ]
 
@@ -782,13 +803,16 @@ groupedIn :: IORef World -> [Text] -> IO ()
 groupedIn world groups = do
     _ <- startedIn world ["--flow", "review", "--pr", prUrl]
     for_
-        [["record", "fuel.set", "balanced"], ["record", "tier.done", "code"]]
+        [ ["record", "fuel.set", "balanced"]
+        , ["override", "review_plan", "the sources are gathered"]
+        ]
         (succeeded <=< state world)
     addRequirements world
-    _ <- succeeded =<< state world (["record", "group.done"] <> groups)
+    _ <-
+        succeeded =<< state world (["record", "review_plan.done", "code"] <> groups)
     pure ()
 
--- | A review at its judge: 'grouped', each reviewer handed back.
+-- | A review at its triage: 'grouped', each reviewer handed back.
 judging :: IORef World -> IO ()
 judging world = judgingIn world ["R1,R2"]
 

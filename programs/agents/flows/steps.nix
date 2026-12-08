@@ -242,11 +242,8 @@ let
       gather = reviewStep {
         task = "Review: run `state next`: it reads the PR, the diff and the repo's rules and logs each as a source.";
       };
-      tier = reviewStep {
-        task = "Review: write the diff and judge its tier and facts as your role's Phase 1 says. Run `state record tier.done <docs-only|code|sensitive>` with the facts it names: `--changes-model`, `--changes-tests`, `--sweep-hit`, `--trivial`.";
-      };
-      group = reviewStep {
-        task = "Review: add each requirement with `state requirement add --source plan` (under `--parent`, none: you judge the parent's), then draw the requirement groups as your role's Phase 2 says, then run `state record group.done <R<number>,...>`, one argument per group and none for no group. The kernel seeds the locked reviewers this step names: never drop one.";
+      review_plan = reviewStep {
+        task = "Review: judge the diff's tier and facts as your role's Phase 1 says; add each requirement with `state requirement add --source plan` (under `--parent`, none: you judge the parent's), then draw the requirement groups as your role's Phase 2 says. Run `state record review_plan.done <docs-only|code|sensitive> <R<number>,...>` with the facts it names (`--changes-model`, `--changes-tests`, `--sweep-hit`, `--trivial`), one argument per group and none for no group. The kernel seeds the locked reviewers from the tier: never drop one.";
       };
       # Forked: each reviewer runs it while the run awaits the group of reviewers.
       review_group = reviewStep {
@@ -255,11 +252,11 @@ let
         lead = "Review: spawn the role each SPAWN names, one per locked reviewer and per requirement group, each in the foreground. The await moves on by itself once each handed back. Each reviewer's task:";
         task = "Review the diff for the lane or requirement group your prompt names, as your role and prompt say, and hand back your finding blocks as the bar's Return says.";
       };
-      judge = reviewStep {
-        task = "Review: judge the reviewers' findings and each requirement as your role's Phase 4 says, then run `state record judge.done`.";
+      triage = reviewStep {
+        task = "Review: triage the reviewers' findings and judge each requirement as your role's Phase 4 says, then run `state record triage.done` with `--decide <finding-id>=<decision>` for each finding the review logged, a decision being `kept:` and its severity (nit, minor, major, blocker) or `dropped:` and why (not_reproduced, duplicate, out_of_scope, no_rule; fixed or refuted for an earlier round's finding alone), `--row <label>` for each finding you keep, and `--verdict R<number>=<met|not-met|unverified>` for each live requirement.";
       };
       handback = reviewStep {
-        task = "Review: hand back once, the findings and a verdict per requirement id, as your role's Output says. Then run `state record handback.done`.";
+        task = "Review: hand back once, the findings and a verdict per requirement id, as your role's Output says. Then run `state record handback.done --assessment <text>` with your one-line assessment.";
       };
     };
 in
@@ -281,6 +278,7 @@ in
         "engineer"
         "10x"
         "architect"
+        "review"
       ];
     };
     interview = {

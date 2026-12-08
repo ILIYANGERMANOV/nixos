@@ -47,12 +47,13 @@ Available commands:
   fix.done                 [--touches <area>,...|none]
   re_review.clean          no arguments
   re_review.rows           no arguments
-  tier.done                <docs-only|code|sensitive> [--changes-model]
-                           [--changes-tests] [--sweep-hit] [--trivial]
-  group.done               [R<number>,... ...]
-  judge.done               [--row <label>]... [--verdict
+  review_plan.done         <docs-only|code|sensitive> [R<number>,... ...]
+                           [--changes-model] [--changes-tests] [--sweep-hit]
+                           [--trivial]
+  triage.done              [--decide <finding-id>=<decision>]... [--row
+                           <label>]... [--verdict
                            R<number>=<met|not-met|unverified>]...
-  handback.done            no arguments
+  handback.done            [--assessment <text>]
   describe.done            no arguments
   visual.done              no arguments
   simplify_pr.done         no arguments
@@ -102,6 +103,10 @@ Available commands:
   prompt_kind.10x          no arguments
   prompt_how.give          no arguments
   prompt_how.spawn         no arguments
+  context.enough           no arguments
+  context.research         no arguments
+  risk.enough              no arguments
+  risk.research            no arguments
   stopgap                  <key> <json> | <key> [--unset] [--task <id>] --reason
                            <why>
 

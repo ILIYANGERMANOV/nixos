@@ -160,6 +160,8 @@ agentSupplied =
         , "docs-only|code|sensitive"
         , "harness|code|setup"
         , "met|not-met|unverified"
+        , "finding-id"
+        , "decision"
         , "Design|Scope"
         ]
 

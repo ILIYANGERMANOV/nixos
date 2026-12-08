@@ -757,9 +757,8 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
             -- A forked child: a hand-back ends its reviewer's worker alone, and the reviewers' await moves on by itself.
             ReviewRun.ReviewGroup -> reported (Right [])
             ReviewRun.GatherSources -> inline s
-            ReviewRun.TierS -> inline s
-            ReviewRun.GroupS -> inline s
-            ReviewRun.Judge -> inline s
+            ReviewRun.ReviewPlanS -> inline s
+            ReviewRun.TriageS -> inline s
             ReviewRun.HandBack -> inline s
         ShipLayer -> case s of
             Ship.Describe -> tokened (took . DescribeDone =<< atHead)

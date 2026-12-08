@@ -160,10 +160,8 @@ import State.Review.Reviewer (
     reviewerIdText,
  )
 import State.Review.Seed (
-    GroupCount (..),
-    Tiered (..),
-    lockedNames,
-    lockedReviewers,
+    Tier (Code),
+    Triviality (Trivial),
     sweptAlone,
  )
 import State.Role (
@@ -303,7 +301,7 @@ import State.Step.Plan (
     Sing (Adopt, Confirm, PlanS, Present),
     correctionText,
  )
-import State.Step.ReviewRun (Sing (GroupS, ReviewGroup, TierS))
+import State.Step.ReviewRun (Sing (ReviewGroup, ReviewPlanS))
 import State.Step.Ship (Outcome (..), Sing (Ready))
 import State.Table (
     Row (notifies, runner, task),
@@ -363,6 +361,7 @@ known facts state = \case
     SlugSlot -> Nothing
     PathSlot -> Nothing
     TierSlot -> Nothing
+    DecisionSlot -> Nothing
     CheckSlot -> Nothing
     -- A ticket's url is recorded once, by the step that writes it.
     UrlSlot -> Nothing
@@ -580,7 +579,7 @@ data End
     | -- | The url of what the run's flow ends in, when the run keeps one.
       OutputEnd (Maybe Url)
     | {- | A review run's judgement, its one hand-back: a verdict per
-      requirement id, then the findings it keeps. None before @judge@.
+      requirement id, then the findings it keeps. None before @triage@.
       -}
       ReviewEnd (Maybe Picks)
     deriving stock (Eq, Show)
@@ -2347,10 +2346,8 @@ atLine steps g state action more = case state.at of
                             (spawnedId (roleText Slice.kind.worker <> " --slice "))
                        ]
     At place
-        | place.name == stepName TierS ->
-            stepLines place (reviewsLines state.start.flow)
-        | place.name == stepName GroupS ->
-            stepLines place (seededLines (fuelOf state) state.tiered)
+        | place.name == stepName ReviewPlanS ->
+            stepLines place (reviewsLines state.start.flow <> seededLines (fuelOf state))
         | place.name == reviewersAwait ->
             atPlace
                 place
@@ -2464,28 +2461,16 @@ reviewsLines = \case
     Reviews (ReviewsFrom (Branch base)) -> ["it reviews the diff from " <> base <> " to HEAD"]
     Leads _ -> []
 
-{- | The locked reviewers the kernel seeds at @group@, by its one rule
-("State.Review.Seed"): those any grouping gets, then those only a run with
-no requirement group gets. A diff swept alone takes no group at all.
+{- | The locked reviewers the kernel seeds at @review_plan@, by its one rule
+("State.Review.Seed"), from the tier and facts the lead records there: @state
+reviewers@ names them first. A diff swept alone takes no group at all.
 -}
-seededLines :: Fuel -> Maybe Tiered -> [Text]
-seededLines fuel = \case
-    Nothing ->
-        [ "no tier recorded: the locked reviewers follow from the tier state record tier.done records"
-        ]
-    Just tiered
-        | sweptAlone fuel tiered.tier ->
-            [ "a trivial diff at Low is swept alone: run state record group.done with no group; no reviewer runs and you judge every requirement"
-            ]
-    Just tiered ->
-        ("locked reviewers the kernel seeds, never dropped: " <> lockedNames grouped)
-            : [ "with no requirement group, also " <> lockedNames alone
-              | let alone = filter (`notElem` grouped) (seeded 0)
-              , not (null alone)
-              ]
-      where
-        seeded = lockedReviewers fuel tiered.tier tiered.facts . GroupCount
-        grouped = seeded 1
+seededLines :: Fuel -> [Text]
+seededLines fuel =
+    "the tier and facts you record seed the locked reviewers, never dropped: state reviewers with the same --tier and switches names them first"
+        : [ "a trivial diff at Low is swept alone: record no group; no reviewer runs and you judge every requirement"
+          | sweptAlone fuel (Code Trivial)
+          ]
 
 {- | The one line that says how to record by hand what a hook missed: the
 worker's spawn when the step names the command that records it, then its

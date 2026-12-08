@@ -206,7 +206,9 @@ linesProblems steps refusal fixes =
 {- | Where the remedy is to go on with the run or wait for a worker: its fix
 is @state next@ (D3), and only these codes' may be. A wrong child's or
 reviewer's id gets it too: the refusal holds only the id given, and @next@
-names the run's own. So does a review event's: no command writes one yet. A gap or need to close gets it only when the run has
+names the run's own. So does a review event's that no command writes yet:
+a shard, a read or a finding; a triage's decisions are refused with
+their own fix. A gap or need to close gets it only when the run has
 none open; an event refused, only at a state that records none; a void,
 only of the run's started line.
 -}
@@ -247,6 +249,7 @@ continues =
     , "mixed_shards"
     , "gathered_twice"
     , "gather_incomplete"
+    , "not_this_round"
     , "not_at_fan"
     , "void_breaks"
     , "span_not_open"
@@ -473,6 +476,10 @@ constructorSamples given =
         , ReviewRefused Log.MixedShards
         , ReviewRefused (Log.GatheredTwice (Log.BodyOf Log.Risk))
         , ReviewRefused (Log.GatherIncomplete (Log.DiffIndexKind :| []))
+        , ReviewRefused (Log.NotThisRound (Review.findingId "2.blockers.1"))
+        , ReviewRefused (Log.NotNew (Review.findingId "1.blockers.1"))
+        , ReviewRefused
+            (Log.Unsettled (Review.findingId "1.blockers.1" :| [Review.findingId "1.G1.2"]))
         , Unjudged
             (EventName (StateName "pick") (OutcomeName "final"))
             (requirement :| [])

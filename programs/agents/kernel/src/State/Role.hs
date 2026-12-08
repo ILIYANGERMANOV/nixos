@@ -62,9 +62,9 @@ import State.Category.Step (
     StepSet (stepName),
  )
 import State.Category.Ty (KnownTy (..), NotSum, TyOf (..), TyVal)
+import State.Flow.Block (reviewRun)
 import State.Flow.Role.Architect (architect)
 import State.Flow.Role.Engineer (engineer)
-import State.Flow.Role.Review (reviewRun)
 import State.Flow.Role.TenX (tenX)
 import State.FlowName (FlowName (..), defaultFlow, flowText)
 import State.Step.Catalog (

@@ -113,7 +113,7 @@ import State.Step.Artifact (
  )
 import State.Step.Build (Outcome (SliceDone))
 import State.Step.Catalog (outcome)
-import State.Step.ReviewRun (Outcome (TierDone))
+import State.Step.ReviewRun (Outcome (ReviewPlanDone))
 import State.Table (Steps)
 import Test.Hspec (Spec, describe, it, runIO, shouldBe)
 
@@ -194,7 +194,7 @@ spec = describe "the advice at every state" $ do
           ]
             `shouldBe` []
   where
-    -- A Balanced review of a diff from main, tiered code: blockers and a group of R1 planted.
+    -- A Balanced review of a diff from main, planned at code: blockers and a group of R1 planted.
     reviewAt =
         either
             (error . show)
@@ -212,11 +212,14 @@ spec = describe "the advice at every state" $ do
                             Nothing
                         )
                         :| [ fuelSet Balanced
-                           , Took
-                                mempty
-                                (outcome (TierDone (Tiered (Code NotTrivial) (DiffFacts False False))))
+                           , Overridden (StateName "review_plan") "the sources are gathered"
                            , ReviewerPlanted (Locked (Blockers Standard))
                            , ReviewerPlanted (Grouped 1 (requirementId 1 :| []))
+                           , Took
+                                mempty
+                                ( outcome
+                                    (ReviewPlanDone (Tiered (Code NotTrivial) (DiffFacts False False)) [])
+                                )
                            ]
                     )
                 )

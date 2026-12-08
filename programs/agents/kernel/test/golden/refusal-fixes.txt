@@ -156,18 +156,24 @@ gathered_twice
   fix: state next
 gather_incomplete
   fix: state next
+not_this_round
+  fix: state next
+not_new
+  fix: state override triage "<why>" && state record triage.done --decide 1.blockers.1="<decision>"  # each kept with a severity or dropped with a reason, as the triage step's task says; with the --row and --verdict flags it had
+findings_unsettled
+  fix: state override triage "<why>" && state record triage.done --decide 1.blockers.1="<decision>" --decide 1.G1.2="<decision>"  # each kept with a severity or dropped with a reason, as the triage step's task says; with the --row and --verdict flags it had
 requirement_unjudged
   fix: state record pick.final --verdict R1="<verdict>"  # with the --row and --verdict flags it had
 grouped_not_live
-  fix: state override group "<why>" && state record group.done R1,R2  # one group of every live requirement
+  fix: state override review_plan "<why>" && state record review_plan.done "<tier>" R1,R2  # one group of every live requirement; with the switches it had
 groups_overlap
-  fix: state override group "<why>" && state record group.done R1,R2  # one group of every live requirement
+  fix: state override review_plan "<why>" && state record review_plan.done "<tier>" R1,R2  # one group of every live requirement; with the switches it had
 requirement_ungrouped
-  fix: state override group "<why>" && state record group.done R1,R2  # one group of every live requirement
+  fix: state override review_plan "<why>" && state record review_plan.done "<tier>" R1,R2  # one group of every live requirement; with the switches it had
 too_many_groups
-  fix: state override group "<why>" && state record group.done R1,R2  # one group of every live requirement
+  fix: state override review_plan "<why>" && state record review_plan.done "<tier>" R1,R2  # one group of every live requirement; with the switches it had
 swept_alone
-  fix: state record group.done
+  fix: state override review_plan "<why>" && state record review_plan.done "<tier>"  # with the switches it had
 not_at_fan
   fix: state next
 not_voidable
@@ -243,4 +249,4 @@ no_open_need
 outside_run_tree
   fix: state next  # the run has no open need
 grouped_not_live
-  fix: state override group "<why>" && state record group.done  # no requirement is live: no group
+  fix: state override review_plan "<why>" && state record review_plan.done "<tier>"  # no requirement is live: no group; with the switches it had

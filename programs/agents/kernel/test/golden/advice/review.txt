@@ -3,31 +3,112 @@ RUN state record fuel.set balanced
   at fuel: a step you run
   next: do the task below, run the option that fits its result, then state next
   options:
-    state record fuel.set balanced - on to tier
+    state record fuel.set balanced - on to gather
   fuel: balanced
 Fuel: record the Fuel given: your brief's, parent's or request's `Fuel:` line, or the level the request asks for.
 The Fuel given: balanced. Record it, unless the request names another.
 
-== tier
-RUN state record tier.done <docs-only|code|sensitive> [--changes-model] [--changes-tests] [--sweep-hit] [--trivial]
-  at tier: a step you run
+== gather
+RUN state record gather.done
+  at gather: a branch you pick
+  next: take one option below, then state next
+  options:
+    state record gather.done - on to context
+  fuel: balanced
+Guess the branch from the request and say which you picked. Ask the user only when the request is ambiguous, once: state ask --kind Pick <question>, with your guess as the recommended option. Then record the branch.
+
+== context
+RUN one option below
+  at context: a branch you pick
+  next: take one option below, then state next
+  options:
+    state record context.enough - on to context/researchers
+    state record context.research - on to context/research, which spawns a researcher in the foreground
+  fuel: balanced
+  Researchers: 0 of 5 used, 5 left
+Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, merging groups to fit your Researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as your role says. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and earlier notes paths.
+
+== context/researchers
+RUN end your turn
+  at context/researchers: children at work
+  next: each runs on its own; do what each unindented line says, then state next
+  options:
+    end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
+  fuel: balanced
+  Researchers: 0 of 5 used, 5 left
+
+== context/notes
+RUN state record context/notes.done
+  at context/notes: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record context/notes.done - on to risk
+  fuel: balanced
+  Researchers: 0 of 5 used, 5 left
+Notes: merge every researcher's hand-back into your notes, each fact once, then run its `done` option.
+
+== context/research
+SPAWN researcher background: no
+  at context/research: a step a researcher subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: after the spawn, if state next does not count it running, run state record context/research.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback researcher, or echo FAILED "<why>" | state handback researcher if it died with none
+  outcomes:
+    spawned - back to context, the context loop's next round
+  fuel: balanced
+  Researchers: 0 of 5 used, 5 left
+Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, merging groups to fit your Researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as your role says. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and earlier notes paths.
+
+== risk
+RUN one option below
+  at risk: a branch you pick
+  next: take one option below, then state next
+  options:
+    state record risk.enough - on to risk/researchers
+    state record risk.research - on to risk/derisk_research, which spawns a researcher in the foreground
+  fuel: balanced
+  Derisk researchers: 0 of 5 used, 5 left
+Derisk: spawn one skeptic first, in the background or not as its SPAWN line says, naming the notes so far; then a researcher per fact group it opens, merging groups to fit your Derisk researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each one's task: Derisk the work before it is decided, as your role says: a skeptic runs a pre-mortem on the notes, a researcher answers the fact group your prompt names. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and the notes paths so far.
+
+== risk/researchers
+RUN end your turn
+  at risk/researchers: children at work
+  next: each runs on its own; do what each unindented line says, then state next
+  options:
+    end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
+  fuel: balanced
+  Derisk researchers: 0 of 5 used, 5 left
+
+== risk/notes
+RUN state record risk/notes.done
+  at risk/notes: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record risk/notes.done - on to review_plan
+  fuel: balanced
+  Derisk researchers: 0 of 5 used, 5 left
+Notes: merge every researcher's hand-back into your notes, each fact once, then run its `done` option.
+
+== risk/derisk_research
+SPAWN researcher background: no
+  at risk/derisk_research: a step a researcher subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: after the spawn, if state next does not count it running, run state record risk/derisk_research.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback researcher, or echo FAILED "<why>" | state handback researcher if it died with none
+  outcomes:
+    spawned - back to risk, the risk loop's next round
+  fuel: balanced
+  Derisk researchers: 0 of 5 used, 5 left
+Derisk: spawn one skeptic first, in the background or not as its SPAWN line says, naming the notes so far; then a researcher per fact group it opens, merging groups to fit your Derisk researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each one's task: Derisk the work before it is decided, as your role says: a skeptic runs a pre-mortem on the notes, a researcher answers the fact group your prompt names. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and the notes paths so far.
+
+== review_plan
+RUN state record review_plan.done <docs-only|code|sensitive> [R<number>,... ...] [--changes-model] [--changes-tests] [--sweep-hit] [--trivial]
+  at review_plan: a step you run
   next: do the task below, run the option that fits its result, then state next
   it reviews the diff from main to HEAD
+  the tier and facts you record seed the locked reviewers, never dropped: state reviewers with the same --tier and switches names them first
   options:
-    state record tier.done <docs-only|code|sensitive> [--changes-model] [--changes-tests] [--sweep-hit] [--trivial] - on to group
+    state record review_plan.done <docs-only|code|sensitive> [R<number>,... ...] [--changes-model] [--changes-tests] [--sweep-hit] [--trivial] - on to review_agents
   fuel: balanced
-Review: write the diff and judge its tier and facts as your role's Phase 1 says. Run `state record tier.done <docs-only|code|sensitive>` with the facts it names: `--changes-model`, `--changes-tests`, `--sweep-hit`, `--trivial`.
-
-== group
-RUN state record group.done [R<number>,... ...]
-  at group: a step you run
-  next: do the task below, run the option that fits its result, then state next
-  locked reviewers the kernel seeds, never dropped: blockers
-  with no requirement group, also regressions
-  options:
-    state record group.done [R<number>,... ...] - on to review_agents
-  fuel: balanced
-Review: add each requirement with `state requirement add --source plan` (under `--parent`, none: you judge the parent's), then draw the requirement groups as your role's Phase 2 says, then run `state record group.done <R<number>,...>`, one argument per group and none for no group. The kernel seeds the locked reviewers this step names: never drop one.
+Review: judge the diff's tier and facts as your role's Phase 1 says; add each requirement with `state requirement add --source plan` (under `--parent`, none: you judge the parent's), then draw the requirement groups as your role's Phase 2 says. Run `state record review_plan.done <docs-only|code|sensitive> <R<number>,...>` with the facts it names (`--changes-model`, `--changes-tests`, `--sweep-hit`, `--trivial`), one argument per group and none for no group. The kernel seeds the locked reviewers from the tier: never drop one.
 
 == review_agents
 SPAWN blockers-reviewer --reviewer blockers background: no
@@ -40,21 +121,21 @@ SPAWN requirement-reviewer --reviewer G1 background: no
   fuel: balanced
 Review: spawn the role each SPAWN names, one per locked reviewer and per requirement group, each in the foreground. The await moves on by itself once each handed back. Each reviewer's task: Review the diff for the lane or requirement group your prompt names, as your role and prompt say, and hand back your finding blocks as the bar's Return says.
 
-== judge
-RUN state record judge.done [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]...
-  at judge: a step you run
+== triage
+RUN state record triage.done [--decide <finding-id>=<decision>]... [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]...
+  at triage: a step you run
   next: do the task below, run the option that fits its result, then state next
   options:
-    state record judge.done [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]... - on to handback
+    state record triage.done [--decide <finding-id>=<decision>]... [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]... - on to handback
   fuel: balanced
-Review: judge the reviewers' findings and each requirement as your role's Phase 4 says, then run `state record judge.done`.
+Review: triage the reviewers' findings and judge each requirement as your role's Phase 4 says, then run `state record triage.done` with `--decide <finding-id>=<decision>` for each finding the review logged, a decision being `kept:` and its severity (nit, minor, major, blocker) or `dropped:` and why (not_reproduced, duplicate, out_of_scope, no_rule; fixed or refuted for an earlier round's finding alone), `--row <label>` for each finding you keep, and `--verdict R<number>=<met|not-met|unverified>` for each live requirement.
 
 == handback
-RUN state record handback.done
+RUN state record handback.done [--assessment <text>]
   at handback: a step you run
   next: do the task below, run the option that fits its result, then state next
   options:
-    state record handback.done - the flow ends
+    state record handback.done [--assessment <text>] - the flow ends
   fuel: balanced
-Review: hand back once, the findings and a verdict per requirement id, as your role's Output says. Then run `state record handback.done`.
+Review: hand back once, the findings and a verdict per requirement id, as your role's Output says. Then run `state record handback.done --assessment <text>` with your one-line assessment.
 
