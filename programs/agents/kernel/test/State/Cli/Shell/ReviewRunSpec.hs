@@ -4,7 +4,10 @@ tier to the locked reviewers it seeds.
 -}
 module State.Cli.Shell.ReviewRunSpec (spec) where
 
+import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString (ByteString)
+import Data.Entity.Event (EventRow (..))
 import Data.IORef (IORef)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -408,6 +411,18 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                , "reviewer_handed_back"
                                ]
                 take 1 ended `shouldBe` ["DONE R1=met R2=not-met findings: B1"]
+
+        it "keeps the text piped into state handback reviewer on the reviewer_handed_back event" $ \world -> do
+            grouped world
+            _ <- succeeded =<< state world ["reviewer", "spawned", "blockers"]
+            _ <- leadHandsBack world "blockers" "READY\nNo blockers.\n"
+            rows <- logRows world
+
+            [ Aeson.decodeStrictText @Aeson.Object row.payload >>= KeyMap.lookup "handback"
+                | row <- rows
+                , row.eventType == "reviewer_handed_back"
+                ]
+                `shouldBe` [Just (Aeson.String "READY\nNo blockers.\n")]
 
         it "log a spawn once, the hook's first" $ \world -> do
             grouped world
