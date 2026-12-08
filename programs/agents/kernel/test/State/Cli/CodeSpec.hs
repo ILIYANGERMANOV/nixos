@@ -247,6 +247,7 @@ continues =
     , "mixed_shards"
     , "gathered_twice"
     , "gather_incomplete"
+    , "not_this_round"
     , "not_at_fan"
     , "void_breaks"
     , "span_not_open"
@@ -473,6 +474,10 @@ constructorSamples given =
         , ReviewRefused Log.MixedShards
         , ReviewRefused (Log.GatheredTwice (Log.BodyOf Log.Risk))
         , ReviewRefused (Log.GatherIncomplete (Log.DiffIndexKind :| []))
+        , ReviewRefused (Log.NotThisRound (Review.findingId "2.blockers.1"))
+        , ReviewRefused (Log.NotNew (Review.findingId "1.blockers.1"))
+        , ReviewRefused
+            (Log.Unsettled (Review.findingId "1.blockers.1" :| [Review.findingId "1.G1.2"]))
         , Unjudged
             (EventName (StateName "pick") (OutcomeName "final"))
             (requirement :| [])

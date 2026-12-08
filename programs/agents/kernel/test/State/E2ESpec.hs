@@ -5695,10 +5695,11 @@ childReview bin repo groups judgement = do
     _ <- reviewedIn bin lead groups judgement
     doesDirectoryExist lead.work `shouldReturn` False
 
-{- | The review run here, past its start: at Low on a code tier, these
-requirement groups recorded, each reviewer it plants sent and handed back by
-the lead's records, judged with these @judge.done@ arguments, then
-@handback.done@; what its @state next@ then prints.
+{- | The review run here, past its start: at Low, moved past its gather,
+on a code tier, these requirement groups recorded, each reviewer it plants
+sent and handed back by the lead's records, triaged with these
+@triage.done@ arguments, then @handback.done@; what its @state next@ then
+prints.
 -}
 reviewedIn :: FilePath -> Repo -> [String] -> [String] -> IO [Text]
 reviewedIn bin lead groups judgement = do
@@ -5706,8 +5707,8 @@ reviewedIn bin lead groups judgement = do
     mapM_
         run
         [ ["record", "fuel.set", "low"]
-        , ["record", "tier.done", "code"]
-        , ["record", "group.done"] <> groups
+        , ["override", "review_plan", "the sources are gathered"]
+        , ["record", "review_plan.done", "code"] <> groups
         ]
     reviewers <- plantedReviewers <$> run ["tasks"]
     mapM_ (\reviewer -> run ["reviewer", "spawned", reviewer]) reviewers
@@ -5725,7 +5726,7 @@ reviewedIn bin lead groups judgement = do
                     ]
         )
         reviewers
-    mapM_ run [["record", "judge.done"] <> judgement, ["record", "handback.done"]]
+    mapM_ run [["record", "triage.done"] <> judgement, ["record", "handback.done"]]
     run ["next"]
   where
     -- The ids of @state tasks@' @reviewer <id> (...): planned@ lines.

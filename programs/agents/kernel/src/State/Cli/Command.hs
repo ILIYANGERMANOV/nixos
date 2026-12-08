@@ -137,6 +137,7 @@ import State.Protocol.Hook (HookName, hookName, hookPurpose)
 import State.Protocol.Record (
     Args (..),
     Arity (..),
+    decisionUsage,
     Flag (..),
     Option (..),
     Recordable (..),
@@ -148,7 +149,8 @@ import State.Protocol.Record (
     extend,
     extendOption,
     gapSourceUsage,
-    groupDone,
+    reviewPlanDone,
+    triageDone,
     recordCommand,
     recordFix,
     recordGone,
@@ -2575,6 +2577,23 @@ explain g fuel at = \case
                     <> Text.unwords (map Log.sourceKindText (toList missing))
                 )
                 goOn
+        Log.NotThisRound fid ->
+            refused
+                (findingIdText fid)
+                "a finding raised now is this round's: its id names the current round"
+                goOn
+        Log.NotNew fid ->
+            refused
+                (findingIdText fid)
+                "it was raised this round, so nothing fixed or refuted it: keep it or reject it"
+                (decideFix (fid :| []))
+        Log.Unsettled fids ->
+            refused
+                "the findings decided"
+                ( "the review decides every finding, and these have no decision: "
+                    <> Text.unwords (map findingIdText (toList fids))
+                )
+                (decideFix fids)
     -- The command that judges them varies by step: the requirements file names each to judge.
     Unjudged event missing ->
         refused
@@ -2616,7 +2635,9 @@ explain g fuel at = \case
         refused
             "the requirement groups"
             "a trivial diff at Low is swept alone: no group, no reviewer, you judge every requirement"
-            "state record group.done"
+            ( atStep reviewPlanDone (recordPlan [])
+                `commented` "with the switches it had"
+            )
     NotAtFan ->
         refused
             "the child's or task's event"
@@ -2837,29 +2858,43 @@ explain g fuel at = \case
     reviewer = ("reviewer " <>) . reviewerIdText
     requirementIds = Text.unwords . map Requirement.requirementIdText . toList
     {- One group of every live requirement is a partition within any cap: the
-    group step records it, so a run elsewhere is moved there first. -}
+    plan step records it, so a run elsewhere is moved there first. -}
     regroupFix live =
+        atStep
+            reviewPlanDone
+            (recordPlan [Text.intercalate "," (map Requirement.requirementIdText live) | not (null live)])
+            `commented` ( if null live
+                            then "no requirement is live: no group; with the switches it had"
+                            else "one group of every live requirement; with the switches it had"
+                        )
+    recordPlan groups event =
+        Text.unwords (["state record", eventText event, slot TierSlot] <> groups)
+    -- Every finding named decided, at the triage, so a run elsewhere is moved there first.
+    decideFix fids =
+        atStep
+            triageDone
+            ( \event ->
+                Text.unwords
+                    ( ["state record", eventText event]
+                        <> [ "--decide " <> findingIdText fid <> "=" <> slot DecisionSlot
+                           | fid <- toList fids
+                           ]
+                    )
+            )
+            `commented` ("each " <> decisionUsage <> "; with the --row and --verdict flags it had")
+    {- The line that records this outcome of a review run's step, at that
+    step: a run elsewhere is moved there first. -}
+    atStep done line =
         Text.intercalate
             " && "
-            ( [override (stateNameText groupEvent.step) | not atGroup]
-                <> [ Text.unwords
-                        ( "state record"
-                            : eventText groupEvent
-                            : [ Text.intercalate "," (map Requirement.requirementIdText live) | not (null live)
-                              ]
-                        )
-                   ]
-            )
-            `commented` ( if null live
-                            then "no requirement is live: no group"
-                            else "one group of every live requirement"
-                        )
-    (groupEvent, atGroup) = case at of
-        At place ->
-            let event = qualifyEvent place.scope groupDone
-             in (event, placeName place == event.step)
-        Out -> (groupDone, False)
-        Exit -> (groupDone, False)
+            ([override (stateNameText event.step) | not atIt] <> [line event])
+      where
+        (event, atIt) = case at of
+            At place ->
+                let scoped = qualifyEvent place.scope done
+                 in (scoped, placeName place == scoped.step)
+            Out -> (done, False)
+            Exit -> (done, False)
     reviewers = ("reviewers " <>) . Text.unwords . map reviewerIdText . toList
     -- A reviewer's plan is the kernel's: its fix waits on the review, but a group's reviewer is dropped.
     reviewerRefused = \case
@@ -3145,6 +3180,9 @@ refusalCode =
                 Log.MixedShards -> "mixed_shards"
                 Log.GatheredTwice {} -> "gathered_twice"
                 Log.GatherIncomplete {} -> "gather_incomplete"
+                Log.NotThisRound {} -> "not_this_round"
+                Log.NotNew {} -> "not_new"
+                Log.Unsettled {} -> "findings_unsettled"
             Unjudged {} -> "requirement_unjudged"
             Ungroupable _ inner -> case inner of
                 Requirement.NotLive {} -> "grouped_not_live"

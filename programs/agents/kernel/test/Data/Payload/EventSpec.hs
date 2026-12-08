@@ -537,18 +537,30 @@ spec = describe "Data.Payload.Event" $ do
                     `shouldBe` Unknown (unknownOf (eventRow picked) {Row.schemaVersion = 3})
 
     it
-        "reads a tier's sweep hit off docs-only, as lines before its refusal hold it, as dropped"
-        $ let tiered = reviewRows {event = stepTook (TierDone (Tiered (Code NotTrivial) noFacts))}
+        "reads a review plan's sweep hit off docs-only, as a tier before its refusal held it, as dropped"
+        $ let plannedTier =
+                reviewRows {event = stepTook (ReviewPlanDone (Tiered (Code NotTrivial) noFacts) [])}
            in (.event)
                 <$> known
                     ( decodeRow
                         shipped
-                        (eventRow tiered)
+                        (eventRow plannedTier)
                             { Row.payload =
-                                "{\"tier\":\"code\",\"changes_model\":false,\"changes_tests\":false,\"sweep_hit\":true,\"trivial\":false}"
+                                "{\"tier\":\"code\",\"changes_model\":false,\"changes_tests\":false,\"sweep_hit\":true,\"trivial\":false,\"groups\":[]}"
                             }
                     )
-                `shouldBe` Right tiered.event
+                `shouldBe` Right plannedTier.event
+
+    it "reads a tier, group or judge row, steps the review run dropped, as retired" $
+        map
+            ( \kind ->
+                case decodeRow shipped (eventRow reviewRows) {Row.eventType = kind, Row.payload = "{}"} of
+                    Retired _ -> True
+                    Known _ -> False
+                    Unknown _ -> False
+            )
+            ["tier.done", "group.done", "judge.done"]
+            `shouldBe` [True, True, True]
 
     it "reads a gap logged before gaps named their source as the harness's" $
         let gap = Gapped (bareGap "slow")

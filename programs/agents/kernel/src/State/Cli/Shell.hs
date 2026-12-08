@@ -2044,6 +2044,7 @@ execute steps = \case
             MovesSlice _ _ -> Nothing
             AddsRequirement _ -> Nothing
             Judging _ _ -> Nothing
+            Triaging {} -> Nothing
             Picking {} -> Nothing
         RecordUnknown _ -> Nothing
         Brief _ _ -> Nothing
@@ -3250,6 +3251,7 @@ recordedAs after recording written = case recording of
     Plain _ -> requirementsEdited after written <> recorded written
     AddsRequirement _ -> requirementsEdited after written <> recorded written
     Judging _ _ -> recorded written
+    Triaging {} -> recorded written
     Picking {} -> recorded written
     AtHead _ -> recorded written
     NamesFile {} -> recorded written
@@ -3405,16 +3407,18 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
             (Left _, _) -> Right ()
         {- The file registered first, then the reviewers the outcome plants,
         then the outcome that names the file: the reviewers' await it leads
-        to finds them, or it would pass at once. Only @group.done@ plants,
-        and its event reads no seq, so @n@ stays the file's next. A review's
-        research loop's notes log its researchers' hand-backs as a source
-        first, so the gather's end finds it.
+        to finds them, or it would pass at once. Only @review_plan.done@
+        plants, and its event reads no seq, so @n@ stays the file's next. A
+        review's research loop's notes log its researchers' hand-backs as a
+        source first, so the gather's end finds it. A triage logs each
+        decision first, so the outcome finds every finding decided.
         -}
         Right
             ( Plan
                 ( registered
                     <> Fold.plantedBy g state n event
                     <> Fold.gatheredBy kept n event
+                    <> decisionsOf recording
                     <> [event]
                 )
                 (\after written -> printed unread <> recordedAs after recording written)
@@ -3689,7 +3693,30 @@ fileRead recording file = case recording of
     MovesSlice _ _ -> ([], "")
     AddsRequirement _ -> ([], "")
     Judging _ _ -> ([], "")
+    Triaging {} -> ([], "")
     Picking {} -> ([], "")
+
+-- | The decisions a triage logs before its outcome, each its own @triaged@, in the order given.
+decisionsOf :: Recording -> [Event]
+decisionsOf = \case
+    Triaging decisions _ _ -> map (uncurry FindingTriaged) decisions
+    Plain _ -> []
+    AtHead _ -> []
+    NamesFile {} -> []
+    Filing _ -> []
+    OnTask _ _ -> []
+    AddsTask _ -> []
+    ChangesTask _ _ -> []
+    OnChild _ _ -> []
+    HeadOf _ _ -> []
+    OnTasks _ _ -> []
+    NeedDone _ _ -> []
+    MovesTask _ _ -> []
+    ChangesSlice _ _ -> []
+    MovesSlice _ _ -> []
+    AddsRequirement _ -> []
+    Judging _ _ -> []
+    Picking {} -> []
 
 -- | The events of an answer: forwarded first if still in triage, so one command takes it from triage to closed.
 answerEvents ::
@@ -3830,6 +3857,7 @@ namedEvent g state reviewed judged worktreeHead n = \case
     AddsRequirement requirement ->
         Right (RequirementAdded (Requirement.nextId state.requirements) requirement)
     Judging verdicts event -> event <$> keyed verdicts
+    Triaging _ verdicts event -> event <$> keyed verdicts
     Picking rows verdicts event ->
         event <$> case childPick of
             Just picks -> childPicked picks rows verdicts

@@ -27,7 +27,9 @@ module State.Protocol.Record (
     spawnChildOption,
     capRecords,
     capFixes,
-    groupDone,
+    reviewPlanDone,
+    triageDone,
+    decisionUsage,
     sliceAddUsage,
     requirementAddUsage,
     gapSourceUsage,
@@ -79,6 +81,16 @@ import State.FlowName (FlowName (..))
 import State.Protocol.Handback (parseTouches, refusalText)
 import State.Requirement (RequirementId)
 import State.Requirement qualified as Requirement
+import State.Review.Finding (
+    FindingId,
+    dropReasonText,
+    dropReasons,
+    parseDropReason,
+    parseFindingId,
+    parseSeverity,
+    severityName,
+ )
+import State.Review.Finding qualified as Finding
 import State.Review.Seed (TierRefusal (..), factSwitches, tierChoices, tieredBy)
 import State.Role (drawnOutcomes)
 import State.Role qualified as Role
@@ -203,6 +215,11 @@ data Recording
       judgement instead.
       -}
       Picking (Set Label) [(RequirementId, Judgement)] (Picks -> Event)
+    | {- | A triage: the lead's decision on each finding, each logged as its
+      own @triaged@ before the outcome, then the outcome, its verdicts keyed as
+      'Judging''s.
+      -}
+      Triaging [(FindingId, Finding.Decision)] [(RequirementId, Judgement)] (Map VerdictKey Judgement -> Event)
 
 {- | The @state record@ line for an event, its arguments' usage after it. An
 event inside a scope is named so, @security/review.rows@, and takes its step's arguments.
@@ -365,6 +382,8 @@ data Slot
       BaseSlot
     | FuelSlot
     | TierSlot
+    | -- | A decision on a finding, as @--decide@ takes it after the @=@.
+      DecisionSlot
     | -- | A failing CI check's name.
       CheckSlot
     | -- | A URL that is no PR's: a ticket's.
@@ -399,6 +418,7 @@ slotName = \case
     BaseSlot -> "<base>"
     FuelSlot -> "<fuel>"
     TierSlot -> "<tier>"
+    DecisionSlot -> "<decision>"
     CheckSlot -> "<check>"
     UrlSlot -> "<url>"
     VerdictSlot -> "<verdict>"
@@ -483,9 +503,22 @@ capOptions render word g place atCap = case atCap of
     outs = [way event edge | (event, edge) <- outOf place g.edges]
     way event edge = commandOption (render event) (goes g edge)
 
--- | The event that records a review's requirement groups.
-groupDone :: EventName
-groupDone = builtEvent GroupS GroupDone
+-- | The event that records a review's tier and requirement groups.
+reviewPlanDone :: EventName
+reviewPlanDone = builtEvent ReviewPlanS (uncurry ReviewPlanDone)
+
+-- | The event that records the lead's decision on each finding and the verdicts.
+triageDone :: EventName
+triageDone = builtEvent TriageS TriageDone
+
+-- | A decision as @--decide@ takes it after the @=@: @kept:<severity>@ or @dropped:<reason>@.
+decisionUsage :: Text
+decisionUsage =
+    "kept:<"
+        <> choices severityName
+        <> ">|dropped:<"
+        <> Text.intercalate "|" (map dropReasonText dropReasons)
+        <> ">"
 
 -- | The user's yes to one more interview round, and why.
 extend :: Recordable
@@ -664,13 +697,18 @@ recordables =
              commitAt Fix FixDone Set.empty
            , atHead ReReview ReReviewClean
            , atHead ReReview ReReviewRows
-           , tier
-           , grouping
-           , picks
-                Judge
-                JudgeDone
-                (\rows verdicts done -> Judging verdicts (done . Picks rows))
-           , nothing HandBackDone
+           , reviewPlan
+           , triage
+           , outcome
+                (builtEvent HandBack HandBackDone)
+                ""
+                []
+                [Flag "assessment" "<text>" Optional]
+                $ \a -> case a.positional of
+                    [] ->
+                        Plain . tookIn a.scope . HandBackDone
+                            <$> traverse (oneLine "the assessment") (option "assessment" a)
+                    _ -> Left "no arguments: the assessment is --assessment"
            , atHead Describe DescribeDone
            , atHead Visual VisualDone
            , atHead SimplifyPR SimplifyPrDone
@@ -806,26 +844,47 @@ recordables =
                 )
                     <$> traverse verdict (options "verdict" a)
             _ -> Left "rows and verdicts are options"
-    tier =
+    -- The tier, then each argument one group, its ids by commas; no group argument, no group.
+    reviewPlan =
         outcome
-            (builtEvent TierS TierDone)
-            ("<" <> tierChoices <> ">")
+            reviewPlanDone
+            ("<" <> tierChoices <> "> [R<number>,... ...]")
             [TierSlot]
             [Flag switch "" Switch | switch <- factSwitches]
             $ \a -> case a.positional of
-                [raw] -> case tieredBy (`switched` a) raw of
-                    Right tiered -> Right (Plain (tookIn a.scope (TierDone tiered)))
-                    Left (NoTier _) -> Left ("no tier " <> raw)
-                    Left TrivialSensitive -> Left "a sensitive diff is never trivial: drop --trivial"
-                    Left SweepOffDocs -> Left "only a docs-only diff is swept: drop --sweep-hit"
-                _ -> Left ("one tier: " <> tierChoices)
+                raw : groups -> do
+                    tiered <- case tieredBy (`switched` a) raw of
+                        Right tiered -> Right tiered
+                        Left (NoTier _) -> Left ("no tier " <> raw)
+                        Left TrivialSensitive -> Left "a sensitive diff is never trivial: drop --trivial"
+                        Left SweepOffDocs -> Left "only a docs-only diff is swept: drop --sweep-hit"
+                    Plain . tookIn a.scope . ReviewPlanDone tiered <$> traverse requirementGroup groups
+                [] -> Left ("the tier first, one of " <> tierChoices <> ", then the groups")
+    {- The rows are a bridge until k6 parses the reviewers' findings into the
+    log: k6 removes --row, and the kept findings are the rows. -}
+    triage =
+        outcome
+            triageDone
+            ""
+            []
+            [ Flag "decide" ("<finding-id>=" <> decisionUsage) Repeated
+            , Flag "row" "<label>" Repeated
+            , Flag "verdict" ("R<number>=<" <> choices judgementText <> ">") Repeated
+            ]
+            $ \a -> case a.positional of
+                [] ->
+                    ( \decisions verdicts ->
+                        Triaging
+                            decisions
+                            verdicts
+                            (tookIn a.scope . TriageDone . Picks (Set.fromList (map Label (options "row" a))))
+                    )
+                        <$> traverse decide (options "decide" a)
+                        <*> traverse verdict (options "verdict" a)
+                _ -> Left "decisions, rows and verdicts are options"
     url noun filled s done = outcome (builtEvent s done) (slotName filled) [filled] [] $ \a -> case a.positional of
         [raw] -> Right (Plain (tookIn a.scope (done (Url raw))))
         _ -> Left noun
-    -- Each argument one group, its ids by commas; no argument, no group.
-    grouping =
-        outcome groupDone "[R<number>,... ...]" [] [] $ \a ->
-            Plain . tookIn a.scope . GroupDone <$> traverse requirementGroup a.positional
     requirementGroup raw =
         traverse
             (known "requirement id" Requirement.parseRequirementId)
@@ -838,6 +897,16 @@ recordables =
             , Just j <- Text.stripPrefix "=" judgement ->
                 (rid,) <$> known "verdict" (parseByName judgementText) j
         _ -> Left (raw <> " is not R<number>=<verdict>")
+    decide raw = case Text.breakOn "=" raw of
+        (finding, decision)
+            | Just fid <- parseFindingId finding
+            , Just call <- Text.stripPrefix "=" decision ->
+                (fid,) <$> decisionOf call
+        _ -> Left (raw <> " is not <finding-id>=<decision>")
+    decisionOf raw = case Text.breakOn ":" raw of
+        ("kept", severity) -> Finding.Kept <$> known "severity" parseSeverity (Text.drop 1 severity)
+        ("dropped", reason) -> Finding.Dropped <$> known "drop reason" parseDropReason (Text.drop 1 reason)
+        _ -> Left (raw <> " is not " <> decisionUsage)
     known :: Text -> (Text -> Maybe a) -> Text -> Either Text a
     known what parse raw = maybe (Left ("no " <> what <> " " <> raw)) Right (parse raw)
 

@@ -17,6 +17,9 @@ module State.Review.Log (
     reviewed,
     raised,
     triaged,
+    Settled,
+    decided,
+    settled,
     reviewView,
     ShardRef (..),
     shardRefText,
@@ -47,12 +50,15 @@ import State.Category.Fuel (Fuel)
 import State.Requirement.Id (RequirementId)
 import State.Review.BodyKind (BodyKind (..), bodyKindText)
 import State.Review.Finding (
-    Decision,
+    Decision (..),
+    DropReason (..),
     Finding (..),
-    FindingId,
+    FindingId (..),
+    NewDecision (..),
     Path,
     Round,
     firstRound,
+    newDecision,
     nextRound,
  )
 import State.Review.Render (Hunk, ReviewView (..))
@@ -113,6 +119,16 @@ data Refusal
       GatheredTwice SourceKind
     | -- | A gather that ends with these kinds of source missing: a review reads every kind.
       GatherIncomplete (NonEmpty SourceKind)
+    | {- | A finding raised this round under an id of another round: a
+      finding raised now is the current round's.
+      -}
+      NotThisRound FindingId
+    | {- | A finding raised this round dropped as fixed or refuted: nothing
+      changed since it was raised, so the lead keeps it or rejects it.
+      -}
+      NotNew FindingId
+    | -- | A triage or hand-back while these findings have no decision: the review decides each.
+      Unsettled (NonEmpty FindingId)
     deriving stock (Eq, Show)
 
 {- | The source joins the log under its kind. The same source of the same
@@ -192,7 +208,9 @@ raised raisedIn finding log' =
            )
   where
     inThisRound = case raisedIn of
-        ThisRound shard -> inPlan shard log'.plan
+        ThisRound shard
+            | finding.id.round /= currentRound log' -> Left (NotThisRound finding.id)
+            | otherwise -> inPlan shard log'.plan
         PostedIn _ -> Right ()
 
 -- | Refused unless the shard is the whole diff of an empty plan, or one the plan holds.
@@ -205,15 +223,45 @@ inPlan ref plan = case ref of
         | Map.member shard plan -> Right ()
         | otherwise -> Left (UnknownShard shard)
 
--- | The lead's call on the finding from here on: the latest wins, every call stays in the log.
+{- | The lead's call on the finding from here on: the latest wins, every
+call stays in the log. A call on a finding raised this round parses as a
+'NewDecision': it is never fixed nor refuted.
+-}
 triaged :: FindingId -> Decision -> ReviewLog -> Either Refusal ReviewLog
 triaged fid decision log' = case Map.lookup fid log'.found of
     Nothing -> Left (UnknownFinding fid)
     Just logged ->
-        Right
-            log'
-                { found = Map.insert fid logged {triage = Triaged decision} log'.found
-                }
+        (\call -> log' {found = Map.insert fid logged {triage = Triaged call} log'.found})
+            <$> case logged.raisedIn of
+                ThisRound _ -> maybe (Left (NotNew fid)) (Right . newDecision) (asNew decision)
+                PostedIn _ -> Right decision
+  where
+    asNew = \case
+        Kept severity -> Just (KeepNew severity)
+        Dropped (Rejected reason) -> Just (Reject reason)
+        Dropped Fixed -> Nothing
+        Dropped Refuted -> Nothing
+
+{- | A review with a decision on every finding: built by 'settled' alone,
+so the findings it holds are each decided.
+-}
+newtype Settled = Settled [(Finding FindingId, Decision)]
+    deriving stock (Eq, Show)
+
+-- | Each finding with the lead's decision on it, by id.
+decided :: Settled -> [(Finding FindingId, Decision)]
+decided (Settled findings) = findings
+
+-- | Refused, naming them, while any finding has no decision: a review decides each.
+settled :: ReviewLog -> Either Refusal Settled
+settled log' =
+    case partitionEithers (map decision (Map.elems log'.found)) of
+        ([], findings) -> Right (Settled findings)
+        (first : rest, _) -> Left (Unsettled (first :| rest))
+  where
+    decision logged = case logged.triage of
+        Untriaged -> Left logged.finding.id
+        Triaged call -> Right (logged.finding, call)
 
 {- | The entry under its key, logged once: the same again, as compared, is a
 no-op, another under the key is refused.
@@ -230,7 +278,7 @@ loggedOnce taken compared key new entries = case Map.lookup key entries of
 {- | The view the posted review shows: the fuel, run, the lead's
 assessment, the requirements' verdicts and the generated files no reviewer
 read, given, and the rest, the round too, from the log. The shards and
-reviewers counted are those that read a file. Refused, with their ids,
+reviewers counted are those that read a file. Refused, as 'settled' is,
 while any finding is untriaged: the review shows a decision on each.
 -}
 reviewView ::
@@ -240,28 +288,24 @@ reviewView ::
     Map RequirementId (Judgement, NonBlank) ->
     [Path] ->
     ReviewLog ->
-    Either (NonEmpty FindingId) ReviewView
+    Either Refusal ReviewView
 reviewView fuel run assessment requirements skipped log' =
-    case partitionEithers (map decided (Map.elems log'.found)) of
-        ([], findings) ->
-            Right
-                ReviewView
-                    { round = currentRound log'
-                    , fuel
-                    , run
-                    , shards = count (Set.map snd (Map.keysSet log'.coverage))
-                    , reviewers = count (Map.keysSet log'.coverage)
-                    , assessment
-                    , findings
-                    , requirements
-                    , checked = Map.mapKeysWith Set.union fst log'.coverage
-                    , skipped
-                    }
-        (first : rest, _) -> Left (first :| rest)
+    ( \review ->
+        ReviewView
+            { round = currentRound log'
+            , fuel
+            , run
+            , shards = count (Set.map snd (Map.keysSet log'.coverage))
+            , reviewers = count (Map.keysSet log'.coverage)
+            , assessment
+            , findings = decided review
+            , requirements
+            , checked = Map.mapKeysWith Set.union fst log'.coverage
+            , skipped
+            }
+    )
+        <$> settled log'
   where
-    decided logged = case logged.triage of
-        Untriaged -> Left logged.finding.id
-        Triaged decision -> Right (logged.finding, decision)
     count = fromIntegral . Set.size
 
 {- | The shard a file is read or a finding raised in: the whole diff, when

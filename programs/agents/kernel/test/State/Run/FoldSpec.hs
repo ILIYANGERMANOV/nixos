@@ -238,7 +238,8 @@ spec = describe "State.Run.Fold" $ do
                 , outcome (ReviewClean sha)
                 , outcome (ReviewRows sha)
                 ]
-                <> unrecordedEvents
+                -- The shell records the review's gather.done, yet an edge of the review flow takes it.
+                <> filter (/= outcomeEvent (outcome GatherSourcesDone)) unrecordedEvents
             )
             `shouldBe` Set.fromList
                 [ EventName (StateName (snd (unqualify (stateNameText name.step)))) name.outcome
@@ -317,7 +318,16 @@ spec = describe "State.Run.Fold" $ do
             reviewed [raisedIn Log.WholeDiff, plannedFor "src/Api.hs"]
                 `shouldBe` Left (ReviewRefused Log.MixedShards)
         it "takes an earlier round's finding beside planned shards, in either order" $ do
-            let earlier =
+            let -- Raised in the round past the earlier one's.
+                raisedIn' shard =
+                    FindingRaised
+                        (Log.ThisRound shard)
+                        ( Review.findingAt
+                            "2.blockers.1"
+                            (Review.InFile (Review.path "src/Api.hs"))
+                            Review.Major
+                        )
+                earlier =
                     FindingRaised
                         (Log.PostedIn (Review.round' 1))
                         ( Review.findingAt
@@ -326,8 +336,8 @@ spec = describe "State.Run.Fold" $ do
                             Review.Minor
                         )
             Map.keys . (.found)
-                <$> reviewed [earlier, plannedFor "src/Api.hs", raisedIn (Log.Planned api)]
-                `shouldBe` Right [fid, Review.findingId "1.tests.1"]
+                <$> reviewed [earlier, plannedFor "src/Api.hs", raisedIn' (Log.Planned api)]
+                `shouldBe` Right [Review.findingId "1.tests.1", Review.findingId "2.blockers.1"]
             Map.keys . (.found) <$> reviewed [plannedFor "src/Api.hs", earlier]
                 `shouldBe` Right [Review.findingId "1.tests.1"]
         it "gather_is_total" . hedgehog $ do
