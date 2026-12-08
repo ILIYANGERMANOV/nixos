@@ -104,6 +104,7 @@ library
     State.Requirement.Id
     State.Review.Finding
     State.Review.Handback
+    State.Review.Render
     State.Review.Reviewer
     State.Review.Seed
     State.Role
@@ -266,6 +267,7 @@ test-suite state-test
     State.Review.FindingGen
     State.Review.FindingSpec
     State.Review.HandbackSpec
+    State.Review.RenderSpec
     State.Review.SeedSpec
     State.RoleSpec
     State.Run.AskSpec

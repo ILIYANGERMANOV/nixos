@@ -5,6 +5,7 @@ trailers: the files it covered, its findings and its requirement verdicts.
 module State.Review.Handback (
     ReviewBlock (..),
     BlockError (..),
+    blockErrorText,
     Section (..),
     parseBlock,
     renderBlock,
@@ -78,6 +79,30 @@ data BlockError
 
 data Section = Coverage | Findings | Requirements
     deriving stock (Eq, Show, Enum, Bounded)
+
+-- | One plain sentence a reviewer reads to fix its block.
+blockErrorText :: BlockError -> Text
+blockErrorText = \case
+    MissingSection section -> "The block has no " <> headingText section <> " heading."
+    MalformedLine section line ->
+        "This line under " <> headingText section <> " does not fit its form: " <> line
+    IncompleteFinding no -> "Finding " <> local no <> " needs a why and a Fix: line."
+    RepeatedFinding no -> "Finding " <> local no <> " appears twice."
+    OutsideCoverage no path ->
+        "Finding "
+            <> local no
+            <> " is in "
+            <> pathText path
+            <> ", which Coverage does not list."
+    RepeatedRequirement rid -> "Requirement " <> requirementIdText rid <> " has two verdicts."
+    UnlistedRequirement rid ->
+        "Requirement " <> requirementIdText rid <> " is not one your slot lists."
+    MissingRequirements missing ->
+        "These requirements need a verdict: "
+            <> Text.unwords (map requirementIdText (Set.toList missing))
+            <> "."
+  where
+    local no = "F" <> findingNoText no
 
 {- | The block in a hand-back, given the requirements the reviewer's slot
 lists. It tolerates what reviewers write around it:
