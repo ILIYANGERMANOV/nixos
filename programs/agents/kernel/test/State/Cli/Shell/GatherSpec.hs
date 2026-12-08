@@ -4,7 +4,9 @@ doubles: every source a read gives, or an outage and no source.
 module State.Cli.Shell.GatherSpec (spec) where
 
 import Data.Aeson (Value, object, (.=))
+import Control.Monad ((<=<))
 import Data.Bifunctor (first)
+import Data.Foldable (for_)
 import Data.Either (isLeft)
 import Data.IORef (modifyIORef')
 import Data.List.NonEmpty (NonEmpty (..))
@@ -16,6 +18,7 @@ import Effects.Ctx (CtxDiff (..))
 import State.Category.Graph (Node (At), OpenGraph (..), graph)
 import State.Cli.Shell qualified as Shell
 import State.Cli.Shell.World (World (..), headOf, inWorld, newWorld)
+import State.Cli.Shell.World qualified as World
 import State.Flow.Block qualified as Block
 import State.Review.Finding (Finding (..), findingIdText)
 import State.Review.Gather (DiffFolder (..), gatherQuery, similarPrsQuery)
@@ -82,7 +85,67 @@ spec = describe "State.Cli.Shell gather" $ do
         gatherWith (\w -> w {originShas = []}) >>= (`shouldSatisfy` isLeft)
     it "fails, logging nothing, when ctx fails" $
         gatherWith (\w -> w {ctxDiffs = []}) >>= (`shouldSatisfy` isLeft)
-    -- The gather block is in no flow yet, so no run reaches it through `state next`: its write replays on the block alone.
+    it
+        "walks a review run by state next from its gather, through review_plan, its reviewers and triage, to its hand-back"
+        $ do
+            world <- newWorld
+            modifyIORef' world (withEarlier . onGitHub)
+            let ran = World.succeeded <=< World.state world
+            _ <- World.startedIn world ["--flow", "review", "--pr", World.prUrl]
+            World.addRequirements world
+            fuel <- ran ["record", "fuel.set", "balanced"]
+            gathered <- ran ["next"]
+            planned <-
+                traverse
+                    (ran . ("record" :))
+                    [ ["context.enough"]
+                    , ["context/notes.done"]
+                    , ["risk.enough"]
+                    , ["risk/notes.done"]
+                    , ["review_plan.done", "code", "R1,R2"]
+                    ]
+            reviewers <- World.plantedReviewers <$> ran ["tasks"]
+            for_ reviewers $ \reviewer -> do
+                _ <- ran ["reviewer", "spawned", reviewer]
+                World.succeeded
+                    =<< World.stateIn
+                        world
+                        "READY\nReviewed.\n"
+                        ["handback", World.reviewerRole reviewer, "--reviewer", reviewer]
+            -- The earlier round's finding the gather read is decided, or the triage is refused.
+            judged <-
+                ran
+                    [ "record"
+                    , "triage.done"
+                    , "--decide"
+                    , "1.tests.1=kept:minor"
+                    , "--verdict"
+                    , "R1=met"
+                    , "--verdict"
+                    , "R2=met"
+                    ]
+            handedBack <- ran ["record", "handback.done"]
+            ended <- ran ["next"]
+
+            sources <- filter (== "gathered") <$> World.loggedEvents world
+            -- Six read at gather, then the two notes' sources: code context and risk.
+            length sources `shouldBe` 8
+            concatMap arrows (fuel : gathered : planned <> [judged, handedBack])
+                `shouldBe` [ "fuel.set -> gather"
+                           , "finding -> gather"
+                           , "gather.done -> context"
+                           , "context.enough -> context/notes"
+                           , "context/notes.done -> risk"
+                           , "risk.enough -> risk/notes"
+                           , "risk/notes.done -> review_plan"
+                           , "reviewer_planted -> review_plan"
+                           , "reviewer_planted -> review_plan"
+                           , "review_plan.done -> review_agents"
+                           , "triaged -> triage"
+                           , "triage.done -> handback"
+                           , "handback.done -> out"
+                           ]
+            take 1 ended `shouldBe` ["DONE R1=met R2=met findings: 1.tests.1"]
     it
         "takes a run past gather in one write, with every source it reads and our earlier finding"
         $ do
@@ -122,7 +185,18 @@ spec = describe "State.Cli.Shell gather" $ do
         modifyIORef' world (broken . onGitHub)
         inWorld world (Shell.gatherSources (atGather (ReviewsPr pr)))
 
--- | The gather block alone: no flow holds it yet.
+{- | The steps a write's @recorded <seq> <event> -> <state>@ lines move the
+run by, the sources it gathers left out.
+-}
+arrows :: [Text] -> [Text]
+arrows lines' =
+    [ Text.unwords arrow
+    | line' <- lines'
+    , "recorded" : _ : arrow@(event : _) <- [Text.words line']
+    , event /= "gathered"
+    ]
+
+-- | The gather block alone, as its own write replays on it.
 gatherGraph :: OpenGraph
 gatherGraph = either (error . show) id (graph Block.reviewGather)
 
