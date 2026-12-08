@@ -303,6 +303,7 @@ import State.Protocol.Relay (ContextLimits)
 import State.Protocol.Relay qualified as Relay
 import State.Requirement (Requirements)
 import State.Requirement qualified as Requirement
+import State.Review.Handback (exampleBlock, renderBlock)
 import State.Review.Reviewer (ReviewerId, reviewerIdText)
 import State.Review.Seed (Tiered (..), lockedNames, lockedReviewers)
 import State.Role (RoleDef (..), graphOf)
@@ -5574,6 +5575,7 @@ rendered steps block flow = case block of
     PlanWrong -> Render.planWrong
     HooksRule -> Render.hooksRule
     Gaps -> Render.gaps
+    ReviewHandback -> renderBlock exampleBlock
     InitLine -> case flow of
         EngineerFlow -> initFix <> "\n"
         TenXFlow -> tenXInitFix <> "\n"

@@ -25,12 +25,11 @@ import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Text.Read (decimal)
 import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole (..))
 import State.Category.Fuel (parseByName)
 import State.Requirement.Id (RequirementId, requirementIdText)
-import State.Show (tshow)
+import State.Show (parsePositive, tshow)
 
 -- | A reviewer node: seeded by the kernel's rule, or one requirement group's.
 data Reviewer
@@ -124,11 +123,9 @@ reviewerIdText = \case
 
 -- | A lane's name, or @G@ and a number from 1 with no leading zero: one id has one spelling.
 parseReviewerId :: Text -> Maybe ReviewerId
-parseReviewerId raw = case (parseByName laneText raw, decimal <$> Text.stripPrefix "G" raw) of
-    (Just lane, _) -> Just (LaneId lane)
-    (Nothing, Just (Right (n, "")))
-        | n > 0, reviewerIdText (GroupId n) == raw -> Just (GroupId n)
-    (Nothing, _) -> Nothing
+parseReviewerId raw = case parseByName laneText raw of
+    Just lane -> Just (LaneId lane)
+    Nothing -> GroupId <$> (Text.stripPrefix "G" raw >>= parsePositive)
 
 -- | Where the reviewer comes from, in words: @locked, deep@, @group of R1 R3@.
 originText :: Reviewer -> Text

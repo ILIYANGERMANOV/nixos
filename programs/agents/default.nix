@@ -506,6 +506,21 @@ in
       path = vale-house.check;
     }
     {
+      # The posted review's goldens pass the house style. `failglob`: vale
+      # lints a missing path as literal text and passes.
+      name = "review-goldens";
+      path =
+        pkgs.runCommand "review-goldens"
+          {
+            nativeBuildInputs = [ vale-house ];
+          }
+          ''
+            shopt -s failglob
+            vale-house ${./kernel/test/golden/review}/*.md
+            touch "$out"
+          '';
+    }
+    {
       name = "derived-roles";
       path = deriveLib.check {
         inherit (flows) table;

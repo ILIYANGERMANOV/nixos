@@ -1,15 +1,23 @@
 -- | Values as the 'Text' of the lines the kernel prints.
-module State.Show (tshow, firstLine, timeText, parseTimeText, jsonText) where
+module State.Show (tshow, parsePositive, firstLine, timeText, parseTimeText, jsonText) where
 
 import Data.Aeson (Value, encode)
 import Data.ByteString.Lazy qualified as Lazy
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8)
+import Data.Text.Read (decimal)
 import Data.Time (UTCTime, defaultTimeLocale, formatTime, parseTimeM)
+import Numeric.Natural (Natural)
 
 tshow :: (Show a) => a -> Text
 tshow = Text.pack . show
+
+-- | A decimal from 1 as 'tshow' prints it, with no leading zero: one number has one spelling.
+parsePositive :: Text -> Maybe Natural
+parsePositive raw = case decimal raw of
+    Right (n, "") | n > 0, tshow n == raw -> Just n
+    _ -> Nothing
 
 -- | A tool's output cut to its first line, for a one-line why.
 firstLine :: String -> Text
