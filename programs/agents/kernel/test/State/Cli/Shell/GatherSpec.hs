@@ -45,7 +45,7 @@ spec = describe "State.Cli.Shell gather" $ do
                         (`Text.isInfixOf` body)
                         [ "## #12 Add a limiter (MERGED)"
                         , "Counts in memory."
-                        , "**@alice** (2026-01-02T03:04:05Z): Ship it."
+                        , "**@alice** (2026-01-02T03:04:05Z, comment): Ship it."
                         ]
                 _ -> False
     it "logs a diff with no PR's three PR sources empty, and asks GitHub nothing" $ do

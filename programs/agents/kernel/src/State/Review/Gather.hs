@@ -193,8 +193,9 @@ repoVariables repo = [("owner", StringVariable repo.owner), ("name", StringVaria
 -- * The pull request
 
 {- | What 'gatherQuery' reads of the PR. Every body has its CRLF line ends
-made LF. Each list of comments is oldest first, and the threads by their
-first comment: 'parseGather' sorts them, whatever order GitHub gave.
+made LF. Each list of comments is oldest first, so a thread's first
+comment is its first, and the threads by their first comment: 'parseGather'
+sorts them, whatever order GitHub gave. The reviews keep GitHub's order.
 -}
 data GatherReply = GatherReply
     { body :: Text
@@ -255,7 +256,7 @@ parseGather = parseEither $ withObject "reply" $ \reply -> do
         <*> (pr .: "headRefOid" >>= sha)
         <*> commentsOf pr
         <*> (pr .: "closingIssuesReferences" >>= page issue)
-        <*> (pr .: "reviews" >>= fmap oldestFirst . page comment)
+        <*> (pr .: "reviews" >>= page comment)
         <*> threadsOf pr
   where
     sha raw = maybe (fail ("not a commit sha: " <> Text.unpack raw)) pure (parseSha raw)
@@ -412,30 +413,28 @@ summaryFinding b =
   where
     sentence = fromMaybe (error "a sentence is not blank") . parseNonBlank
 
-{- | The description, then the conversation: every comment, every review
-with a body, and every review thread but ours, which @earlier_threads@
-holds. Each kind oldest first, as 'GatherReply' holds it.
+{- | The description, then the conversation as one 'timeline': every
+comment, every review with a body, and every comment of each review thread
+but ours, which @earlier_threads@ holds.
 -}
 prBody :: GatherReply -> [Thread] -> Text
 prBody reply others =
     paragraphs
         ( [capped reply.body | not (Text.null reply.body)]
-            <> section
-                "Comments"
-                ( map commentText reply.comments.nodes
-                    <> unreadLine reply.comments "comment" "comments"
-                )
-            <> section
-                "Reviews"
-                [commentText r | r <- reply.reviews.nodes, not (Text.null (Text.strip r.body))]
-            <> section "Review threads" (concatMap threadText others)
+            <> case conversation of
+                [] -> []
+                entries -> "## Conversation, oldest first" : entries
         )
   where
-    section heading = \case
-        [] -> []
-        parts -> ("## " <> heading) : parts
+    conversation =
+        timeline
+            reply.comments.nodes
+            [r | r <- reply.reviews.nodes, not (Text.null (Text.strip r.body))]
+            others
+            <> unreadLine reply.comments "comment" "comments"
+            <> threadsUnread others
 
--- | Each issue's number, title, URL, body and comments.
+-- | Each issue's number, title, URL, body and comments as a 'timeline'.
 issuesBody :: Page Issue -> Text
 issuesBody issues =
     paragraphs
@@ -453,7 +452,7 @@ issuesBody issues =
             <> "\n\n"
             <> capped i.body
         )
-            : map commentText i.comments.nodes
+            : timeline i.comments.nodes [] []
                 <> unreadLine i.comments "comment" "comments"
 
 {- | Each of our threads with every reply, and the summary bullets that did
@@ -487,11 +486,34 @@ threadsBody reply threads unread =
         )
             : threadComments thread
 
--- | A thread of anyone's: where it sits, its marks and its comments.
-threadText :: Thread -> [Text]
-threadText thread =
-    ("**Review thread on `" <> thread.path <> lineText <> "`**" <> threadMarks thread)
-        : threadComments thread
+{- | A conversation's comments, review bodies and review threads' comments
+merged into one list, oldest first, each labelled with its kind. Sorted
+here, never trusted to GitHub's order. A stable sort: comments stamped alike
+keep the order given.
+-}
+timeline :: [Comment] -> [Comment] -> [Thread] -> [Text]
+timeline comments reviews threads =
+    map
+        (\(label, c) -> stampedText [label] c)
+        ( sortOn
+            ((.createdAt) . snd)
+            ( map ("comment",) comments
+                <> map ("review",) reviews
+                <> [(threadLabel t, c) | t <- threads, c <- t.comments.nodes]
+            )
+        )
+  where
+    threadLabel t = "thread on `" <> threadPlace t <> "`" <> threadMarks t
+
+-- | A line per thread whose page left comments out.
+threadsUnread :: [Thread] -> [Text]
+threadsUnread = concatMap $ \t ->
+    let place = " in thread `" <> threadPlace t <> "`"
+     in unreadLine t.comments ("comment" <> place) ("comments" <> place)
+
+-- | A thread's file, and its line if it sits on one.
+threadPlace :: Thread -> Text
+threadPlace thread = thread.path <> lineText
   where
     lineText = case thread.anchor of
         OnLine n -> ":" <> tshow n
@@ -504,16 +526,16 @@ threadMarks thread =
 
 threadComments :: Thread -> [Text]
 threadComments thread =
-    map commentText thread.comments.nodes
+    map (stampedText []) thread.comments.nodes
         <> unreadLine thread.comments "comment" "comments"
 
--- | A comment by its author, stamped in ISO 8601.
-commentText :: Comment -> Text
-commentText c =
+-- | A comment by its author, stamped in ISO 8601 and followed by the labels given.
+stampedText :: [Text] -> Comment -> Text
+stampedText labels c =
     "**"
         <> authorText
         <> "** ("
-        <> Text.pack (iso8601Show c.createdAt)
+        <> Text.intercalate ", " (Text.pack (iso8601Show c.createdAt) : labels)
         <> "): "
         <> capped c.body
   where
@@ -599,8 +621,8 @@ parseSimilarPrs commits = parseEither $ withObject "reply" $ \reply -> do
 
 {- | Each commit, newest first, with its PR. GitHub lists a commit's PRs
 oldest first, so the PR is the first to carry the commit, usually the one
-that merged it. Then each PR once, with its description, comments and
-review threads: untrusted text, never a finding.
+that merged it. Then each PR once, with its description and its comments
+and review threads as one 'timeline': untrusted text, never a finding.
 -}
 similarPrsBody :: [(SimilarCommit, Maybe SimilarPr)] -> Text
 similarPrsBody = \case
@@ -619,9 +641,9 @@ similarPrsBody = \case
     prPart pr =
         ("## " <> prLine pr)
             : [capped pr.body | not (Text.null pr.body)]
-                <> map commentText pr.comments.nodes
+                <> timeline pr.comments.nodes [] pr.threads.nodes
                 <> unreadLine pr.comments "comment" "comments"
-                <> concatMap threadText pr.threads.nodes
+                <> threadsUnread pr.threads.nodes
                 <> unreadLine pr.threads "review thread" "review threads"
 
 -- | Each commit, newest first, with no PR looked up: a diff with no PR asks GitHub nothing.
