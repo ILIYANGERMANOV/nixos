@@ -2,25 +2,18 @@
 module State.Review.HandbackSpec (spec) where
 
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Hedgehog (Gen, forAll, tripping)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Numeric.Natural (Natural)
-import State.Requirement.Id (RequirementId, parseRequirementId)
+import State.Requirement.Id (RequirementId)
 import State.Review.Finding (
     Finding (..),
     FindingNo,
-    Line,
     Location (..),
-    Path,
     Severity (..),
-    findingNoFrom,
-    lineFrom,
-    parsePath,
  )
 import State.Review.FindingGen (
     genFinding,
@@ -29,6 +22,7 @@ import State.Review.FindingGen (
     genPath,
     genReviewText,
  )
+import State.Review.Fixtures (line, no, path, rid, text)
 import State.Review.Handback (
     BlockError (..),
     ReviewBlock (..),
@@ -38,7 +32,7 @@ import State.Review.Handback (
     renderBlock,
  )
 import State.Run.EventGen (genRequirementId)
-import State.Step.Artifact (Judgement (..), NonBlank, parseNonBlank)
+import State.Step.Artifact (Judgement (..))
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
 
@@ -275,21 +269,3 @@ genBlock = do
     placeIn covered =
         Gen.choice
             [InFile <$> Gen.element covered, AtLine <$> Gen.element covered <*> genLine]
-
-path :: Text -> Path
-path = known . parsePath
-
-rid :: Text -> RequirementId
-rid = known . parseRequirementId
-
-no :: Natural -> FindingNo
-no = known . findingNoFrom
-
-line :: Natural -> Line
-line = known . lineFrom
-
-text :: Text -> NonBlank
-text = known . parseNonBlank
-
-known :: Maybe a -> a
-known = fromMaybe (error "a test's literal parses")

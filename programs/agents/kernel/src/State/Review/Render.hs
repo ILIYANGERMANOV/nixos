@@ -165,7 +165,7 @@ summaryOf view comments listed =
                 , [collapsed "How this review ran" [howItRan view]]
                 ]
   where
-    verdict = mergeVerdict (kept <> map snd listed)
+    verdict = mergeVerdict kept
     kept = [severity | (_, Kept severity) <- view.findings]
     (new, earlier) =
         partitionEithers
@@ -258,16 +258,11 @@ sinceLastReview decisions = case tallies of
             ["- " <> sentenceCase label <> ": " <> tshow n | (label, n) <- tallies]
         ]
   where
-    fates = map fateOf decisions
-    tallies =
-        nonZero
-            [ (fateText fate, length (filter (== fate) fates))
-            | fate <- [minBound .. maxBound]
-            ]
+    tallies = [(fateText fate, n) | (fate, n) <- tally (map fateOf decisions)]
 
 -- | What became of an earlier finding this round.
 data Fate = RaisedAgain | FixedSince | Withdrawn
-    deriving stock (Eq, Enum, Bounded)
+    deriving stock (Eq, Ord)
 
 fateOf :: Decision -> Fate
 fateOf = \case
@@ -290,13 +285,11 @@ dropped decisions = case reasons of
         [ collapsed
             ("Dropped: " <> counted (length reasons) "finding" "findings")
             [ "- " <> dropReasonText reason <> ": " <> tshow n
-            | (reason, n) <-
-                nonZero [(reason, length (filter (== reason) reasons)) | reason <- allReasons]
+            | (reason, n) <- tally reasons
             ]
         ]
   where
     reasons = [reason | Dropped reason <- decisions]
-    allReasons = map Rejected [minBound .. maxBound] <> [Fixed, Refuted]
 
 dropReasonText :: DropReason -> Text
 dropReasonText = \case
@@ -327,9 +320,7 @@ requirementsBlock requirements
             ]
         ]
   where
-    judgements = map fst (Map.elems requirements)
-    tallies =
-        nonZero [(j, length (filter (== j) judgements)) | j <- [minBound .. maxBound]]
+    tallies = tally (map fst (Map.elems requirements))
 
 howItRan :: ReviewView -> Text
 howItRan view =
@@ -347,8 +338,9 @@ howItRan view =
 sentenceCase :: Text -> Text
 sentenceCase label = Text.toUpper (Text.take 1 label) <> Text.drop 1 label
 
-nonZero :: [(a, Int)] -> [(a, Int)]
-nonZero = filter ((> 0) . snd)
+-- | Each value that occurs, in its order, with how often it occurs.
+tally :: (Ord a) => [a] -> [(a, Int)]
+tally = Map.toList . Map.fromListWith (+) . map (,1)
 
 counted :: Int -> Text -> Text -> Text
 counted n one many = tshow n <> " " <> if n == 1 then one else many

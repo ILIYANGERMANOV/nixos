@@ -1,7 +1,6 @@
 -- | The review domain's laws: the merge verdict's join and the text codecs' round trips.
 module State.Review.FindingSpec (spec) where
 
-import Data.Maybe (fromMaybe)
 import Data.Text qualified as Text
 import Hedgehog (assert, forAll, tripping, (===))
 import Hedgehog.Gen qualified as Gen
@@ -37,6 +36,7 @@ import State.Review.FindingGen (
     genRound,
     genSeverity,
  )
+import State.Review.Fixtures (findingId, no, round')
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
 import State.Step.Artifact (nonBlankText)
 import Test.Hspec (Spec, describe, it, shouldBe)
@@ -134,8 +134,8 @@ spec = describe "State.Review.Finding" $ do
             parseMarker (renderMarker fid posted) === Just (fid, posted)
 
         it "is spelled as the posted review carries it" $
-            fmap (`renderMarker` round2) (parseFindingId "2.blockers.1")
-                `shouldBe` Just "<!-- review:F2.blockers.1 round:2 -->"
+            renderMarker (findingId "2.blockers.1") round2
+                `shouldBe` "<!-- review:F2.blockers.1 round:2 -->"
 
         it "reads only the body's trailing marker, whatever the reviewer wrote above it"
             . hedgehog
@@ -154,11 +154,9 @@ spec = describe "State.Review.Finding" $ do
 
     describe "origin" $ do
         it "is this round for an id raised in it, else the round that raised it" $ do
-            let raisedIn r = FindingId {round = r, reviewer = LaneId TestsLane, n = one}
+            let raisedIn r = FindingId {round = r, reviewer = LaneId TestsLane, n = no 1}
             (origin round2 (raisedIn round2), origin round2 (raisedIn round1))
                 `shouldBe` (ThisRound, Earlier round1)
   where
-    round1 = positive (parseRound "1")
-    round2 = positive (parseRound "2")
-    one = positive (parseFindingNo "1")
-    positive = fromMaybe (error "a test's number is from 1")
+    round1 = round' 1
+    round2 = round' 2

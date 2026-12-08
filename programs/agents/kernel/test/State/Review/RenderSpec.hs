@@ -2,7 +2,7 @@
 module State.Review.RenderSpec (spec) where
 
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, mapMaybe)
+import Data.Maybe (mapMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -12,28 +12,20 @@ import Hedgehog.Range qualified as Range
 import Numeric.Natural (Natural)
 import State.Category.Fuel (Fuel (..))
 import State.Golden (golden)
-import State.Requirement.Id (RequirementId, parseRequirementId)
 import State.Review.Finding (
     Decision (..),
     DropReason (..),
     Finding (..),
     FindingId (..),
-    FindingNo,
-    Line,
     Location (..),
     NewReason (..),
     Path,
     Round,
     Severity (..),
-    findingNoFrom,
-    lineFrom,
     lineNumber,
     lineText,
-    parseFindingId,
     parseMarker,
-    parsePath,
     pathText,
-    roundFrom,
     roundNumber,
  )
 import State.Review.FindingGen (
@@ -43,6 +35,7 @@ import State.Review.FindingGen (
     genReviewerId,
     genRound,
  )
+import State.Review.Fixtures (findingId, line, no, path, rid, round', text)
 import State.Review.Render (
     Hunk (..),
     Hunks,
@@ -54,7 +47,7 @@ import State.Review.Render (
     render,
  )
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
-import State.Step.Artifact (Judgement (..), NonBlank, parseNonBlank)
+import State.Step.Artifact (Judgement (..))
 import Test.Hspec (
     Spec,
     describe,
@@ -404,27 +397,3 @@ testGap =
         , why = text "A client over the limit is the case this PR adds."
         , fix = text "Add a test that sends one request too many."
         }
-
-findingId :: Text -> FindingId
-findingId = known . parseFindingId
-
-round' :: Natural -> Round
-round' = known . roundFrom
-
-no :: Natural -> FindingNo
-no = known . findingNoFrom
-
-line :: Natural -> Line
-line = known . lineFrom
-
-path :: Text -> Path
-path = known . parsePath
-
-rid :: Text -> RequirementId
-rid = known . parseRequirementId
-
-text :: Text -> NonBlank
-text = known . parseNonBlank
-
-known :: Maybe a -> a
-known = fromMaybe (error "the fixture parses")

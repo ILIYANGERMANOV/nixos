@@ -178,7 +178,7 @@ verdictKeyText = \case
     Legacy text -> text
 
 data Judgement = Met | NotMet | Unverified
-    deriving stock (Eq, Show, Enum, Bounded)
+    deriving stock (Eq, Ord, Show, Enum, Bounded)
 
 newtype Sha = Sha Text
     deriving stock (Eq, Show)

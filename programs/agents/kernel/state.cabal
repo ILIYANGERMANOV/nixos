@@ -266,6 +266,7 @@ test-suite state-test
     State.RequirementSpec
     State.Review.FindingGen
     State.Review.FindingSpec
+    State.Review.Fixtures
     State.Review.HandbackSpec
     State.Review.RenderSpec
     State.Review.SeedSpec

@@ -218,11 +218,11 @@ data Decision = Kept Severity | Dropped DropReason
 thread fixed since or refuted by the author's reply.
 -}
 data DropReason = Rejected NewReason | Fixed | Refuted
-    deriving stock (Eq, Show)
+    deriving stock (Eq, Ord, Show)
 
 -- | Why the lead rejects a finding raised this round.
 data NewReason = NotReproduced | Duplicate | OutOfScope | NoRule
-    deriving stock (Eq, Show, Enum, Bounded)
+    deriving stock (Eq, Ord, Show, Enum, Bounded)
 
 {- | The lead's call on a finding raised this round: nothing has changed
 since it was raised, so it cannot be fixed or refuted.
