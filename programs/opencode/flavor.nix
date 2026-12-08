@@ -104,7 +104,9 @@ let
   # Each role's rung, `lead` or `worker`, for launch.sh's model overlay:
   # KATEGORY_LEAD_MODEL sets the leads', KATEGORY_WORKER_MODEL the rest's.
   leadRoles = lib.attrValues agents.leads;
-  roleRungs = lib.mapAttrs (role: _: if lib.elem role leadRoles then "lead" else "worker") agents.roles;
+  roleRungs = builtins.toJSON (
+    lib.mapAttrs (role: _: if lib.elem role leadRoles then "lead" else "worker") agents.roles
+  );
 
   # The lead's model, as the OPENCODE_CONFIG file. OpenCode 1.19.5 merges that
   # file before a project's opencode.json and .opencode/ dirs, and

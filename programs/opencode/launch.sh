@@ -14,7 +14,7 @@
 #
 # KATEGORY_LEAD_MODEL and KATEGORY_WORKER_MODEL, each provider/model, pick the
 # models for this launch: the lead's sets the top-level model and every lead
-# role's in $role_rungs, the worker's every other role's. Each applies alone,
+# role's in $role_rungs (JSON, role -> rung), the worker's every other role's. Each applies alone,
 # and an empty one is unset. They reach OpenCode as OPENCODE_CONFIG_CONTENT,
 # which it merges after every config file, deep-merged into any content the
 # caller already set. Checked before anything is exported.
@@ -29,12 +29,7 @@ for var in KATEGORY_LEAD_MODEL KATEGORY_WORKER_MODEL; do
 done
 
 if [[ -n ${KATEGORY_LEAD_MODEL:-}${KATEGORY_WORKER_MODEL:-} ]]; then
-  rungs=()
-  for role in "${!role_rungs[@]}"; do
-    rungs+=(--arg "$role" "${role_rungs[$role]}")
-  done
-  rungs_json=$(jq -cn '$ARGS.named' "${rungs[@]}")
-  OPENCODE_CONFIG_CONTENT=$(jq -cn --argjson rungs "$rungs_json" \
+  OPENCODE_CONFIG_CONTENT=$(jq -cn --argjson rungs "$role_rungs" \
     --arg lead "${KATEGORY_LEAD_MODEL:-}" --arg worker "${KATEGORY_WORKER_MODEL:-}" '
       ({lead: $lead, worker: $worker} | with_entries(select(.value != ""))) as $models
       | ($rungs | with_entries(select($models[.value]) | .value = {model: $models[.value]})) as $agents

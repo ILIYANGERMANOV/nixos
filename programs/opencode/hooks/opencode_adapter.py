@@ -266,7 +266,10 @@ def parse_opencode(payload: Json, tools: ToolNames) -> Asked:
                 harness=HARNESS,
                 call=CallId(call),
             )
-            return with_model(called, spawned_model(tool, args, agent_models, spawner))
+            return with_model(
+                called,
+                spawned_model(tool, args.get("subagent_type"), agent_models, spawner),
+            )
         case {
             "hook": "after",
             "tool": str(name),
@@ -424,6 +427,30 @@ def optional_role(agent: Json) -> Role | None:
             return None
 
 
+def spawned_model(
+    tool: Tool, subagent_type: Json, agent_models: JsonObject, spawner: Model | None
+) -> Model | None:
+    """The model a spawn's child runs on, as OpenCode 1.19.6's task tool
+    picks it (tool/task.ts): its agent's configured model, else the spawner's.
+    None for any other tool."""
+    match tool, subagent_type:
+        case Tool.DELEGATE, str(role):
+            configured = model_ref(agent_models.get(role))
+            return spawner if configured is None else configured
+        case _:
+            return None
+
+
+def with_model(called: BeforeTool, model: Model | None) -> BeforeTool:
+    match model:
+        case None:
+            return called
+        case Model(name=name, provider=provider):
+            return replace(
+                called, input=called.input | {"model": name}, provider=provider
+            )
+
+
 def model_ref(ref: Json) -> Model | None:
     """A model as OpenCode names it: a message's {providerID, modelID}, or
     config's `provider/model`. That splits at its first `/`, as OpenCode
@@ -443,30 +470,6 @@ def model_ref(ref: Json) -> Model | None:
                     raise ValueError(f"model {ref!r} is not provider/model")
         case _:
             raise ValueError(f"not a model: {ref!r}")
-
-
-def spawned_model(
-    tool: Tool, args: JsonObject, agent_models: JsonObject, spawner: Model | None
-) -> Model | None:
-    """The model a spawn's child runs on, as OpenCode 1.19.6's task tool
-    picks it (tool/task.ts): its agent's configured model, else the spawner's.
-    None for any other tool."""
-    match tool, args.get("subagent_type"):
-        case Tool.DELEGATE, str(role):
-            configured = model_ref(agent_models.get(role))
-            return spawner if configured is None else configured
-        case _:
-            return None
-
-
-def with_model(called: BeforeTool, model: Model | None) -> BeforeTool:
-    match model:
-        case None:
-            return called
-        case Model(name=name, provider=provider):
-            return replace(
-                called, input=called.input | {"model": name}, provider=provider
-            )
 
 
 def started(  # noqa: PLR0913 - each a fact of the message that starts it

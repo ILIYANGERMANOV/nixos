@@ -240,6 +240,8 @@ def test_a_child_whose_agent_is_not_yet_known_has_no_role() -> None:
 # ---- A spawn's model -------------------------------------------------------------------
 
 LEAD_MODEL = model_of("anthropic", "claude-opus-5-5")
+# A provider id: OpenCode's parseModel ends it at the first `/`.
+providers = st.text(min_size=1).filter(lambda provider: "/" not in provider)
 
 
 def spawn_model(payload: JsonObject) -> tuple[Json, str | None]:
@@ -287,10 +289,7 @@ def test_any_other_call_names_no_model() -> None:
     assert spawn_model(payload) == (None, None)
 
 
-@given(
-    st.text(min_size=1).filter(lambda provider: "/" not in provider),
-    st.text(min_size=1),
-)
+@given(providers, st.text(min_size=1))
 def test_a_provider_and_model_joined_by_a_slash_split_back(
     provider: str, model: str
 ) -> None:
@@ -773,7 +772,6 @@ task_texts = st.builds(
 parts = st.lists(
     st.builds(text_part, st.booleans(), task_texts | st.text()), max_size=3
 )
-providers = st.text(min_size=1).filter(lambda provider: "/" not in provider)
 asked_models = st.none() | st.builds(model_of, st.text(), st.text())
 agent_models = st.dictionaries(
     st.sampled_from(["implementer", "reviewer"]),

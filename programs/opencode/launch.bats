@@ -26,7 +26,7 @@ launch() {
     echo 'declare -A moved_xdg=([XDG_CACHE_HOME]=cache [XDG_DATA_HOME]=data [XDG_STATE_HOME]=state)'
     echo 'declare -A user_xdg_defaults=([XDG_CACHE_HOME]=.cache [XDG_CONFIG_HOME]=.config [XDG_DATA_HOME]=.local/share)'
     echo 'user_xdg_var=OPENCODE_KATEGORY_USER_XDG'
-    echo 'declare -A role_rungs=([engineer]=lead [implementer]=worker [review-lead]=lead [reviewer]=worker)'
+    printf 'role_rungs=%q\n' '{"engineer":"lead","implementer":"worker","review-lead":"lead","reviewer":"worker"}'
     echo "source '$BATS_TEST_DIRNAME/launch.sh'"
   } >"$WORK/wrapper"
   bash -euo pipefail "$WORK/wrapper" "$@"
