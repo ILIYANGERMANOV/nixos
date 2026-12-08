@@ -31,9 +31,11 @@ from agent_hook import (
     HookName,
     Json,
     Model,
+    ModelId,
     Note,
     Observed,
     PromptExpansion,
+    ProviderName,
     Role,
     SessionEnded,
     SessionId,
@@ -76,7 +78,7 @@ START = SessionStart(
     Source.RESUME,
     Harness("claude-code"),
     Path("/home/u/.claude/projects/p/s1.jsonl"),
-    Model("claude-opus-5-5", None),
+    Model(ModelId("claude-opus-5-5"), None),
 )
 CLAUDE = Harness("claude-code")
 TRANSCRIPT = Path("/home/u/.claude/projects/p/s1.jsonl")
@@ -138,6 +140,21 @@ waits = st.builds(
     st.integers(min_value=1),
     st.integers(min_value=100, max_value=599),
 ).map(lambda wait: replace(wait, end=max(wait.start, wait.end)))
+models = st.builds(Model, texts.map(ModelId), st.none() | texts.map(ProviderName))
+
+
+def spawned(event: BeforeTool, model: Model | None) -> BeforeTool:
+    """A tool call that names a model in its input, as a spawn does, and
+    carries the model's provider; a provider names no tool call's model alone."""
+    match model:
+        case None:
+            return event
+        case Model(name=name, provider=provider):
+            return replace(
+                event, input=event.input | {"model": name}, provider=provider
+            )
+
+
 events: st.SearchStrategy[Event] = st.one_of(
     st.builds(
         SessionStart,
@@ -147,23 +164,26 @@ events: st.SearchStrategy[Event] = st.one_of(
         st.sampled_from(Source),
         harnesses,
         st.none() | abs_paths,
-        st.none() | st.builds(Model, texts, st.none() | texts),
+        st.none() | models,
         launch_dir=st.none() | abs_paths,
     ),
     st.builds(
-        BeforeTool,
-        sessions,
-        paths,
-        agents,
-        st.sampled_from(Tool),
-        json_objects,
-        st.lists(st.text()).map(tuple),
-        harness=harnesses,
-        transcript=st.none() | abs_paths,
-        launch_dir=st.none() | abs_paths,
-        call=calls,
-        usage=usages,
-        provider=st.none() | texts,
+        spawned,
+        st.builds(
+            BeforeTool,
+            sessions,
+            paths,
+            agents,
+            st.sampled_from(Tool),
+            json_objects,
+            st.lists(st.text()).map(tuple),
+            harness=harnesses,
+            transcript=st.none() | abs_paths,
+            launch_dir=st.none() | abs_paths,
+            call=calls,
+            usage=usages,
+        ),
+        st.none() | models,
     ),
     st.builds(
         AfterTool,
@@ -465,6 +485,10 @@ def without(wire: dict[str, Json], key: str) -> Json:
         pytest.param(
             BEFORE_SHELL | {"provider_name": 7}, id="tool call provider not a string"
         ),
+        pytest.param(
+            BEFORE_SHELL | {"provider_name": "deepseek"},
+            id="a tool call provider with no model",
+        ),
     ],
 )
 def test_an_event_outside_the_contract_is_an_error(wire: Json) -> None:
@@ -587,7 +611,9 @@ def test_a_session_start_reads_its_models_provider() -> None:
         "provider_name": "zai",
     }
 
-    assert parse_event(json.dumps(wire)) == replace(START, model=Model("glm-5", "zai"))
+    assert parse_event(json.dumps(wire)) == replace(
+        START, model=Model(ModelId("glm-5"), ProviderName("zai"))
+    )
 
 
 def test_a_spawn_reads_the_provider_of_its_agents_model() -> None:
@@ -603,7 +629,7 @@ def test_a_spawn_reads_the_provider_of_its_agents_model() -> None:
     }
 
     assert parse_event(json.dumps(wire)) == replace(
-        SPAWN, input={"prompt": "brief", "model": "glm-5"}, provider="zai"
+        SPAWN, input={"prompt": "brief", "model": "glm-5"}, provider=ProviderName("zai")
     )
 
 

@@ -93,8 +93,10 @@ from agent_hook import (
     JsonObject,
     Manifest,
     Model,
+    ModelId,
     Note,
     PromptExpansion,
+    ProviderName,
     Role,
     SessionEnded,
     SessionId,
@@ -461,11 +463,11 @@ def model_ref(ref: Json) -> Model | None:
         case None:
             return None
         case {"providerID": str(provider), "modelID": str(name)}:
-            return Model(name, provider)
+            return Model(ModelId(name), ProviderName(provider))
         case str():
             match ref.partition("/"):
                 case str(provider), "/", str(name) if provider and name:
-                    return Model(name, provider)
+                    return Model(ModelId(name), ProviderName(provider))
                 case _:
                     raise ValueError(f"model {ref!r} is not provider/model")
         case _:

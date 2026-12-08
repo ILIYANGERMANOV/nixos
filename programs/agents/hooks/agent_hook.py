@@ -116,6 +116,8 @@ HookName = NewType("HookName", str)
 CallId = NewType("CallId", str)
 Harness = NewType("Harness", str)
 SkillName = NewType("SkillName", str)
+ModelId = NewType("ModelId", str)
+ProviderName = NewType("ProviderName", str)
 
 
 class EventName(StrEnum):
@@ -234,8 +236,8 @@ class Model:
     """A model a request names: `name` is its provider's own id of it, never
     `provider/model`; `provider` is None when the harness does not tell it."""
 
-    name: str
-    provider: str | None
+    name: ModelId
+    provider: ProviderName | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -259,7 +261,8 @@ class BeforeTool:
     """A tool is about to run. `call` is the harness's id of the call, None
     when it gives none; `usage` is a hand-back's, None for every other tool.
     `provider` is a spawn's: that of the model its `input.model` names, None
-    when the harness does not tell it, and for every other tool."""
+    when the harness does not tell it, and for every other tool. A provider
+    with no string `input.model` is no wire's: parsing refuses it."""
 
     session: SessionId
     cwd: Path
@@ -272,7 +275,7 @@ class BeforeTool:
     launch_dir: Path | None = field(default=None, kw_only=True)
     call: CallId | None = field(default=None, kw_only=True)
     usage: Usage | None = field(default=None, kw_only=True)
-    provider: str | None = field(default=None, kw_only=True)
+    provider: ProviderName | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -678,7 +681,9 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
                 launch_dir=parse_launch_dir(launch_dir),
                 call=None if call is None else CallId(call),
                 usage=parse_usage(usage),
-                provider=parse_provider(wire.get("provider_name")),
+                provider=parse_spawn_provider(
+                    tool_input.get("model"), wire.get("provider_name")
+                ),
             )
         case {
             "event": "afterTool",
@@ -884,15 +889,29 @@ def parse_model(model: Json, provider: Json) -> Model | None:
         case None, None:
             return None
         case str(name), named:
-            return Model(name, named)
+            return Model(ModelId(name), named)
         case _:
             raise ValueError(f"not a model and its provider: {model!r}, {provider!r}")
 
 
-def parse_provider(provider: Json) -> str | None:
+def parse_spawn_provider(model: Json, provider: Json) -> ProviderName | None:
+    """A spawn's provider is that of its `input.model`: one with no model is
+    an error. A tool's `input.model` with no provider stays the tool's own."""
+    match model, parse_provider(provider):
+        case _, None:
+            return None
+        case str(), named:
+            return named
+        case _:
+            raise ValueError(f"provider_name {provider!r} names no input.model")
+
+
+def parse_provider(provider: Json) -> ProviderName | None:
     match provider:
-        case None | str():
-            return provider
+        case None:
+            return None
+        case str(name):
+            return ProviderName(name)
         case _:
             raise ValueError(f"provider_name {provider!r} is not a string")
 

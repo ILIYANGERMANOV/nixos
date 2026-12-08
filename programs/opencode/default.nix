@@ -37,12 +37,14 @@ let
     profiles = localProfiles;
   };
 
+  # Nobody is there to pick an answer. `run` already denies the tool in a
+  # new session; this says so in the config, where the check sees it.
+  headlessPermission.question = "deny";
+
   headless = mkFlavor {
     name = "opencode-kategory-headless";
     profiles = localProfiles ++ [ agents.profiles.headless ];
-    # Nobody is there to pick an answer. `run` already denies the tool in a
-    # new session; this says so in the config, where the check sees it.
-    permission.question = "deny";
+    permission = headlessPermission;
   };
 
   review = mkFlavor {
@@ -52,7 +54,7 @@ let
       agents.profiles.local
       agents.profiles.headless
     ];
-    permission.question = "deny";
+    permission = headlessPermission;
     # The reviewed PR is untrusted input: its opencode.json or .opencode/
     # plugin would otherwise load and run with the reviewer's tools
     # (CWE-829). OpenCode then also skips the repo's AGENTS.md and CLAUDE.md;

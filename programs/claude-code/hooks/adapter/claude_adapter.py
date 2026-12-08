@@ -61,6 +61,7 @@ from agent_hook import (
     JsonObject,
     Manifest,
     Model,
+    ModelId,
     Note,
     Observed,
     PromptExpansion,
@@ -408,7 +409,7 @@ def parse_model(model: Json) -> Model | None:
         case None:
             return None
         case str(name):
-            return Model(name, None)
+            return Model(ModelId(name), None)
         case _:
             raise ValueError(f"model {model!r} is not a string")
 

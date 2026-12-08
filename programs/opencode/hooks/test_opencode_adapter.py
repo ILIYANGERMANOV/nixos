@@ -26,7 +26,9 @@ from agent_hook import (
     Json,
     JsonObject,
     Model,
+    ModelId,
     PromptExpansion,
+    ProviderName,
     Role,
     SessionId,
     SessionStart,
@@ -293,7 +295,9 @@ def test_any_other_call_names_no_model() -> None:
 def test_a_provider_and_model_joined_by_a_slash_split_back(
     provider: str, model: str
 ) -> None:
-    assert model_ref(f"{provider}/{model}") == Model(model, provider)
+    assert model_ref(f"{provider}/{model}") == Model(
+        ModelId(model), ProviderName(provider)
+    )
 
 
 @pytest.mark.parametrize("ref", ["glm-5", "/glm-5", "zai/", 7, {"modelID": "glm-5"}])
@@ -492,7 +496,13 @@ def test_the_leads_first_message_starts_the_session_on_the_model_it_asks_for() -
 
     assert parse_opencode(message(first=True, model=asked), TOOLS) == (
         SessionStart(
-            SESSION, CWD, None, Source.STARTUP, HARNESS, None, Model("glm-5", "zai")
+            SESSION,
+            CWD,
+            None,
+            Source.STARTUP,
+            HARNESS,
+            None,
+            Model(ModelId("glm-5"), ProviderName("zai")),
         ),
     )
 
