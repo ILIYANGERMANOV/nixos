@@ -6,13 +6,14 @@ module State.Cli.Shell.GatherSpec (spec) where
 import Data.Aeson (Value, object, (.=))
 import Data.Either (isLeft)
 import Data.IORef (modifyIORef')
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Effects.Ctx (CtxDiff (..))
 import State.Cli.Shell qualified as Shell
 import State.Cli.Shell.World (World (..), headOf, inWorld, newWorld)
-import State.Review.Gather (DiffFolder (..), gatherQuery)
+import State.Review.Gather (DiffFolder (..), gatherQuery, similarPrsQuery)
 import State.Review.Log qualified as Log
 import State.Run.Event (Branch (..), Event (..), Sha (..), Url (..))
 import State.Step.Artifact (PrAddress (..), ReviewTarget (..), parseRepo)
@@ -33,6 +34,17 @@ spec = describe "State.Cli.Shell gather" $ do
                 , ("linked_issue", "")
                 , ("earlier_threads", "")
                 ]
+    it "logs each similar commit's PR with what was said on it" $ do
+        world <- newWorld
+        modifyIORef' world (withSimilar . onGitHub)
+        gathered <- inWorld world (Shell.gatherSources (ReviewsPr pr))
+        fmap (lookup "similar_prs" . sourcesOf) gathered
+            `shouldSatisfy` \case
+                Right (Just body) ->
+                    all
+                        (`Text.isInfixOf` body)
+                        ["## #12 Add a limiter (MERGED)", "Counts in memory.", "**@alice**: Ship it."]
+                _ -> False
     it "logs a diff with no PR's three PR sources empty, and asks GitHub nothing" $ do
         world <- newWorld
         modifyIORef' world (\w -> w {ctxDiffs = [((Branch "main", headOf 0), diff)]})
@@ -82,6 +94,55 @@ onGitHub w =
   where
     repo = fromMaybe (error "a repo") (parseRepo "o/r")
 
+-- | ctx naming one earlier commit, which GitHub links to merged PR #12.
+withSimilar :: World -> World
+withSimilar w =
+    w
+        { ctxDiffs =
+            [((Branch hexBase, head'), diff {similar = hexEarlier <> " Add a limiter\n"})]
+        , graphql =
+            w.graphql
+                <> [(similarPrsQuery repo (Sha hexEarlier :| []), similarReply)]
+        }
+  where
+    repo = fromMaybe (error "a repo") (parseRepo "o/r")
+    hexEarlier = Text.replicate 40 "c"
+    similarReply =
+        object
+            [ "data"
+                .= object
+                    [ "repository"
+                        .= object
+                            [ "c0"
+                                .= object
+                                    [ "associatedPullRequests"
+                                        .= object
+                                            [ "nodes"
+                                                .= [ object
+                                                        [ "number" .= (12 :: Int)
+                                                        , "title" .= ("Add a limiter" :: Text)
+                                                        , "url" .= ("https://github.com/o/r/pull/12" :: Text)
+                                                        , "state" .= ("MERGED" :: Text)
+                                                        , "body" .= ("Counts in memory." :: Text)
+                                                        , "comments"
+                                                            .= page
+                                                                [ object
+                                                                    [ "viewerDidAuthor" .= False
+                                                                    , "author" .= object ["login" .= ("alice" :: Text)]
+                                                                    , "body" .= ("Ship it." :: Text)
+                                                                    ]
+                                                                ]
+                                                        , "reviewThreads" .= page []
+                                                        ]
+                                                   ]
+                                            ]
+                                    ]
+                            ]
+                    ]
+            ]
+    page :: [Value] -> Value
+    page nodes = object ["totalCount" .= length nodes, "nodes" .= nodes]
+
 -- | ctx's folder for a diff of no file, under one rule file, with no earlier commit.
 diff :: CtxDiff
 diff = CtxDiff (DiffFolder "" "" "" "") "CLAUDE.md\n" ""
@@ -99,6 +160,7 @@ reply =
                                 [ "body" .= ("Fixes the parser." :: Text)
                                 , "baseRefOid" .= hexBase
                                 , "headRefOid" .= hexHead
+                                , "comments" .= none
                                 , "closingIssuesReferences" .= none
                                 , "reviews" .= none
                                 , "reviewThreads" .= none

@@ -1,14 +1,16 @@
 -- | Gather's pure core: the queries it sends, the replies it reads, and the sources and earlier findings it builds.
 module State.Review.GatherSpec (spec) where
 
-import Data.Aeson (Value, object, (.=))
+import Control.Monad (when)
+import Data.Aeson (Value (Null), object, (.=))
 import Data.Aeson.Types (Pair)
 import Data.Either (isLeft)
 import Data.List.NonEmpty (NonEmpty (..))
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Hedgehog (Gen, forAll, (===))
+import Hedgehog qualified
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Review.Finding (
@@ -31,9 +33,10 @@ import State.Review.Gather (
     GraphQl (..),
     Page (..),
     SimilarCommit (..),
-    SimilarPr (SimilarPr),
     Thread (..),
     Variable (..),
+    bodyCap,
+    capped,
     diffIndex,
     fromPr,
     gatherQuery,
@@ -109,6 +112,66 @@ spec = describe "State.Review.Gather" $ do
                         "## #7 Rate limit the API\nhttps://github.com/acme/api/issues/7\n\nClients flood us."
                     ]
 
+        it
+            "gives the description, then every comment, review and thread but ours, each by its author"
+            $ prBodyOf
+                ["comments" .= connection 2 [theirs "Why not Redis?", ours "Memory is enough."]]
+                [theirs "Looks fine.", ours ""]
+                [thread [theirs "Rename it."], thread [ours inlineResets]]
+                `shouldBe` Text.intercalate
+                    "\n\n"
+                    [ "Adds a limiter.\nIt counts requests."
+                    , "## Comments"
+                    , "**@alice**: Why not Redis?"
+                    , "**us**: Memory is enough."
+                    , "## Reviews"
+                    , "**@alice**: Looks fine."
+                    , "## Review threads"
+                    , "**Review thread on `src/limiter.ts:42`**"
+                    , "**@alice**: Rename it."
+                    ]
+
+        it "names the comments a page left out" $
+            prBodyOf ["comments" .= connection 101 [theirs "First."]] [] []
+                `shouldSatisfy` Text.isInfixOf "100 more comments not read."
+
+        it "cuts a long comment to the cap and marks it" $ do
+            let long =
+                    prBodyOf ["comments" .= connection 1 [theirs (Text.replicate 5000 "x")]] [] []
+            long `shouldSatisfy` Text.isSuffixOf "[truncated]"
+            long `shouldSatisfy` (not . Text.isInfixOf (Text.replicate bodyCap "x"))
+
+        it "gives each linked issue with its comments" $
+            fmap
+                (take 1 . drop 1 . (.sources))
+                ( fromPr
+                    <$> parseGather
+                        ( reply'
+                            ["closingIssuesReferences" .= connection 1 [issue [theirs "Me too."]]]
+                            []
+                            []
+                        )
+                )
+                `shouldBe` Right
+                    [ Body
+                        LinkedIssue
+                        "## #7 Rate limit the API\nhttps://github.com/acme/api/issues/7\n\nClients flood us.\n\n**@alice**: Me too."
+                    ]
+
+    describe "the cap" $
+        it "never lets a body past the cap, and leaves a short one as it is" $
+            hedgehog $ do
+                size <-
+                    forAll
+                        ( Gen.choice
+                            [ Gen.int (Range.constant (bodyCap - 20) (bodyCap + 20))
+                            , Gen.int (Range.linear 0 (2 * bodyCap))
+                            ]
+                        )
+                body <- forAll (Gen.text (Range.singleton size) Gen.unicode)
+                Hedgehog.assert (Text.length (capped body) <= bodyCap)
+                when (Text.length body <= bodyCap) (capped body === body)
+
     describe "earlier findings" $ do
         it "reads our inline thread back into its finding at the thread's line" $
             earlierOf [] [thread [ours inlineResets]] `shouldBe` [resets]
@@ -168,6 +231,18 @@ spec = describe "State.Review.Gather" $ do
                 [thread [theirs inlineResets], thread [ours "A note.", ours inlineResets]]
                 `shouldBe` []
 
+        it "never takes another author's comment, review or thread as a finding" $ hedgehog $ do
+            login <- forAll (Gen.text (Range.linear 1 12) Gen.alphaNum)
+            body <-
+                forAll
+                    ( Gen.choice
+                        [ Gen.element [inlineResets, summaryWithTestGap, raisedAgain]
+                        , Gen.text (Range.linear 0 200) Gen.unicode
+                        ]
+                    )
+            let others = comment False login body
+            earlierOf [others] [thread [others, ours inlineResets]] === []
+
         it "keeps a resolved, outdated thread as a finding and marks it" $ do
             let resolved = thread' ["isResolved" .= True, "isOutdated" .= True] [ours inlineResets]
             earlierOf [] [resolved] `shouldBe` [resets]
@@ -199,35 +274,34 @@ spec = describe "State.Review.Gather" $ do
             let commits =
                     SimilarCommit shaA "Add a limiter"
                         :| [SimilarCommit shaB "Fix it", SimilarCommit shaA "Again"]
-                pr =
-                    object
-                        [ "number" .= (12 :: Int)
-                        , "title" .= ("Add a limiter" :: Text)
-                        , "url" .= ("https://github.com/acme/api/pull/12" :: Text)
-                        , "state" .= ("MERGED" :: Text)
-                        ]
-                withPrs prs = object ["associatedPullRequests" .= object ["nodes" .= prs]]
-                answer =
-                    object
-                        [ "data"
-                            .= object
-                                [ "repository"
-                                    .= object
-                                        ["c0" .= withPrs [pr], "c1" .= Nothing @Int, "c2" .= withPrs ([] :: [Value])]
-                                ]
-                        ]
-            map snd <$> parseSimilarPrs commits answer
-                `shouldBe` Right
-                    [ Just
-                        (SimilarPr 12 "Add a limiter" "https://github.com/acme/api/pull/12" "MERGED")
-                    , Nothing
-                    , Nothing
-                    ]
+            map (isJust . snd)
+                <$> parseSimilarPrs
+                    commits
+                    (similarAnswer [withPrs [similarPr], Null, withPrs []])
+                `shouldBe` Right [True, False, False]
 
         it "writes each commit with its PR, and nothing when there is none" $ do
             similarPrsBody [] `shouldBe` ""
             similarPrsBody [(SimilarCommit shaA "Fix it", Nothing)]
                 `shouldSatisfy` Text.isInfixOf "- `aaaaaaa` Fix it: no PR"
+
+        it "writes each PR once, with its description, comments and review threads" $
+            similarPrsBody
+                <$> parseSimilarPrs
+                    (SimilarCommit shaA "Add a limiter" :| [SimilarCommit shaB "Fix the limiter"])
+                    (similarAnswer [withPrs [similarPr], withPrs [similarPr]])
+                `shouldBe` Right
+                    ( Text.intercalate
+                        "\n\n"
+                        [ "Earlier commits on the changed paths, newest first, each with the first PR that carries it:\n\n- `aaaaaaa` Add a limiter: #12 Add a limiter (MERGED) https://github.com/acme/api/pull/12\n- `bbbbbbb` Fix the limiter: #12 Add a limiter (MERGED) https://github.com/acme/api/pull/12"
+                        , "## #12 Add a limiter (MERGED) https://github.com/acme/api/pull/12"
+                        , "Counts in memory."
+                        , "**@alice**: Ship it."
+                        , "**Review thread on `src/limiter.ts:42`**, resolved"
+                        , "**@alice**: Why a map?"
+                        , "**us**: It is small."
+                        ]
+                    )
 
     describe "the diff index" $ do
         it "reads each file's change, generated mark and hunks" $
@@ -270,11 +344,18 @@ spec = describe "State.Review.Gather" $ do
     threadsText reviews threads = case (.sources) . fromPr <$> parseGather (reply reviews threads) of
         Right [_, _, Body EarlierThreads body] -> body
         other -> Text.pack (show other)
+    prBodyOf changed reviews threads = case (.sources) . fromPr <$> parseGather (reply' changed reviews threads) of
+        Right (Body PrBody body : _) -> body
+        other -> Text.pack (show other)
 
 -- * Replies
 
 reply :: [Value] -> [Value] -> Value
-reply reviews threads =
+reply = reply' []
+
+-- | A PR with no comment, closing issue #7, with the fields given changed: the last of a key wins.
+reply' :: [Pair] -> [Value] -> [Value] -> Value
+reply' changed reviews threads =
     object
         [ "data"
             .= object
@@ -282,24 +363,29 @@ reply reviews threads =
                     .= object
                         [ "pullRequest"
                             .= object
-                                [ "body" .= ("Adds a limiter.\r\nIt counts requests." :: Text)
-                                , "baseRefOid" .= hexA
-                                , "headRefOid" .= hexB
-                                , "closingIssuesReferences"
-                                    .= connection
-                                        1
-                                        [ object
-                                            [ "number" .= (7 :: Int)
-                                            , "title" .= ("Rate limit the API" :: Text)
-                                            , "body" .= ("Clients flood us." :: Text)
-                                            , "url" .= ("https://github.com/acme/api/issues/7" :: Text)
-                                            ]
-                                        ]
-                                , "reviews" .= connection (length reviews) reviews
-                                , "reviewThreads" .= connection (length threads + 3) threads
-                                ]
+                                ( [ "body" .= ("Adds a limiter.\r\nIt counts requests." :: Text)
+                                  , "baseRefOid" .= hexA
+                                  , "headRefOid" .= hexB
+                                  , "comments" .= connection 0 []
+                                  , "closingIssuesReferences" .= connection 1 [issue []]
+                                  , "reviews" .= connection (length reviews) reviews
+                                  , "reviewThreads" .= connection (length threads + 3) threads
+                                  ]
+                                    <> changed
+                                )
                         ]
                 ]
+        ]
+
+-- | Issue #7 with the comments given.
+issue :: [Value] -> Value
+issue comments =
+    object
+        [ "number" .= (7 :: Int)
+        , "title" .= ("Rate limit the API" :: Text)
+        , "body" .= ("Clients flood us." :: Text)
+        , "url" .= ("https://github.com/acme/api/issues/7" :: Text)
+        , "comments" .= connection (length comments) comments
         ]
 
 connection :: Int -> [Value] -> Value
@@ -359,6 +445,37 @@ summaryWithTestGap =
 raisedAgain :: Text
 raisedAgain =
     "## ⚠️ Changes needed\n\n- **Major** - Raised again: The limit resets. `src/limiter.ts:42`\n  <!-- review:F1.regressions.1 round:2 -->"
+
+-- * Similar PRs
+
+-- | GitHub's SimilarPrs reply, each commit's object under its alias in turn.
+similarAnswer :: [Value] -> Value
+similarAnswer commits =
+    object
+        [ "data"
+            .= object
+                ["repository" .= object (zipWith (.=) ["c0", "c1", "c2"] commits)]
+        ]
+
+-- | A commit's object, linked to the PRs given.
+withPrs :: [Value] -> Value
+withPrs prs = object ["associatedPullRequests" .= object ["nodes" .= prs]]
+
+-- | PR #12, merged, with a comment and a resolved thread.
+similarPr :: Value
+similarPr =
+    object
+        [ "number" .= (12 :: Int)
+        , "title" .= ("Add a limiter" :: Text)
+        , "url" .= ("https://github.com/acme/api/pull/12" :: Text)
+        , "state" .= ("MERGED" :: Text)
+        , "body" .= ("Counts in memory." :: Text)
+        , "comments" .= connection 1 [theirs "Ship it."]
+        , "reviewThreads"
+            .= connection
+                1
+                [thread' ["isResolved" .= True] [theirs "Why a map?", ours "It is small."]]
+        ]
 
 -- * The diff
 

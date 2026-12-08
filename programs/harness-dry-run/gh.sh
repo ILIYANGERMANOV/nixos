@@ -18,8 +18,8 @@
 # the repo's owner calls. `api` answers a compare, a commit's check-runs, a
 # PR's commits, the branches and the default branch's root contents.
 # `api graphql` answers the review gather's two queries, picked by their
-# operation name: Gather reads a PR, SimilarPrs maps commits to the PRs
-# squash-merged as them.
+# operation name: Gather reads a PR, its conversation and the issues it
+# closes, SimilarPrs maps commits to the PRs squash-merged as them.
 #
 # Each head an open PR's branch reaches gets its own run, as a push does on
 # GitHub, numbered from 1 in the order the fake first sees the heads: any CI
@@ -131,7 +131,8 @@ main() {
     "issue create")
       parse_flags "$@"
       [[ -z $target ]] || no_fake "$@"
-      # No flow reads an issue back, so none is stored: every one is #1.
+      # No flow reads a created issue back, so none is stored: every one
+      # is #1. The issues a Gather reads are seeded in issues/.
       echo "https://github.com/$repo/issues/1"
       ;;
     # Before `api *`: its -f and -F are fields, not parse_flags' body file.
@@ -494,11 +495,24 @@ field() {
   vars=$(jq -c --arg k "${1%%=*}" --arg v "${1#*=}" ".[\$k] = (\$v | $2)" <<<"$vars")
 }
 
-# The Gather query: PR $number's body, refs, reviews and review threads. The
-# viewer is the owner, who posts every review a flow makes. No issue is
-# stored, so the PR closes none.
+# GraphQL's shapes of a stored PR's comments and review threads, as jq
+# functions. The viewer is the owner, who posts every review a flow makes.
+# Review threads are stored as {path, line, subjectType, diffSide,
+# isResolved, isOutdated, comments: [{author: {login}, body}]}.
+# shellcheck disable=SC2016 # jq functions, $owner is jq's
+graphql_shapes='
+  def connection(f): {totalCount: length, nodes: map(f)};
+  def comment: {viewerDidAuthor: (.author.login == $owner), author: {login: .author.login}, body};
+  def comments: .comments // [] | connection(comment);
+  def threads: .reviewThreads // [] | connection({path, line, subjectType, diffSide, isResolved, isOutdated,
+    comments: comments});'
+
+# The Gather query: PR $number's body, refs, comments, reviews and review
+# threads, and the issues it closes. Issues are stored gh-shaped as
+# issues/<number>.json, {number, title, body, url, comments}; a PR's stored
+# closingIssuesReferences names them, [{number}].
 gather() {
-  local number base oid out
+  local number base oid issues out
   number=$(jq -r '.number | numbers' <<<"$vars")
   if [[ -z $number ]]; then
     # shellcheck disable=SC2016 # GitHub's words, $number the variable's name
@@ -517,25 +531,35 @@ gather() {
   base=$(jq -r .baseRefName "$pr")
   base=$(head_oid "$base")
   oid=$(pr_head "$pr")
-  # Review threads are stored as {path, line, subjectType, diffSide,
-  # isResolved, isOutdated, comments: [{author: {login}, body}]}.
-  out=$(jq -c --arg owner "$owner" --arg base "$base" --arg oid "$oid" '
-    def connection(f): {totalCount: length, nodes: map(f)};
-    def ours: .author.login == $owner;
+  issues=$(all_issues)
+  out=$(jq -c --arg owner "$owner" --arg base "$base" --arg oid "$oid" --argjson issues "$issues" "$graphql_shapes"'
     {data: {repository: {pullRequest: {
       body,
-      closingIssuesReferences: {totalCount: 0, nodes: []},
+      comments: comments,
+      closingIssuesReferences: (.closingIssuesReferences // [] | map($issues[.number | tostring])
+        | connection({number, title, body, url, comments: comments})),
       baseRefOid: $base,
       headRefOid: $oid,
-      reviews: (.reviews | connection({viewerDidAuthor: ours, body})),
-      reviewThreads: (.reviewThreads // [] | connection({path, line, subjectType, diffSide, isResolved, isOutdated,
-        comments: (.comments | connection({viewerDidAuthor: ours, author: {login: .author.login}, body}))}))
+      reviews: (.reviews | connection(comment)),
+      reviewThreads: threads
     }}}}' "$pr")
   print "$out"
 }
 
+# Every stored issue as a JSON object keyed by its number.
+all_issues() {
+  local files=("$dir"/issues/*.json)
+  # With no issue the glob stays as written.
+  if [[ -f ${files[0]} ]]; then
+    jq -c -s 'map({key: (.number | tostring), value: .}) | from_entries' "${files[@]}"
+  else
+    echo '{}'
+  fi
+}
+
 # The SimilarPrs query: for each variable cN, a commit sha, the PR squash-merged
-# as that commit, as `cN: object(oid: $cN) { ... on Commit {
+# as that commit with its body, comments and review threads, as
+# `cN: object(oid: $cN) { ... on Commit {
 # associatedPullRequests } }` answers. A commit origin lacks is null; one no
 # merge made has no PR. GitHub also links a commit to the open PRs whose head
 # holds it: no flow asks that of an unmerged commit, so it is not faked.
@@ -546,8 +570,9 @@ similar_prs() {
   for key in $keys; do
     sha=$(jq -r --arg k "$key" '.[$k]' <<<"$vars")
     if git --git-dir="$origin" rev-parse -q --verify "$sha^{commit}" >/dev/null; then
-      answers+=("$(jq -c --arg k "$key" --arg sha "$sha" '{($k): {associatedPullRequests: {nodes:
-        map(select(.mergeCommit.oid == $sha) | {number, title, url, state})}}}' <<<"$all")")
+      answers+=("$(jq -c --arg k "$key" --arg sha "$sha" --arg owner "$owner" "$graphql_shapes"'{($k): {associatedPullRequests: {nodes:
+        map(select(.mergeCommit.oid == $sha) | {number, title, url, state, body,
+          comments: comments, reviewThreads: threads})}}}' <<<"$all")")
     else
       answers+=("$(jq -n -c --arg k "$key" '{($k): null}')")
     fi

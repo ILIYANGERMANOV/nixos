@@ -721,7 +721,31 @@ seed() {
 
   run gather 1 --jq .data.repository.pullRequest.reviews
 
-  [ "$output" = '{"totalCount":2,"nodes":[{"viewerDidAuthor":true,"body":""},{"viewerDidAuthor":false,"body":"theirs"}]}' ]
+  [ "$output" = '{"totalCount":2,"nodes":[{"viewerDidAuthor":true,"author":{"login":"harness-dry-run"},"body":""},{"viewerDidAuthor":false,"author":{"login":"someone"},"body":"theirs"}]}' ]
+}
+
+@test "api graphql Gather gives the stored comments, each by its author" {
+  pr_adding a
+  seed '.comments = [{author: {login: "someone"}, body: "why?"}, {author: {login: "harness-dry-run"}, body: "because"}]'
+
+  run gather 1 --jq .data.repository.pullRequest.comments
+
+  [ "$output" = '{"totalCount":2,"nodes":[{"viewerDidAuthor":false,"author":{"login":"someone"},"body":"why?"},{"viewerDidAuthor":true,"author":{"login":"harness-dry-run"},"body":"because"}]}' ]
+}
+
+@test "api graphql Gather gives each stored issue the PR closes, with its comments" {
+  pr_adding a
+  mkdir "$HARNESS_DRY_RUN_GH_STATE/issues"
+  for n in 7 8; do
+    jq -n -c --argjson n "$n" '{number: $n, title: "t\($n)", body: "b\($n)",
+      url: "https://github.com/harness-dry-run/toy/issues/\($n)", comments: [{author: {login: "someone"}, body: "me too"}]}' \
+      >"$HARNESS_DRY_RUN_GH_STATE/issues/$n.json"
+  done
+  seed '.closingIssuesReferences = [{number: 7}]'
+
+  run gather 1 --jq .data.repository.pullRequest.closingIssuesReferences
+
+  [ "$output" = '{"totalCount":1,"nodes":[{"number":7,"title":"t7","body":"b7","url":"https://github.com/harness-dry-run/toy/issues/7","comments":{"totalCount":1,"nodes":[{"viewerDidAuthor":false,"author":{"login":"someone"},"body":"me too"}]}}]}' ]
 }
 
 @test "api graphql Gather gives the stored review threads in GitHub's shape" {
@@ -769,6 +793,19 @@ seed() {
 
   [ "$status" -eq 0 ]
   [ "$(jq -c '.data.repository.c0.associatedPullRequests.nodes[] | [.number, .title, .url, .state]' <<<"$output")" = '[1,"add a","https://github.com/harness-dry-run/toy/pull/1","MERGED"]' ]
+}
+
+@test "api graphql SimilarPrs gives the merged PR's body, comments and review threads" {
+  pr_adding a
+  seed '.comments = [{author: {login: "someone"}, body: "ship it"}]
+    | .reviewThreads = [{path: "a.txt", line: 1, subjectType: "LINE", diffSide: "RIGHT", isResolved: false, isOutdated: false,
+      comments: [{author: {login: "someone"}, body: "why?"}]}]'
+  gh pr merge 1 --squash --match-head-commit "$(origin rev-parse a)" 2>/dev/null
+
+  run similar "$(origin rev-parse main)"
+
+  [ "$status" -eq 0 ]
+  [ "$(jq -c '.data.repository.c0.associatedPullRequests.nodes[] | [.body, .comments, .reviewThreads.nodes[0].comments.nodes[0].body]' <<<"$output")" = '["b",{"totalCount":1,"nodes":[{"viewerDidAuthor":false,"author":{"login":"someone"},"body":"ship it"}]},"why?"]' ]
 }
 
 @test "api graphql SimilarPrs gives a commit no merge made no PR, and an unknown one null" {

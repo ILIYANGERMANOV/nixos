@@ -22,6 +22,8 @@ module State.Review.Gather (
     FromPr (..),
     Earlier (..),
     fromPr,
+    bodyCap,
+    capped,
 
     -- * Similar PRs
     SimilarCommit (..),
@@ -42,11 +44,12 @@ import Data.Aeson.Key qualified as Key
 import Data.Aeson.Types (Parser, parseEither, withObject, (.:), (.:?))
 import Data.ByteString qualified as ByteString
 import Data.Char (isOctDigit, ord)
+import Data.Containers.ListUtils (nubOrdOn)
 import Data.Either (partitionEithers)
 import Data.List.NonEmpty (NonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Data.Maybe (catMaybes, fromMaybe, listToMaybe)
+import Data.Maybe (catMaybes, fromMaybe, isNothing, listToMaybe, mapMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -97,7 +100,9 @@ in a string: so @-F@ carries integers alone.
 data Variable = StringVariable Text | IntVariable Natural
     deriving stock (Eq, Show)
 
--- | The PR's body, linked issues, both refs, reviews and review threads, in one call of cost 1.
+{- | The PR's body, comments, linked issues with theirs, both refs, reviews
+and review threads, in one call of cost 1.
+-}
 gatherQuery :: PrAddress -> GraphQl
 gatherQuery pr =
     GraphQl
@@ -115,26 +120,35 @@ gatherDocument =
         , "  repository(owner: $owner, name: $name) {"
         , "    pullRequest(number: $number) {"
         , "      body baseRefOid headRefOid"
-        , "      closingIssuesReferences(first: 10) { totalCount nodes { number title body url } }"
-        , "      reviews(first: 100) { totalCount nodes { " <> commentFields <> " } }"
-        , "      reviewThreads(first: 100) {"
-        , "        totalCount"
-        , "        nodes {"
-        , "          path line subjectType diffSide isResolved isOutdated"
-        , "          comments(first: 100) { totalCount nodes { "
-            <> commentFields
+        , "      " <> commentsField
+        , "      closingIssuesReferences(first: 10) { totalCount nodes { number title body url "
+            <> commentsField
             <> " } }"
-        , "        }"
-        , "      }"
+        , "      reviews(first: 100) { totalCount nodes { " <> commentFields <> " } }"
+        , "      " <> threadsField
         , "    }"
         , "  }"
         , "}"
         ]
-  where
-    commentFields = "viewerDidAuthor author { login } body"
 
-{- | The PR GitHub links each commit to, one alias per commit, in one call.
-Each sha is a variable of its own: no sha text is spliced into the document.
+-- | A PR's or an issue's first 100 comments, oldest first.
+commentsField :: Text
+commentsField = "comments(first: 100) { totalCount nodes { " <> commentFields <> " } }"
+
+commentFields :: Text
+commentFields = "viewerDidAuthor author { login } body"
+
+-- | A PR's first 100 review threads, each with its first 100 comments.
+threadsField :: Text
+threadsField =
+    "reviewThreads(first: 100) { totalCount nodes { path line subjectType diffSide isResolved isOutdated "
+        <> commentsField
+        <> " } }"
+
+{- | The PR GitHub links each commit to, one alias per commit, in one call,
+with its description, comments and review threads. Each sha is a variable of
+its own: no sha text is spliced into the document. ctx names at most 10
+commits, so at most 10 PRs: about 100,000 nodes, under GitHub's 500,000.
 -}
 similarPrsQuery :: Repo -> NonEmpty Sha -> GraphQl
 similarPrsQuery repo shas =
@@ -150,7 +164,11 @@ similarPrsQuery repo shas =
                             <> c
                             <> ": object(oid: $"
                             <> c
-                            <> ") { ... on Commit { associatedPullRequests(first: 1) { nodes { number title url state } } } }"
+                            <> ") { ... on Commit { associatedPullRequests(first: 1) { nodes { number title url state body "
+                            <> commentsField
+                            <> " "
+                            <> threadsField
+                            <> " } } } }"
                        | c <- aliases
                        ]
                     <> ["  }", "}"]
@@ -175,6 +193,7 @@ data GatherReply = GatherReply
     { body :: Text
     , baseOid :: Sha
     , headOid :: Sha
+    , comments :: Page Comment
     , issues :: Page Issue
     , reviews :: Page Comment
     , threads :: Page Thread
@@ -185,11 +204,17 @@ data GatherReply = GatherReply
 data Page a = Page {total :: Natural, nodes :: [a]}
     deriving stock (Eq, Show)
 
--- | An issue the PR closes when merged.
-data Issue = Issue {number :: Natural, title :: Text, body :: Text, url :: Text}
+-- | An issue the PR closes when merged, with its comments.
+data Issue = Issue
+    { number :: Natural
+    , title :: Text
+    , body :: Text
+    , url :: Text
+    , comments :: Page Comment
+    }
     deriving stock (Eq, Show)
 
--- | A review's body or a comment of a thread.
+-- | A comment on a PR or an issue, a review's body or a comment of a thread.
 data Comment = Comment {author :: Author, body :: Text}
     deriving stock (Eq, Show)
 
@@ -221,25 +246,40 @@ parseGather = parseEither $ withObject "reply" $ \reply -> do
         <$> bodyOf pr
         <*> (pr .: "baseRefOid" >>= sha)
         <*> (pr .: "headRefOid" >>= sha)
+        <*> commentsOf pr
         <*> (pr .: "closingIssuesReferences" >>= page issue)
         <*> (pr .: "reviews" >>= page comment)
-        <*> (pr .: "reviewThreads" >>= page thread)
+        <*> threadsOf pr
   where
     sha raw = maybe (fail ("not a commit sha: " <> Text.unpack raw)) pure (parseSha raw)
     issue = withObject "issue" $ \o ->
-        Issue <$> o .: "number" <*> o .: "title" <*> bodyOf o <*> o .: "url"
-    comment = withObject "comment" $ \o -> do
-        viewer <- o .: "viewerDidAuthor"
-        login <- o .:? "author" >>= traverse (.: "login")
-        body <- bodyOf o
-        pure Comment {author = authorOf viewer login, body}
-    thread = withObject "thread" $ \o ->
+        Issue
+            <$> o .: "number"
+            <*> o .: "title"
+            <*> bodyOf o
+            <*> o .: "url"
+            <*> commentsOf o
+
+commentsOf :: Object -> Parser (Page Comment)
+commentsOf o = o .: "comments" >>= page comment
+
+threadsOf :: Object -> Parser (Page Thread)
+threadsOf o = o .: "reviewThreads" >>= page thread
+  where
+    thread = withObject "thread" $ \t ->
         Thread
-            <$> o .: "path"
-            <*> (anchorOf <$> o .:? "subjectType" <*> o .:? "diffSide" <*> o .:? "line")
-            <*> o .: "isResolved"
-            <*> o .: "isOutdated"
-            <*> (o .: "comments" >>= page comment)
+            <$> t .: "path"
+            <*> (anchorOf <$> t .:? "subjectType" <*> t .:? "diffSide" <*> t .:? "line")
+            <*> t .: "isResolved"
+            <*> t .: "isOutdated"
+            <*> commentsOf t
+
+comment :: Value -> Parser Comment
+comment = withObject "comment" $ \o -> do
+    viewer <- o .: "viewerDidAuthor"
+    login <- o .:? "author" >>= traverse (.: "login")
+    body <- bodyOf o
+    pure Comment {author = authorOf viewer login, body}
 
 {- | A deleted account's comments have a null author, which GitHub shows as
 @ghost@.
@@ -282,13 +322,15 @@ back into a finding, once per id: an inline thread's text wins over the
 bullets that raised it again. Its round is the latest of every marker that
 posted it, so a round that only raised earlier findings again still counts.
 A comment that does not read back is no finding: its text stays in the
-@earlier_threads@ body for the lead to read.
+@earlier_threads@ body for the lead to read. Everything else anyone wrote on
+the PR or its issues is untrusted text, in the @pr_body@ and @linked_issue@
+bodies, and never a finding.
 -}
 fromPr :: GatherReply -> FromPr
 fromPr reply =
     FromPr
         { sources =
-            [ Body PrBody reply.body
+            [ Body PrBody (prBody reply others)
             , Body LinkedIssue (issuesBody reply.issues)
             , Body EarlierThreads (threadsBody reply threads unread)
             ]
@@ -310,9 +352,9 @@ fromPr reply =
     threads =
         [ (thread, marker, readInline thread first)
         | thread <- reply.threads.nodes
-        , Comment {author = Viewer, body = first} : _ <- [thread.comments.nodes]
-        , Just marker <- [parseMarker first]
+        , Just (first, marker) <- [ourMarker thread]
         ]
+    others = [thread | thread <- reply.threads.nodes, isNothing (ourMarker thread)]
     (unread, bullets) =
         partitionEithers
             ( concat
@@ -320,6 +362,13 @@ fromPr reply =
             )
     later a b = if a.posted >= b.posted then a else b
     inlineText inline bullet = Earlier (max inline.posted bullet.posted) inline.finding
+
+-- | Our thread's first comment and the marker it ends in.
+ourMarker :: Thread -> Maybe (Text, (FindingId, Round))
+ourMarker thread = case thread.comments.nodes of
+    Comment {author = Viewer, body} : _ -> (body,) <$> parseMarker body
+    Comment {author = Login _} : _ -> Nothing
+    [] -> Nothing
 
 readInline :: Thread -> Text -> Maybe (Finding FindingId)
 readInline thread body = do
@@ -343,14 +392,49 @@ summaryFinding b =
   where
     sentence = fromMaybe (error "a sentence is not blank") . parseNonBlank
 
+{- | The description, then the conversation: every comment, every review
+with a body, and every review thread but ours, which @earlier_threads@
+holds. GitHub lists each oldest first.
+-}
+prBody :: GatherReply -> [Thread] -> Text
+prBody reply others =
+    paragraphs
+        ( [capped reply.body | not (Text.null reply.body)]
+            <> section
+                "Comments"
+                ( map commentText reply.comments.nodes
+                    <> unreadLine reply.comments "comment" "comments"
+                )
+            <> section
+                "Reviews"
+                [commentText r | r <- reply.reviews.nodes, not (Text.null (Text.strip r.body))]
+            <> section "Review threads" (concatMap threadText others)
+        )
+  where
+    section heading = \case
+        [] -> []
+        parts -> ("## " <> heading) : parts
+
+-- | Each issue's number, title, URL, body and comments.
 issuesBody :: Page Issue -> Text
 issuesBody issues =
     paragraphs
-        ( [ "## #" <> tshow i.number <> " " <> i.title <> "\n" <> i.url <> "\n\n" <> i.body
-          | i <- issues.nodes
-          ]
+        ( concatMap issuePart issues.nodes
             <> unreadLine issues "linked issue" "linked issues"
         )
+  where
+    issuePart i =
+        ( "## #"
+            <> tshow i.number
+            <> " "
+            <> i.title
+            <> "\n"
+            <> i.url
+            <> "\n\n"
+            <> capped i.body
+        )
+            : map commentText i.comments.nodes
+                <> unreadLine i.comments "comment" "comments"
 
 {- | Each of our threads with every reply, and the summary bullets that did
 not read back. Resolved and outdated threads are marked: the lead decides
@@ -378,16 +462,51 @@ threadsBody reply threads unread =
             <> maybe thread.path (locationText . (.location)) read'
             <> "`, posted in round "
             <> roundText posted
-            <> Text.concat [", resolved" | thread.resolved]
-            <> Text.concat [", outdated" | thread.outdated]
+            <> threadMarks thread
             <> maybe ", not read as a finding" (const "") read'
         )
-            : map commentPart thread.comments.nodes
-                <> unreadLine thread.comments "comment" "comments"
-    commentPart c = "**" <> authorText c.author <> "**: " <> c.body
-    authorText = \case
+            : threadComments thread
+
+-- | A thread of anyone's: where it sits, its marks and its comments.
+threadText :: Thread -> [Text]
+threadText thread =
+    ("**Review thread on `" <> thread.path <> lineText <> "`**" <> threadMarks thread)
+        : threadComments thread
+  where
+    lineText = case thread.anchor of
+        OnLine n -> ":" <> tshow n
+        OnFile -> ""
+
+threadMarks :: Thread -> Text
+threadMarks thread =
+    Text.concat [", resolved" | thread.resolved]
+        <> Text.concat [", outdated" | thread.outdated]
+
+threadComments :: Thread -> [Text]
+threadComments thread =
+    map commentText thread.comments.nodes
+        <> unreadLine thread.comments "comment" "comments"
+
+commentText :: Comment -> Text
+commentText c = "**" <> authorText <> "**: " <> capped c.body
+  where
+    authorText = case c.author of
         Viewer -> "us"
         Login login -> "@" <> login
+
+{- | The most characters one body keeps, its truncation mark included: a
+long description or comment would crowd out the rest of the source.
+-}
+bodyCap :: Int
+bodyCap = 4000
+
+-- | A body cut to 'bodyCap', marked when cut.
+capped :: Text -> Text
+capped body
+    | Text.length body <= bodyCap = body
+    | otherwise = Text.take (bodyCap - Text.length mark) body <> mark
+  where
+    mark = "\n\n[truncated]"
 
 -- | A line naming what a page left out, if anything.
 unreadLine :: Page a -> Text -> Text -> [Text]
@@ -413,7 +532,16 @@ parseSimilarCommits = traverse row . filter (not . Text.null) . Text.lines
         (raw, subject) | Just sha <- parseSha raw -> Right (SimilarCommit sha (Text.drop 1 subject))
         _ -> Left ("not a similar commit: " <> Text.unpack line)
 
-data SimilarPr = SimilarPr {number :: Natural, title :: Text, url :: Text, state :: Text}
+-- | An earlier PR, with what was said on it.
+data SimilarPr = SimilarPr
+    { number :: Natural
+    , title :: Text
+    , url :: Text
+    , state :: Text
+    , body :: Text
+    , comments :: Page Comment
+    , threads :: Page Thread
+    }
     deriving stock (Eq, Show)
 
 {- | 'similarPrsQuery''s reply, each commit with its PR. A commit GitHub does
@@ -433,24 +561,41 @@ parseSimilarPrs commits = parseEither $ withObject "reply" $ \reply -> do
         prs <- o .: "associatedPullRequests" >>= (.: "nodes")
         traverse pr (listToMaybe prs)
     pr = withObject "pull request" $ \o ->
-        SimilarPr <$> o .: "number" <*> o .: "title" <*> o .: "url" <*> o .: "state"
+        SimilarPr
+            <$> o .: "number"
+            <*> o .: "title"
+            <*> o .: "url"
+            <*> o .: "state"
+            <*> bodyOf o
+            <*> commentsOf o
+            <*> threadsOf o
 
 {- | Each commit, newest first, with its PR. GitHub lists a commit's PRs
 oldest first, so the PR is the first to carry the commit, usually the one
-that merged it.
+that merged it. Then each PR once, with its description, comments and
+review threads: untrusted text, never a finding.
 -}
 similarPrsBody :: [(SimilarCommit, Maybe SimilarPr)] -> Text
 similarPrsBody = \case
     [] -> ""
     commits ->
-        Text.intercalate "\n" $
-            "Earlier commits on the changed paths, newest first, each with the first PR that carries it:\n"
-                : [commitLine c <> ": " <> prText found | (c, found) <- commits]
+        paragraphs $
+            Text.intercalate
+                "\n"
+                ( "Earlier commits on the changed paths, newest first, each with the first PR that carries it:\n"
+                    : [commitLine c <> ": " <> maybe "no PR" prLine found | (c, found) <- commits]
+                )
+                : concatMap prPart (nubOrdOn (.number) (mapMaybe snd commits))
   where
-    prText = \case
-        Just pr ->
-            "#" <> tshow pr.number <> " " <> pr.title <> " (" <> pr.state <> ") " <> pr.url
-        Nothing -> "no PR"
+    prLine pr =
+        "#" <> tshow pr.number <> " " <> pr.title <> " (" <> pr.state <> ") " <> pr.url
+    prPart pr =
+        ("## " <> prLine pr)
+            : [capped pr.body | not (Text.null pr.body)]
+                <> map commentText pr.comments.nodes
+                <> unreadLine pr.comments "comment" "comments"
+                <> concatMap threadText pr.threads.nodes
+                <> unreadLine pr.threads "review thread" "review threads"
 
 -- | Each commit, newest first, with no PR looked up: a diff with no PR asks GitHub nothing.
 similarCommitsBody :: [SimilarCommit] -> Text
