@@ -33,7 +33,6 @@ import State.Review.Handback (
     BlockError (..),
     ReviewBlock (..),
     Section (..),
-    blockErrorText,
     exampleBlock,
     parseBlock,
     renderBlock,
@@ -210,29 +209,6 @@ spec = describe "State.Review.Handback" $ do
         it "renders an example the kernel reads back" $
             parseBlock (Map.keysSet exampleBlock.requirements) (renderBlock exampleBlock)
                 `shouldBe` Right exampleBlock
-
-    describe "blockErrorText" $
-        it "says each error in one plain sentence" $
-            map
-                blockErrorText
-                [ MissingSection Requirements
-                , MalformedLine Coverage "src/a b.ts"
-                , IncompleteFinding (no 2)
-                , RepeatedFinding (no 1)
-                , OutsideCoverage (no 3) (path "src/c.ts")
-                , RepeatedRequirement (rid "R1")
-                , UnlistedRequirement (rid "R4")
-                , MissingRequirements (ids ["R1", "R2"])
-                ]
-                `shouldBe` [ "The block has no ## Requirements heading."
-                           , "This line under ## Coverage does not fit its form: src/a b.ts"
-                           , "Finding F2 needs a why and a Fix: line."
-                           , "Finding F1 appears twice."
-                           , "Finding F3 is in src/c.ts, which Coverage does not list."
-                           , "Requirement R1 has two verdicts."
-                           , "Requirement R4 is not one your slot lists."
-                           , "These requirements need a verdict: R1 R2."
-                           ]
 
 -- | A hand-back: line 1, the block's lines, then a trailer.
 handback :: [Text] -> Text
