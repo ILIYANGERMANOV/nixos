@@ -80,8 +80,11 @@ import State.Step.Catalog (
 import State.Step.Fan qualified as Fan
 import State.Step.Fuel (Outcome (Running, Skipping), Sing (Skip))
 
--- | A rung of the chain a question climbs; the user is the top.
-data Rung = Worker | Lead | Orchestrator | User
+{- | A rung of the chain a question climbs; the user is the top. The
+review-lead's rung is its own: a review never asks the user (P17), so its
+lead keeps every question an engineer's lead would forward.
+-}
+data Rung = Worker | Lead | ReviewLead | Orchestrator | User
     deriving stock (Eq, Show, Enum, Bounded)
 
 -- | A role that leads a flow: its wire name, its flow, and its rung.
@@ -132,7 +135,7 @@ role flowName = case flowName of
         RoleDef
             Fan.reviewLead
             (SomeFlow (Handle AskHandler (Handle AwaitHandler reviewRun)))
-            Lead
+            ReviewLead
 
 roles :: [RoleDef]
 roles = map role [minBound .. maxBound]
