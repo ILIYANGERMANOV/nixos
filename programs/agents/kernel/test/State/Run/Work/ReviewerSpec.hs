@@ -205,7 +205,7 @@ spec = describe "State.Run.Work.Reviewer" $ do
                         Work.empty
                         (zip [1 ..] ops)
                 spawn = Reviewer.moved fuel reviewer ReviewerSent
-                handback = Reviewer.moved fuel reviewer (ReviewerHandedBack word)
+                handback = Reviewer.moved fuel reviewer (ReviewerHandedBack word Nothing)
                 spanStart = Reviewer.sent fuel reviewer
                 spanEnd = Reviewer.ended reviewer (WithHandback word "")
             cover 10 "a spawn taken" (isRight (spawn work))

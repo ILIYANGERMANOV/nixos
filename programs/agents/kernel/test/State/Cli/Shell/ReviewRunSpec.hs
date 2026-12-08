@@ -4,7 +4,10 @@ tier to the locked reviewers it seeds.
 -}
 module State.Cli.Shell.ReviewRunSpec (spec) where
 
+import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString (ByteString)
+import Data.Entity.Event (EventRow (..))
 import Data.IORef (IORef)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -409,6 +412,17 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                ]
                 take 1 ended `shouldBe` ["DONE R1=met R2=not-met findings: B1"]
 
+        it
+            "keeps the text piped into state handback reviewer on the reviewer_handed_back event"
+            $ \world -> do
+                grouped world
+                _ <- succeeded =<< state world ["reviewer", "spawned", "blockers"]
+                _ <- leadHandsBack world "blockers" "READY\nNo blockers.\n"
+                rows <- logRows world
+
+                map handbackOf (filter ((== "reviewer_handed_back") . (.eventType)) rows)
+                    `shouldBe` [Just (Aeson.String "READY\nNo blockers.\n")]
+
         it "log a spawn once, the hook's first" $ \world -> do
             grouped world
             spawnReviewer world "a1" "blockers"
@@ -504,6 +518,10 @@ leadHandsBack :: IORef World -> Text -> ByteString -> IO [Text]
 leadHandsBack world reviewer report =
     succeeded
         =<< stateIn world report ["handback", reviewerRole reviewer, "--reviewer", reviewer]
+
+-- | The @handback@ key of a row's payload, if it has one.
+handbackOf :: EventRow -> Maybe Aeson.Value
+handbackOf row = Aeson.decodeStrictText @Aeson.Object row.payload >>= KeyMap.lookup "handback"
 
 -- | How many lines of this event type the run's log holds.
 count :: Text -> IORef World -> IO Int

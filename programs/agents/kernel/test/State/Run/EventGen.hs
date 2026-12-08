@@ -334,7 +334,10 @@ genEvent =
         , ReviewerDropped . reviewerId <$> genReviewer
         , ReviewerMoved . reviewerId
             <$> genReviewer
-            <*> Gen.choice [pure ReviewerSent, ReviewerHandedBack <$> Gen.enumBounded]
+            <*> Gen.choice
+                [ pure ReviewerSent
+                , ReviewerHandedBack <$> Gen.enumBounded <*> Gen.maybe genText
+                ]
         , Observed <$> genObservation
         , SelfResumed <$> genSelfResume
         ]

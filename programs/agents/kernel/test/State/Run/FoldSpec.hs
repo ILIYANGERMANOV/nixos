@@ -560,7 +560,7 @@ spec = describe "State.Run.Fold" $ do
                 ]
             reviewed reviewer =
                 [ ReviewerMoved reviewer ReviewerSent
-                , ReviewerMoved reviewer (ReviewerHandedBack ReadyWord)
+                , ReviewerMoved reviewer (ReviewerHandedBack ReadyWord Nothing)
                 ]
         it "stays at the implementers' await while a slice is unsettled" $
             after implementers (sliced <> [SliceMoved s1 (SliceMerged mergeSha)])

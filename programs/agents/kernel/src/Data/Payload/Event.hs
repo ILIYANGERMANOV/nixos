@@ -531,7 +531,8 @@ eventData = \case
     ReviewerMoved reviewer move ->
         reviewerIdData reviewer <> case move of
             ReviewerSent -> mempty
-            ReviewerHandedBack word -> "handback_token" .= tokenWordName word
+            ReviewerHandedBack word handback ->
+                "handback_token" .= tokenWordName word <> foldMap ("handback" .=) handback
     Observed observation -> observationData observation
     SelfResumed step -> selfResumeData step
   where
@@ -722,6 +723,7 @@ eventOf kind obj = case kind of
             <$> reviewerIdAt obj
             <*> ( ReviewerHandedBack
                     <$> (obj .: "handback_token" >>= named "handback token" (parseByName tokenWordName))
+                    <*> obj .:? "handback"
                 )
     "agent_error" ->
         fmap Observed $

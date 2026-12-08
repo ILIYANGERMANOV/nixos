@@ -631,8 +631,11 @@ brief never changes.
 data ReviewerMove
     = -- | A worker was sent to the reviewer.
       ReviewerSent
-    | -- | The reviewer's worker handed back, its line 1 opening with this token.
-      ReviewerHandedBack TokenWord
+    | {- | The reviewer's worker handed back, its line 1 opening with this
+      token, and the whole text as given. The text is absent only on events
+      logged before the kernel kept it.
+      -}
+      ReviewerHandedBack TokenWord (Maybe Text)
     deriving stock (Eq, Show)
 
 -- | How a slice's worker handed back its brief's version.

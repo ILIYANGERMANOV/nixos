@@ -65,6 +65,7 @@ import State.Category.Flow (scopePath, unqualify)
 import State.Category.Fuel (Fuel (..), fuelName)
 import State.Golden (golden)
 import State.Requirement (Version (..))
+import State.Review.Reviewer (ReviewerId (..))
 import State.Review.Seed (Tier (..), Tiered (..), Triviality (..), noFacts)
 import State.Run.Ask (
     Above (..),
@@ -125,6 +126,7 @@ import State.Run.Event (
     Reply (..),
     Repo (..),
     ReviewTarget (..),
+    ReviewerMove (..),
     RunFlow (..),
     Said (..),
     Session (..),
@@ -789,6 +791,16 @@ spec = describe "Data.Payload.Event" $ do
         it "reads a repeated dependency once" $
             decodeRow shipped (row ",\"deps\":[\"t2\",\"t2\"]")
                 `shouldBe` based (DepsSet (Set.fromList [TaskId "t2"]))
+    describe "a reviewer's hand-back" $ do
+        let handedBack =
+                (eventRow refused)
+                    { Row.eventType = "reviewer_handed_back"
+                    , Row.payload = "{\"reviewer\":\"G1\",\"handback_token\":\"ready\"}"
+                    }
+            textless = ReviewerMoved (GroupId 1) (ReviewerHandedBack ReadyWord Nothing)
+        it
+            "reads a row with no handback key, as written before the key, as one with no text"
+            $ decodeRow shipped handedBack `shouldBe` Known refused {event = textless}
   where
     refused =
         Envelope
