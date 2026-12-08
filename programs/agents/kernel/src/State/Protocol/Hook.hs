@@ -164,6 +164,7 @@ import State.Run.Event (
     SpanStart (..),
     Usage (..),
     Verbatim,
+    namedModel,
     parseHarness,
     parseSessionId,
     parseVerbatim,
@@ -247,11 +248,11 @@ hand-back and a stop the tokens the agent's own requests used.
 -}
 data HookEvent
     = SessionStart Call Opened
-    | {- | The tool's call, its input, the provider of a spawn's @input.model@
-      ('spawnProvider'), and the tokens of a hand-back ('unreported' for any
+    | {- | The tool's call, its input, a spawn's model and its provider
+      ('spawnModel'), and the tokens of a hand-back ('unreported' for any
       other tool).
       -}
-      BeforeTool Call Tool (Maybe ToolCallId) Object (Maybe Provider) Usage
+      BeforeTool Call Tool (Maybe ToolCallId) Object (Maybe Model) Usage
     | {- | The tool's call, its input, its output as the client gave it, and
       the context the agent's newest model call sent, when the client knows it.
       -}
@@ -434,7 +435,7 @@ parseHookEvent input = either (Left . Text.pack) Right $ do
                     <$> tool o
                     <*> toolCall o
                     <*> pure toolInput
-                    <*> spawnProvider o toolInput
+                    <*> spawnModel o toolInput
                     <*> usage o
             "afterTool" ->
                 AfterTool call
@@ -495,17 +496,17 @@ parseHookEvent input = either (Left . Text.pack) Right $ do
             pure
             (lookup raw [(name x, x) | x <- [minBound .. maxBound]])
 
-{- | A beforeTool's @provider_name@, a key left out or @null@ none: the
-provider of its spawn's @input.model@, so one with no model is refused, as
-@agent_hook.py@'s @parse_spawn_provider@ does.
+{- | A beforeTool's spawn model: its @input.model@, and its @provider_name@,
+a key left out or @null@ none. A provider with no model is refused
+('namedModel'), as @agent_hook.py@'s @parse_spawn_provider@ does.
 -}
-spawnProvider :: Object -> Object -> Parser (Maybe Provider)
-spawnProvider o input =
-    o .:? "provider_name" >>= \provider -> case (provider, textAt "model" input) of
-        (Nothing, _) -> pure Nothing
-        (Just named, Just _) -> pure (Just (Provider named))
-        (Just named, Nothing) ->
-            fail ("provider_name " <> Text.unpack named <> " names no input.model")
+spawnModel :: Object -> Object -> Parser (Maybe Model)
+spawnModel o input = do
+    provider <- o .:? "provider_name"
+    case namedModel (textAt "model" input) (Provider <$> provider) of
+        Right model -> pure model
+        Left (Provider alone) ->
+            fail ("provider_name " <> Text.unpack alone <> " names no input.model")
 
 toolName :: Tool -> Text
 toolName = \case
@@ -635,7 +636,7 @@ wants steps hook event = case hook of
         SessionEnded {} -> undeclared
     -- Every spawn in a run starts a span; only the lead's is a step of its flow.
     SpawnHook -> case event of
-        BeforeTool call _ toolCall input provider _ ->
+        BeforeTool call _ toolCall input model _ ->
             Right $ case lead call (SpawnRole role spawn) of
                 Just job -> Just job
                 Nothing -> Asks . StartsSpan <$> spawn
@@ -646,7 +647,7 @@ wants steps hook event = case hook of
                     <$> toolCall
                     <*> role
                     <*> textAt "prompt" input
-                    <*> pure ((`Model` provider) <$> textAt "model" input)
+                    <*> pure model
         SessionStart {} -> undeclared
         AfterTool {} -> undeclared
         AgentStart _ -> undeclared

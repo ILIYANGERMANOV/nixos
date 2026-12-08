@@ -65,6 +65,7 @@ import State.Run.Event (
     Url,
     Usage (..),
     Waiting (..),
+    namedModel,
     tookEvent,
  )
 import State.Run.Gap (Closure (..), GapMove (..))
@@ -356,15 +357,17 @@ modelData = foldMap $ \model ->
 
 {- | A model from the hook's session start or the log's payload: a key left
 out or @null@ is unknown, so a line before providers reads as none. A
-provider with no model is refused, as @agent_hook.py@'s @parse_model@ does.
+provider with no model is refused ('namedModel'), as @agent_hook.py@'s
+@parse_model@ does.
 -}
 modelOf :: Object -> Parser (Maybe Model)
-modelOf obj =
-    (,) <$> obj .:? "request_model" <*> obj .:? "provider_name" >>= \case
-        (Just name, provider) -> pure (Just (Model name (Provider <$> provider)))
-        (Nothing, Nothing) -> pure Nothing
-        (Nothing, Just provider) ->
-            fail ("provider_name " <> show (provider :: Text) <> " names no request_model")
+modelOf obj = do
+    name <- obj .:? "request_model"
+    provider <- obj .:? "provider_name"
+    case namedModel name (Provider <$> provider) of
+        Right model -> pure model
+        Left (Provider alone) ->
+            fail ("provider_name " <> show (alone :: Text) <> " names no request_model")
 
 {- | A watchdog wait: its times RFC 3339 UTC to the millisecond ('timeText'),
 its status OpenTelemetry's @http.response.status_code@.

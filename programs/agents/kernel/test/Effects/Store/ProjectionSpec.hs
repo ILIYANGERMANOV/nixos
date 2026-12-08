@@ -592,8 +592,8 @@ spec = describe "Effects.Store.Projection" $ do
                                ]
 
         it
-            "v_findings: each finding's reviewer and severity, and the triage severity of its latest call" $
-            viewed
+            "v_findings: each finding's reviewer and severity, and the triage severity of its latest call"
+            $ viewed
                 "SELECT finding_id, reviewer, severity, triage_severity FROM v_findings WHERE run_id = ? ORDER BY finding_id"
                 `shouldReturn` [ ("1.G1.1" :: Text, "G1" :: Text, "minor" :: Text, Nothing :: Maybe Text)
                                , ("1.blockers.1", "blockers", "major", Just "blocker")
@@ -601,8 +601,8 @@ spec = describe "Effects.Store.Projection" $ do
                                ]
 
         it
-            "v_findings: a dropped finding's reason, an untriaged one's none, and where each sits" $
-            viewed
+            "v_findings: a dropped finding's reason, an untriaged one's none, and where each sits"
+            $ viewed
                 "SELECT finding_id, path, line, decision, drop_reason FROM v_findings WHERE run_id = ? ORDER BY finding_id"
                 `shouldReturn` [
                                    ( "1.G1.1" :: Text
@@ -794,26 +794,27 @@ spec = describe "Effects.Store.Projection" $ do
 
         it
             "stores a review's rows whatever the order and repeats of its lines, and a rebuild makes them again"
-            . hedgehog $ do
-            events <- forAll genReview
-            let logged = numbered (started :| fuelSet Balanced : events)
-            cover
-                5
-                "a file read twice"
-                (repeated [(r, s, p) | FileReviewed r s p <- events])
-            cover 5 "a finding raised twice" (repeated [f.id | FindingRaised _ f <- events])
-            cover
-                5
-                "a finding triaged twice"
-                (repeated [fid | FindingTriaged fid _ <- events])
-            (incremental, rebuilt) <- evalIO . withSystemTempDirectory "state-store" $ \dir -> do
-                incremental <- opened dir shippedProjections $ \store -> do
-                    traverse_ (appended store) logged
-                    projectionRows store.connection
-                raw dir (`execute_` "DELETE FROM projection_versions")
-                (incremental,) <$> rowsIn dir
-            incremental === inserted (Registry.rows logged)
-            rebuilt === incremental
+            . hedgehog
+            $ do
+                events <- forAll genReview
+                let logged = numbered (started :| fuelSet Balanced : events)
+                cover
+                    5
+                    "a file read twice"
+                    (repeated [(r, s, p) | FileReviewed r s p <- events])
+                cover 5 "a finding raised twice" (repeated [f.id | FindingRaised _ f <- events])
+                cover
+                    5
+                    "a finding triaged twice"
+                    (repeated [fid | FindingTriaged fid _ <- events])
+                (incremental, rebuilt) <- evalIO . withSystemTempDirectory "state-store" $ \dir -> do
+                    incremental <- opened dir shippedProjections $ \store -> do
+                        traverse_ (appended store) logged
+                        projectionRows store.connection
+                    raw dir (`execute_` "DELETE FROM projection_versions")
+                    (incremental,) <$> rowsIn dir
+                incremental === inserted (Registry.rows logged)
+                rebuilt === incremental
 
 -- | Whether any item is there twice.
 repeated :: (Ord a) => [a] -> Bool

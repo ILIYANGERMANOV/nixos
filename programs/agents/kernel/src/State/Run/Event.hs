@@ -30,6 +30,7 @@ module State.Run.Event (
     Harness (..),
     parseHarness,
     Model (..),
+    namedModel,
     Provider (..),
     SpanId (..),
     SpanStart (..),
@@ -514,6 +515,15 @@ harness does not tell it. A provider names no model alone.
 -}
 data Model = Model {name :: Text, provider :: Maybe Provider}
     deriving stock (Eq, Show)
+
+{- | The model a request names and its provider, each none when unknown.
+Refused, as the provider alone, when it names a provider and no model.
+-}
+namedModel :: Maybe Text -> Maybe Provider -> Either Provider (Maybe Model)
+namedModel name provider = case (name, provider) of
+    (Just named, _) -> Right (Just (Model named provider))
+    (Nothing, Nothing) -> Right Nothing
+    (Nothing, Just alone) -> Left alone
 
 {- | A provider as the harness names it, such as @anthropic@: open, as the
 kernel maps no harness's ids to OpenTelemetry's well-known values.

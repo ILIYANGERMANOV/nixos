@@ -130,6 +130,7 @@ import State.Run.EventGen (
     requirementId,
     run,
     runId,
+    shardId,
     sliceId,
     sliceOf,
     started,
@@ -270,6 +271,23 @@ spec = describe "State.Run.Fold" $ do
         it "takes the same finding raised again as a no-op that keeps its decision" $
             reviewed [raised, FindingTriaged fid (Review.Kept Review.Minor), raised]
                 `shouldBe` reviewed [raised, FindingTriaged fid (Review.Kept Review.Minor)]
+        let api = shardId "api"
+            plannedFor file =
+                ShardPlanned
+                    ( Log.Shard
+                        api
+                        (titled "the API")
+                        (titled "its handlers change together")
+                        (Review.path file :| [])
+                        []
+                        []
+                    )
+        it "refuses another shard under a planned shard's id" $
+            reviewed [plannedFor "src/Api.hs", plannedFor "src/Ui.hs"]
+                `shouldBe` Left (ReviewRefused (Log.ShardTaken api))
+        it "takes the same shard planned again as a no-op" $
+            reviewed [plannedFor "src/Api.hs", plannedFor "src/Api.hs"]
+                `shouldBe` reviewed [plannedFor "src/Api.hs"]
 
     describe "the 10x's fan-out" $ do
         let tenXLog events = logOf (Started (startOf TenX (ByUser OwnPr)) :| events)

@@ -124,7 +124,7 @@ spec = describe "the hooks" $ do
                         unreported
                     )
 
-        it "reads a spawn's provider, the provider of its input.model" $
+        it "reads a spawn's model, its input.model with the provider of it" $
             parseHookEvent
                 ( withField "provider_name" "deepseek" $
                     beforeTool
@@ -138,7 +138,7 @@ spec = describe "the hooks" $ do
                         Delegate
                         Nothing
                         (KeyMap.insert "model" "deepseek-v4" spawnInput)
-                        (Just (Provider "deepseek"))
+                        (Just (Model "deepseek-v4" (Just (Provider "deepseek"))))
                         unreported
                     )
 
@@ -458,13 +458,13 @@ spec = describe "the hooks" $ do
             [ wants
                 steps
                 SpawnHook
-                (BeforeTool (called Nothing) Delegate toolCall input provider unreported)
-            | (toolCall, input, provider) <-
+                (BeforeTool (called Nothing) Delegate toolCall input model unreported)
+            | (toolCall, input, model) <-
                 [ (Nothing, KeyMap.fromList [("subagent_type", String "implementer")], Nothing)
                 ,
                     ( Just spawnCall
                     , KeyMap.insert "model" "opus" spawnInput
-                    , Just (Provider "anthropic")
+                    , Just (Model "opus" (Just (Provider "anthropic")))
                     )
                 ]
             ]
@@ -1332,7 +1332,7 @@ eventOf = \case
 
 providerOf :: HookEvent -> Maybe Provider
 providerOf = \case
-    BeforeTool _ _ _ _ provider _ -> provider
+    BeforeTool _ _ _ _ model _ -> (.provider) =<< model
     SessionStart _ _ -> Nothing
     AfterTool {} -> Nothing
     AgentStart _ -> Nothing
