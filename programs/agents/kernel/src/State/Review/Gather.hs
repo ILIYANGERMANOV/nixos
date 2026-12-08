@@ -194,8 +194,7 @@ repoVariables repo = [("owner", StringVariable repo.owner), ("name", StringVaria
 
 {- | What 'gatherQuery' reads of the PR. Every body has its CRLF line ends
 made LF. Each list of comments is oldest first, so a thread's first
-comment is its first, and the threads by their first comment: 'parseGather'
-sorts them, whatever order GitHub gave. The reviews keep GitHub's order.
+comment is its first: 'parseGather' sorts them, whatever order GitHub gave.
 -}
 data GatherReply = GatherReply
     { body :: Text
@@ -271,11 +270,8 @@ parseGather = parseEither $ withObject "reply" $ \reply -> do
 commentsOf :: Object -> Parser (Page Comment)
 commentsOf o = oldestFirst <$> (o .: "comments" >>= page comment)
 
--- | Threads ordered by their first comment, each oldest first ('commentsOf').
 threadsOf :: Object -> Parser (Page Thread)
-threadsOf o =
-    sortPage (fmap (.createdAt) . listToMaybe . (.comments.nodes))
-        <$> (o .: "reviewThreads" >>= page thread)
+threadsOf o = o .: "reviewThreads" >>= page thread
   where
     thread = withObject "thread" $ \t ->
         Thread
@@ -289,10 +285,7 @@ threadsOf o =
 stamped alike keep GitHub's order.
 -}
 oldestFirst :: Page Comment -> Page Comment
-oldestFirst = sortPage (.createdAt)
-
-sortPage :: (Ord k) => (a -> k) -> Page a -> Page a
-sortPage key p = p {nodes = sortOn key p.nodes}
+oldestFirst p = p {nodes = sortOn (.createdAt) p.nodes}
 
 comment :: Value -> Parser Comment
 comment = withObject "comment" $ \o -> do
