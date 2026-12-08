@@ -614,8 +614,8 @@ delegating world = do
         ( [ ["record", "fuel.set", "balanced"]
           , ["record", "architect.prompt"]
           , ["record", "prompt_kind.engineer"]
-          , ["record", "brief.written", "/notes/prompt-store.md"]
           , ["record", "prompt_how.spawn"]
+          , ["record", "spawn/brief.written", "/notes/prompt-store.md"]
           ] ::
             [[Text]]
         )

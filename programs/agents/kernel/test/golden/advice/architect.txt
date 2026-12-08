@@ -24,7 +24,7 @@ RUN one option below
   Researchers: 0 of 10 used, 10 left
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, run `state record discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At any Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
 Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --topic <topic> --label <level> --tier core|useful|archive '<finding>'`. Then run `state record explain.done`.
 Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, merging groups to fit your Researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as your role says. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and earlier notes paths.
@@ -40,7 +40,7 @@ RUN end your turn
   Researchers: 0 of 10 used, 10 left
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 
 == architect/notes
 RUN state record architect/notes.done
@@ -52,7 +52,7 @@ RUN state record architect/notes.done
   Researchers: 0 of 10 used, 10 left
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Notes: merge every researcher's hand-back into your notes, each fact once, then run its `done` option.
 
 == architect/research
@@ -66,7 +66,7 @@ SPAWN researcher background: no
   Researchers: 0 of 10 used, 10 left
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, merging groups to fit your Researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as your role says. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and earlier notes paths.
 
 == discuss
@@ -80,7 +80,7 @@ RUN one option below
   Researchers: 0 of 10 used, 10 left
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, run `state record discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At any Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
 
 == explain
@@ -93,7 +93,7 @@ RUN state record explain.done
   Researchers: 0 of 10 used, 10 left
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --topic <topic> --label <level> --tier core|useful|archive '<finding>'`. Then run `state record explain.done`.
 
 == review/review_code
@@ -107,7 +107,7 @@ SPAWN review-lead background: no
   Researchers: 0 of 10 used, 10 left
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Review: spawn a review-lead on the code the talk names, in the background or not as its SPAWN line says; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Review the code, branch or PR your prompt names, as your role says, and hand back the findings.
 
 == derisk
@@ -282,7 +282,7 @@ RUN state record adopt.done
   Researchers: 0 of 10 used, 10 left
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Finalize: the design is confirmed; back to the talk.
 
 == deliver
@@ -297,7 +297,7 @@ RUN one option below
   Researchers: 0 of 10 used, 10 left
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Guess the branch from the request and say which you picked. Ask the user only when the request is ambiguous, once: state ask --kind Pick <question>, with your guess as the recommended option. Then record the branch.
 
 == ticket
@@ -310,7 +310,7 @@ RUN state record ticket.written <url>
   Researchers: 0 of 10 used, 10 left
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Issue: write the design so far into the issue the request named, or a new one, as the skill says. Then run `state record ticket.written <url>`.
 
 == doc
@@ -323,7 +323,7 @@ RUN state record doc.written <path>
   Researchers: 0 of 10 used, 10 left
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Doc: write or edit a markdown file where the user asks, in the repo or the notes directory, as the skill says. Commit only when the user asks. Then run `state record doc.written <path>`.
 
 == prompt_kind
@@ -332,12 +332,26 @@ RUN one option below
   next: take one option below, then state next
   options:
     state record prompt_kind.10x - on to 10x/brief
-    state record prompt_kind.engineer - on to brief
+    state record prompt_kind.engineer - on to prompt_how
   fuel: low
   Researchers: 0 of 10 used, 10 left
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
+Guess the branch from the request and say which you picked. Ask the user only when the request is ambiguous, once: state ask --kind Pick <question>, with your guess as the recommended option. Then record the branch.
+
+== prompt_how
+RUN one option below
+  at prompt_how: a branch you pick
+  next: take one option below, then state next
+  options:
+    state record prompt_how.give - on to brief
+    state record prompt_how.spawn - on to spawn/brief
+  fuel: low
+  Researchers: 0 of 10 used, 10 left
+  Discussion questions: 0 of 50 used, 50 left
+  Reviewers: 0 of 2 used, 2 left
+  Spawned engineers: 0 of 1 used, 1 left
 Guess the branch from the request and say which you picked. Ask the user only when the request is ambiguous, once: state ask --kind Pick <question>, with your guess as the recommended option. Then record the branch.
 
 == brief
@@ -345,27 +359,26 @@ RUN state record brief.written <path>
   at brief: a step you run
   next: do the task below, run the option that fits its result, then state next
   options:
-    state record brief.written <path> - on to prompt_how
+    state record brief.written <path> - back to architect, the architect loop's next round
   fuel: low
   Researchers: 0 of 10 used, 10 left
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Brief: write the prompt for an engineer or a 10x to a markdown file in your notes directory, named `prompt-` and its topic, as the skill says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
 
-== prompt_how
-RUN one option below
-  at prompt_how: a branch you pick
-  next: take one option below, then state next
+== spawn/brief
+RUN state record spawn/brief.written <path>
+  at spawn/brief: a step you run
+  next: do the task below, run the option that fits its result, then state next
   options:
-    state record prompt_how.give - back to architect, the architect loop's next round
-    state record prompt_how.spawn - on to spawn_delegates
+    state record spawn/brief.written <path> - on to spawn_delegates
   fuel: low
   Researchers: 0 of 10 used, 10 left
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
-  Engineer prompts: 0 of 1 used, 1 left
-Guess the branch from the request and say which you picked. Ask the user only when the request is ambiguous, once: state ask --kind Pick <question>, with your guess as the recommended option. Then record the branch.
+  Spawned engineers: 0 of 1 used, 1 left
+Brief: write the prompt for an engineer or a 10x to a markdown file in your notes directory, named `prompt-` and its topic, as the skill says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
 
 == spawn_delegates
 RUN state brief engineer
@@ -377,7 +390,7 @@ RUN state brief engineer
   Researchers: 0 of 10 used, 10 left
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 
 == 10x/brief
 RUN state record 10x/brief.written <path>
@@ -389,7 +402,7 @@ RUN state record 10x/brief.written <path>
   Researchers: 0 of 10 used, 10 left
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Brief: write the prompt for an engineer or a 10x to a markdown file in your notes directory, named `prompt-` and its topic, as the skill says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
 
 == review/reviewers
@@ -435,7 +448,7 @@ RUN one option below
   Researchers: 0 of 60 used, 60 left
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, run `state record discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At any Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
 Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --topic <topic> --label <level> --tier core|useful|archive '<finding>'`. Then run `state record explain.done`.
 Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, merging groups to fit your Researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as your role says. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and earlier notes paths.
@@ -451,7 +464,7 @@ RUN end your turn
   Researchers: 0 of 60 used, 60 left
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 
 == architect/notes
 RUN state record architect/notes.done
@@ -463,7 +476,7 @@ RUN state record architect/notes.done
   Researchers: 0 of 60 used, 60 left
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Notes: merge every researcher's hand-back into your notes, each fact once, then run its `done` option.
 
 == architect/research
@@ -477,7 +490,7 @@ SPAWN researcher background: no
   Researchers: 0 of 60 used, 60 left
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, merging groups to fit your Researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as your role says. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and earlier notes paths.
 
 == discuss
@@ -491,7 +504,7 @@ RUN one option below
   Researchers: 0 of 60 used, 60 left
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, run `state record discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At any Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
 
 == explain
@@ -504,7 +517,7 @@ RUN state record explain.done
   Researchers: 0 of 60 used, 60 left
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --topic <topic> --label <level> --tier core|useful|archive '<finding>'`. Then run `state record explain.done`.
 
 == review/review_code
@@ -518,7 +531,7 @@ SPAWN review-lead background: no
   Researchers: 0 of 60 used, 60 left
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Review: spawn a review-lead on the code the talk names, in the background or not as its SPAWN line says; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Review the code, branch or PR your prompt names, as your role says, and hand back the findings.
 
 == derisk
@@ -691,7 +704,7 @@ RUN state record adopt.done
   Researchers: 0 of 60 used, 60 left
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Finalize: the design is confirmed; back to the talk.
 
 == deliver
@@ -706,7 +719,7 @@ RUN one option below
   Researchers: 0 of 60 used, 60 left
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Guess the branch from the request and say which you picked. Ask the user only when the request is ambiguous, once: state ask --kind Pick <question>, with your guess as the recommended option. Then record the branch.
 
 == ticket
@@ -719,7 +732,7 @@ RUN state record ticket.written <url>
   Researchers: 0 of 60 used, 60 left
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Issue: write the design so far into the issue the request named, or a new one, as the skill says. Then run `state record ticket.written <url>`.
 
 == doc
@@ -732,7 +745,7 @@ RUN state record doc.written <path>
   Researchers: 0 of 60 used, 60 left
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Doc: write or edit a markdown file where the user asks, in the repo or the notes directory, as the skill says. Commit only when the user asks. Then run `state record doc.written <path>`.
 
 == prompt_kind
@@ -741,12 +754,26 @@ RUN one option below
   next: take one option below, then state next
   options:
     state record prompt_kind.10x - on to 10x/brief
-    state record prompt_kind.engineer - on to brief
+    state record prompt_kind.engineer - on to prompt_how
   fuel: balanced
   Researchers: 0 of 60 used, 60 left
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
+Guess the branch from the request and say which you picked. Ask the user only when the request is ambiguous, once: state ask --kind Pick <question>, with your guess as the recommended option. Then record the branch.
+
+== prompt_how
+RUN one option below
+  at prompt_how: a branch you pick
+  next: take one option below, then state next
+  options:
+    state record prompt_how.give - on to brief
+    state record prompt_how.spawn - on to spawn/brief
+  fuel: balanced
+  Researchers: 0 of 60 used, 60 left
+  Discussion questions: 0 of 200 used, 200 left
+  Reviewers: 0 of 10 used, 10 left
+  Spawned engineers: 0 of 1 used, 1 left
 Guess the branch from the request and say which you picked. Ask the user only when the request is ambiguous, once: state ask --kind Pick <question>, with your guess as the recommended option. Then record the branch.
 
 == brief
@@ -754,27 +781,26 @@ RUN state record brief.written <path>
   at brief: a step you run
   next: do the task below, run the option that fits its result, then state next
   options:
-    state record brief.written <path> - on to prompt_how
+    state record brief.written <path> - back to architect, the architect loop's next round
   fuel: balanced
   Researchers: 0 of 60 used, 60 left
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Brief: write the prompt for an engineer or a 10x to a markdown file in your notes directory, named `prompt-` and its topic, as the skill says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
 
-== prompt_how
-RUN one option below
-  at prompt_how: a branch you pick
-  next: take one option below, then state next
+== spawn/brief
+RUN state record spawn/brief.written <path>
+  at spawn/brief: a step you run
+  next: do the task below, run the option that fits its result, then state next
   options:
-    state record prompt_how.give - back to architect, the architect loop's next round
-    state record prompt_how.spawn - on to spawn_delegates
+    state record spawn/brief.written <path> - on to spawn_delegates
   fuel: balanced
   Researchers: 0 of 60 used, 60 left
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
-  Engineer prompts: 0 of 1 used, 1 left
-Guess the branch from the request and say which you picked. Ask the user only when the request is ambiguous, once: state ask --kind Pick <question>, with your guess as the recommended option. Then record the branch.
+  Spawned engineers: 0 of 1 used, 1 left
+Brief: write the prompt for an engineer or a 10x to a markdown file in your notes directory, named `prompt-` and its topic, as the skill says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
 
 == spawn_delegates
 RUN state brief engineer
@@ -786,7 +812,7 @@ RUN state brief engineer
   Researchers: 0 of 60 used, 60 left
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 
 == 10x/brief
 RUN state record 10x/brief.written <path>
@@ -798,7 +824,7 @@ RUN state record 10x/brief.written <path>
   Researchers: 0 of 60 used, 60 left
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Brief: write the prompt for an engineer or a 10x to a markdown file in your notes directory, named `prompt-` and its topic, as the skill says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
 
 == review/reviewers
@@ -844,7 +870,7 @@ RUN one option below
   Researchers: 0 of 200 used, 200 left
   Discussion questions: 0 of 500 used, 500 left
   Reviewers: 0 of 30 used, 30 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, run `state record discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At any Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
 Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --topic <topic> --label <level> --tier core|useful|archive '<finding>'`. Then run `state record explain.done`.
 Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, merging groups to fit your Researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as your role says. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and earlier notes paths.
@@ -860,7 +886,7 @@ RUN end your turn
   Researchers: 0 of 200 used, 200 left
   Discussion questions: 0 of 500 used, 500 left
   Reviewers: 0 of 30 used, 30 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 
 == architect/notes
 RUN state record architect/notes.done
@@ -872,7 +898,7 @@ RUN state record architect/notes.done
   Researchers: 0 of 200 used, 200 left
   Discussion questions: 0 of 500 used, 500 left
   Reviewers: 0 of 30 used, 30 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Notes: merge every researcher's hand-back into your notes, each fact once, then run its `done` option.
 
 == architect/research
@@ -886,7 +912,7 @@ SPAWN researcher background: no
   Researchers: 0 of 200 used, 200 left
   Discussion questions: 0 of 500 used, 500 left
   Reviewers: 0 of 30 used, 30 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, merging groups to fit your Researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as your role says. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and earlier notes paths.
 
 == discuss
@@ -900,7 +926,7 @@ RUN one option below
   Researchers: 0 of 200 used, 200 left
   Discussion questions: 0 of 500 used, 500 left
   Reviewers: 0 of 30 used, 30 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, run `state record discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At any Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
 
 == explain
@@ -913,7 +939,7 @@ RUN state record explain.done
   Researchers: 0 of 200 used, 200 left
   Discussion questions: 0 of 500 used, 500 left
   Reviewers: 0 of 30 used, 30 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --topic <topic> --label <level> --tier core|useful|archive '<finding>'`. Then run `state record explain.done`.
 
 == review/review_code
@@ -927,7 +953,7 @@ SPAWN review-lead background: no
   Researchers: 0 of 200 used, 200 left
   Discussion questions: 0 of 500 used, 500 left
   Reviewers: 0 of 30 used, 30 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Review: spawn a review-lead on the code the talk names, in the background or not as its SPAWN line says; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Review the code, branch or PR your prompt names, as your role says, and hand back the findings.
 
 == derisk
@@ -1100,7 +1126,7 @@ RUN state record adopt.done
   Researchers: 0 of 200 used, 200 left
   Discussion questions: 0 of 500 used, 500 left
   Reviewers: 0 of 30 used, 30 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Finalize: the design is confirmed; back to the talk.
 
 == deliver
@@ -1115,7 +1141,7 @@ RUN one option below
   Researchers: 0 of 200 used, 200 left
   Discussion questions: 0 of 500 used, 500 left
   Reviewers: 0 of 30 used, 30 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Guess the branch from the request and say which you picked. Ask the user only when the request is ambiguous, once: state ask --kind Pick <question>, with your guess as the recommended option. Then record the branch.
 
 == ticket
@@ -1128,7 +1154,7 @@ RUN state record ticket.written <url>
   Researchers: 0 of 200 used, 200 left
   Discussion questions: 0 of 500 used, 500 left
   Reviewers: 0 of 30 used, 30 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Issue: write the design so far into the issue the request named, or a new one, as the skill says. Then run `state record ticket.written <url>`.
 
 == doc
@@ -1141,7 +1167,7 @@ RUN state record doc.written <path>
   Researchers: 0 of 200 used, 200 left
   Discussion questions: 0 of 500 used, 500 left
   Reviewers: 0 of 30 used, 30 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Doc: write or edit a markdown file where the user asks, in the repo or the notes directory, as the skill says. Commit only when the user asks. Then run `state record doc.written <path>`.
 
 == prompt_kind
@@ -1150,12 +1176,26 @@ RUN one option below
   next: take one option below, then state next
   options:
     state record prompt_kind.10x - on to 10x/brief
-    state record prompt_kind.engineer - on to brief
+    state record prompt_kind.engineer - on to prompt_how
   fuel: max
   Researchers: 0 of 200 used, 200 left
   Discussion questions: 0 of 500 used, 500 left
   Reviewers: 0 of 30 used, 30 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
+Guess the branch from the request and say which you picked. Ask the user only when the request is ambiguous, once: state ask --kind Pick <question>, with your guess as the recommended option. Then record the branch.
+
+== prompt_how
+RUN one option below
+  at prompt_how: a branch you pick
+  next: take one option below, then state next
+  options:
+    state record prompt_how.give - on to brief
+    state record prompt_how.spawn - on to spawn/brief
+  fuel: max
+  Researchers: 0 of 200 used, 200 left
+  Discussion questions: 0 of 500 used, 500 left
+  Reviewers: 0 of 30 used, 30 left
+  Spawned engineers: 0 of 1 used, 1 left
 Guess the branch from the request and say which you picked. Ask the user only when the request is ambiguous, once: state ask --kind Pick <question>, with your guess as the recommended option. Then record the branch.
 
 == brief
@@ -1163,27 +1203,26 @@ RUN state record brief.written <path>
   at brief: a step you run
   next: do the task below, run the option that fits its result, then state next
   options:
-    state record brief.written <path> - on to prompt_how
+    state record brief.written <path> - back to architect, the architect loop's next round
   fuel: max
   Researchers: 0 of 200 used, 200 left
   Discussion questions: 0 of 500 used, 500 left
   Reviewers: 0 of 30 used, 30 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Brief: write the prompt for an engineer or a 10x to a markdown file in your notes directory, named `prompt-` and its topic, as the skill says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
 
-== prompt_how
-RUN one option below
-  at prompt_how: a branch you pick
-  next: take one option below, then state next
+== spawn/brief
+RUN state record spawn/brief.written <path>
+  at spawn/brief: a step you run
+  next: do the task below, run the option that fits its result, then state next
   options:
-    state record prompt_how.give - back to architect, the architect loop's next round
-    state record prompt_how.spawn - on to spawn_delegates
+    state record spawn/brief.written <path> - on to spawn_delegates
   fuel: max
   Researchers: 0 of 200 used, 200 left
   Discussion questions: 0 of 500 used, 500 left
   Reviewers: 0 of 30 used, 30 left
-  Engineer prompts: 0 of 1 used, 1 left
-Guess the branch from the request and say which you picked. Ask the user only when the request is ambiguous, once: state ask --kind Pick <question>, with your guess as the recommended option. Then record the branch.
+  Spawned engineers: 0 of 1 used, 1 left
+Brief: write the prompt for an engineer or a 10x to a markdown file in your notes directory, named `prompt-` and its topic, as the skill says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
 
 == spawn_delegates
 RUN state brief engineer
@@ -1195,7 +1234,7 @@ RUN state brief engineer
   Researchers: 0 of 200 used, 200 left
   Discussion questions: 0 of 500 used, 500 left
   Reviewers: 0 of 30 used, 30 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 
 == 10x/brief
 RUN state record 10x/brief.written <path>
@@ -1207,7 +1246,7 @@ RUN state record 10x/brief.written <path>
   Researchers: 0 of 200 used, 200 left
   Discussion questions: 0 of 500 used, 500 left
   Reviewers: 0 of 30 used, 30 left
-  Engineer prompts: 0 of 1 used, 1 left
+  Spawned engineers: 0 of 1 used, 1 left
 Brief: write the prompt for an engineer or a 10x to a markdown file in your notes directory, named `prompt-` and its topic, as the skill says. Then run its `written` option with the file's path: the prompt is printed for the user, or handed to the child engineer spawned on it.
 
 == review/reviewers

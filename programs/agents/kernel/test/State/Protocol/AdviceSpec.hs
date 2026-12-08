@@ -490,6 +490,21 @@ spec = describe "State.Protocol.Advice" $ do
 
     describe "the architect" $ do
         let architectRun = architectOf . (knobs Balanced <>)
+            -- An engineer's prompt picked to spawn on, then written.
+            spawned =
+                [ Took mempty (pickOf "architect" "prompt")
+                , Took mempty (pickOf "prompt_kind" "engineer")
+                , Took mempty (pickOf "prompt_how" "spawn")
+                , tookIn (scopePath "spawn") (BriefWritten "/n/p.md")
+                ]
+            spawnedChild = [Spawned (Child (runId "c1") Untasked "/wt/c1")]
+            -- An engineer's prompt picked to give, then written.
+            given =
+                [ Took mempty (pickOf "architect" "prompt")
+                , Took mempty (pickOf "prompt_kind" "engineer")
+                , Took mempty (pickOf "prompt_how" "give")
+                , stepTook (BriefWritten "/n/p.md")
+                ]
         it "asks the architect's Fuel first, as the engineer's" $
             next noFacts (architectOf []) `shouldBe` next noFacts (runAt [])
 
@@ -552,34 +567,32 @@ spec = describe "State.Protocol.Advice" $ do
                     , "state record prompt_kind.engineer"
                     ]
 
-        it "writes an engineer's prompt with no confirm, then gives it or spawns on it" $
-            let engineerPrompt =
+        it
+            "asks whether to give an engineer's prompt or spawn on it, then has it written"
+            $ let engineerPrompt =
                     [ Took mempty (pickOf "architect" "prompt")
                     , Took mempty (pickOf "prompt_kind" "engineer")
                     ]
-             in ( next noFacts (architectRun engineerPrompt)
-                , next
-                    noFacts
-                    (architectRun (engineerPrompt <> [stepTook (BriefWritten "/n/p.md")]))
-                )
-                    `shouldBe` ( offering ["state record brief.written <path>"]
-                               , offering
+                  how way = engineerPrompt <> [Took mempty (pickOf "prompt_how" way)]
+               in ( next noFacts (architectRun engineerPrompt)
+                  , next noFacts (architectRun (how "give"))
+                  , next noFacts (architectRun (how "spawn"))
+                  )
+                    `shouldBe` ( offering
                                     [ "state record prompt_how.give"
                                     , "state record prompt_how.spawn"
                                     ]
+                               , offering ["state record brief.written <path>"]
+                               , offering ["state record spawn/brief.written <path>"]
                                )
 
         it "briefs a child engineer on its prompt, with no confirm" $
-            next
-                noFacts
-                ( architectRun
-                    [ Took mempty (pickOf "architect" "prompt")
-                    , Took mempty (pickOf "prompt_kind" "engineer")
-                    , stepTook (BriefWritten "/n/p.md")
-                    , Took mempty (pickOf "prompt_how" "spawn")
-                    ]
-                )
+            next noFacts (architectRun spawned)
                 `shouldBe` offering ["state brief engineer"]
+
+        it "gives a second engineer's prompt after a spawn with no extend" $
+            next noFacts (architectRun (spawned <> spawnedChild <> given <> take 3 given))
+                `shouldBe` offering ["state record brief.written <path>"]
 
         it "gives a 10x's prompt only, back at the talk once written" $
             let tenX =

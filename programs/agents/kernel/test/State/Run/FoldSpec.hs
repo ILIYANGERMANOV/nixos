@@ -2214,14 +2214,33 @@ architectRun = describe "the architect's run" $ do
                 forward = architect briefed >>= (`forwardRefused` qid)
             [ruled, forward]
                 `shouldBe` [Right (), Left (NotAllowed (ConfirmedRules qid Design))]
+
+    it "gives any number of engineer prompts in one run with no extend" . hedgehog $ do
+        n <- forAll (Gen.int (Range.linear 2 5))
+        evalEither (architect (spawnedChild <> concat (replicate n givenPrompt)))
+            *> success
+
+    it "refuses a second spawned engineer until the user extends" $ do
+        let spawnAgain = take 4 spawnedChild
+        ( outOf "Spawned engineers" 1 (architect (spawnedChild <> spawnAgain))
+            , void (architect (spawnedChild <> [Extended "the user goes on"] <> spawnAgain))
+            )
+            `shouldBe` (True, Right ())
   where
     -- An engineer's prompt written, and a child spawned on it with no confirm.
     spawnedChild =
         [ Took mempty (pickOf "architect" "prompt")
         , Took mempty (pickOf "prompt_kind" "engineer")
-        , stepTook (BriefWritten "/n/prompt-store.md")
         , Took mempty (pickOf "prompt_how" "spawn")
+        , tookIn (scopePath "spawn") (BriefWritten "/n/prompt-store.md")
         , Spawned (Child (runId "c1") Untasked "/wt/c1")
+        ]
+    -- An engineer's prompt written and given to the user, back at the talk.
+    givenPrompt =
+        [ Took mempty (pickOf "architect" "prompt")
+        , Took mempty (pickOf "prompt_kind" "engineer")
+        , Took mempty (pickOf "prompt_how" "give")
+        , stepTook (BriefWritten "/n/prompt.md")
         ]
     architect events =
         replay

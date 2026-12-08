@@ -352,9 +352,10 @@ Each step is a state; `state next` names the one you are in.
 | deliver | you | doc: doc; issue: ticket; notes: architect |
 | ticket | you | written: architect |
 | doc | you | written: architect |
-| prompt_kind | you | 10x: 10x/brief; engineer: brief |
-| brief | you | written: prompt_how |
-| prompt_how | you | give: architect; spawn: spawn_delegates |
+| prompt_kind | you | 10x: 10x/brief; engineer: prompt_how |
+| prompt_how | you | give: brief; spawn: spawn/brief |
+| brief | you | written: architect |
+| spawn/brief | you | written: spawn_delegates |
 | spawn_delegates | fan-out | spawned: architect |
 | 10x/brief | you | written: architect |
 | review/reviewers | await | done: delegates; handed_back: review/reviewers |

@@ -40,11 +40,13 @@ import State.Step.Fuel (FuelStep (Fuel), Sing (Fuel))
 import State.Step.Plan (PlanStep (Adopt), Sing (Adopt))
 import State.Step.Ticket (Sing (..), TicketStep (..))
 
-{- | One engineer's prompt per run: the cap counts them, as a 'Fork' of a
-whole flow takes no cap. Another needs the user's yes. Each fork sits in a
-scope with its 'Await', as a group is named in its scope. A 10x's prompt is
-only given, so it takes no cap; its 'Brief' sits in a scope, as one step
-drawn twice in a scope is one state. The architect forks no 10x.
+{- | One spawned engineer per run: the cap counts the spawn arm's 'Brief',
+as a 'Fork' of a whole flow takes no cap. Another needs the user's yes.
+Given prompts, an engineer's or a 10x's, take no cap, so one run yields many.
+So the agent picks give or spawn before it writes the prompt. Each fork sits
+in a scope with its 'Await', as a group is named in its scope; the spawn
+arm's and the 10x's 'Brief' each sit in a scope, as one step drawn twice in
+a scope is one state. The architect forks no 10x.
 -}
 architect :: Flow (HandleS PickE ArchitectS) 'Ctx 'Nothing ('List 'PR)
 architect =
@@ -66,10 +68,15 @@ architect =
                     :-> choice
                         "prompt_kind"
                         ( #engineer
-                            :-> upTo 1 Extend (Step Brief)
-                            :> choice
+                            :-> choice
                                 "prompt_how"
-                                (#give :-> Id :& #spawn :-> Fork delegates engineer :& End)
+                                ( #give
+                                    :-> Do Brief
+                                    :& #spawn
+                                    :-> Scope "spawn" (upTo 1 Extend (Step Brief))
+                                    :> Fork delegates engineer
+                                    :& End
+                                )
                             :& #10x
                             :-> Scope "10x" (Do Brief)
                             :& End
@@ -104,11 +111,13 @@ type ArchitectS =
                  , ChoiceS
                     'Ctx
                     '[ '("engineer", 'Ctx), '("10x", 'Ctx)]
-                    '[ CappedS (DoS Brief)
-                        :>> ChoiceS
-                                'Ctx
-                                '[ '("give", 'Ctx), '("spawn", 'Ctx)]
-                                '[IdS, ForkS (HandleS PickE EngineerS)]
+                    '[ ChoiceS
+                        'Ctx
+                        '[ '("give", 'Ctx), '("spawn", 'Ctx)]
+                        '[ DoS Brief
+                         , ScopeS (CappedS (DoS Brief))
+                            :>> ForkS (HandleS PickE EngineerS)
+                         ]
                      , ScopeS (DoS Brief)
                      ]
                  ]
