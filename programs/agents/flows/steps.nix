@@ -300,7 +300,7 @@ in
     derisk_research = {
       runner = "researcher";
       lead = "Derisk: spawn one skeptic first, ${spawnMode}, naming the notes so far; then a researcher per fact group it opens, merging groups to fit your Derisk researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each one's task:";
-      task = "Derisk the research before the plan is written, as your role says: a skeptic runs a pre-mortem on the notes, a researcher answers the fact group your prompt names. ${researchPrompt "the notes paths so far"}";
+      task = "Derisk the work before it is decided, as your role says: a skeptic runs a pre-mortem on the notes, a researcher answers the fact group your prompt names. ${researchPrompt "the notes paths so far"}";
       tools = [
         "read"
         "shell"

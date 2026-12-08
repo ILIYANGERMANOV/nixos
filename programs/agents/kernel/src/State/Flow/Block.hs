@@ -11,6 +11,8 @@ module State.Flow.Block (
     derisk,
     deriskName,
     DeriskS,
+    risk,
+    RiskS,
     researchLoop,
     ResearchLoopS,
     discuss,
@@ -105,18 +107,14 @@ gatherName = "gather"
 type GatherS =
     ResearchLoopS Research '[ '("interview", 'Ctx)] '[CappedS (DoS Interview)]
 
-{- | The gathering's pre-mortem: assume the plan failed and ask why. Its
-first spawn is a skeptic, then researchers for the facts it opens; its
-interview asks what the gathering's interview skipped. It never skips,
-and its caps are half the gathering's researchers and half the plan
-questions ('halved'), so neither can drift from its source.
+{- | The gathering's 'risk' pre-mortem, plus an interview that asks what the
+gathering's interview skipped. It never skips, and the interview's cap is
+half the plan questions ('halved'), so it cannot drift from its source.
 -}
 derisk :: Flow DeriskS 'Ctx 'Nothing 'Ctx
 derisk =
-    researchLoop
+    risk
         deriskName
-        DeriskResearch
-        (halved 1 gatherResearchers)
         ( #interview
             :-> Capped (halved 5 planQuestions) Extend (Step DeriskInterview)
             :& End
@@ -126,11 +124,28 @@ derisk =
 deriskName :: Name
 deriskName = "derisk"
 
-type DeriskS =
-    ResearchLoopS
-        DeriskResearch
-        '[ '("interview", 'Ctx)]
-        '[CappedS (DoS DeriskInterview)]
+type DeriskS = RiskS '[ '("interview", 'Ctx)] '[CappedS (DoS DeriskInterview)]
+
+{- | The pre-mortem named @name@: assume the work failed and ask why. Its
+first spawn is a skeptic, then researchers for the facts it opens, then the
+other actions. Its researcher cap is half the gathering's ('halved'), so it
+cannot drift from its source.
+-}
+risk ::
+    ( Summands ('("enough", 'Ctx) ': '("research", 'Ctx) ': ss)
+    , Over 'Ctx ss
+    , PickLabels
+        ('("enough", 'Ctx) ': '("research", 'Ctx) ': ss)
+        ('("enough", 'Ctx) ': '("research", 'Ctx) ': ss)
+    , Typeable ss
+    ) =>
+    Name ->
+    Branches bs ss 'Nothing 'Ctx ->
+    Flow (RiskS ss bs) 'Ctx 'Nothing 'Ctx
+risk name = researchLoop name DeriskResearch (halved 1 gatherResearchers)
+
+type RiskS :: [(Symbol, Ty)] -> [Shape] -> Shape
+type RiskS ss bs = ResearchLoopS DeriskResearch ss bs
 
 {- | Half of each level's cap, never below @least@. A per-group cap stays
 per group: the kernel counts no groups, so its row's prose says the half.
