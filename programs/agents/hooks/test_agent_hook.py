@@ -956,6 +956,38 @@ def test_a_hook_after_a_deny_sees_the_input_the_allowing_hooks_rewrote() -> None
     assert result == Deny("no", "rewritten")
 
 
+@pytest.mark.parametrize(
+    ("rewritten", "provider"),
+    [
+        pytest.param({"prompt": "rewritten"}, None, id="model dropped"),
+        pytest.param(
+            {"prompt": "rewritten", "model": "glm-5.1"}, "zai", id="model kept"
+        ),
+    ],
+)
+def test_a_rewrite_keeps_the_provider_only_while_input_names_a_model(
+    rewritten: dict[str, Json], provider: str | None
+) -> None:
+    spawn = replace(
+        SPAWN,
+        input={"prompt": "brief", "model": "glm-5"},
+        provider=ProviderName("zai"),
+    )
+
+    def run(hook: Hook, event: BeforeTool) -> Verdict:
+        match hook.name, parse_event(emit_event(event)):
+            case "rewrite", _:
+                return Allow(updated_input=rewritten)
+            case _, BeforeTool(provider=seen):
+                return Allow(context=str(seen))
+            case _, parsed:
+                raise AssertionError(parsed)
+
+    result = dispatch_verdict([hook("rewrite"), hook("after")], spawn, run)
+
+    assert result == Allow(str(provider), rewritten)
+
+
 def test_no_hooks_allow() -> None:
     assert dispatch_verdict([], SPAWN, lambda _, __: Deny("unreachable")) == Allow()
 

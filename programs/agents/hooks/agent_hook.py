@@ -532,10 +532,14 @@ def matches(hook: Hook, event: Event) -> bool:
 
 
 def threaded(event: BeforeTool, verdict: Verdict) -> BeforeTool:
-    """The event the next hook sees: `event`'s input, as `verdict` rewrote it."""
+    """The event the next hook sees: `event`'s input, as `verdict` rewrote it.
+    The provider is that of `input.model`: a rewrite that drops the model
+    drops it too."""
     match verdict:
-        case Allow(updated_input=dict() as updated):
+        case Allow(updated_input={"model": str()} as updated):
             return replace(event, input=updated)
+        case Allow(updated_input=dict() as updated):
+            return replace(event, input=updated, provider=None)
         case Allow() | Deny():
             return event
 
