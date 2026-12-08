@@ -607,7 +607,6 @@ def test_a_leading_slash_anchors_a_glob_at_the_root(
         ),
         ("---\ndescription: x\npaths:\n- a\n- 'b' # c\nother: y\n---\n", ["a", "b"]),
         ("---\npaths: src/*.{ts,tsx}, lib/**\n---\n", ["src/*.{ts,tsx}", "lib/**"]),
-        ('---\npaths: ["a/**", b]\n---\n', ["a/**", "b"]),
         ("# no frontmatter\npaths:\n  - a\n", None),
         ("---\npaths:\n---\n", None),
         ("---\npaths:\n  - a\n", None),
@@ -637,7 +636,6 @@ def test_paths_written_as_a_yaml_block_list_parse_back(
     assert rule_paths("\n".join(["---", "paths:", *lines, "---", "body"])) == paths
 
 
-@given(globs.filter(lambda paths: not paths[0].startswith("[")))
+@given(globs)
 def test_paths_written_as_a_comma_string_parse_back(paths: list[str]) -> None:
-    # A value opening with `[` is a YAML flow list, not a comma string.
     assert rule_paths(f"---\npaths: {', '.join(paths)}\n---\n") == paths

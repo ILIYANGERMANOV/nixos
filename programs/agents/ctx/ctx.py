@@ -561,13 +561,9 @@ def block_list(lines: list[str]) -> list[str]:
 
 
 def comma_list(value: str) -> list[str]:
-    """`a, b`, `"a, b"` or a flow list `[a, "b"]`; a comma inside `{}` is a
-    brace group's, not a separator."""
-    match value:
-        case flow if flow.startswith("[") and flow.endswith("]"):
-            parts = [scalar(p) for p in top_level_split(flow[1:-1])]
-        case _:
-            parts = [p.strip() for p in top_level_split(scalar(value))]
+    """`a, b` or `"a, b"`; a comma inside `{}` is a brace group's, not a
+    separator."""
+    parts = [p.strip() for p in top_level_split(scalar(value))]
     return [part for part in parts if part]
 
 
@@ -613,7 +609,7 @@ def matches(pattern: str, path: str) -> bool:
 
 
 def matches_one(pattern: str, path: PurePosixPath) -> bool:
-    glob = pattern.removeprefix("/").replace("\\[", "[[]").replace("\\]", "[]]")
+    glob = pattern.removeprefix("/").replace("\\[", "[[]")
     match (glob, "/" in pattern):
         case ("", _):
             return False
@@ -691,9 +687,6 @@ def generated(repo: Path, tree: str, names: list[bytes]) -> bytes:
         _ = git(repo, "read-tree", tree, env=env)
         out = git(
             repo,
-            # A user-wide attributes file must not change what a folder holds.
-            "-c",
-            "core.attributesFile=/dev/null",
             "check-attr",
             "--cached",
             "--stdin",
