@@ -85,8 +85,8 @@ in
   };
 
   # checks.opencode-headless: the review flavor, headless without browser QA,
-  # runs a scripted model's tool call to the end with nobody there. See
-  # check-headless.sh.
+  # runs a scripted lead and reviewer, each on its own model, to the end with
+  # nobody there. See check-headless.sh.
   checkHeadless =
     pkgs.runCommand "opencode-headless-check"
       {
