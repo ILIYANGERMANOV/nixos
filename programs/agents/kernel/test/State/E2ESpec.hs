@@ -1111,6 +1111,22 @@ spec = describe "the state binary" $ do
             tasks <- state bin repo ["tasks"]
             (tasks.code, tasks.err) `shouldBe` (0, [])
 
+        it
+            "reads a store holding a review run of the retired tier, group and judge steps: report and dump work"
+            $ \repo -> do
+                _ <- drive bin repo []
+                -- The rows ReplaySpec folds: resume's refusal of them is pinned there.
+                rows <- Text.lines <$> Text.readFile "test/golden/replay/review-judged.jsonl"
+                SQLite.withConnection (storeOf repo) $ \c ->
+                    SQLite.execute_
+                        c
+                        "INSERT INTO runs (id, flow, notes_dir, created_at) VALUES ('old-review', 'review', '/elsewhere/old-review','2026-11-13T00:00:00.000Z')"
+                for_ (zip [1 ..] rows) (uncurry (appendByHand repo "old-review") . fmap olderOf)
+                reports <- traverse (\name -> state bin repo ["report", name]) ["runs", "steps"]
+                [(ran.code, ran.err) | ran <- reports] `shouldBe` replicate 2 (0, [])
+                oldRows <- dumpOf bin repo "old-review"
+                length oldRows `shouldBe` length rows
+
         it "keeps kernel.db byte for byte, its runs written to kernel-v2.db" $ \repo -> do
             let old = takeDirectory (storeOf repo) </> "kernel.db"
                 bytes = "SQLite format 3\NULan older kernel's store"
@@ -5099,6 +5115,16 @@ storedRows repo run = SQLite.withConnection (storeOf repo) $ \c ->
 
 -- | An event row's payload version, type and data.
 data OlderEvent = OlderEvent Int Text Text
+
+-- | The version, type and data of a @state dump@ line.
+olderOf :: Text -> OlderEvent
+olderOf line = case Aeson.decodeStrictText line of
+    Just (Object row)
+        | Just (Number version) <- KeyMap.lookup "schema_version" row
+        , Just (String kind) <- KeyMap.lookup "type" row
+        , Just payload <- KeyMap.lookup "data" row ->
+            OlderEvent (round version) kind (decodeUtf8 (LBS8.toStrict (encode payload)))
+    _ -> error ("not a dump line: " <> Text.unpack line)
 
 -- | An event of payload version 2, which this kernel does not read.
 olderEvent :: OlderEvent
