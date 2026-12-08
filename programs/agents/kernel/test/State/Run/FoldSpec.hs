@@ -281,6 +281,26 @@ spec = describe "State.Run.Fold" $ do
         it "takes the same shard planned again as a no-op" $
             reviewed [plannedFor "src/Api.hs", plannedFor "src/Api.hs"]
                 `shouldBe` reviewed [plannedFor "src/Api.hs"]
+        let readIn shard = FileReviewed (GroupId 1) shard (Review.path "src/Api.hs")
+            raisedIn shard =
+                FindingRaised
+                    shard
+                    ( Review.findingAt
+                        "1.blockers.1"
+                        (Review.InFile (Review.path "src/Api.hs"))
+                        Review.Major
+                    )
+        it "refuses a file read in a shard the lead never planned" $
+            reviewed [readIn (Log.Planned api)]
+                `shouldBe` Left (ReviewRefused (Log.UnknownShard api))
+        it "refuses a finding raised in a shard the lead never planned" $
+            reviewed [raisedIn (Log.Planned api)]
+                `shouldBe` Left (ReviewRefused (Log.UnknownShard api))
+        it "takes a file read and a finding raised in a planned shard" $
+            Map.keys . (.found)
+                <$> reviewed
+                    [plannedFor "src/Api.hs", readIn (Log.Planned api), raisedIn (Log.Planned api)]
+                `shouldBe` Right [fid]
 
     describe "the 10x's fan-out" $ do
         let tenXLog events = logOf (Started (startOf TenX (ByUser OwnPr)) :| events)

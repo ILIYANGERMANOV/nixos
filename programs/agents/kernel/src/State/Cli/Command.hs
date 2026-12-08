@@ -2553,6 +2553,11 @@ explain g fuel at = \case
                 (shardIdText shard)
                 "another shard holds this id already: a shard id is planned once"
                 goOn
+        Log.UnknownShard shard ->
+            refused
+                (shardIdText shard)
+                "the review planned no such shard: a file is read or a finding raised in a planned one"
+                goOn
     -- The command that judges them varies by step: the requirements file names each to judge.
     Unjudged event missing ->
         refused
@@ -3119,6 +3124,7 @@ refusalCode =
                 Log.UnknownFinding {} -> "unknown_finding"
                 Log.FindingTaken {} -> "finding_id_taken"
                 Log.ShardTaken {} -> "shard_id_taken"
+                Log.UnknownShard {} -> "unknown_shard"
             Unjudged {} -> "requirement_unjudged"
             Ungroupable _ inner -> case inner of
                 Requirement.NotLive {} -> "grouped_not_live"

@@ -165,6 +165,7 @@ import State.Run.Event (
         Overridden,
         QuestionParked,
         RuledOn,
+        ShardPlanned,
         Spawned,
         Started,
         TaskMoved,
@@ -206,9 +207,11 @@ import State.Run.EventGen (
     lineOf,
     listedOf,
     oneLine,
+    plannedShard,
     run,
     runId,
     shardId,
+    shardIds,
     start,
     started,
     stopgapKey,
@@ -821,8 +824,8 @@ repeated :: (Ord a) => [a] -> Bool
 repeated items = Set.size (Set.fromList items) < length items
 
 {- | A review's lines, each read and raise drawn from a few so some repeat, a
-finding's triages many or none, in any order: a triage only after its
-finding's first raise, as the fold takes them.
+finding's triages many or none, in any order: every shard planned first,
+and a triage only after its finding's first raise, as the fold takes them.
 -}
 genReview :: Gen [Event]
 genReview = do
@@ -839,7 +842,7 @@ genReview = do
                     <*> FindingGen.genFinding FindingGen.genFindingId FindingGen.genLocation
                 )
     let triage = FindingTriaged <$> Gen.element (Map.keys raises) <*> FindingGen.genDecision
-    afterRaised
+    (map (ShardPlanned . plannedShard) shardIds <>) . afterRaised
         <$> Gen.list
             (Range.linear 1 30)
             (Gen.choice [Gen.element reads', Gen.element (Map.elems raises), triage])
@@ -921,6 +924,7 @@ reviewRun =
     numbered
         ( started
             :| [ fuelSet Balanced
+               , ShardPlanned (plannedShard (shardId "api"))
                , FileReviewed blockers Log.WholeDiff mainHs
                , FileReviewed (GroupId 1) (Log.Planned (shardId "api")) mainHs
                , FileReviewed blockers Log.WholeDiff libHs

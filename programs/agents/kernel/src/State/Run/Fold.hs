@@ -1234,7 +1234,7 @@ applyArm g state n = \case
     -- A review's event is taken at any step: its steps log what their workers did.
     ReviewGathered origin source -> going (inReview (Right . Log.gathered origin source))
     ShardPlanned shard -> going (inReview (Log.planned shard))
-    FileReviewed reviewer shard path -> going (inReview (Right . Log.reviewed reviewer shard path))
+    FileReviewed reviewer shard path -> going (inReview (Log.reviewed reviewer shard path))
     FindingRaised shard finding -> going (inReview (Log.raised shard finding))
     FindingTriaged fid decision -> going (inReview (Log.triaged fid decision))
     -- A replay drops every void, so only an 'append' that is no 'appendTo' meets one.

@@ -73,7 +73,7 @@ import State.Review.Finding (
  )
 import State.Review.Finding qualified as Review
 import State.Review.Fixtures qualified as Review
-import State.Review.Log (bodyKindText, changeText, sourceOriginText)
+import State.Review.Log (bodyKindText, changeCaseText, sourceOriginText)
 import State.Review.Log qualified as Log
 import State.Review.Render (Hunk (..))
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
@@ -959,15 +959,7 @@ enumSpellings =
         , map relayRefusalText [minBound ..]
         , map sourceOriginText [minBound ..]
         , map bodyKindText [minBound ..]
-        , map
-            changeText
-            [ Log.Added
-            , Log.Modified
-            , Log.Deleted
-            , Log.Renamed (Review.path "a")
-            , Log.Copied (Review.path "a")
-            , Log.TypeChanged
-            ]
+        , map changeCaseText [minBound ..]
         , map severityName [minBound ..]
         , map dropReasonText dropReasons
         ]

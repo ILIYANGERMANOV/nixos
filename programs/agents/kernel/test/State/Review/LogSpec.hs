@@ -37,6 +37,7 @@ import State.Review.Log (
     ShardRef (..),
     Triage (..),
     empty,
+    planned,
     raised,
     reviewView,
     reviewed,
@@ -44,7 +45,7 @@ import State.Review.Log (
  )
 import State.Review.Render (ReviewView (..))
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
-import State.Run.EventGen (genShardRef, shardId)
+import State.Run.EventGen (genShardRef, plannedShard, shardId, shardIds)
 import State.Step.Artifact (Judgement, NonBlank)
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
@@ -63,7 +64,7 @@ spec = describe "State.Review.Log" $ do
                         )
                 repeats <- forAll (Gen.subsequence reads')
                 reordered <- forAll (Gen.shuffle (reads' <> repeats))
-                (readAll reordered).coverage === (readAll reads').coverage
+                ((.coverage) <$> readAll reordered) === ((.coverage) <$> readAll reads')
 
         it "folds findings of distinct ids the same in any order" . hedgehog $ do
             findings <-
@@ -89,11 +90,12 @@ spec = describe "State.Review.Log" $ do
         it
             "shows the facts given, the files each reviewer read, and the shards and reviewers that read one"
             $ view
-                ( readAll
-                    [ (LaneId BlockersLane, WholeDiff, limiter)
-                    , (LaneId BlockersLane, Planned (shardId "api"), api)
-                    , (GroupId 1, WholeDiff, limiter)
-                    ]
+                ( either (error . show) id $
+                    readAll
+                        [ (LaneId BlockersLane, WholeDiff, limiter)
+                        , (LaneId BlockersLane, Planned (shardId "api"), api)
+                        , (GroupId 1, WholeDiff, limiter)
+                        ]
                 )
                 `shouldBe` Right
                     ReviewView
@@ -131,15 +133,25 @@ spec = describe "State.Review.Log" $ do
             (text "the limiter is sound")
             noVerdicts
             [lockfile]
-    readAll =
-        foldl (\log' (reviewer, shard, file) -> reviewed reviewer shard file log') empty
     raise finding = either (error . show) id . raised WholeDiff finding
     decide finding decision = either (error . show) id . triaged finding.id decision
     resets = findingAt "2.blockers.1" (AtLine limiter (line 42)) Major
     leaks = findingAt "2.G1.1" (InFile (path "src/Pool.hs")) Major
 
+-- | The reads, logged after every shard 'genShardRef' names is planned.
+readAll :: [(ReviewerId, ShardRef, Path)] -> Either Refusal ReviewLog
+readAll =
+    foldM
+        (\log' (reviewer, shard, file) -> reviewed reviewer shard file log')
+        everyShard
+
+-- | The raises, logged after every shard 'genShardRef' names is planned.
 raiseAll :: [(ShardRef, Finding FindingId)] -> Either Refusal ReviewLog
-raiseAll = foldM (\log' (shard, finding) -> raised shard finding log') empty
+raiseAll = foldM (\log' (shard, finding) -> raised shard finding log') everyShard
+
+everyShard :: ReviewLog
+everyShard =
+    either (error . show) id (foldM (flip (planned . plannedShard)) empty shardIds)
 
 noVerdicts :: Map RequirementId (Judgement, NonBlank)
 noVerdicts = Map.empty

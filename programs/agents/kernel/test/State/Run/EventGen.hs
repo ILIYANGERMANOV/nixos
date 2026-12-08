@@ -49,6 +49,8 @@ module State.Run.EventGen (
     genShard,
     genSource,
     shardId,
+    shardIds,
+    plannedShard,
     genRequirementId,
     genRequirement,
     genReviewer,
@@ -144,6 +146,7 @@ import State.Protocol.Record (Option, commandOption)
 import State.Requirement (Version (..))
 import State.Requirement qualified as Requirement
 import State.Review.FindingGen qualified as Review
+import State.Review.Fixtures qualified as ReviewFixture
 import State.Review.Log qualified as Log
 import State.Review.Render (Hunk (..))
 import State.Review.Reviewer (LockedReviewer (..), Reviewer (..), reviewerId)
@@ -701,7 +704,22 @@ genSlice =
     Slice <$> genSliceId <*> Gen.list (Range.linear 0 3) genSliceId <*> genNonBlank
 
 genShardId :: Gen ShardId
-genShardId = shardId <$> Gen.element ["api", "ui", "db", "docs"]
+genShardId = Gen.element shardIds
+
+-- | Every id 'genShardId' draws.
+shardIds :: [ShardId]
+shardIds = map shardId ["api", "ui", "db", "docs"]
+
+-- | A shard planned under the id: one file, after none.
+plannedShard :: ShardId -> Log.Shard
+plannedShard shard =
+    Log.Shard
+        shard
+        (titled "a part of the diff")
+        (titled "its files change together")
+        (ReviewFixture.path "src/Main.hs" :| [])
+        []
+        []
 
 shardId :: Text -> ShardId
 shardId = either (error . show) id . newShardId

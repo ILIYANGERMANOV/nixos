@@ -26,7 +26,9 @@ module State.Review.Log (
     bodyKindText,
     DiffFile (..),
     Change (..),
-    changeText,
+    ChangeCase (..),
+    changeCase,
+    changeCaseText,
 ) where
 
 import Data.Either (partitionEithers)
@@ -80,6 +82,8 @@ data Refusal
       FindingTaken FindingId
     | -- | Another shard under an id a shard holds already: an id is planned once.
       ShardTaken ShardId
+    | -- | A file read or a finding raised in a shard the lead never planned.
+      UnknownShard ShardId
     deriving stock (Eq, Show)
 
 gathered :: SourceOrigin -> Source -> ReviewLog -> ReviewLog
@@ -91,28 +95,42 @@ planned shard log' =
     (\plan -> log' {plan})
         <$> loggedOnce (ShardTaken shard.id) id shard.id shard log'.plan
 
-{- | The reviewer read the file in the shard. Coverage is a set: any order
-or repeat of the same reads gives the same coverage.
+{- | The reviewer read the file in the shard, the whole diff or a planned
+one. Coverage is a set: any order or repeat of the same reads gives the
+same coverage.
 -}
-reviewed :: ReviewerId -> ShardRef -> Path -> ReviewLog -> ReviewLog
+reviewed ::
+    ReviewerId -> ShardRef -> Path -> ReviewLog -> Either Refusal ReviewLog
 reviewed reviewer shard path log' =
     log'
         { coverage =
             Map.insertWith Set.union (reviewer, shard) (Set.singleton path) log'.coverage
         }
+        <$ inPlan shard log'.plan
 
-{- | A reviewer raised the finding in the shard, untriaged. The same finding
-again, as a retried write logs it, is a no-op: it keeps its decision.
+{- | A reviewer raised the finding in the shard, the whole diff or a planned
+one, untriaged. The same finding again, as a retried write logs it, is a
+no-op: it keeps its decision.
 -}
 raised :: ShardRef -> Finding FindingId -> ReviewLog -> Either Refusal ReviewLog
 raised shard finding log' =
-    (\found -> log' {found})
-        <$> loggedOnce
-            (FindingTaken finding.id)
-            (\logged -> (logged.finding, logged.shard))
-            finding.id
-            (Logged finding shard Untriaged)
-            log'.found
+    inPlan shard log'.plan
+        *> ( (\found -> log' {found})
+                <$> loggedOnce
+                    (FindingTaken finding.id)
+                    (\logged -> (logged.finding, logged.shard))
+                    finding.id
+                    (Logged finding shard Untriaged)
+                    log'.found
+           )
+
+-- | Refused unless the shard is the whole diff or one the plan holds.
+inPlan :: ShardRef -> Map ShardId Shard -> Either Refusal ()
+inPlan ref plan = case ref of
+    WholeDiff -> Right ()
+    Planned shard
+        | Map.member shard plan -> Right ()
+        | otherwise -> Left (UnknownShard shard)
 
 -- | The lead's call on the finding from here on: the latest wins, every call stays in the log.
 triaged :: FindingId -> Decision -> ReviewLog -> Either Refusal ReviewLog
@@ -250,12 +268,31 @@ data DiffFile = DiffFile {path :: Path, change :: Change, generated :: Bool, hun
 data Change = Added | Modified | Deleted | Renamed Path | Copied Path | TypeChanged
     deriving stock (Eq, Show)
 
+-- | A 'Change''s case alone, without its source path.
+data ChangeCase
+    = AddedCase
+    | ModifiedCase
+    | DeletedCase
+    | RenamedCase
+    | CopiedCase
+    | TypeChangedCase
+    deriving stock (Eq, Show, Enum, Bounded)
+
+changeCase :: Change -> ChangeCase
+changeCase = \case
+    Added -> AddedCase
+    Modified -> ModifiedCase
+    Deleted -> DeletedCase
+    Renamed _ -> RenamedCase
+    Copied _ -> CopiedCase
+    TypeChanged -> TypeChangedCase
+
 -- | As the log's @status@ key spells it.
-changeText :: Change -> Text
-changeText = \case
-    Added -> "added"
-    Modified -> "modified"
-    Deleted -> "deleted"
-    Renamed _ -> "renamed"
-    Copied _ -> "copied"
-    TypeChanged -> "type_changed"
+changeCaseText :: ChangeCase -> Text
+changeCaseText = \case
+    AddedCase -> "added"
+    ModifiedCase -> "modified"
+    DeletedCase -> "deleted"
+    RenamedCase -> "renamed"
+    CopiedCase -> "copied"
+    TypeChangedCase -> "type_changed"

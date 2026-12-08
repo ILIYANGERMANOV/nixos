@@ -739,6 +739,10 @@ neverReached =
         ( "shard_id_taken"
         , "no command writes a review event yet"
         )
+    ,
+        ( "unknown_shard"
+        , "no command writes a review event yet"
+        )
     ]
 
 -- | Reviewer G1 sent a worker, then handed back so, this many times.

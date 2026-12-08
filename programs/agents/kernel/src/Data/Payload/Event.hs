@@ -83,11 +83,13 @@ import State.Requirement qualified as Requirement
 import State.Review.Finding qualified as Review
 import State.Review.Log (
     Change (..),
+    ChangeCase (..),
     DiffFile (..),
     Shard (..),
     ShardRef (..),
     bodyKindText,
-    changeText,
+    changeCase,
+    changeCaseText,
     sourceKindText,
     sourceOriginText,
  )
@@ -1112,7 +1114,7 @@ diffFileEncoding :: DiffFile -> Encoding
 diffFileEncoding file =
     pairs $
         "path" .= Review.pathText file.path
-            <> "status" .= changeText file.change
+            <> "status" .= changeCaseText (changeCase file.change)
             <> case file.change of
                 Renamed from -> "from" .= Review.pathText from
                 Copied from -> "from" .= Review.pathText from
@@ -1127,14 +1129,13 @@ diffFileOf :: Value -> Parser DiffFile
 diffFileOf = withObject "diff file" $ \obj ->
     DiffFile
         <$> (obj .: "path" >>= pathNamed)
-        <*> ( obj .: "status" >>= \case
-                "added" -> pure Added
-                "modified" -> pure Modified
-                "deleted" -> pure Deleted
-                "renamed" -> Renamed <$> (obj .: "from" >>= pathNamed)
-                "copied" -> Copied <$> (obj .: "from" >>= pathNamed)
-                "type_changed" -> pure TypeChanged
-                other -> unknownCase "file status" other
+        <*> ( obj .: "status" >>= named "file status" (parseByName changeCaseText) >>= \case
+                AddedCase -> pure Added
+                ModifiedCase -> pure Modified
+                DeletedCase -> pure Deleted
+                RenamedCase -> Renamed <$> (obj .: "from" >>= pathNamed)
+                CopiedCase -> Copied <$> (obj .: "from" >>= pathNamed)
+                TypeChangedCase -> pure TypeChanged
             )
         <*> obj .: "generated"
         <*> (obj .: "hunks" >>= traverse hunkOf)
