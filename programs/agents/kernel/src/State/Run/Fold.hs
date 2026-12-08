@@ -300,7 +300,7 @@ import State.Step.Review (
     ReviewStep (Review),
     Sing (PickRows, Review),
  )
-import State.Step.ReviewRun (Outcome (..), ReviewRunStep)
+import State.Step.ReviewRun (Outcome (..), ReviewRunStep, riskLoop)
 import State.Step.Ship (Outcome (..), ShipStep, Sing (Ready))
 import State.Step.Ticket (Outcome (..), TicketStep)
 
@@ -1677,7 +1677,7 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
         else Right ()
     traverse_ (sliced state.slices) effect.slicing
     -- The risk loop is a review's gather's last: its notes end the gather.
-    if effect.notesOf == Just Gather.riskLoop
+    if effect.notesOf == Just riskLoop
         then Bifunctor.first ReviewRefused (Log.gatherComplete state.review)
         else Right ()
     case requirementsAt state.start of

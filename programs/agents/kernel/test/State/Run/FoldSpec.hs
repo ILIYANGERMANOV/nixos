@@ -237,8 +237,6 @@ spec = describe "State.Run.Fold" $ do
                 , outcome ReviewCodeHandedBack
                 , outcome (ReviewClean sha)
                 , outcome (ReviewRows sha)
-                , -- The review's gather block is in no flow until k4 places it in the review run.
-                  outcome GatherSourcesDone
                 ]
                 <> unrecordedEvents
             )

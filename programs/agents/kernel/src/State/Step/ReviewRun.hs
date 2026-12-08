@@ -8,12 +8,15 @@ module State.Step.ReviewRun (
     ReviewRunStep (..),
     Sing (..),
     Outcome (..),
+    contextLoop,
+    riskLoop,
 ) where
 
 import Data.Aeson (Object, (.:), (.=))
 import Data.Aeson.Types (Parser)
 import Data.Bool (bool)
 import Data.List.NonEmpty (NonEmpty)
+import State.Category.Flow (Name)
 import State.Category.Step
 import State.Category.Ty (TyOf (..))
 import State.Requirement.Id (RequirementId)
@@ -158,6 +161,18 @@ tierOf o =
                     <$> o .: "changes_model"
                     <*> o .: "changes_tests"
                 )
+
+{- | The research loop of a review's gather whose researchers read the code
+around the change: their hand-backs become its @code_context@.
+-}
+contextLoop :: Name
+contextLoop = "context"
+
+{- | The pre-mortem loop of a review's gather, its last: the skeptic's and
+its researchers' hand-backs become its @risk@, and its notes end the gather.
+-}
+riskLoop :: Name
+riskLoop = "risk"
 
 deriving stock instance Show (Sing (s :: ReviewRunStep))
 deriving stock instance Show (Outcome (s :: ReviewRunStep) l)

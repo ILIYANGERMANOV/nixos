@@ -36,8 +36,6 @@ module State.Review.Gather (
     diffIndex,
 
     -- * The agents' sources
-    contextLoop,
-    riskLoop,
     loopSource,
 ) where
 
@@ -89,6 +87,7 @@ import State.Step.Artifact (
     parseSha,
     shaText,
  )
+import State.Step.ReviewRun (contextLoop, riskLoop)
 
 -- * Queries
 
@@ -586,18 +585,6 @@ gitPath raw = case Text.stripPrefix "\"" raw >>= Text.stripSuffix "\"" of
         ]
 
 -- * The agents' sources
-
-{- | The research loop of a review's gather whose researchers read the code
-around the change: their hand-backs become its @code_context@.
--}
-contextLoop :: Name
-contextLoop = "context"
-
-{- | The pre-mortem loop of a review's gather, its last: the skeptic's and
-its researchers' hand-backs become its @risk@, and its notes end the gather.
--}
-riskLoop :: Name
-riskLoop = "risk"
 
 -- | The source a loop of a review's gather writes from its researchers' hand-backs.
 loopSource :: Name -> Maybe BodyKind
