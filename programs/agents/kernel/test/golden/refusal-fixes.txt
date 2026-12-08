@@ -152,6 +152,10 @@ unknown_shard
   fix: state next
 mixed_shards
   fix: state next
+gathered_twice
+  fix: state next
+gather_incomplete
+  fix: state next
 requirement_unjudged
   fix: state record pick.final --verdict R1="<verdict>"  # with the --row and --verdict flags it had
 grouped_not_live

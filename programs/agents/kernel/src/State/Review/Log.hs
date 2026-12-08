@@ -10,6 +10,7 @@ module State.Review.Log (
     Triage (..),
     Refusal (..),
     gathered,
+    gatherComplete,
     planned,
     reviewed,
     raised,
@@ -34,7 +35,7 @@ module State.Review.Log (
 ) where
 
 import Data.Either (partitionEithers)
-import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set (Set)
@@ -50,8 +51,8 @@ import State.Step.Artifact (Judgement, NonBlank)
 
 -- | A review run's log of its review: empty before its first review event.
 data ReviewLog = ReviewLog
-    { sources :: [(SourceOrigin, Source)]
-    -- ^ Oldest first.
+    { sources :: Map SourceKind (SourceOrigin, Source)
+    -- ^ Each kind gathered once a round: only 'gathered' writes it, so a key matches its source's kind.
     , plan :: Map ShardId Shard
     -- ^ The shards the lead split the diff into: none when it reviews the diff whole.
     , coverage :: Map (ReviewerId, ShardRef) (Set Path)
@@ -63,7 +64,7 @@ data ReviewLog = ReviewLog
 empty :: ReviewLog
 empty =
     ReviewLog
-        { sources = []
+        { sources = Map.empty
         , plan = Map.empty
         , coverage = Map.empty
         , found = Map.empty
@@ -91,10 +92,28 @@ data Refusal
       after one.
       -}
       MixedShards
+    | -- | Another source of a kind the round gathered already, of either origin: a kind is gathered once.
+      GatheredTwice SourceKind
+    | -- | A gather that ends with these kinds of source missing: a review reads every kind.
+      GatherIncomplete (NonEmpty SourceKind)
     deriving stock (Eq, Show)
 
-gathered :: SourceOrigin -> Source -> ReviewLog -> ReviewLog
-gathered origin source log' = log' {sources = log'.sources <> [(origin, source)]}
+{- | The source joins the log under its kind. The same source of the same
+origin again, as a retried write logs it, is a no-op.
+-}
+gathered :: SourceOrigin -> Source -> ReviewLog -> Either Refusal ReviewLog
+gathered origin source log' =
+    (\sources -> log' {sources})
+        <$> loggedOnce (GatheredTwice kind) id kind (origin, source) log'.sources
+  where
+    kind = sourceKind source
+
+-- | Refused, naming them, while any kind of source is missing: a gather is total.
+gatherComplete :: ReviewLog -> Either Refusal ()
+gatherComplete log' =
+    case nonEmpty (filter (`Map.notMember` log'.sources) [minBound .. maxBound]) of
+        Nothing -> Right ()
+        Just missing -> Left (GatherIncomplete missing)
 
 {- | A shard joins the plan, unless a file was read or a finding raised in
 the whole diff. The same shard again is a no-op.
@@ -252,9 +271,11 @@ data Source = DiffIndex [DiffFile] | Body BodyKind Text
 
 -- | A 'Source''s kind alone, without its files or text.
 data SourceKind = DiffIndexKind | BodyOf BodyKind
-    deriving stock (Eq, Show)
+    deriving stock (Eq, Ord, Show)
 
--- | 'DiffIndexKind', then each 'BodyKind' in order, so 'parseByName' reads every kind.
+{- | 'DiffIndexKind', then each 'BodyKind' in order, so 'parseByName' reads
+every kind. The same order as 'Ord''s.
+-}
 instance Bounded SourceKind where
     minBound = DiffIndexKind
     maxBound = BodyOf maxBound
@@ -290,7 +311,7 @@ data BodyKind
     | EarlierThreads
     | CodeContext
     | Risk
-    deriving stock (Eq, Show, Enum, Bounded)
+    deriving stock (Eq, Ord, Show, Enum, Bounded)
 
 bodyKindText :: BodyKind -> Text
 bodyKindText = \case

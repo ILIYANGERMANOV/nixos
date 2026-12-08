@@ -51,6 +51,7 @@ module State.Run.EventGen (
     genSplitRef,
     genShard,
     genSource,
+    genSourceOf,
     shardId,
     shardIds,
     plannedShard,
@@ -759,11 +760,13 @@ genShard =
 
 -- | The diff's index of a few files, or a text of any kind, empty too.
 genSource :: Gen Log.Source
-genSource =
-    Gen.choice
-        [ Log.DiffIndex <$> Gen.list (Range.linear 0 3) genDiffFile
-        , Log.Body <$> Gen.enumBounded <*> genText
-        ]
+genSource = Gen.enumBounded >>= genSourceOf
+
+-- | A source of the kind: the diff's index of a few files, or a text, empty too.
+genSourceOf :: Log.SourceKind -> Gen Log.Source
+genSourceOf = \case
+    Log.DiffIndexKind -> Log.DiffIndex <$> Gen.list (Range.linear 0 3) genDiffFile
+    Log.BodyOf kind -> Log.Body kind <$> genText
 
 genDiffFile :: Gen Log.DiffFile
 genDiffFile =

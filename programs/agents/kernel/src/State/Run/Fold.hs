@@ -1232,7 +1232,7 @@ applyArm g state n = \case
     ReviewerDropped reviewer -> going (inReviewers (Reviewer.dropped reviewer))
     ReviewerMoved reviewer move -> going (inReviewers (Reviewer.moved (fuelOf state) reviewer move))
     -- A review's event is taken at any step: its steps log what their workers did.
-    ReviewGathered origin source -> going (inReview (Right . Log.gathered origin source))
+    ReviewGathered origin source -> going (inReview (Log.gathered origin source))
     ShardPlanned shard -> going (inReview (Log.planned shard))
     FileReviewed reviewer shard path -> going (inReview (Log.reviewed reviewer shard path))
     FindingRaised shard finding -> going (inReview (Log.raised shard finding))

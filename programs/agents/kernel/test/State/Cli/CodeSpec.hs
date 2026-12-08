@@ -245,6 +245,8 @@ continues =
     , "shard_id_taken"
     , "unknown_shard"
     , "mixed_shards"
+    , "gathered_twice"
+    , "gather_incomplete"
     , "not_at_fan"
     , "void_breaks"
     , "span_not_open"
@@ -469,6 +471,8 @@ constructorSamples given =
         , ReviewRefused (Log.ShardTaken (shardId "api"))
         , ReviewRefused (Log.UnknownShard (shardId "api"))
         , ReviewRefused Log.MixedShards
+        , ReviewRefused (Log.GatheredTwice (Log.BodyOf Log.Risk))
+        , ReviewRefused (Log.GatherIncomplete (Log.DiffIndexKind :| []))
         , Unjudged
             (EventName (StateName "pick") (OutcomeName "final"))
             (requirement :| [])

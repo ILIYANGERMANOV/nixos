@@ -117,6 +117,8 @@ import State.Run.EventGen (
     genReading,
     genReply,
     genSaid,
+    genSource,
+    genSourceOf,
     genSpanEnding,
     genStop,
     genTaskState,
@@ -313,6 +315,31 @@ spec = describe "State.Run.Fold" $ do
         it "refuses a shard planned after a finding raised in the whole diff" $
             reviewed [raisedIn Log.WholeDiff, plannedFor "src/Api.hs"]
                 `shouldBe` Left (ReviewRefused Log.MixedShards)
+        it "gather_is_total" . hedgehog $ do
+            let every = [minBound .. maxBound]
+            kinds <- forAll (Gen.choice [pure every, Gen.subsequence every])
+            gathered <-
+                forAll
+                    ( Gen.shuffle
+                        =<< traverse (\kind -> (,) <$> Gen.enumBounded <*> genSourceOf kind) kinds
+                    )
+            let missing = filter (`notElem` kinds) [minBound .. maxBound]
+            cover 5 "every kind" (null missing)
+            log' <- evalEither (reviewed (map (uncurry ReviewGathered) gathered))
+            Log.gatherComplete log'
+                === maybe (Right ()) (Left . Log.GatherIncomplete) (nonEmpty missing)
+        it "a_round_gathering_the_same_source_again_logs_it_once" . hedgehog $ do
+            origin <- forAll Gen.enumBounded
+            source <- forAll genSource
+            let once = [ReviewGathered origin source]
+            reviewed (once <> once) === reviewed once
+        it "a_round_never_gathers_a_kind_twice" . hedgehog $ do
+            kind <- forAll Gen.enumBounded
+            let ofKind = (,) <$> Gen.enumBounded <*> genSourceOf kind
+            earlier <- forAll ofKind
+            later <- forAll (Gen.filter (/= earlier) ofKind)
+            reviewed (map (uncurry ReviewGathered) [earlier, later])
+                === Left (ReviewRefused (Log.GatheredTwice kind))
 
     describe "the 10x's fan-out" $ do
         let tenXLog events = logOf (Started (startOf TenX (ByUser OwnPr)) :| events)

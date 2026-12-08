@@ -747,6 +747,14 @@ neverReached =
         ( "mixed_shards"
         , "no command writes a review event yet"
         )
+    ,
+        ( "gathered_twice"
+        , "no command writes a review event yet"
+        )
+    ,
+        ( "gather_incomplete"
+        , "no step checks a gather is complete yet"
+        )
     ]
 
 -- | Reviewer G1 sent a worker, then handed back so, this many times.

@@ -31,12 +31,18 @@ import State.Review.FindingGen (
  )
 import State.Review.Fixtures (findingAt, line, path, round', text)
 import State.Review.Log (
+    BodyKind (..),
     Logged (..),
-    Refusal,
+    Refusal (..),
     ReviewLog (..),
     ShardRef (..),
+    Source (..),
+    SourceKind (..),
+    SourceOrigin (..),
     Triage (..),
     empty,
+    gatherComplete,
+    gathered,
     planned,
     raised,
     reviewView,
@@ -88,6 +94,21 @@ spec = describe "State.Review.Log" $ do
                         >>= \start -> foldM (flip (triaged finding.id)) start decisions
             (fmap (.triage) . Map.lookup finding.id . (.found) <$> decided)
                 === Right (Just (Triaged (NonEmpty.last decisions)))
+
+    describe "the gather" $ do
+        let index = DiffIndex []
+            pr = Body PrBody "adds a limiter"
+        it "refuses another source of a kind gathered already, though inherited" $
+            (gathered Gathered pr empty >>= gathered Inherited (Body PrBody "older"))
+                `shouldBe` Left (GatheredTwice (BodyOf PrBody))
+        it "is incomplete, naming each kind missing in order" $
+            (gathered Gathered index empty >>= gathered Gathered pr >>= gatherComplete)
+                `shouldBe` Left
+                    ( GatherIncomplete
+                        ( BodyOf LinkedIssue
+                            :| map BodyOf [RepoRules, SimilarPrs, EarlierThreads, CodeContext, Risk]
+                        )
+                    )
 
     describe "the view" $ do
         it

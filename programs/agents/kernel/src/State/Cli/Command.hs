@@ -1312,7 +1312,7 @@ commandInfo steps scope argv =
                 <$> textOption
                     "source"
                     (choices Requirement.sourceText)
-                    "where it comes from: the plan, a decision or a security topic"
+                    "where it comes from: the plan, a decision, a security topic, or the reviewed PR's body or linked issue"
                 <*> sentence "<text>"
     requirementChange =
         freeText "change" "Change a live requirement's text: its next version" $
@@ -2563,6 +2563,18 @@ explain g fuel at = \case
                 "the whole diff"
                 "the review reads the diff whole or in planned shards, never both"
                 goOn
+        Log.GatheredTwice kind ->
+            refused
+                (Log.sourceKindText kind)
+                "the round gathered this kind of source already: a kind is gathered once"
+                goOn
+        Log.GatherIncomplete missing ->
+            refused
+                "the sources gathered"
+                ( "a review reads every kind of source, and these are missing: "
+                    <> Text.unwords (map Log.sourceKindText (toList missing))
+                )
+                goOn
     -- The command that judges them varies by step: the requirements file names each to judge.
     Unjudged event missing ->
         refused
@@ -3131,6 +3143,8 @@ refusalCode =
                 Log.ShardTaken {} -> "shard_id_taken"
                 Log.UnknownShard {} -> "unknown_shard"
                 Log.MixedShards -> "mixed_shards"
+                Log.GatheredTwice {} -> "gathered_twice"
+                Log.GatherIncomplete {} -> "gather_incomplete"
             Unjudged {} -> "requirement_unjudged"
             Ungroupable _ inner -> case inner of
                 Requirement.NotLive {} -> "grouped_not_live"
