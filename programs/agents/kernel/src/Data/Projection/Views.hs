@@ -12,10 +12,44 @@ import Data.Text qualified as Text
 
 -- | Every view, each after the views and tables it reads.
 views :: [Text]
-views = [sessions, signals, steps]
+views = [sessions, signals, steps, coverage, findings]
 
 statement :: [Text] -> Text
 statement = Text.intercalate "\n"
+
+coverage :: Text
+coverage =
+    statement
+        [ "CREATE VIEW v_coverage AS"
+        , "-- What a run's review covered: one row per file a reviewer read in a shard."
+        , "SELECT"
+        , "  run_id,                               -- the run"
+        , "  path,                                 -- the file read"
+        , "  aspect,                               -- what the reviewer looks for, as the posted review counts it"
+        , "  reviewer,                             -- the reviewer: a lane such as blockers, or a group such as G1"
+        , "  shard                                 -- the shard it read the file in: a shard id, or 'whole diff'"
+        , "FROM files_reviewed"
+        ]
+
+findings :: Text
+findings =
+    statement
+        [ "CREATE VIEW v_findings AS"
+        , "-- The findings of a run's review, each with the lead's latest call on it."
+        , "SELECT"
+        , "  run_id,                               -- the run"
+        , "  finding_id,                           -- <round>.<reviewer>.<n>, such as 2.blockers.1"
+        , "  reviewer,                             -- the reviewer that raised it"
+        , "  shard,                                -- the shard it was raised in: a shard id, or 'whole diff'"
+        , "  path,                                 -- the file it sits in"
+        , "  line,                                 -- the line on the diff's new side. NULL: the whole file"
+        , "  severity,                             -- how bad the reviewer said it is"
+        , "  decision,                             -- kept or dropped. NULL: untriaged"
+        , "  triage_severity,                      -- how bad the lead says it is. Set only when kept"
+        , "  drop_reason,                          -- why the lead dropped it. Set only when dropped"
+        , "  title                                 -- what is wrong, in a line"
+        , "FROM findings"
+        ]
 
 sessions :: Text
 sessions =

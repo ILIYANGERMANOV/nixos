@@ -197,10 +197,20 @@ To read every run at once, and never to decide (`state next`, `show`,
 | `state report <runs\|steps\|signals\|gaps\|waits> [--since <RFC 3339>] [--run <id>]` | prints a fixed report as TSV, header first: one row per run, step visit, signal, gap, or run and step. `--since` keeps rows at or after that time, by each row's own time: a run's is its last event. `--run` keeps the rows of that run's tree: the run and every run below it. A gap's row names its source: who owns the fix |
 | `state sql "<select>"` | runs one read-only SELECT on a second, read-only connection and prints its rows as TSV (PostgreSQL COPY text: NULL is `\N`). A write, ATTACH, PRAGMA or recursive CTE is refused as `sql_not_read_only`, a second statement as `sql_not_one_statement` |
 
-The `v_` views are the read API: `v_steps` (each step visit, its length and
-the agent time in it), `v_signals` (each refusal, stop, override, void,
-extension and stuck question) and `v_sessions` (each harness session of a
-run). Query them before the projection tables, whose shape may change.
+The `v_` views are the read API:
+
+- `v_steps`: each step visit, its length and the agent time in it.
+- `v_signals`: each refusal, stop, override, void, extension and stuck
+  question.
+- `v_sessions`: each harness session of a run, with the lead's
+  `request_model` and `provider_name` from its `session_started`.
+- `v_coverage`: each file a reviewer read in a shard of a run's review,
+  with its aspect.
+- `v_findings`: each finding of a run's review, with its reviewer, its
+  severity and the lead's latest call: decision, triage severity or drop
+  reason.
+
+Query them before the projection tables, whose shape may change.
 `state sql "SELECT sql FROM sqlite_schema"` prints every table and view with
 its column comments.
 

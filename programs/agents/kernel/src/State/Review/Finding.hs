@@ -37,6 +37,9 @@ module State.Review.Finding (
     Finding (..),
     lane,
     Decision (..),
+    DecisionCase (..),
+    decisionCase,
+    decisionCaseText,
     DropReason (..),
     dropReasons,
     dropReasonText,
@@ -216,6 +219,21 @@ lane finding = finding.id.reviewer
 -- | The lead's call on one finding, this round's or earlier: kept with a severity it may change, or dropped.
 data Decision = Kept Severity | Dropped DropReason
     deriving stock (Eq, Show)
+
+-- | A 'Decision''s case alone, without its data.
+data DecisionCase = KeptCase | DroppedCase
+    deriving stock (Eq, Show, Enum, Bounded)
+
+decisionCase :: Decision -> DecisionCase
+decisionCase = \case
+    Kept _ -> KeptCase
+    Dropped _ -> DroppedCase
+
+-- | As the log's and the store's @decision@ spell it: @kept@.
+decisionCaseText :: DecisionCase -> Text
+decisionCaseText = \case
+    KeptCase -> "kept"
+    DroppedCase -> "dropped"
 
 {- | Why a finding is dropped: a new finding the lead rejects, or an earlier
 thread fixed since or refuted by the author's reply.

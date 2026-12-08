@@ -575,10 +575,11 @@ eventData = \case
             <> "why" .= Artifact.nonBlankText finding.why
             <> "fix" .= Artifact.nonBlankText finding.fix
     FindingTriaged fid decision ->
-        findingIdData fid <> case decision of
-            Review.Kept severity -> "decision" .= ("kept" :: Text) <> "severity" .= Review.severityName severity
-            Review.Dropped reason ->
-                "decision" .= ("dropped" :: Text) <> "reason" .= Review.dropReasonText reason
+        findingIdData fid
+            <> "decision" .= Review.decisionCaseText (Review.decisionCase decision)
+            <> case decision of
+                Review.Kept severity -> "severity" .= Review.severityName severity
+                Review.Dropped reason -> "reason" .= Review.dropReasonText reason
     Observed observation -> observationData observation
     SelfResumed step -> selfResumeData step
   where
@@ -808,12 +809,11 @@ eventOf kind obj = case kind of
     "triaged" ->
         FindingTriaged
             <$> findingIdAt obj
-            <*> ( obj .: "decision" >>= \case
-                    "kept" -> Review.Kept <$> findingSeverityAt obj
-                    "dropped" ->
+            <*> ( obj .: "decision" >>= named "decision" (parseByName Review.decisionCaseText) >>= \case
+                    Review.KeptCase -> Review.Kept <$> findingSeverityAt obj
+                    Review.DroppedCase ->
                         Review.Dropped
                             <$> (obj .: "reason" >>= named "drop reason" Review.parseDropReason)
-                    other -> unknownCase "decision" other
                 )
     "agent_error" ->
         fmap Observed $
