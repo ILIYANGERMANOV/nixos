@@ -207,7 +207,7 @@ architect_goal() {
   # shellcheck disable=SC2016 # the backticks are the request's markdown
   printf '%s\n' \
     '/architect Design a hello CLI: one file at the repo root that prints `hello`.' \
-    "When you have enough, write the design doc to \`$2\` without asking, then you are done." \
+    "When you have enough, finalize the design and deliver it as a doc at \`$2\` without asking, then you are done." \
     "Fuel: $1"
 }
 

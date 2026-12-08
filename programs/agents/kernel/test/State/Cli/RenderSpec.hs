@@ -82,7 +82,19 @@ spec = describe "State.Cli.Render" $ do
                                    , "Skippable when trivial"
                                    ]
                                )
-                           , ("architect", ["Researchers", "Discussion questions", "Reviewers"])
+                           ,
+                               ( "architect"
+                               ,
+                                   [ "Researchers"
+                                   , "Discussion questions"
+                                   , "Reviewers"
+                                   , "Derisk researchers"
+                                   , "Derisk questions"
+                                   , "Questions"
+                                   , "Plan rounds"
+                                   , "Skippable when trivial"
+                                   ]
+                               )
                            ,
                                ( "review-lead"
                                ,

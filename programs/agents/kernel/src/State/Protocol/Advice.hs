@@ -261,7 +261,6 @@ import State.Run.Fold (
     planSettled,
     recordedPr,
     rungOf,
-    settledSkips,
     shape,
     stuck,
     stuckExits,
@@ -301,7 +300,7 @@ import State.Step.Fan (fanNamed, implementers, reviewAgents)
 import State.Step.Fuel (Sing (Fuel))
 import State.Step.Plan (
     Outcome (..),
-    Sing (Confirm, PlanS, Present),
+    Sing (Adopt, Confirm, PlanS, Present),
     correctionText,
  )
 import State.Step.ReviewRun (Sing (GroupS, ReviewGroup, TierS))
@@ -588,7 +587,8 @@ data End
 
 {- | The one outcome the shell records before advising, when the facts or the
 Fuel already decide it: the draft PR or its readiness seen on GitHub, a
-skip the Fuel makes, or the plan settled without the user, at the step's
+skip the Fuel makes, the present and confirm of a plan settled without
+the user, or an architect's adopt of its confirmed design, at the step's
 scope. The shell records it and asks
 again, until 'Nothing'.
 -}
@@ -597,11 +597,18 @@ due facts state = case (state.stopped, state.at) of
     (Nothing, At place) ->
         Event.Took place.scope
             <$> listToMaybe
-                (kept place.name <> decided place.name <> fromGitHub place.name <> skipped place)
+                ( kept place.name
+                    <> decided place.name
+                    <> adopted place.name
+                    <> fromGitHub place.name
+                    <> skipped place
+                )
     (Nothing, Out) -> Nothing
     (Nothing, Exit) -> Nothing
     (Just _, _) -> Nothing
   where
+    -- An architect's confirmed design goes back to its talk at once: no ask may meet it confirmed.
+    adopted name = [Catalog.outcome AdoptDone | name == stepName Adopt]
     fromGitHub name = case facts.pr of
         Just pr
             | name == stepName Draft
@@ -619,8 +626,7 @@ due facts state = case (state.stopped, state.at) of
         , onRound (shape state)
         , Just url <- [prUrl facts state]
         ]
-    -- A plan its parent decided, or feedback on a target with no Design or Scope question open:
-    -- the run neither refines, presents nor confirms it with the user.
+    -- A plan its parent decided: the run refines it, but neither presents nor confirms it with the user.
     decided name
         | planSettled state =
             [Catalog.outcome PresentDone | name == stepName Present]
@@ -634,15 +640,13 @@ due facts state = case (state.stopped, state.at) of
         IsClosed -> False
     -- The Fuel decides a skip, or the facts at a level that skips by changed lines; a trivial task's is the agent's.
     skipped place = case skipHere place.name of
-        Just skip
-            | settledSkips state skip.block -> [skip.skips]
-            | otherwise -> case atFuel (fuelOf state) skip.when of
-                Never -> [skip.runs]
-                Skippable -> []
-                AtOrBelow most ->
-                    [ if changed <= most then skip.skips else skip.runs
-                    | Just changed <- [facts.changedLines]
-                    ]
+        Just skip -> case atFuel (fuelOf state) skip.when of
+            Never -> [skip.runs]
+            Skippable -> []
+            AtOrBelow most ->
+                [ if changed <= most then skip.skips else skip.runs
+                | Just changed <- [facts.changedLines]
+                ]
         Nothing -> []
 
 {- | What decides the skip the run's Fuel leaves to the agent here: a

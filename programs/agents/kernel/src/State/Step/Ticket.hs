@@ -1,9 +1,10 @@
 {-# LANGUAGE TypeData #-}
 
-{- | The architect's talk actions, each picked at its discussion any number
-of times: explain at a level, review code by a review-lead, write or edit
-the issue, write a doc, or brief one child engineer, which the user confirms
-before it starts.
+{- | The architect's talk actions, each reached from its discussion any
+number of times: explain at a level, review code by a review-lead, write or
+edit the issue or a doc that delivers a finalized design, or write a prompt
+for an engineer or a 10x, which the agent prints for the user or hands to a
+child engineer it spawns.
 -}
 module State.Step.Ticket (
     TicketStep (..),
@@ -12,7 +13,6 @@ module State.Step.Ticket (
 ) where
 
 import Data.Aeson ((.:), (.=))
-import State.Category.Effect (OpOf (Confirms))
 import State.Category.Meter (Meter (..), Spend (..))
 import State.Category.Step
 import State.Category.Ty (TyOf (..))
@@ -24,15 +24,13 @@ instance StepSet TicketStep where
     type Raises WriteTicket = '[]
     type Raises Explain = '[]
     type Raises Doc = '[]
-    type Raises Brief = '[ 'Confirms "the engineer's brief"]
+    type Raises Brief = '[]
     type Raises ReviewCode = '[]
 
     type Sig WriteTicket = '( 'Ctx, 'Nothing, 'Ctx)
     type Sig Explain = '( 'Ctx, 'Nothing, 'Ctx)
     type Sig Doc = '( 'Ctx, 'Nothing, 'Ctx)
-    type
-        Sig Brief =
-            '( 'Ctx, 'Nothing, 'Sum '[ '("confirmed", 'Ctx), '("adjusted", 'Ctx)])
+    type Sig Brief = '( 'Ctx, 'Nothing, 'Ctx)
     type Sig ReviewCode = '( 'Ctx, 'Nothing, 'Ctx)
 
     data Sing s where
@@ -48,10 +46,8 @@ instance StepSet TicketStep where
         ExplainDone :: Outcome Explain 'Continued
         -- \| The doc's path, written or edited.
         DocWritten :: FilePath -> Outcome Doc 'Continued
-        -- \| The user confirmed the brief: the child engineer starts from it.
-        BriefConfirmed :: Outcome Brief ('Took "confirmed")
-        -- \| The user changed the brief: back to the talk, no child started.
-        BriefAdjusted :: Outcome Brief ('Took "adjusted")
+        -- \| The prompt's path: printed for the user, or a spawned child's brief.
+        BriefWritten :: FilePath -> Outcome Brief 'Continued
         -- \| A review-lead is spawned.
         ReviewCodeSpawned :: Outcome ReviewCode 'Opened
         -- \| A review-lead handed back its findings.
@@ -86,15 +82,14 @@ instance StepSet TicketStep where
         WriteTicket -> Continues (OutcomeName "written")
         Explain -> Continues (OutcomeName "done")
         Doc -> Continues (OutcomeName "written")
-        Brief -> Branches
+        Brief -> Continues (OutcomeName "written")
         ReviewCode -> OpensChildren
 
     pack = \case
         o@(TicketWritten _) -> packed WriteTicket o
         o@ExplainDone -> packed Explain o
         o@(DocWritten _) -> packed Doc o
-        o@BriefConfirmed -> packed Brief o
-        o@BriefAdjusted -> packed Brief o
+        o@(BriefWritten _) -> packed Brief o
         o@ReviewCodeSpawned -> packed ReviewCode o
         o@ReviewCodeHandedBack -> packed ReviewCode o
 
@@ -102,8 +97,7 @@ instance StepSet TicketStep where
         TicketWritten url -> urlData url
         ExplainDone -> mempty
         DocWritten path -> "path" .= path
-        BriefConfirmed -> mempty
-        BriefAdjusted -> mempty
+        BriefWritten path -> "path" .= path
         ReviewCodeSpawned -> mempty
         ReviewCodeHandedBack -> mempty
 
@@ -111,8 +105,7 @@ instance StepSet TicketStep where
         [ Decoder WriteTicket (fmap TicketWritten . urlOf)
         , Decoder Explain (const (pure ExplainDone))
         , Decoder Doc (fmap DocWritten . (.: "path"))
-        , Decoder Brief (const (pure BriefConfirmed))
-        , Decoder Brief (const (pure BriefAdjusted))
+        , Decoder Brief (fmap BriefWritten . (.: "path"))
         , Decoder ReviewCode (const (pure ReviewCodeSpawned))
         , Decoder ReviewCode (const (pure ReviewCodeHandedBack))
         ]
@@ -121,14 +114,13 @@ deriving stock instance Show (Sing (s :: TicketStep))
 deriving stock instance Show (Outcome (s :: TicketStep) l)
 deriving stock instance Eq (Outcome (s :: TicketStep) l)
 
-{- | Each brief the user confirmed: each starts a child engineer. One per
-run; another needs the user's yes.
+{- | Each prompt written for a child engineer the architect spawns. One per
+run; another needs the user's yes. A given prompt is not capped.
 -}
 instance Meter Brief where
-    meterName Brief = "Engineers"
+    meterName Brief = "Spawned engineers"
     spends Brief = \case
-        Ends _ BriefConfirmed -> 1
-        Ends _ BriefAdjusted -> 0
+        Ends _ (BriefWritten _) -> 1
         Asks -> 0
 
 {- | Each review-lead spawned by the 'State.Category.Flow.Fork' of this

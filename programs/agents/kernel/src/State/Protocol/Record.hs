@@ -637,6 +637,7 @@ recordables =
            , nothing ConfirmConfirmed
            , nothing ConfirmAdjusted
            , nothing ConfirmQuestions
+           , nothing AdoptDone
            , outcome (builtEvent Adjust AdjustDone) "<correction>" [TextSlot] [] $ \a ->
                 maybe
                     (Left "the user's correction, one line")
@@ -688,8 +689,9 @@ recordables =
            , outcome (builtEvent Doc DocWritten) (slotName PathSlot) [PathSlot] [] $ \a -> case a.positional of
                 [path] -> Right (Plain (tookIn a.scope (DocWritten (Text.unpack path))))
                 _ -> Left "the doc's path"
-           , nothing BriefConfirmed
-           , nothing BriefAdjusted
+           , outcome (builtEvent Brief BriefWritten) (slotName PathSlot) [PathSlot] [] $ \a -> case a.positional of
+                [path] -> Right (Plain (tookIn a.scope (BriefWritten (Text.unpack path))))
+                _ -> Left "the prompt's path"
            , nothing ReviewCodeSpawned
            , nothing ReviewCodeHandedBack
            ]

@@ -240,8 +240,8 @@ type SettleS =
 
 {- | The passes that refine a plan, in order: add or drop one here. Each
 hands back findings; the lead alone edits the plan. Low may skip the block
-on a trivial task; Balanced and Max run it. Besides its Fuel, a plan
-settled without the user skips it ('refineName').
+on a trivial task; Balanced and Max run it, on a plan settled without the
+user too.
 -}
 refine :: Flow (SkippableS 'Plan RefineS) 'Plan 'Nothing 'Plan
 refine =

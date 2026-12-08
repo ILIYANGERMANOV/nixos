@@ -605,19 +605,20 @@ reviewerRole reviewer =
         (roleText . Reviewer.roleOf)
         (parseReviewerId reviewer)
 
--- | An architect run whose confirmed brief hands the work to a child engineer: at the fork that spawns it.
+-- | An architect run whose engineer's prompt hands the work to a child engineer: at the fork that spawns it.
 delegating :: IORef World -> IO Text
 delegating world = do
     architect <- startedIn world ["--flow", "architect"]
     mapM_
         (succeeded <=< state world)
-        ( [["record", "fuel.set", "balanced"], ["record", "architect.engineer"]] ::
+        ( [ ["record", "fuel.set", "balanced"]
+          , ["record", "architect.prompt"]
+          , ["record", "prompt_kind.engineer"]
+          , ["record", "prompt_how.spawn"]
+          , ["record", "spawn/brief.written", "/notes/prompt-store.md"]
+          ] ::
             [[Text]]
         )
-    qid <- askedQId world ["--kind", "Confirm", "the", "brief?"]
-    mapM_
-        (succeeded <=< state world)
-        ([["answer", qid, "yes"], ["record", "brief.confirmed"]] :: [[Text]])
     pure architect
 
 -- | A child run of the parent that names no task, in 'childWorktree', where later calls run; its id.

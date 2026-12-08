@@ -201,7 +201,7 @@ spec = describe "the state binary" $ do
                 take 1 done `shouldBe` ["DONE " <> Text.pack roundUrlString]
 
         it
-            "walks an architect's talk: a labelled explain, a researcher, one confirmed child engineer, enough waiting for it, and an end naming the notes and its PR"
+            "walks an architect's talk: a labelled explain, a researcher, a child engineer spawned on its prompt, a 10x's prompt given, enough waiting for the child, and an end naming the notes and its PR"
             $ \repo -> do
                 architect <- startedIn bin repo ["--notes", repo.notes, "--flow", "architect"]
                 explained <-
@@ -225,21 +225,27 @@ spec = describe "the state binary" $ do
                     driveOn
                         bin
                         repo
-                        [ Record ["explain.done"]
-                        , Record ["architect.research"]
-                        , Spawn "researcher"
-                        , Record ["architect.engineer"]
-                        , AskUser "Confirm" ["the", "brief?"]
-                        , Record ["brief.confirmed"]
-                        ]
+                        ( [ Record ["explain.done"]
+                          , Record ["architect.research"]
+                          , Spawn "researcher"
+                          ]
+                            <> spawnsOnPrompt repo
+                        )
                 w1 <- worktree repo "w1"
                 child <- directChild bin w1 architect "n1"
-                capped <- state bin repo ["record", "architect.engineer"]
+                prompted <-
+                    driveOn bin repo [Record ["architect.prompt"], Record ["prompt_kind.engineer"]]
+                capped <- state bin repo ["record", "prompt_how.spawn"]
                 ended <-
                     driveOn
                         bin
                         repo
-                        [ Record ["architect.enough"]
+                        [ Record ["prompt_how.give"]
+                        , Record ["brief.written", repo.notes </> "prompt-given.md"]
+                        , Record ["architect.prompt"]
+                        , Record ["prompt_kind.10x"]
+                        , Record ["10x/brief.written", repo.notes </> "prompt-10x.md"]
+                        , Record ["architect.enough"]
                         , HandsBack "researcher" researched
                         , Record ["architect/notes.done"]
                         ]
@@ -260,7 +266,7 @@ spec = describe "the state binary" $ do
                             [ "sql"
                             , "select n.text from notes n join labels l on l.run_id = n.run_id and l.event_seq = n.id where l.label = 'Idea'"
                             ]
-                ( explained <> talked <> ended
+                ( explained <> talked <> prompted <> ended
                     , (capped.code, take 1 capped.err)
                     , take 1 waiting
                     , take 1 done
@@ -272,8 +278,17 @@ spec = describe "the state binary" $ do
                                    , "explain.done -> architect"
                                    , "architect.research -> architect/research"
                                    , "architect/research.spawned -> architect"
-                                   , "architect.engineer -> brief"
-                                   , "brief.confirmed -> spawn_delegates"
+                                   , "architect.prompt -> prompt_kind"
+                                   , "prompt_kind.engineer -> prompt_how"
+                                   , "prompt_how.spawn -> spawn/brief"
+                                   , "spawn/brief.written -> spawn_delegates"
+                                   , "architect.prompt -> prompt_kind"
+                                   , "prompt_kind.engineer -> prompt_how"
+                                   , "prompt_how.give -> brief"
+                                   , "brief.written -> architect"
+                                   , "architect.prompt -> prompt_kind"
+                                   , "prompt_kind.10x -> 10x/brief"
+                                   , "10x/brief.written -> architect"
                                    , "architect.enough -> architect/researchers"
                                    , "architect/research.handed_back -> architect/researchers"
                                    , "span_ended -> architect/notes"
@@ -282,7 +297,7 @@ spec = describe "the state binary" $ do
                                ,
                                    ( 2
                                    ,
-                                       [ "state record: the spend at architect - Engineers allows 1 at this Fuel, all spent"
+                                       [ "state record: the spend at prompt_how - Spawned engineers allows 1 at this Fuel, all spent"
                                        ]
                                    )
                                , ["RUN end your turn"]
@@ -295,18 +310,10 @@ spec = describe "the state binary" $ do
                                )
 
         it
-            "rules on its child's Design question once the brief is confirmed, and still asks the user its own"
+            "rules on its child's Design question once it spawned the child on its prompt, and still asks the user its own"
             $ \repo -> do
                 architect <- startedIn bin repo ["--notes", repo.notes, "--flow", "architect"]
-                _ <-
-                    driveOn
-                        bin
-                        repo
-                        [ Record ["fuel.set", "low"]
-                        , Record ["architect.engineer"]
-                        , AskUser "Confirm" ["the", "brief?"]
-                        , Record ["brief.confirmed"]
-                        ]
+                _ <- driveOn bin repo (Record ["fuel.set", "low"] : spawnsOnPrompt repo)
                 w1 <- worktree repo "w1"
                 child <- directChild bin w1 architect "n1"
                 qid <-
@@ -5536,6 +5543,15 @@ data Act
       groups, then its judge's rows and verdicts ('childReview').
       -}
       ChildReview [String] [String]
+
+-- | An architect's engineer prompt picked to spawn on and written to the notes dir: the run is at the fork, no confirm.
+spawnsOnPrompt :: Repo -> [Act]
+spawnsOnPrompt repo =
+    [ Record ["architect.prompt"]
+    , Record ["prompt_kind.engineer"]
+    , Record ["prompt_how.spawn"]
+    , Record ["spawn/brief.written", repo.notes </> "prompt-store.md"]
+    ]
 
 {- | Starts the run, then each act and a @state next@ after it, every call
 exiting 0. The @recorded@ lines they print, without their sequence numbers:

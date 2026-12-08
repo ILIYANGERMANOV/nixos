@@ -74,12 +74,12 @@ import State.Category.Step (
     sameOutcome,
  )
 import State.Category.Step qualified as Step
-import State.Category.Ty (KnownTy)
+import State.Category.Ty (KnownTy, TyOf (Ctx))
 import State.Step.Build (BuildStep)
 import State.Step.Fan (FanStep)
 import State.Step.Fuel (FuelStep, Sing (Skip), skipOutcomes)
 import State.Step.Gather (GatherStep)
-import State.Step.Pick (PickStep, pickOutcomes)
+import State.Step.Pick (PickStep, Sing (Pick), pickOutcomes)
 import State.Step.Plan (PlanStep)
 import State.Step.Review (ReviewStep, Sing (Review))
 import State.Step.ReviewRun (ReviewRunStep)
@@ -194,9 +194,24 @@ allSteps = concatMap stepsOf layers
 {- | The steps no flow draws any more, whose outcomes old logs still hold:
 their readers stay (ADR 0023), so each old line decodes, and the fold
 replays it. No layer lists them, so none has a row or a state.
+
+The architect's talk once picked @issue@ and @doc@ itself, and
+@engineer@ for a child's brief; finalize now delivers the first two, and
+prompt writes the brief. Its pick keeps those labels here, so an old
+@architect.issue@ decodes typed: lenient replay drops it as an edge the
+graph lacks, and a strict resume refuses the run.
 -}
 historicalSteps :: [AnyStep]
-historicalSteps = [AnyStep ReviewLayer (SomeStep Review)]
+historicalSteps =
+    [ AnyStep ReviewLayer (SomeStep Review)
+    , AnyStep
+        PickLayer
+        ( SomeStep
+            ( Pick @'Ctx @'[ '("issue", 'Ctx), '("doc", 'Ctx), '("engineer", 'Ctx)]
+                "architect"
+            )
+        )
+    ]
 
 {- | The step outcomes no lead records: a forked child's done, which its
 worker's hand-back carries, and a pure join's, which passes at once.

@@ -940,6 +940,7 @@ templates =
     , outcome ConfirmConfirmed
     , outcome ConfirmAdjusted
     , outcome ConfirmQuestions
+    , outcome AdoptDone
     , outcome (AdjustDone (corrected "x"))
     , outcome (DraftDone (DraftPr (Url "") (Branch "") (Branch "")))
     , outcome SliceDone
@@ -972,8 +973,7 @@ templates =
     , outcome (TicketWritten (Url ""))
     , outcome ExplainDone
     , outcome (DocWritten "")
-    , outcome BriefConfirmed
-    , outcome BriefAdjusted
+    , outcome (BriefWritten "")
     , outcome ReviewCodeSpawned
     , outcome ReviewCodeHandedBack
     ]
@@ -1034,6 +1034,7 @@ likeIn = \case
         ConfirmConfirmed -> pure ConfirmConfirmed
         ConfirmAdjusted -> pure ConfirmAdjusted
         ConfirmQuestions -> pure ConfirmQuestions
+        AdoptDone -> pure AdoptDone
         AdjustDone _ -> AdjustDone . corrected . nonBlankText <$> genNonBlank
     BuildLayer -> \case
         DraftDone _ ->
@@ -1082,8 +1083,7 @@ likeIn = \case
         TicketWritten _ -> TicketWritten . Url <$> genText
         ExplainDone -> pure ExplainDone
         DocWritten _ -> DocWritten <$> Gen.string (Range.linear 1 30) Gen.unicode
-        BriefConfirmed -> pure BriefConfirmed
-        BriefAdjusted -> pure BriefAdjusted
+        BriefWritten _ -> BriefWritten <$> Gen.string (Range.linear 1 30) Gen.unicode
         ReviewCodeSpawned -> pure ReviewCodeSpawned
         ReviewCodeHandedBack -> pure ReviewCodeHandedBack
     FanLayer -> \case

@@ -456,7 +456,7 @@ printf '%s\n' r 1 '/engineer resume r' '$wt' '$origin' >\"\$HARNESS_DRY_RUN_RELA
   [ "$(cat "$BATS_TEST_TMPDIR/cwd.1")" = "$(cd "$run/repo" && pwd -P)" ]
   [ "$(sed -n '3,6p' "$BATS_TEST_TMPDIR/argv.1")" = "-p
 /architect Design a hello CLI: one file at the repo root that prints \`hello\`.
-When you have enough, write the design doc to \`$run/repo/docs/design.md\` without asking, then you are done.
+When you have enough, finalize the design and deliver it as a doc at \`$run/repo/docs/design.md\` without asking, then you are done.
 Fuel: Low" ]
   grep -qx 'Continue.' "$BATS_TEST_TMPDIR/argv.2"
   [ "$(cat "$BATS_TEST_TMPDIR/count")" -eq 2 ]

@@ -11,6 +11,7 @@ import Doubles.Gh (printedPr)
 import Hedgehog (Gen, assert, cover, evalEither, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import State.Category.Flow (scopePath)
 import State.Category.Fuel (Fuel (..))
 import State.Protocol.Advice
 import State.Protocol.Handback (tokenWordText)
@@ -59,11 +60,14 @@ import State.Run.Fold (
 import State.Run.RunGen (
     architectGraph,
     childOf,
+    childSpawned,
     commit,
     enoughIn,
+    finalized,
     flowGraph,
     g,
     genAccepted,
+    givenPrompt,
     happyPath,
     loadSteps,
     pickOf,
@@ -77,6 +81,7 @@ import State.Run.RunGen (
     securityScope,
     sha,
     skipOf,
+    spawnPrompt,
     spawnedIn,
     tenXAt,
     tenXGraph,
@@ -91,6 +96,7 @@ import State.Step.Gather (Outcome (..))
 import State.Step.Plan (Outcome (..))
 import State.Step.Review (Outcome (..))
 import State.Step.Ship (Outcome (..))
+import State.Step.Ticket (Outcome (..))
 import Test.Hspec (
     Spec,
     describe,
@@ -495,11 +501,10 @@ spec = describe "State.Protocol.Advice" $ do
             $ next noFacts (architectRun [])
                 `shouldBe` offering
                     [ "state record architect.discuss"
-                    , "state record architect.doc"
-                    , "state record architect.engineer"
                     , "state record architect.enough"
                     , "state record architect.explain"
-                    , "state record architect.issue"
+                    , "state record architect.finalize"
+                    , "state record architect.prompt"
                     , "state record architect.research"
                     , "state record architect.review"
                     ]
@@ -512,17 +517,122 @@ spec = describe "State.Protocol.Advice" $ do
             next noFacts (architectRun [Took mempty (pickOf "architect" "review")])
                 `shouldBe` Spawn (AgentRole "review-lead") Nothing
 
+        it "opens finalize at derisk's pick, as the engineer's derisk" $
+            next noFacts (architectRun [Took mempty (pickOf "architect" "finalize")])
+                `shouldBe` offering
+                    [ "state record derisk.enough"
+                    , "state record derisk.interview"
+                    , "state record derisk.research"
+                    ]
+
+        it "adopts a confirmed design by itself, then offers its delivery" $
+            let confirmed = architectRun (init (finalized "design.md"))
+             in (due noFacts confirmed, next noFacts (architectRun (finalized "design.md")))
+                    `shouldBe` ( Just (stepTook AdoptDone)
+                               , offering
+                                    [ "state record deliver.doc"
+                                    , "state record deliver.issue"
+                                    , "state record deliver.notes"
+                                    ]
+                               )
+
+        {- Every entry point (state next, state ask, resume, the spawn hook)
+        commits what 'due' names until it names nothing ("State.Cli.Shell"'s
+        settledRun), with GitHub's facts or none: so each entry here is one
+        such settle, under its own facts.
+        -}
+        it "appends_adopt_done_once_however_many_entry_points_settle_a_confirmed_design"
+            . hedgehog
+            $ do
+                talk <-
+                    concat
+                        <$> forAll
+                            ( Gen.list
+                                (Range.linear 0 3)
+                                ( Gen.element
+                                    [ [Took mempty (pickOf "architect" "explain"), stepTook ExplainDone]
+                                    , ticketWritten
+                                    ]
+                                )
+                            )
+                entries <-
+                    forAll (Gen.list (Range.linear 1 4) (Gen.choice [pure nothingRead, genFacts]))
+                let confirmed = knobs Balanced <> talk <> init (finalized "design.md")
+                    adopts = length . filter (== stepTook AdoptDone)
+                    -- Bounded, so a 'due' that never settles fails rather than hangs.
+                    settle facts = go (10 :: Int)
+                      where
+                        go 0 events = events
+                        go n events = case due facts (architectOf events) of
+                            Nothing -> events
+                            Just event -> go (n - 1) (events <> [event])
+                    settled = foldl (flip settle) confirmed entries
+                adopts settled - adopts confirmed === 1
+                settle nothingRead settled === settled
+
         it "writes the issue at the ticket step, its url recorded" $
-            next noFacts (architectRun [Took mempty (pickOf "architect" "issue")])
+            next
+                noFacts
+                (architectRun (finalized "design.md" <> [Took mempty (pickOf "deliver" "issue")]))
                 `shouldBe` offering ["state record ticket.written <url>"]
 
         it "writes a doc, its path recorded" $
-            next noFacts (architectRun [Took mempty (pickOf "architect" "doc")])
+            next
+                noFacts
+                (architectRun (finalized "design.md" <> [Took mempty (pickOf "deliver" "doc")]))
                 `shouldBe` offering ["state record doc.written <path>"]
 
-        it "asks the user to confirm the engineer's brief before a child starts" $
-            next noFacts (architectRun [Took mempty (pickOf "architect" "engineer")])
-                `shouldBe` Ask Confirm "the engineer's brief: confirmed, or adjusted?"
+        it "asks which prompt to write: an engineer's or a 10x's" $
+            next noFacts (architectRun [Took mempty (pickOf "architect" "prompt")])
+                `shouldBe` offering
+                    [ "state record prompt_kind.10x"
+                    , "state record prompt_kind.engineer"
+                    ]
+
+        it
+            "asks whether to give an engineer's prompt or spawn on it, then has it written"
+            $ let engineerPrompt =
+                    [ Took mempty (pickOf "architect" "prompt")
+                    , Took mempty (pickOf "prompt_kind" "engineer")
+                    ]
+                  how way = engineerPrompt <> [Took mempty (pickOf "prompt_how" way)]
+               in ( next noFacts (architectRun engineerPrompt)
+                  , next noFacts (architectRun (how "give"))
+                  , next noFacts (architectRun (how "spawn"))
+                  )
+                    `shouldBe` ( offering
+                                    [ "state record prompt_how.give"
+                                    , "state record prompt_how.spawn"
+                                    ]
+                               , offering ["state record brief.written <path>"]
+                               , offering ["state record spawn/brief.written <path>"]
+                               )
+
+        it "briefs a child engineer on its prompt, with no confirm" $
+            next noFacts (architectRun spawnPrompt)
+                `shouldBe` offering ["state brief engineer"]
+
+        it "gives a second engineer's prompt after a spawn with no extend" $
+            next
+                noFacts
+                ( architectRun
+                    (spawnPrompt <> [childSpawned] <> givenPrompt <> take 3 givenPrompt)
+                )
+                `shouldBe` offering ["state record brief.written <path>"]
+
+        it "gives a 10x's prompt only, back at the talk once written" $
+            let tenX =
+                    [ Took mempty (pickOf "architect" "prompt")
+                    , Took mempty (pickOf "prompt_kind" "10x")
+                    ]
+             in ( next noFacts (architectRun tenX)
+                , next
+                    noFacts
+                    (architectRun (tenX <> [tookIn (scopePath "10x") (BriefWritten "/n/p.md")]))
+                )
+                    `shouldBe` ( offering ["state record 10x/brief.written <path>"]
+                               , next noFacts (architectRun [])
+                               )
 
         it "ends with no ticket on enough, naming its notes file" $
             next noFacts (architectRun (enoughIn "architect"))

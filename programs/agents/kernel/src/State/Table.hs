@@ -12,6 +12,7 @@ module State.Table (
     parseRoles,
     parseSteps,
     namingProblems,
+    stepEvents,
     row,
     agentRoles,
     stepsRunBy,

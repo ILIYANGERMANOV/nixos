@@ -225,12 +225,16 @@ Design > Architecture > Code. Each round the agent picks one:
 - ask the user design questions;
 - spawn a researcher on a fact gap, or a review-lead on code, in the
   background;
-- write or edit an issue, or a markdown doc in the repo or its notes;
-- brief one child engineer, which starts once the user confirms the brief.
+- finalize a settled design: derisk, plan, refine, present and confirm, as
+  the engineer does, into `design-<slug>.md`; `adopt` hands it back to the
+  talk, which delivers it as an issue, a repo doc or notes only;
+- write a prompt for an engineer or a 10x: given to the user, or, for an
+  engineer, spawned as a child run with no second confirm. Given prompts
+  have no cap; a second spawned engineer needs the user's yes.
 
-`enough` waits for every researcher and merges their notes, then waits for
-every review-lead and the child engineer. The end names the notes, the
-issue and the child's PR.
+One run yields many designs and prompts. `enough` waits for every researcher
+and merges their notes, then waits for every review-lead and child engineer.
+The end names the notes, each design, issue and prompt, and each child's PR.
 Source: [`Architect.hs`](../../programs/agents/kernel/src/State/Flow/Role/Architect.hs).
 
 ```mermaid
@@ -241,15 +245,19 @@ stateDiagram-v2
   state "architect/notes" as architect__notes
   state "architect/research" as architect__research
   state "review/review_code" as review__review_code
+  state "derisk/researchers" as derisk__researchers
+  state "derisk/notes" as derisk__notes
+  state "derisk/derisk_research" as derisk__derisk_research
+  state "spawn/brief" as spawn__brief
+  state "10x/brief" as 10x__brief
   state "review/reviewers" as review__reviewers
   [*] --> fuel
   fuel --> architect: set
   architect --> discuss: discuss
-  architect --> doc: doc
-  architect --> brief: engineer
   architect --> architect__researchers: enough
   architect --> explain: explain
-  architect --> ticket: issue
+  architect --> derisk: finalize
+  architect --> prompt_kind: prompt
   architect --> architect__research: research
   architect --> review__review_code: review
   architect__researchers --> architect__notes: done
@@ -259,11 +267,40 @@ stateDiagram-v2
   discuss --> architect: asked
   explain --> architect: done
   review__review_code --> architect: spawned
+  derisk --> derisk__researchers: enough
+  derisk --> derisk_interview: interview
+  derisk --> derisk__derisk_research: research
+  derisk__researchers --> derisk__notes: done
+  derisk__researchers --> derisk__researchers: handed_back
+  derisk__notes --> plan: done
+  derisk__derisk_research --> derisk: spawned
+  derisk_interview --> derisk: asked
+  plan --> skip_refine: done
+  skip_refine --> simplify_plan: run
+  skip_refine --> present: skip
+  simplify_plan --> generalize_plan: done
+  generalize_plan --> standards_plan: done
+  standards_plan --> align_plan: done
+  align_plan --> present: done
+  present --> confirm: done
+  confirm --> adjust: adjusted
+  confirm --> adopt: confirmed
+  confirm --> present: questions
+  adjust --> derisk: done
+  adopt --> deliver: done
+  deliver --> doc: doc
+  deliver --> ticket: issue
+  deliver --> architect: notes
   ticket --> architect: written
   doc --> architect: written
-  brief --> architect: adjusted
-  brief --> spawn_delegates: confirmed
+  prompt_kind --> 10x__brief: 10x
+  prompt_kind --> prompt_how: engineer
+  prompt_how --> brief: give
+  prompt_how --> spawn__brief: spawn
+  brief --> architect: written
+  spawn__brief --> spawn_delegates: written
   spawn_delegates --> architect: spawned
+  10x__brief --> architect: written
   review__reviewers --> delegates: done
   review__reviewers --> review__reviewers: handed_back
   delegates --> [*]: done
@@ -326,7 +363,7 @@ stateDiagram-v2
 |---|---|---|
 | lead (`you` in `state render states`) | `fuel`, `gather`, `interview`, `plan`, `present`, `confirm`, `draft`, `slice`, `pick`, `await_ci`, `ready`, `gaps`, `breakdown`, `merge`, `tier`, `group`, `judge`, `handback`, ... | decides, asks the user, records outcomes |
 | `researcher` | `research`, `derisk_research` | finds facts |
-| `skeptic` (researcher family) | `derisk_research` | runs a pre-mortem on the gather's notes: how could the plan fail? |
+| `skeptic` (researcher family) | `derisk_research` | runs a pre-mortem on the notes so far: how could the plan fail? |
 | `simplify-plan` | `simplify_plan` | reports where a plan could be simpler |
 | `generalizer` | `generalize_plan` | reports special cases one clean concept could cover |
 | `standards-plan` | `standards_plan` | reports where a plan could follow a standard |
@@ -358,7 +395,7 @@ see [ARCHITECTURE](ARCHITECTURE.md)).
 
 | Step | Low | Balanced | Max | Also skipped when |
 |---|---|---|---|---|
-| `refine` (`simplify_plan`, `generalize_plan`, `standards_plan`, `align_plan`) | agent's call, on a trivial task | runs | runs | the plan is settled without the user (`present` is skipped too): a parent run decided it, or it is feedback with no Design or Scope question open |
+| `refine` (`simplify_plan`, `generalize_plan`, `standards_plan`, `align_plan`) | agent's call, on a trivial task | runs | runs | never: a child run whose parent decided its plan still runs it; only its `present` and `confirm` settle without the user |
 | `refactor` | agent's call, on a trivial task | skipped at 100 changed lines or fewer | runs | - |
 | `derisk`, `cleanup`, `describe`, `visual`, `simplify_pr`, `ready`, `gaps` | never skipped | never skipped | never skipped | - |
 

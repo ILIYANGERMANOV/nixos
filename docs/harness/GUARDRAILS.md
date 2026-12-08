@@ -50,9 +50,9 @@ The eleven meters, and one cap of the whole run:
 | Interview questions | `interview` | engineer, 10x | 15 | 60 | 200 | Extend |
 | Discussion questions | `discuss` | architect | 50 | 200 | 500 | Extend |
 | Reviewers | `review_code` | architect | 2 | 10 | 30 | Extend |
-| Engineers | `brief.confirmed` | architect | 1 | 1 | 1 | Extend: one child engineer, another at the user's yes |
-| Questions | `confirm.questions` | engineer, 10x | 10 | 20 | 50 | Extend |
-| Plan rounds | `adjust.done` | engineer, 10x | 5 | 10 | 30 | Stop |
+| Spawned engineers | `spawn/brief.written` | architect | 1 | 1 | 1 | Extend: one spawned engineer, another at the user's yes; given prompts take no cap |
+| Questions | `confirm.questions` | engineer, 10x, architect | 10 | 20 | 50 | Extend |
+| Plan rounds | `adjust.done` | engineer, 10x, architect | 5 | 10 | 30 | Stop |
 | Re-reviews | `pick.loop` | engineer | 1 | 6 | 8 | Refuse: only `pick.final` is left |
 | CI fixes | `fix_pr.done` | engineer | 5 | 5 | 5 | Stop |
 | Rounds | `merge.next_round` | 10x | 9 | 15 | 50 | Stop: one more round in all than the cap |

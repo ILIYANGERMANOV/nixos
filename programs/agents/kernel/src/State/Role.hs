@@ -45,7 +45,6 @@ import State.Category.Flow (
     AgentRole (..),
     Effects,
     Flow (..),
-    Name (..),
     Runner (..),
     roleText,
  )
@@ -73,6 +72,7 @@ import State.Step.Catalog (
     AnyStep (..),
     Layer (FuelLayer, PickLayer),
     flowOutcomes,
+    historicalSteps,
     outcome,
     outcomeEvent,
     termSteps,
@@ -178,14 +178,19 @@ drawnSteps =
 drawnOutcomes :: [AnyOutcome]
 drawnOutcomes = concatMap flowOutcomes drawnSteps
 
--- | A reader per drawn outcome, keyed by its event as 'State.Step.Catalog.outcomeDecoders' are.
+{- | A reader per drawn outcome, and per historical pick's, keyed by its
+event as 'State.Step.Catalog.outcomeDecoders' are: an old log's pick still
+reads, while 'drawnOutcomes' keeps it unrecordable.
+-}
 drawnDecoders :: [(EventName, Object -> Parser AnyOutcome)]
-drawnDecoders = [(outcomeEvent o, const (pure o)) | o <- drawnOutcomes]
+drawnDecoders =
+    [ (outcomeEvent o, const (pure o))
+    | o <- drawnOutcomes <> concatMap flowOutcomes historicalSteps
+    ]
 
--- | A skip step: its block, the levels that skip it, and its two outcomes.
+-- | A skip step: the levels that skip its block, and its two outcomes.
 data SkipHere = SkipHere
-    { block :: Name
-    , when :: PerFuel SkipWhen
+    { when :: PerFuel SkipWhen
     , skips :: AnyOutcome
     , runs :: AnyOutcome
     }
@@ -194,8 +199,8 @@ data SkipHere = SkipHere
 skipHere :: StateName -> Maybe SkipHere
 skipHere name =
     listToMaybe
-        [ SkipHere block when (outcome (Skipping s)) (outcome (Running s))
-        | AnyStep FuelLayer (SomeStep s@(Skip block when)) <- drawnSteps
+        [ SkipHere when (outcome (Skipping s)) (outcome (Running s))
+        | AnyStep FuelLayer (SomeStep s@(Skip _ when)) <- drawnSteps
         , stepName s == name
         ]
 

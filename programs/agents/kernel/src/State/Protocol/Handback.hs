@@ -733,6 +733,7 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
             Plan.Present -> inline s
             Plan.Confirm -> inline s
             Plan.Adjust -> inline s
+            Plan.Adopt -> inline s
         BuildLayer -> case s of
             -- A forked child: a hand-back ends its slice's worker alone ('sliceEnded'), and the slices' await moves on by itself.
             Build.ImplementSlice -> tokened (Right [])

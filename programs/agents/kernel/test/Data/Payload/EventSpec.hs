@@ -639,7 +639,20 @@ spec = describe "Data.Payload.Event" $ do
 
     it "writes a flow's picks under their choice's and branch's names" $
         map ((.eventType) . eventRow) flowPicks
-            `shouldBe` ["architect.engineer", "architect.issue"]
+            `shouldBe` ["architect.prompt", "prompt_kind.10x"]
+
+    it
+        "reads a pick no flow draws any more typed, as an old log's architect.issue and architect.engineer"
+        $ map
+            ( \old ->
+                (.eventType) . eventRow
+                    <$> decodeLine
+                        ( encodeLine reviewRows {event = Took mempty (pickOf "architect" "finalize")}
+                            `replacing` ("\"type\":\"architect.finalize\"", "\"type\":\"" <> old <> "\"")
+                        )
+            )
+            ["architect.issue", "architect.engineer"]
+            `shouldBe` [Right "architect.issue", Right "architect.engineer"]
 
     it "refuses a run's event inside a scope: only a step's outcome is named so" $
         decodeLine
@@ -1383,8 +1396,8 @@ metR1 =
 -- | The architect's picks of two of its actions.
 flowPicks :: [Envelope]
 flowPicks =
-    [ reviewRows {event = Took mempty (pickOf "architect" "engineer")}
-    , reviewRows {event = Took mempty (pickOf "architect" "issue")}
+    [ reviewRows {event = Took mempty (pickOf "architect" "prompt")}
+    , reviewRows {event = Took mempty (pickOf "prompt_kind" "10x")}
     ]
 
 -- | A dumped void, reason @r@, of the seq this JSON number spells.

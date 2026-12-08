@@ -1975,25 +1975,27 @@ execute steps = \case
                         ( \stamp run -> case heldFor command stamp run of
                             Just failure -> (eventsOnly [], Left failure)
                             Nothing ->
-                                ending
-                                    again
-                                    (readBytes (toList file))
-                                    stamp
-                                    run
-                                    ( planOf
-                                        steps
-                                        stamp.head
-                                        file
-                                        unknown
-                                        reviewing
-                                        judged
-                                        run.g
-                                        run.state
-                                        (keptLines run)
-                                        (Relay.modeOf stamp.session (keptLines run))
-                                        (nextAsk run)
-                                        command
-                                    )
+                                let (owed, asked) = dueBefore command stamp run
+                                 in ending
+                                        again
+                                        (readBytes (toList file))
+                                        stamp
+                                        run
+                                        ( settledFirst owed
+                                            <$> planOf
+                                                steps
+                                                stamp.head
+                                                file
+                                                unknown
+                                                reviewing
+                                                judged
+                                                asked.g
+                                                asked.state
+                                                (keptLines asked)
+                                                (Relay.modeOf stamp.session (keptLines asked))
+                                                (nextAsk asked)
+                                                command
+                                        )
                         )
                         <&> \case
                             -- With no run, nothing says where the run is: every event is named.
@@ -3361,6 +3363,7 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
         event <-
             unlogged (recordedEvent g state reviewed judged worktreeHead n recording)
         unlogged (heldInHandover mode event)
+        Bifunctor.first (Refusing . FoldRefused) (Fold.skipRefused state n event)
         -- The fold checks a run's own requirements as it appends; a parent's, the shell here.
         case reviewing of
             OwnLog -> Right ()
@@ -4082,7 +4085,7 @@ settledAdvice steps facts stamp run =
         )
     )
   where
-    (new, settled, unsynced) = settle run
+    (new, settled, unsynced) = settledRun facts stamp run
     -- A lead in handover mode starts no new work ("State.Protocol.Relay").
     drainedIf advice = case Relay.modeOf stamp.session (keptLines settled) of
         Relay.Leads -> advice
@@ -4094,19 +4097,68 @@ settledAdvice steps facts stamp run =
                 (Hook.atWork steps settled.state)
                 settled.state.fans
                 advice
-    settle current = case due facts current.state of
-        Nothing -> ([], current, [])
-        Just event -> case commit stamp current [(Cli, event)] of
-            -- Nobody asked for it, so it is told and not stored.
-            Left refusal ->
-                ( []
-                , current
-                ,
-                    [ "PR sync refused: "
-                        <> (explainIn current.g current.state refusal).why
-                    ]
-                )
-            Right (lines', after) -> let (more, final, notes) = settle after in (lines' <> more, final, notes)
+
+{- | The run once every outcome 'due' names is committed, one by one: the
+lines written, the run, and what was due but refused (told, not stored).
+-}
+settledRun :: Facts -> Stamp -> Loaded -> ([Written], Loaded, [Text])
+settledRun facts stamp current = case due facts current.state of
+    Nothing -> ([], current, [])
+    Just event -> case commit stamp current [(Cli, event)] of
+        -- Nobody asked for it, so it is told and not stored.
+        Left refusal ->
+            ( []
+            , current
+            ,
+                [ "PR sync refused: "
+                    <> (explainIn current.g current.state refusal).why
+                ]
+            )
+        Right (lines', after) ->
+            let (more, final, notes) = settledRun facts stamp after
+             in (lines' <> more, final, notes)
+
+{- | What an ask commits first: the outcomes 'due' names, as @state next@
+would, and the run they leave. An architect's @adopt.done@ is one, so no
+ask meets its talk's design still confirmed. Read with no GitHub facts, as
+the ask reads none; another command commits nothing first.
+-}
+dueBefore :: RunCommand -> Stamp -> Loaded -> ([Event], Loaded)
+dueBefore command stamp run = case command of
+    AskOwn {} -> settledEvents
+    AskFrom {} -> settledEvents
+    Record _ -> none
+    RecordUnknown _ -> none
+    Brief _ _ -> none
+    BriefSelf -> none
+    ShowRun -> none
+    Override _ _ -> none
+    Void _ _ -> none
+    RuleOn {} -> none
+    Forward _ _ -> none
+    Retry {} -> none
+    Answer {} -> none
+    Park _ _ -> none
+    StopRun _ -> none
+    Pending -> none
+    ListRequirements -> none
+    NoteOn {} -> none
+    MoveEpic _ _ -> none
+  where
+    none = ([], run)
+    settledEvents =
+        let (written, settled, _) = settledRun nothingRead stamp run
+         in (map (.envelope.event) written, settled)
+
+-- | The plan with the due events ahead of its own, each printed as @state next@ prints it.
+settledFirst :: [Event] -> Plan -> Plan
+settledFirst owed planned =
+    Plan
+        (owed <> planned.events)
+        ( \after written ->
+            printed (recordedLines [w | w <- written, w.envelope.event `elem` owed])
+                <> planned.say after written
+        )
 
 {- | How the session ends once it handed its run over: the launcher starts
 the successor of a run the user started, under the skill its flow begins

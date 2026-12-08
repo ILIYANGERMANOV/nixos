@@ -1161,6 +1161,35 @@ spec = describe "state over the doubles" $ do
                 filter ("HANDBACK " `Text.isPrefixOf`) (take 1 answered) `shouldBe` []
 
         it
+            "adopts an architect's confirmed design before its next ask, once: its Design question goes to the user"
+            $ \world -> do
+                _ <- startedIn world ["--flow", "architect"]
+                _ <-
+                    driveOn
+                        world
+                        ( [ Record ["fuel.set", "balanced"]
+                          , Record ["architect.finalize"]
+                          , Record ["derisk.enough"]
+                          , Record ["derisk/notes.done"]
+                          , Planned
+                          ]
+                            <> refinePasses
+                        )
+                -- No next after the confirm: the ask is the first command to meet it.
+                _ <- succeeded =<< state world ["record", "confirm.confirmed"]
+                adopted : asked <-
+                    succeeded
+                        =<< state world ["ask", "--kind", "Design", "--to", "user", "which", "store?"]
+                _ <-
+                    succeeded
+                        =<< state world ["ask", "--kind", "Design", "--to", "user", "which", "queue?"]
+                _ <- succeeded =<< state world ["next"]
+
+                map (Text.isPrefixOf "ASK user") (drop 1 asked) `shouldBe` [True]
+                adopted `shouldSatisfy` ("adopt.done -> deliver" `Text.isSuffixOf`)
+                length . filter (== "adopt.done") <$> loggedEvents world `shouldReturn` 1
+
+        it
             "asks a question its row answers of the user in one command, with --to user, as the turn's final text"
             $ \world -> do
                 _ <- startedRun world
@@ -1698,29 +1727,14 @@ spec = describe "state over the doubles" $ do
                                    )
                     loggedEvents world `shouldReturn` before'
 
+            -- Both refine the plan; a decided one is then neither presented nor confirmed.
             for_
-                [
-                    ( ChildConfirms
-                    ,
-                        [ "artifact -> plan"
-                        , "plan.done -> skip_refine"
-                        , "skip_refine.run -> simplify_plan"
-                        ]
-                    )
-                ,
-                    ( ParentDecided
-                    ,
-                        [ "artifact -> plan"
-                        , "plan.done -> skip_refine"
-                        , "skip_refine.skip -> present"
-                        , "present.done -> confirm"
-                        , "confirm.confirmed -> draft"
-                        ]
-                    )
+                [ (ChildConfirms, init refinedTranscript)
+                , (ParentDecided, refinedTranscript <> ["confirm.confirmed -> draft"])
                 ]
                 $ \(plan, transcript) ->
                     it
-                        ( "passes a child's plan per its task's plan call, asking its parent nothing: "
+                        ( "refines a child's plan, then passes it per its task's plan call, asking its parent nothing: "
                             <> show plan
                         )
                         $ \world -> do
@@ -1733,8 +1747,9 @@ spec = describe "state over the doubles" $ do
                             putFile world "/child/plan.md" "the plan"
                             planned <- succeeded =<< state world ["record", "plan.done", "/child/plan.md"]
                             advised <- succeeded =<< state world ["next"]
+                            passed <- driveOn world (take 4 refinePasses)
 
-                            recorded (planned <> advised) `shouldBe` transcript
+                            recorded (planned <> advised <> concat passed) `shouldBe` transcript
                             filter (== "asked") <$> loggedEvents world `shouldReturn` []
 
             it
@@ -2533,7 +2548,7 @@ spec = describe "state over the doubles" $ do
             it "prints its version with --version, exit 0" $ \world -> do
                 ran <- state world ["--version"]
 
-                (ran.code, ran.out, ran.err) `shouldBe` (0, ["0.7.0"], [])
+                (ran.code, ran.out, ran.err) `shouldBe` (0, ["0.8.0"], [])
 
             it "prints a command's help on stdout, exit 0" $ \world -> do
                 ran <- state world ["record", "--help"]

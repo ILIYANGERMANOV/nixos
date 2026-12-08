@@ -77,6 +77,7 @@ import State.Flow.Block qualified as Block
 import State.Flow.Collect (Sing (Collect))
 import State.Flow.Combinator qualified as Combinator
 import State.Flow.Role.Engineer (engineer)
+import State.Protocol.Advice (due, nothingRead)
 import State.Review.Reviewer (Reviewer (Grouped), ReviewerId (GroupId))
 import State.Role (drawnOutcomes, fuelTakes)
 import State.Role qualified as Role
@@ -142,12 +143,15 @@ import State.Run.Gap qualified as Gap
 import State.Run.RunGen (
     architectGraph,
     childOf,
+    childSpawned,
     commit,
     enoughIn,
+    finalized,
     forkGraph,
     g,
     genAccepted,
     genAcceptedOn,
+    givenPrompt,
     happyPath,
     mergeSha,
     outcomeOf,
@@ -158,10 +162,12 @@ import State.Run.RunGen (
     researchedIn,
     reviewGraph,
     roundTask,
+    runOf,
     securityGraph,
     securityScope,
     sha,
     skipOf,
+    spawnPrompt,
     spawnedIn,
     tenXAt,
     tenXGraph,
@@ -870,7 +876,7 @@ spec = describe "State.Run.Fold" $ do
             atName <$> routeRun threeWayGraph [picked mempty "big"]
                 `shouldBe` Right (Just (StateName "big/refactor"))
         it "refuses a pick of a label the choice lacks" $
-            routeRun threeWayGraph [Took mempty (pickOf "architect" "issue")] `shouldSatisfy` \case
+            routeRun threeWayGraph [Took mempty (pickOf "architect" "explain")] `shouldSatisfy` \case
                 Left (NoEdge _ _) -> True
                 _ -> False
         it "runs a scoped choice from its scoped pick to the end" $
@@ -2086,19 +2092,19 @@ interviewed :: [Event] -> [Event]
 interviewed asked =
     Took mempty (pickOf "gather" "interview") : asked <> [stepTook InterviewAsked]
 
-{- | The architect's run: one discussion, the agent's pick each round, the
-ticket written or edited at any point, any number of times; @enough@ ends
-it, with or without a ticket.
+{- | The architect's run: one discussion, the agent's pick each round, a
+design finalized and delivered at any point, any number of times; @enough@
+ends it, with or without a ticket.
 -}
 architectRun :: Spec
 architectRun = describe "the architect's run" $ do
     it
-        "writes the ticket before any research or question, and ends on enough with its url"
+        "finalizes and writes the ticket before any research or question, and ends on enough with its url"
         $ (\state -> (state.at, state.ticket))
             <$> architect (ticketWritten <> enoughIn "architect")
             `shouldBe` Right (Out, Just ticketUrl)
 
-    it "edits the ticket after more discussion, keeping the url recorded last" $ do
+    it "edits the ticket at a later finalize, keeping the url recorded last" $ do
         let edited = Url "https://github.com/o/r/issues/2"
             discussed = [Took mempty (pickOf "architect" "discuss"), stepTook DiscussAsked]
         (\state -> (nameAt state, state.ticket))
@@ -2106,10 +2112,81 @@ architectRun = describe "the architect's run" $ do
                 ( ticketWritten
                     <> researchedIn "architect"
                     <> discussed
-                    <> ticketWritten
-                    <> [Took mempty (pickOf "architect" "issue"), stepTook (TicketWritten edited)]
+                    <> finalized "design-b.md"
+                    <> [Took mempty (pickOf "deliver" "issue"), stepTook (TicketWritten edited)]
                 )
             `shouldBe` Right (Just "architect", Just edited)
+
+    it
+        "walks finalize through derisk, plan, refine, present and confirm to adopt, then deliver"
+        $ map nameAt
+            <$> traverse
+                architect
+                [ [Took mempty (pickOf "architect" "finalize")]
+                , take 3 (finalized "design.md")
+                , take 10 (finalized "design.md")
+                , init (finalized "design.md")
+                , finalized "design.md"
+                , finalized "design.md" <> [Took mempty (pickOf "deliver" "notes")]
+                ]
+            `shouldBe` Right
+                [ Just "derisk"
+                , Just "plan"
+                , Just "confirm"
+                , Just "adopt"
+                , Just "deliver"
+                , Just "architect"
+                ]
+
+    it
+        "meets its own Design question confirmed from confirm to adopt, then asks the user again"
+        $ do
+            let ownAsks at =
+                    Asked
+                        (Asking (Question qid Design (oneLine "which store?")) (StateName at) Itself)
+                        mempty
+                qid = QId run 9
+            [ architect (init (finalized "design.md") <> [ownAsks "adopt"])
+                    >>= (`forwardRefused` qid)
+                , architect (finalized "design.md" <> [ownAsks "deliver"])
+                    >>= (`forwardRefused` qid)
+                ]
+                `shouldBe` [Left (NotAllowed (ConfirmedRules qid Design)), Right ()]
+
+    it
+        "ends any number of finalizes as one: its own Design question goes to the user, a forked child's it rules"
+        $ hedgehog
+        $ do
+            rounds <- forAll (Gen.int (Range.linear 1 4))
+            let finalizes :: Int -> [Event]
+                finalizes n =
+                    concat
+                        [ finalized ("design-" <> show i <> ".md")
+                            <> [Took mempty (pickOf "deliver" "notes")]
+                        | i <- [1 .. n]
+                        ]
+                asks =
+                    [ Asked
+                        ( Asking
+                            (Question (QId run 900) Design (oneLine "own?"))
+                            (StateName "architect")
+                            Itself
+                        )
+                        mempty
+                    , Asked
+                        ( Asking
+                            (Question (QId run 901) Design (oneLine "child's?"))
+                            (StateName "architect")
+                            (ChildRun (runId "c1"))
+                        )
+                        mempty
+                    ]
+                forwards n =
+                    (\state -> map (forwardRefused state) [QId run 900, QId run 901])
+                        <$> architect (spawnedChild <> finalizes n <> asks)
+            forwards rounds === forwards 1
+            forwards 1
+                === Right [Right (), Left (NotAllowed (ConfirmedRules (QId run 901) Design))]
 
     it "ends on enough with no ticket" $
         (\state -> (state.at, state.ticket))
@@ -2117,7 +2194,7 @@ architectRun = describe "the architect's run" $ do
             `shouldBe` Right (Out, Nothing)
 
     it
-        "rules on its child's Design question once the brief is confirmed, and refuses its forward to the user"
+        "rules on its child's Design question once its prompt is written, and refuses its forward to the user"
         $ do
             let qid = QId run 9
                 childAsks =
@@ -2128,11 +2205,7 @@ architectRun = describe "the architect's run" $ do
                             (ChildRun (runId "c1"))
                         )
                         mempty
-                briefed =
-                    [ Took mempty (pickOf "architect" "engineer")
-                    , stepTook BriefConfirmed
-                    , childAsks
-                    ]
+                briefed = spawnedChild <> [childAsks]
                 ruling =
                     Proposal
                         (oneLine "sqlite")
@@ -2144,7 +2217,19 @@ architectRun = describe "the architect's run" $ do
                 forward = architect briefed >>= (`forwardRefused` qid)
             [ruled, forward]
                 `shouldBe` [Right (), Left (NotAllowed (ConfirmedRules qid Design))]
+
+    it "gives any number of engineer prompts in one run with no extend" . hedgehog $ do
+        n <- forAll (Gen.int (Range.linear 2 5))
+        evalEither (architect (spawnedChild <> concat (replicate n givenPrompt)))
+            *> success
+
+    it "refuses a second spawned engineer until the user extends" $ do
+        ( outOf "Spawned engineers" 1 (architect (spawnedChild <> spawnPrompt))
+            , void (architect (spawnedChild <> [Extended "the user goes on"] <> spawnPrompt))
+            )
+            `shouldBe` (True, Right ())
   where
+    spawnedChild = spawnPrompt <> [childSpawned]
     architect events =
         replay
             architectGraph
@@ -2203,8 +2288,8 @@ taskIds = describe "a run's task ids" $ do
         ]
 
 {- | A written plan's way to confirm: its refine passes in order, which Low
-alone may skip, and a plan settled without the user skips at every Fuel,
-then its presentation.
+alone may skip, on a plan settled without the user too, then its
+presentation. An old settled plan's stored skip still folds.
 -}
 proposeWalk :: Spec
 proposeWalk = describe "the propose block" $ do
@@ -2258,9 +2343,30 @@ proposeWalk = describe "the propose block" $ do
 
     for_ [minBound .. maxBound] $ \fuel ->
         it
-            ("skips a settled plan's refine block, straight to present, at " <> show fuel)
+            ( "still folds an old settled plan's stored refine skip, straight to present, at "
+                <> show fuel
+            )
             $ atName <$> planned settled fuel [skipOf "refine"]
                 `shouldBe` Right (Just (StateName "present"))
+
+    it
+        "runs a settled plan's refine passes at Balanced, for an architect's and a 10x's child"
+        $ [ ( due nothingRead <$> planned principal Balanced []
+            , atName <$> planned principal Balanced [runOf "refine"]
+            )
+          | principal <- [forked, settled]
+          ]
+            `shouldBe` replicate
+                2
+                ( Right (Just (Took mempty (runOf "refine")))
+                , Right (Just (StateName "simplify_plan"))
+                )
+
+    it "refuses a new refine skip of a settled plan above Low, and takes it at Low" $
+        [ planned settled fuel [] >>= \state -> skipRefused state 9 (Took mempty (skipOf "refine"))
+        | fuel <- [minBound .. maxBound]
+        ]
+            `shouldBe` [Right (), Left (NotSkippable "refine"), Left (NotSkippable "refine")]
   where
     toConfirm = take 14 happyPath
     -- The engineer's run at its 11th confirm, ten plans adjusted, then these events.
@@ -2276,6 +2382,8 @@ proposeWalk = describe "the propose block" $ do
     adjustedOnce = [stepTook ConfirmAdjusted, stepTook (AdjustDone (corrected "fewer files"))]
     settled =
         ByRole (Parent (runId "p1") (InFan (Tasked (TaskId "t1")))) OwnPr ParentDecided
+    -- An architect's forked engineer: untasked, its plan always decided by its parent.
+    forked = ByRole (Parent (runId "p1") (InFan Untasked)) OwnPr ParentDecided
     -- The engineer's run past its plan's done, then these outcomes.
     planned principal fuel outcomes =
         replay
