@@ -1,12 +1,13 @@
 -- | The posted review: where each finding goes, what reviewer text cannot do, and the three shapes.
 module State.Review.RenderSpec (spec) where
 
+import Data.Foldable (for_)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (mapMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Hedgehog (Gen, annotate, forAll, (===))
+import Hedgehog (Gen, annotate, failure, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Numeric.Natural (Natural)
@@ -41,11 +42,15 @@ import State.Review.Render (
     Hunks,
     InlineComment (..),
     Markdown,
+    PostedBullet (PostedBullet),
     RenderedReview (..),
     ReviewView (..),
     markdownText,
+    parseBullets,
+    parseInline,
     render,
  )
+import State.Review.Render qualified as Posted (PostedBullet (..))
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
 import State.Step.Artifact (Judgement (..))
 import Test.Hspec (
@@ -154,6 +159,35 @@ spec = describe "State.Review.Render" $ do
                 Set.fromList markers
                     === Set.fromList [Just (f.id, current) | (f, Kept _) <- findings]
 
+        it "reads each inline comment back into its finding at the kept severity" $
+            hedgehog $ do
+                (current, hunks, findings) <- forAll genReview
+                let review = render hunks (viewWith current findings)
+                    readBack =
+                        [ parseInline (AtLine c.path c.line) (markdownText c.body)
+                        | c <- review.inline
+                        ]
+                for_ readBack $ \case
+                    Just (finding, posted) -> do
+                        posted === current
+                        Just finding === Map.lookup finding.id (keptAt findings)
+                    Nothing -> failure
+
+        it "reads each summary bullet back into what it shows of its finding" $
+            hedgehog $ do
+                (current, hunks, findings) <- forAll genReview
+                let review = render hunks (viewWith current findings)
+                    bullets = parseBullets (markdownText review.summary)
+                annotate (Text.unpack (markdownText review.summary))
+                length bullets === length (markersIn review.summary)
+                for_ bullets $ \case
+                    Right posted ->
+                        Just posted
+                            === (shown current <$> Map.lookup posted.id (keptAt findings))
+                    Left raw -> do
+                        annotate (Text.unpack raw)
+                        failure
+
     describe "golden" $ do
         it "renders a clean review" $
             goldenReview "review/clean.md" Map.empty cleanView
@@ -185,6 +219,15 @@ summaryOf review = markdownText review.summary <> "\n"
 -- | Each marker on a line of its own in a summary.
 markersIn :: Markdown -> [(FindingId, Round)]
 markersIn = mapMaybe (parseMarker . Text.strip) . Text.lines . markdownText
+
+-- | The kept findings by id, each at the severity the lead kept it at.
+keptAt ::
+    [(Finding FindingId, Decision)] -> Map.Map FindingId (Finding FindingId)
+keptAt findings = Map.fromList [(f.id, f {severity}) | (f, Kept severity) <- findings]
+
+-- | All a summary bullet of the round given shows of a finding.
+shown :: Round -> Finding FindingId -> PostedBullet
+shown posted f = PostedBullet f.id posted f.severity f.title f.location
 
 inlineWhy :: Text -> [Text]
 inlineWhy why = case (render limiterHunks (viewOf [(resets {why = text why}, Kept Major)])).inline of
