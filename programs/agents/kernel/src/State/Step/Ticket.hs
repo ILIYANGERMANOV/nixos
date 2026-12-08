@@ -1,9 +1,10 @@
 {-# LANGUAGE TypeData #-}
 
-{- | The architect's talk actions, each picked at its discussion any number
-of times: explain at a level, review code by a review-lead, write or edit
-the issue, write a doc, or write a prompt for an engineer or a 10x, which the
-agent prints for the user or hands to a child engineer it spawns.
+{- | The architect's talk actions, each reached from its discussion any
+number of times: explain at a level, review code by a review-lead, write or
+edit the issue or a doc that delivers a finalized design, or write a prompt
+for an engineer or a 10x, which the agent prints for the user or hands to a
+child engineer it spawns.
 -}
 module State.Step.Ticket (
     TicketStep (..),

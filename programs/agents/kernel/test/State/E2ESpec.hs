@@ -5544,7 +5544,7 @@ data Act
       -}
       ChildReview [String] [String]
 
--- | An architect's engineer prompt picked to spawn on, written to the notes dir, then a child spawned on it: no confirm.
+-- | An architect's engineer prompt picked to spawn on and written to the notes dir: the run is at the fork, no confirm.
 spawnsOnPrompt :: Repo -> [Act]
 spawnsOnPrompt repo =
     [ Record ["architect.prompt"]

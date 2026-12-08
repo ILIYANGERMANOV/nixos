@@ -4127,8 +4127,25 @@ dueBefore :: RunCommand -> Stamp -> Loaded -> ([Event], Loaded)
 dueBefore command stamp run = case command of
     AskOwn {} -> settledEvents
     AskFrom {} -> settledEvents
-    _ -> ([], run)
+    Record _ -> none
+    RecordUnknown _ -> none
+    Brief _ _ -> none
+    BriefSelf -> none
+    ShowRun -> none
+    Override _ _ -> none
+    Void _ _ -> none
+    RuleOn {} -> none
+    Forward _ _ -> none
+    Retry {} -> none
+    Answer {} -> none
+    Park _ _ -> none
+    StopRun _ -> none
+    Pending -> none
+    ListRequirements -> none
+    NoteOn {} -> none
+    MoveEpic _ _ -> none
   where
+    none = ([], run)
     settledEvents =
         let (written, settled, _) = settledRun nothingRead stamp run
          in (map (.envelope.event) written, settled)

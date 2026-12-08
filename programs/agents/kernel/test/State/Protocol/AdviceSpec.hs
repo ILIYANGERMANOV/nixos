@@ -60,12 +60,14 @@ import State.Run.Fold (
 import State.Run.RunGen (
     architectGraph,
     childOf,
+    childSpawned,
     commit,
     enoughIn,
     finalized,
     flowGraph,
     g,
     genAccepted,
+    givenPrompt,
     happyPath,
     loadSteps,
     pickOf,
@@ -79,6 +81,7 @@ import State.Run.RunGen (
     securityScope,
     sha,
     skipOf,
+    spawnPrompt,
     spawnedIn,
     tenXAt,
     tenXGraph,
@@ -490,21 +493,6 @@ spec = describe "State.Protocol.Advice" $ do
 
     describe "the architect" $ do
         let architectRun = architectOf . (knobs Balanced <>)
-            -- An engineer's prompt picked to spawn on, then written.
-            spawned =
-                [ Took mempty (pickOf "architect" "prompt")
-                , Took mempty (pickOf "prompt_kind" "engineer")
-                , Took mempty (pickOf "prompt_how" "spawn")
-                , tookIn (scopePath "spawn") (BriefWritten "/n/p.md")
-                ]
-            spawnedChild = [Spawned (Child (runId "c1") Untasked "/wt/c1")]
-            -- An engineer's prompt picked to give, then written.
-            given =
-                [ Took mempty (pickOf "architect" "prompt")
-                , Took mempty (pickOf "prompt_kind" "engineer")
-                , Took mempty (pickOf "prompt_how" "give")
-                , stepTook (BriefWritten "/n/p.md")
-                ]
         it "asks the architect's Fuel first, as the engineer's" $
             next noFacts (architectOf []) `shouldBe` next noFacts (runAt [])
 
@@ -587,11 +575,15 @@ spec = describe "State.Protocol.Advice" $ do
                                )
 
         it "briefs a child engineer on its prompt, with no confirm" $
-            next noFacts (architectRun spawned)
+            next noFacts (architectRun spawnPrompt)
                 `shouldBe` offering ["state brief engineer"]
 
         it "gives a second engineer's prompt after a spawn with no extend" $
-            next noFacts (architectRun (spawned <> spawnedChild <> given <> take 3 given))
+            next
+                noFacts
+                ( architectRun
+                    (spawnPrompt <> [childSpawned] <> givenPrompt <> take 3 givenPrompt)
+                )
                 `shouldBe` offering ["state record brief.written <path>"]
 
         it "gives a 10x's prompt only, back at the talk once written" $

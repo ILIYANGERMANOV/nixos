@@ -143,6 +143,7 @@ import State.Run.Gap qualified as Gap
 import State.Run.RunGen (
     architectGraph,
     childOf,
+    childSpawned,
     commit,
     enoughIn,
     finalized,
@@ -150,6 +151,7 @@ import State.Run.RunGen (
     g,
     genAccepted,
     genAcceptedOn,
+    givenPrompt,
     happyPath,
     mergeSha,
     outcomeOf,
@@ -165,6 +167,7 @@ import State.Run.RunGen (
     securityScope,
     sha,
     skipOf,
+    spawnPrompt,
     spawnedIn,
     tenXAt,
     tenXGraph,
@@ -2221,27 +2224,12 @@ architectRun = describe "the architect's run" $ do
             *> success
 
     it "refuses a second spawned engineer until the user extends" $ do
-        let spawnAgain = take 4 spawnedChild
-        ( outOf "Spawned engineers" 1 (architect (spawnedChild <> spawnAgain))
-            , void (architect (spawnedChild <> [Extended "the user goes on"] <> spawnAgain))
+        ( outOf "Spawned engineers" 1 (architect (spawnedChild <> spawnPrompt))
+            , void (architect (spawnedChild <> [Extended "the user goes on"] <> spawnPrompt))
             )
             `shouldBe` (True, Right ())
   where
-    -- An engineer's prompt written, and a child spawned on it with no confirm.
-    spawnedChild =
-        [ Took mempty (pickOf "architect" "prompt")
-        , Took mempty (pickOf "prompt_kind" "engineer")
-        , Took mempty (pickOf "prompt_how" "spawn")
-        , tookIn (scopePath "spawn") (BriefWritten "/n/prompt-store.md")
-        , Spawned (Child (runId "c1") Untasked "/wt/c1")
-        ]
-    -- An engineer's prompt written and given to the user, back at the talk.
-    givenPrompt =
-        [ Took mempty (pickOf "architect" "prompt")
-        , Took mempty (pickOf "prompt_kind" "engineer")
-        , Took mempty (pickOf "prompt_how" "give")
-        , stepTook (BriefWritten "/n/prompt.md")
-        ]
+    spawnedChild = spawnPrompt <> [childSpawned]
     architect events =
         replay
             architectGraph

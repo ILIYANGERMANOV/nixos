@@ -7,6 +7,9 @@ module State.Run.RunGen (
     ticketUrl,
     finalized,
     ticketWritten,
+    givenPrompt,
+    spawnPrompt,
+    childSpawned,
     userConfirms,
     securityGraph,
     securityScope,
@@ -209,6 +212,28 @@ ticketWritten :: [Event]
 ticketWritten =
     finalized "design.md"
         <> [Took mempty (pickOf "deliver" "issue"), stepTook (TicketWritten ticketUrl)]
+
+-- | An engineer's prompt written and given to the user: the run is back at the pick.
+givenPrompt :: [Event]
+givenPrompt = enginePrompt "give" <> [stepTook (BriefWritten "/n/prompt.md")]
+
+-- | An engineer's prompt written to spawn a child on, with no confirm: the run is at the fork.
+spawnPrompt :: [Event]
+spawnPrompt =
+    enginePrompt "spawn"
+        <> [tookIn (scopePath "spawn") (BriefWritten "/n/prompt-store.md")]
+
+-- | The child engineer an architect spawns on 'spawnPrompt'.
+childSpawned :: Event
+childSpawned = Spawned (Child (runId "c1") Untasked "/wt/c1")
+
+-- | The talk's picks of an engineer's prompt, to give or spawn on.
+enginePrompt :: Text -> [Event]
+enginePrompt how =
+    [ Took mempty (pickOf "architect" "prompt")
+    , Took mempty (pickOf "prompt_kind" "engineer")
+    , Took mempty (pickOf "prompt_how" how)
+    ]
 
 {- | The user's word at a step that asks Confirm: the question asked there,
 forwarded to the user and answered. @n@ numbers it, unique in its log.
