@@ -244,6 +244,7 @@ continues =
     , "finding_id_taken"
     , "shard_id_taken"
     , "unknown_shard"
+    , "mixed_shards"
     , "not_at_fan"
     , "void_breaks"
     , "span_not_open"
@@ -467,6 +468,7 @@ constructorSamples given =
         , ReviewRefused (Log.FindingTaken (Review.findingId "1.blockers.1"))
         , ReviewRefused (Log.ShardTaken (shardId "api"))
         , ReviewRefused (Log.UnknownShard (shardId "api"))
+        , ReviewRefused Log.MixedShards
         , Unjudged
             (EventName (StateName "pick") (OutcomeName "final"))
             (requirement :| [])

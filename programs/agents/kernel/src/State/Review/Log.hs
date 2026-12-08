@@ -21,6 +21,8 @@ module State.Review.Log (
     SourceOrigin (..),
     sourceOriginText,
     Source (..),
+    SourceKind (..),
+    sourceKind,
     sourceKindText,
     BodyKind (..),
     bodyKindText,
@@ -84,19 +86,32 @@ data Refusal
       ShardTaken ShardId
     | -- | A file read or a finding raised in a shard the lead never planned.
       UnknownShard ShardId
+    | {- | A review that reads the diff whole and in planned shards: a
+      whole-diff read or finding once a shard is planned, or a shard planned
+      after one.
+      -}
+      MixedShards
     deriving stock (Eq, Show)
 
 gathered :: SourceOrigin -> Source -> ReviewLog -> ReviewLog
 gathered origin source log' = log' {sources = log'.sources <> [(origin, source)]}
 
--- | A shard joins the plan. The same shard again is a no-op.
+{- | A shard joins the plan, unless a file was read or a finding raised in
+the whole diff. The same shard again is a no-op.
+-}
 planned :: Shard -> ReviewLog -> Either Refusal ReviewLog
-planned shard log' =
-    (\plan -> log' {plan})
-        <$> loggedOnce (ShardTaken shard.id) id shard.id shard log'.plan
+planned shard log'
+    | readWhole = Left MixedShards
+    | otherwise =
+        (\plan -> log' {plan})
+            <$> loggedOnce (ShardTaken shard.id) id shard.id shard log'.plan
+  where
+    readWhole =
+        any ((== WholeDiff) . snd) (Map.keys log'.coverage)
+            || any ((== WholeDiff) . (.shard)) log'.found
 
-{- | The reviewer read the file in the shard, the whole diff or a planned
-one. Coverage is a set: any order or repeat of the same reads gives the
+{- | The reviewer read the file in the shard: the whole diff while none is
+planned, or a planned one. Coverage is a set: any order or repeat of the same reads gives the
 same coverage.
 -}
 reviewed ::
@@ -108,8 +123,8 @@ reviewed reviewer shard path log' =
         }
         <$ inPlan shard log'.plan
 
-{- | A reviewer raised the finding in the shard, the whole diff or a planned
-one, untriaged. The same finding again, as a retried write logs it, is a
+{- | A reviewer raised the finding in the shard, the whole diff while none
+is planned or a planned one, untriaged. The same finding again, as a retried write logs it, is a
 no-op: it keeps its decision.
 -}
 raised :: ShardRef -> Finding FindingId -> ReviewLog -> Either Refusal ReviewLog
@@ -124,10 +139,12 @@ raised shard finding log' =
                     log'.found
            )
 
--- | Refused unless the shard is the whole diff or one the plan holds.
+-- | Refused unless the shard is the whole diff of an empty plan, or one the plan holds.
 inPlan :: ShardRef -> Map ShardId Shard -> Either Refusal ()
 inPlan ref plan = case ref of
-    WholeDiff -> Right ()
+    WholeDiff
+        | Map.null plan -> Right ()
+        | otherwise -> Left MixedShards
     Planned shard
         | Map.member shard plan -> Right ()
         | otherwise -> Left (UnknownShard shard)
@@ -193,7 +210,7 @@ reviewView current fuel run assessment requirements skipped log' =
     count = fromIntegral . Set.size
 
 {- | The shard a file is read or a finding raised in: the whole diff, when
-the lead plans no shards, or one it planned.
+the lead plans no shards, or one it planned. A review never holds both.
 -}
 data ShardRef = WholeDiff | Planned ShardId
     deriving stock (Eq, Ord, Show)
@@ -233,11 +250,36 @@ sourceOriginText = \case
 data Source = DiffIndex [DiffFile] | Body BodyKind Text
     deriving stock (Eq, Show)
 
+-- | A 'Source''s kind alone, without its files or text.
+data SourceKind = DiffIndexKind | BodyOf BodyKind
+    deriving stock (Eq, Show)
+
+-- | 'DiffIndexKind', then each 'BodyKind' in order, so 'parseByName' reads every kind.
+instance Bounded SourceKind where
+    minBound = DiffIndexKind
+    maxBound = BodyOf maxBound
+
+instance Enum SourceKind where
+    fromEnum = \case
+        DiffIndexKind -> 0
+        BodyOf kind -> 1 + fromEnum kind
+    toEnum = \case
+        0 -> DiffIndexKind
+        n -> BodyOf (toEnum (n - 1))
+
+    -- The default runs past 'maxBound': it counts up 'Int's.
+    enumFrom from = enumFromTo from maxBound
+
+sourceKind :: Source -> SourceKind
+sourceKind = \case
+    DiffIndex _ -> DiffIndexKind
+    Body kind _ -> BodyOf kind
+
 -- | As the log's @source@ key spells it.
-sourceKindText :: Source -> Text
+sourceKindText :: SourceKind -> Text
 sourceKindText = \case
-    DiffIndex _ -> "diff_index"
-    Body kind _ -> bodyKindText kind
+    DiffIndexKind -> "diff_index"
+    BodyOf kind -> bodyKindText kind
 
 -- | A source the log holds as its text, which may be empty: none was found.
 data BodyKind

@@ -87,9 +87,10 @@ import State.Review.Log (
     DiffFile (..),
     Shard (..),
     ShardRef (..),
-    bodyKindText,
+    SourceKind (..),
     changeCase,
     changeCaseText,
+    sourceKind,
     sourceKindText,
     sourceOriginText,
  )
@@ -554,7 +555,7 @@ eventData = \case
             ReviewerHandedBack word handback ->
                 "handback_token" .= tokenWordName word <> foldMap ("handback" .=) handback
     ReviewGathered origin source ->
-        "source" .= sourceKindText source
+        "source" .= sourceKindText (sourceKind source)
             <> "origin" .= sourceOriginText origin
             <> case source of
                 Log.DiffIndex files -> pair "files" (list diffFileEncoding files)
@@ -777,10 +778,9 @@ eventOf kind obj = case kind of
     "gathered" ->
         ReviewGathered
             <$> (obj .: "origin" >>= named "source origin" (parseByName sourceOriginText))
-            <*> ( obj .: "source" >>= \case
-                    "diff_index" -> Log.DiffIndex <$> (obj .: "files" >>= traverse diffFileOf)
-                    other ->
-                        Log.Body <$> named "source" (parseByName bodyKindText) other <*> obj .: "body"
+            <*> ( obj .: "source" >>= named "source" (parseByName sourceKindText) >>= \case
+                    DiffIndexKind -> Log.DiffIndex <$> (obj .: "files" >>= traverse diffFileOf)
+                    BodyOf bodyKind -> Log.Body bodyKind <$> obj .: "body"
                 )
     "shard" ->
         ShardPlanned

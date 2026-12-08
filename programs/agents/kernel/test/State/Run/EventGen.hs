@@ -46,6 +46,9 @@ module State.Run.EventGen (
     genSlice,
     genShardId,
     genShardRef,
+    Split (..),
+    splitPlan,
+    genSplitRef,
     genShard,
     genSource,
     shardId,
@@ -726,6 +729,22 @@ shardId = either (error . show) id . newShardId
 
 genShardRef :: Gen Log.ShardRef
 genShardRef = Gen.choice [pure Log.WholeDiff, Log.Planned <$> genShardId]
+
+-- | How a review reads the diff: whole, or in the shards the lead plans.
+data Split = Whole | Sharded
+    deriving stock (Show, Enum, Bounded)
+
+-- | The shards a review of the split plans: none, or every one 'genShardId' draws.
+splitPlan :: Split -> [Log.Shard]
+splitPlan = \case
+    Whole -> []
+    Sharded -> map plannedShard shardIds
+
+-- | A shard a review of the split reads a file or raises a finding in.
+genSplitRef :: Split -> Gen Log.ShardRef
+genSplitRef = \case
+    Whole -> pure Log.WholeDiff
+    Sharded -> Log.Planned <$> genShardId
 
 -- | A shard of one to three files, reading a few more, after none to a few others.
 genShard :: Gen Log.Shard

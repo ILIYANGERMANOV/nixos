@@ -45,7 +45,7 @@ import State.Review.Log (
  )
 import State.Review.Render (ReviewView (..))
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
-import State.Run.EventGen (genShardRef, plannedShard, shardId, shardIds)
+import State.Run.EventGen (Split (..), genSplitRef, shardId, splitPlan)
 import State.Step.Artifact (Judgement, NonBlank)
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
@@ -56,26 +56,29 @@ spec = describe "State.Review.Log" $ do
         it "gives the same coverage for any order or repeat of the same reads"
             . hedgehog
             $ do
+                split <- forAll Gen.enumBounded
                 reads' <-
                     forAll
                         ( Gen.list
                             (Range.linear 0 12)
-                            ((,,) <$> genReviewerId <*> genShardRef <*> genPath)
+                            ((,,) <$> genReviewerId <*> genSplitRef split <*> genPath)
                         )
                 repeats <- forAll (Gen.subsequence reads')
                 reordered <- forAll (Gen.shuffle (reads' <> repeats))
-                ((.coverage) <$> readAll reordered) === ((.coverage) <$> readAll reads')
+                ((.coverage) <$> readAll split reordered)
+                    === ((.coverage) <$> readAll split reads')
 
         it "folds findings of distinct ids the same in any order" . hedgehog $ do
+            split <- forAll Gen.enumBounded
             findings <-
                 nubBy (\(_, a) (_, b) -> a.id == b.id)
                     <$> forAll
                         ( Gen.list
                             (Range.linear 0 8)
-                            ((,) <$> genShardRef <*> genFinding genFindingId genLocation)
+                            ((,) <$> genSplitRef split <*> genFinding genFindingId genLocation)
                         )
             reordered <- forAll (Gen.shuffle findings)
-            raiseAll reordered === raiseAll findings
+            raiseAll split reordered === raiseAll split findings
 
         it "keeps the last of any decisions on one finding" . hedgehog $ do
             finding <- forAll (genFinding genFindingId genLocation)
@@ -92,9 +95,10 @@ spec = describe "State.Review.Log" $ do
             $ view
                 ( either (error . show) id $
                     readAll
-                        [ (LaneId BlockersLane, WholeDiff, limiter)
+                        Sharded
+                        [ (LaneId BlockersLane, Planned (shardId "db"), limiter)
                         , (LaneId BlockersLane, Planned (shardId "api"), api)
-                        , (GroupId 1, WholeDiff, limiter)
+                        , (GroupId 1, Planned (shardId "db"), limiter)
                         ]
                 )
                 `shouldBe` Right
@@ -138,20 +142,21 @@ spec = describe "State.Review.Log" $ do
     resets = findingAt "2.blockers.1" (AtLine limiter (line 42)) Major
     leaks = findingAt "2.G1.1" (InFile (path "src/Pool.hs")) Major
 
--- | The reads, logged after every shard 'genShardRef' names is planned.
-readAll :: [(ReviewerId, ShardRef, Path)] -> Either Refusal ReviewLog
-readAll =
+-- | The reads, logged after the split's plan.
+readAll :: Split -> [(ReviewerId, ShardRef, Path)] -> Either Refusal ReviewLog
+readAll split =
     foldM
         (\log' (reviewer, shard, file) -> reviewed reviewer shard file log')
-        everyShard
+        (plannedFor split)
 
--- | The raises, logged after every shard 'genShardRef' names is planned.
-raiseAll :: [(ShardRef, Finding FindingId)] -> Either Refusal ReviewLog
-raiseAll = foldM (\log' (shard, finding) -> raised shard finding log') everyShard
+-- | The raises, logged after the split's plan.
+raiseAll :: Split -> [(ShardRef, Finding FindingId)] -> Either Refusal ReviewLog
+raiseAll split =
+    foldM (\log' (shard, finding) -> raised shard finding log') (plannedFor split)
 
-everyShard :: ReviewLog
-everyShard =
-    either (error . show) id (foldM (flip (planned . plannedShard)) empty shardIds)
+plannedFor :: Split -> ReviewLog
+plannedFor split =
+    either (error . show) id (foldM (flip planned) empty (splitPlan split))
 
 noVerdicts :: Map RequirementId (Judgement, NonBlank)
 noVerdicts = Map.empty

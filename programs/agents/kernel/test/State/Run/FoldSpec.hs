@@ -301,6 +301,18 @@ spec = describe "State.Run.Fold" $ do
                 <$> reviewed
                     [plannedFor "src/Api.hs", readIn (Log.Planned api), raisedIn (Log.Planned api)]
                 `shouldBe` Right [fid]
+        it "refuses a file read in the whole diff once a shard is planned" $
+            reviewed [plannedFor "src/Api.hs", readIn Log.WholeDiff]
+                `shouldBe` Left (ReviewRefused Log.MixedShards)
+        it "refuses a finding raised in the whole diff once a shard is planned" $
+            reviewed [plannedFor "src/Api.hs", raisedIn Log.WholeDiff]
+                `shouldBe` Left (ReviewRefused Log.MixedShards)
+        it "refuses a shard planned after a file read in the whole diff" $
+            reviewed [readIn Log.WholeDiff, plannedFor "src/Api.hs"]
+                `shouldBe` Left (ReviewRefused Log.MixedShards)
+        it "refuses a shard planned after a finding raised in the whole diff" $
+            reviewed [raisedIn Log.WholeDiff, plannedFor "src/Api.hs"]
+                `shouldBe` Left (ReviewRefused Log.MixedShards)
 
     describe "the 10x's fan-out" $ do
         let tenXLog events = logOf (Started (startOf TenX (ByUser OwnPr)) :| events)

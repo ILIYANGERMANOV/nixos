@@ -201,7 +201,7 @@ import State.Run.EventGen (
     bareGap,
     epicNamed,
     fuelSet,
-    genShardRef,
+    genSplitRef,
     ijson,
     line,
     lineOf,
@@ -211,7 +211,7 @@ import State.Run.EventGen (
     run,
     runId,
     shardId,
-    shardIds,
+    splitPlan,
     start,
     started,
     stopgapKey,
@@ -590,8 +590,8 @@ spec = describe "Effects.Store.Projection" $ do
             viewed
                 "SELECT reviewer, shard FROM v_coverage WHERE run_id = ? ORDER BY reviewer, path"
                 `shouldReturn` [ ("G1" :: Text, "api" :: Text)
-                               , ("blockers", "whole diff")
-                               , ("blockers", "whole diff")
+                               , ("blockers", "ui")
+                               , ("blockers", "ui")
                                ]
 
         it
@@ -824,25 +824,31 @@ repeated :: (Ord a) => [a] -> Bool
 repeated items = Set.size (Set.fromList items) < length items
 
 {- | A review's lines, each read and raise drawn from a few so some repeat, a
-finding's triages many or none, in any order: every shard planned first,
-and a triage only after its finding's first raise, as the fold takes them.
+finding's triages many or none, in any order: the whole diff or shards,
+every shard planned first, and a triage only after its finding's first
+raise, as the fold takes them.
 -}
 genReview :: Gen [Event]
 genReview = do
+    split <- Gen.enumBounded
     reads' <-
         Gen.list
             (Range.linear 1 4)
-            (FileReviewed <$> FindingGen.genReviewerId <*> genShardRef <*> FindingGen.genPath)
+            ( FileReviewed
+                <$> FindingGen.genReviewerId
+                <*> genSplitRef split
+                <*> FindingGen.genPath
+            )
     raises <-
         Map.fromList
             <$> Gen.list
                 (Range.linear 1 4)
                 ( (\shard finding -> (finding.id, FindingRaised shard finding))
-                    <$> genShardRef
+                    <$> genSplitRef split
                     <*> FindingGen.genFinding FindingGen.genFindingId FindingGen.genLocation
                 )
     let triage = FindingTriaged <$> Gen.element (Map.keys raises) <*> FindingGen.genDecision
-    (map (ShardPlanned . plannedShard) shardIds <>) . afterRaised
+    (map ShardPlanned (splitPlan split) <>) . afterRaised
         <$> Gen.list
             (Range.linear 1 30)
             (Gen.choice [Gen.element reads', Gen.element (Map.elems raises), triage])
@@ -915,9 +921,9 @@ feedbackRun =
                 <> [FedBack Positive (titled "a clean PR")]
         )
 
-{- | An engineer run's review: blockers reads two files, one of them twice,
-and G1 one in shard api. Blockers' finding is kept, then kept as worse;
-G1's is dropped; tests' is untriaged.
+{- | An engineer run's review: blockers reads two files in shard ui, one of
+them twice, and G1 one in shard api. Blockers' finding is kept, then kept
+as worse; G1's is dropped; tests' is untriaged.
 -}
 reviewRun :: NonEmpty Envelope
 reviewRun =
@@ -925,12 +931,13 @@ reviewRun =
         ( started
             :| [ fuelSet Balanced
                , ShardPlanned (plannedShard (shardId "api"))
-               , FileReviewed blockers Log.WholeDiff mainHs
+               , ShardPlanned (plannedShard (shardId "ui"))
+               , FileReviewed blockers ui mainHs
                , FileReviewed (GroupId 1) (Log.Planned (shardId "api")) mainHs
-               , FileReviewed blockers Log.WholeDiff libHs
-               , FileReviewed blockers Log.WholeDiff mainHs
+               , FileReviewed blockers ui libHs
+               , FileReviewed blockers ui mainHs
                , raised
-                    Log.WholeDiff
+                    ui
                     "1.blockers.1"
                     (Review.AtLine mainHs (Review.line 3))
                     Review.Major
@@ -942,10 +949,11 @@ reviewRun =
                     (Review.InFile mainHs)
                     Review.Minor
                , FindingTriaged (Review.findingId "1.G1.1") (Review.Dropped Review.Fixed)
-               , raised Log.WholeDiff "1.tests.1" (Review.InFile libHs) Review.Nit
+               , raised ui "1.tests.1" (Review.InFile libHs) Review.Nit
                ]
         )
   where
+    ui = Log.Planned (shardId "ui")
     blockers = LaneId BlockersLane
     libHs = Review.path "src/Lib.hs"
     raised shard fid location severity = FindingRaised shard (Review.findingAt fid location severity)
