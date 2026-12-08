@@ -25,6 +25,9 @@ from guard_harness import (
     shell_event,
     tool_event,
 )
+from hypothesis import given, settings
+from hypothesis import strategies as st
+from json_strategies import json_values
 
 GUARD = os.environ["WAIT_GUARD"]
 SOURCE = Path(os.environ["WAIT_GUARD_SOURCE"])
@@ -575,10 +578,37 @@ def test_spawn(want: Decision, given: tuple[Agent | None, bool]) -> None:
     assert decision(verdict) == want
 
 
-def test_a_spawn_with_no_background_key_is_allowed() -> None:
+def test_a_subagent_spawn_with_no_background_key_is_blocked() -> None:
     event = tool_event(Tool.DELEGATE, {"prompt": "brief"}, agent=SUBAGENT)
 
-    assert decision(judge([GUARD], event)) == ALLOWED
+    assert decision(judge([GUARD], event)) == BLOCKED
+
+
+def test_a_subagent_spawn_with_the_string_false_is_blocked() -> None:
+    event = tool_event(
+        Tool.DELEGATE, {"prompt": "brief", "run_in_background": "false"}, agent=SUBAGENT
+    )
+
+    assert decision(judge([GUARD], event)) == BLOCKED
+
+
+@settings(deadline=None, max_examples=40)  # Each example runs the guard.
+@given(
+    st.sampled_from([None, SUBAGENT]),
+    st.dictionaries(st.just("run_in_background"), json_values, max_size=1),
+)
+def test_only_a_boolean_false_lets_a_subagent_spawn(
+    agent: Agent | None, background: JsonObject
+) -> None:
+    """`background` holds the key or is empty, for a call that omits it."""
+    allowed = agent is None or background.get("run_in_background") is False
+
+    verdict = judge(
+        [GUARD],
+        tool_event(Tool.DELEGATE, {"prompt": "brief"} | background, agent=agent),
+    )
+
+    assert decision(verdict) == (ALLOWED if allowed else BLOCKED)
 
 
 def test_a_denied_spawn_says_to_re_call_it_in_the_foreground() -> None:

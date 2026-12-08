@@ -7,7 +7,8 @@
 # bad cacheTtl fail), every preload installed, and the factory section in the
 # factory's render alone, and every flavor's settings to running the state
 # hooks and the guards through the adapter, and nothing else but the lead's
-# sleeper, and to denying the picker, as every question is text. Every flavor's
+# sleeper, to denying the picker, as every question is text, and to turning
+# fork mode off, so a subagent's spawn runs in the foreground. Every flavor's
 # lead instructions carry the engineering topic.
 #
 # Sizes are programs/agents' budget and budget/'s, each `<ceiling key> <subject>
@@ -163,6 +164,9 @@ pkgs.runCommand "claude-config-check"
       # Every question is text: no flavor may call the picker.
       jq -e '.permissions.deny | index("AskUserQuestion")' "$2" >/dev/null ||
         { echo "$1 settings: AskUserQuestion is not denied" >&2; exit 1; }
+      # Fork mode stays off, so a subagent can spawn in the foreground.
+      jq -e '.env.CLAUDE_CODE_FORK_SUBAGENT == "0"' "$2" >/dev/null ||
+        { echo "$1 settings: fork mode is not off" >&2; exit 1; }
     }
     ${lib.concatStrings (
       lib.mapAttrsToList (name: file: ''
