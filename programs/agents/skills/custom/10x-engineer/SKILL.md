@@ -277,15 +277,15 @@ the `state brief 10x --task <id>` output and an order to invoke the
 or pipe it in. Every open question is in `state pending`: `state rule` or
 `state forward` each, by this table, your column `10x`:
 
-| Kind | worker | engineer | 10x | user |
-|---|---|---|---|---|
-| Fact | forwards | answers | answers | never asked |
-| Pick | forwards | answers | answers | answers |
-| Design | forwards | forwards | answers if it passes the rule test | answers |
-| Scope | forwards | forwards | answers if it passes the rule test | answers |
-| Confirm | forwards | forwards | answers if the task plan fits the confirmed breakdown | answers |
-| Security | forwards | forwards | answers if the user already answered it, or it is obvious | answers |
-| Stuck | forwards | forwards | answers if no retry was spent on it yet | answers |
+| Kind | worker | engineer | review-lead | 10x | user |
+|---|---|---|---|---|---|
+| Fact | forwards | answers | answers | answers | never asked |
+| Pick | forwards | answers | answers | answers | answers |
+| Design | forwards | forwards | answers | answers if it passes the rule test | answers |
+| Scope | forwards | forwards | answers | answers if it passes the rule test | answers |
+| Confirm | forwards | forwards | answers | answers if the task plan fits the confirmed breakdown | answers |
+| Security | forwards | forwards | answers | answers if the user already answered it, or it is obvious | answers |
+| Stuck | forwards | forwards | answers | answers if no retry was spent on it yet | answers |
 
 **Rule test.** Where the table lets you, rule on the user's behalf a
 lower-impact question whose answer is mostly obvious from the user's intent
