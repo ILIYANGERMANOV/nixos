@@ -79,7 +79,12 @@ import State.Flow.Combinator qualified as Combinator
 import State.Flow.Role.Engineer (engineer)
 import State.Protocol.Advice (due, nothingRead)
 import State.Review.Finding qualified as Review
-import State.Review.FindingGen (genDecision, genFinding, genFindingId, genLocation)
+import State.Review.FindingGen (
+    genDecision,
+    genFinding,
+    genFindingId,
+    genLocation,
+ )
 import State.Review.Fixtures qualified as Review
 import State.Review.Log qualified as Log
 import State.Review.Reviewer (Reviewer (Grouped), ReviewerId (GroupId))
@@ -249,9 +254,10 @@ spec = describe "State.Run.Fold" $ do
                 , edge.arrow /= Stay
                 , isNothing (unrecorded flow place)
                 , isNothing (childFork flow place)
-                , let event = EventName (StateName (snd (unqualify (stateNameText name.step)))) name.outcome
+                , let event =
+                        EventName (StateName (snd (unqualify (stateNameText name.step)))) name.outcome
                 , -- The review's gather.done is an edge the shell records, never the lead.
-                  event `notElem` unrecordedEvents
+                event `notElem` unrecordedEvents
                 ]
 
     describe "a review's log" $ do
@@ -322,7 +328,8 @@ spec = describe "State.Run.Fold" $ do
             reviewed [raisedIn Log.WholeDiff, plannedFor "src/Api.hs"]
                 `shouldBe` Left (ReviewRefused Log.MixedShards)
         it "takes an earlier round's finding beside planned shards, in either order" $ do
-            let -- Raised in the round past the earlier one's.
+            let
+                -- Raised in the round past the earlier one's.
                 raisedIn' shard =
                     FindingRaised
                         (Log.ThisRound shard)
@@ -378,30 +385,39 @@ spec = describe "State.Run.Fold" $ do
             settledBy findings decisions =
                 either (error . show) id $
                     foldM (flip (Log.raised (Log.PostedIn (Review.round' 1)))) Log.empty findings
-                        >>= \log' -> foldM (\l (fid, d) -> Log.triaged fid d l) log' decisions
-                        >>= Log.settled
-            decideEach findings = traverse (\f -> (f.id,) <$> genDecision) findings
-        it "a_later_triage_wins_on_each_finding_it_decides_and_keeps_the_rest" . hedgehog $ do
-            findings <- forAll genFindings
-            first' <- forAll (decideEach findings)
-            later <- forAll (decideEach =<< Gen.subsequence findings)
-            bridge <- forAll genPicks
-            cover 10 "a later decision" (not (null later))
-            picksFrom bridge (settledBy findings (first' <> later))
-                === picksFrom
-                    bridge
-                    (settledBy findings (Map.toList (Map.union (Map.fromList later) (Map.fromList first'))))
+                        >>= \log' ->
+                            foldM (\l (fid, d) -> Log.triaged fid d l) log' decisions
+                                >>= Log.settled
+            decideEach = traverse (\f -> (f.id,) <$> genDecision)
+        it "a_later_triage_wins_on_each_finding_it_decides_and_keeps_the_rest"
+            . hedgehog
+            $ do
+                findings <- forAll genFindings
+                first' <- forAll (decideEach findings)
+                later <- forAll (decideEach =<< Gen.subsequence findings)
+                bridge <- forAll genPicks
+                cover 10 "a later decision" (not (null later))
+                picksFrom bridge (settledBy findings (first' <> later))
+                    === picksFrom
+                        bridge
+                        ( settledBy
+                            findings
+                            (Map.toList (Map.union (Map.fromList later) (Map.fromList first')))
+                        )
         it "a_triage_of_no_finding_is_its_bridge" . hedgehog $ do
             bridge <- forAll genPicks
             picksFrom bridge (settledBy [] []) === bridge
-        it "adds_each_kept_finding_to_the_bridge_rows_by_its_id_and_leaves_the_verdicts" . hedgehog $ do
-            findings <- forAll genFindings
-            decisions <- forAll (decideEach findings)
-            bridge <- forAll genPicks
-            let picks = picksFrom bridge (settledBy findings decisions)
-                kept = [Label (Review.findingIdText fid) | (fid, Review.Kept _) <- decisions]
-            cover 10 "a kept finding" (not (null kept))
-            (picks.rows, picks.verdicts) === (bridge.rows <> Set.fromList kept, bridge.verdicts)
+        it "adds_each_kept_finding_to_the_bridge_rows_by_its_id_and_leaves_the_verdicts"
+            . hedgehog
+            $ do
+                findings <- forAll genFindings
+                decisions <- forAll (decideEach findings)
+                bridge <- forAll genPicks
+                let picks = picksFrom bridge (settledBy findings decisions)
+                    kept = [Label (Review.findingIdText fid) | (fid, Review.Kept _) <- decisions]
+                cover 10 "a kept finding" (not (null kept))
+                (picks.rows, picks.verdicts)
+                    === (bridge.rows <> Set.fromList kept, bridge.verdicts)
 
     describe "a review's gather block" $ do
         let gatherGraph = either (error . show) id (graph Block.reviewGather)

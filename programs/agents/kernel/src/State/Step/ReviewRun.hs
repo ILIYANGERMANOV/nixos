@@ -72,7 +72,8 @@ instance StepSet ReviewRunStep where
         one reviewer's: they partition the live requirements
         ("State.Requirement"). The kernel plants the reviewers in its write.
         -}
-        ReviewPlanDone :: Tiered -> [NonEmpty RequirementId] -> Outcome ReviewPlanS 'Continued
+        ReviewPlanDone ::
+            Tiered -> [NonEmpty RequirementId] -> Outcome ReviewPlanS 'Continued
         -- \| A reviewer handed back its findings: the forked child's own done, which no parent records.
         ReviewGroupDone :: Outcome ReviewGroup 'Continued
         {- \| Every finding decided, by the @triaged@ events logged in the same
@@ -157,16 +158,16 @@ reviewPlanOf o =
 tierOf :: Object -> Parser Tiered
 tierOf o =
     Tiered
-            <$> ( tierNamed . bool SweepClean SweepHit
-                    <$> o .: "sweep_hit"
-                    <*> (bool NotTrivial Trivial <$> o .: "trivial")
-                    <*> o .: "tier"
-                    >>= maybe (fail "no such tier") pure
-                )
-            <*> ( DiffFacts
-                    <$> o .: "changes_model"
-                    <*> o .: "changes_tests"
-                )
+        <$> ( tierNamed . bool SweepClean SweepHit
+                <$> o .: "sweep_hit"
+                <*> (bool NotTrivial Trivial <$> o .: "trivial")
+                <*> o .: "tier"
+                >>= maybe (fail "no such tier") pure
+            )
+        <*> ( DiffFacts
+                <$> o .: "changes_model"
+                <*> o .: "changes_tests"
+            )
 
 handBackOf :: Object -> Parser (Outcome HandBack 'Continued)
 handBackOf o =

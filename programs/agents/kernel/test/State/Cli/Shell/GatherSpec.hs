@@ -3,11 +3,11 @@ doubles: every source a read gives, or an outage and no source.
 -}
 module State.Cli.Shell.GatherSpec (spec) where
 
-import Data.Aeson (Value, object, (.=))
 import Control.Monad ((<=<))
+import Data.Aeson (Value, object, (.=))
 import Data.Bifunctor (first)
-import Data.Foldable (for_)
 import Data.Either (isLeft)
+import Data.Foldable (for_)
 import Data.IORef (modifyIORef')
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map

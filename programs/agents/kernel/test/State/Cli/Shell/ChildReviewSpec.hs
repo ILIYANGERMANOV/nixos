@@ -654,12 +654,15 @@ reviewUnder world parent fuel = do
             , prUrl
             ]
     _ <- succeeded =<< state world ["record", "fuel.set", fuel]
-    _ <- succeeded =<< state world ["override", "review_plan", "the sources are gathered"]
+    _ <-
+        succeeded
+            =<< state world ["override", "review_plan", "the sources are gathered"]
     pure ()
 
 -- | A review run under this run at its triage: a trivial diff at Low is swept alone, so no reviewer is planted.
 sweptAlone :: IORef World -> RunId -> IO ()
 sweptAlone world parent = do
     reviewUnder world parent "low"
-    _ <- succeeded =<< state world ["record", "review_plan.done", "code", "--trivial"]
+    _ <-
+        succeeded =<< state world ["record", "review_plan.done", "code", "--trivial"]
     pure ()

@@ -148,15 +148,15 @@ import State.Protocol.Record (
     extend,
     extendOption,
     gapSourceUsage,
-    reviewPlanDone,
-    triageDone,
     recordCommand,
     recordFix,
     recordGone,
     recordables,
+    reviewPlanDone,
     slot,
     slotName,
     spawnChildOption,
+    triageDone,
     usageOf,
  )
 import State.Requirement qualified as Requirement
@@ -2861,7 +2861,10 @@ explain g fuel at = \case
     regroupFix live =
         atStep
             reviewPlanDone
-            (recordPlan [Text.intercalate "," (map Requirement.requirementIdText live) | not (null live)])
+            ( recordPlan
+                [ Text.intercalate "," (map Requirement.requirementIdText live) | not (null live)
+                ]
+            )
             `commented` ( if null live
                             then "no requirement is live: no group; with the switches it had"
                             else "one group of every live requirement; with the switches it had"

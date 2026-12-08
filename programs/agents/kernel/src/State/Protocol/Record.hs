@@ -218,7 +218,10 @@ data Recording
       own @triaged@ before the outcome, then the outcome, its verdicts keyed as
       'Judging''s.
       -}
-      Triaging [(FindingId, Finding.Decision)] [(RequirementId, Judgement)] (Map VerdictKey Judgement -> Event)
+      Triaging
+        [(FindingId, Finding.Decision)]
+        [(RequirementId, Judgement)]
+        (Map VerdictKey Judgement -> Event)
 
 {- | The @state record@ line for an event, its arguments' usage after it. An
 event inside a scope is named so, @security/review.rows@, and takes its step's arguments.
@@ -857,7 +860,8 @@ recordables =
                         Left (NoTier _) -> Left ("no tier " <> raw)
                         Left TrivialSensitive -> Left "a sensitive diff is never trivial: drop --trivial"
                         Left SweepOffDocs -> Left "only a docs-only diff is swept: drop --sweep-hit"
-                    Plain . tookIn a.scope . ReviewPlanDone tiered <$> traverse requirementGroup groups
+                    Plain . tookIn a.scope . ReviewPlanDone tiered
+                        <$> traverse requirementGroup groups
                 [] -> Left ("the tier first, one of " <> tierChoices <> ", then the groups")
     {- The rows are a bridge until k6 parses the reviewers' findings into the
     log: k6 removes --row, and the kept findings are the rows. -}

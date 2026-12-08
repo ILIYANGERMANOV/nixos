@@ -539,7 +539,9 @@ spec = describe "Data.Payload.Event" $ do
     it
         "reads a review plan's sweep hit off docs-only, as a tier before its refusal held it, as dropped"
         $ let plannedTier =
-                reviewRows {event = stepTook (ReviewPlanDone (Tiered (Code NotTrivial) noFacts) [])}
+                reviewRows
+                    { event = stepTook (ReviewPlanDone (Tiered (Code NotTrivial) noFacts) [])
+                    }
            in (.event)
                 <$> known
                     ( decodeRow
@@ -554,7 +556,9 @@ spec = describe "Data.Payload.Event" $ do
     it "reads a tier, group or judge row, steps the review run dropped, as retired" $
         map
             ( \kind ->
-                case decodeRow shipped (eventRow reviewRows) {Row.eventType = kind, Row.payload = "{}"} of
+                case decodeRow
+                    shipped
+                    (eventRow reviewRows) {Row.eventType = kind, Row.payload = "{}"} of
                     Retired _ -> True
                     Known _ -> False
                     Unknown _ -> False

@@ -338,7 +338,9 @@ oldReviewSpec awaited judged = describe "a review run of the tier, group and jud
         $ do
             world <- World.newWorld
             run <- World.startedRun world
-            World.editLog world (const (map (\row -> (rowOf row) {runId = run}) (Text.lines judged)))
+            World.editLog
+                world
+                (const (map (\row -> (rowOf row) {runId = run}) (Text.lines judged)))
             refusals <- traverse (World.refusal world "" . pure) ["show", "next", "resume"]
             refusals
                 `shouldBe` [ ( "state "

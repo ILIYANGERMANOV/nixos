@@ -126,7 +126,10 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
         it "groups_overlap: at review_plan, one requirement in two groups" $ \world -> do
             groupedIn world ["R1,R2"]
             _ <- succeeded =<< state world ["override", "review_plan", "regroup"]
-            fixedAfter world "groups_overlap" ["record", "review_plan.done", "code", "R1,R2", "R2"]
+            fixedAfter
+                world
+                "groups_overlap"
+                ["record", "review_plan.done", "code", "R1,R2", "R2"]
 
         it "too_many_groups: the Fuel lowered under the groups' count" $ \world -> do
             judgingIn world ["R1", "R2"]
@@ -805,7 +808,8 @@ groupedIn world groups = do
         ]
         (succeeded <=< state world)
     addRequirements world
-    _ <- succeeded =<< state world (["record", "review_plan.done", "code"] <> groups)
+    _ <-
+        succeeded =<< state world (["record", "review_plan.done", "code"] <> groups)
     pure ()
 
 -- | A review at its triage: 'grouped', each reviewer handed back.

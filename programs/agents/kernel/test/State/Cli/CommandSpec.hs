@@ -398,8 +398,9 @@ spec = describe "State.Cli.Command" $ do
                 [["code", "--sweep-hit"], ["sensitive", "--sweep-hit"]]
                 `shouldBe` replicate 2 (Left "record review_plan.done")
 
-        it "refuses a tier that is none of the three, no tier, or a group that is no requirement's" $
-            map
+        it
+            "refuses a tier that is none of the three, no tier, or a group that is no requirement's"
+            $ map
                 (recorded . ("review_plan.done" :))
                 [["risky"], [], ["code", "docs-only"]]
                 `shouldBe` replicate 3 (Left "record review_plan.done")
@@ -416,19 +417,21 @@ spec = describe "State.Cli.Command" $ do
                 , "R1"
                 ]
                 `shouldBe` Right
-                    ( [ (Review.findingId "1.blockers.1", Review.Kept Review.Minor)
-                      , (Review.findingId "2.G1.3", Review.Dropped Review.Fixed)
-                      ,
-                          ( Review.findingId "1.tests.2"
-                          , Review.Dropped (Review.Rejected Review.OutOfScope)
-                          )
-                      ]
+                    (
+                        [ (Review.findingId "1.blockers.1", Review.Kept Review.Minor)
+                        , (Review.findingId "2.G1.3", Review.Dropped Review.Fixed)
+                        ,
+                            ( Review.findingId "1.tests.2"
+                            , Review.Dropped (Review.Rejected Review.OutOfScope)
+                            )
+                        ]
                     , stepTook (TriageDone (Picks (Set.singleton (Label "R1")) Map.empty))
                     )
 
         it "reads every drop reason a triage may give back as itself" . hedgehog $ do
             reason <- forAll (Gen.element Review.dropReasons)
-            (fmap fst . triagedBy) ["--decide", "1.G1.1=dropped:" <> Review.dropReasonText reason]
+            (fmap fst . triagedBy)
+                ["--decide", "1.G1.1=dropped:" <> Review.dropReasonText reason]
                 === Right [(Review.findingId "1.G1.1", Review.Dropped reason)]
 
         it "refuses a decision that is none, an unknown reason, or no finding id" $
