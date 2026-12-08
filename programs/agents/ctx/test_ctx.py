@@ -209,6 +209,23 @@ def test_a_work_tree_change_is_a_new_folder(
     assert folder_of(second) != folder_of(first)
 
 
+def test_a_rename_is_one_row_whatever_the_users_rename_config(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _ = git(repo, "config", "diff.renames", "false")
+    _ = git(repo, "mv", "a.txt", "moved.txt")
+    _ = git(repo, "commit", "--quiet", "--message=move")
+
+    _, out, _ = run(repo, tmp_path / "store", capsys, "diff", "main", "HEAD")
+
+    folder = folder_of(out)
+    assert (folder / "status").read_text() == "A\tb.txt\nR050\ta.txt\tmoved.txt\n"
+    assert [row.split()[0] for row in (folder / "index").read_text().splitlines()] == [
+        "b.txt",
+        "moved.txt",
+    ]
+
+
 def test_delta_on_an_ancestor_diffs_from_prev_without_merge_base(
     repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

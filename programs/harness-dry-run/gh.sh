@@ -17,6 +17,9 @@
 # refuses an author's self-approval, unless HARNESS_DRY_RUN_AS_OWNER=1 says
 # the repo's owner calls. `api` answers a compare, a commit's check-runs, a
 # PR's commits, the branches and the default branch's root contents.
+# `api graphql` answers the review gather's two queries, picked by their
+# operation name: Gather reads a PR, its conversation and the issues it
+# closes, SimilarPrs maps commits to the PRs squash-merged as them.
 #
 # Each head an open PR's branch reaches gets its own run, as a push does on
 # GitHub, numbered from 1 in the order the fake first sees the heads: any CI
@@ -128,9 +131,12 @@ main() {
     "issue create")
       parse_flags "$@"
       [[ -z $target ]] || no_fake "$@"
-      # No flow reads an issue back, so none is stored: every one is #1.
+      # No flow reads a created issue back, so none is stored: every one
+      # is #1. The issues a Gather reads are seeded in issues/.
       echo "https://github.com/$repo/issues/1"
       ;;
+    # Before `api *`: its -f and -F are fields, not parse_flags' body file.
+    "api graphql") graphql "$@" ;;
     api\ *)
       parse_flags "$@"
       [[ -z $target ]] || no_fake "$@"
@@ -358,7 +364,7 @@ update() {
 # Merges as gh and GitHub do: a merged PR only warns; a closed or draft PR or
 # a head moved since --match-head-commit's read is refused.
 merge() {
-  local state draft title target_base oid
+  local state draft title target_base oid merged
   state=$(jq -r .state "$pr")
   draft=$(jq -r .isDraft "$pr")
   title=$(jq -r .title "$pr")
@@ -378,8 +384,9 @@ merge() {
   [[ $draft == false ]] || refuse "Pull Request is still a draft"
   oid=$(pr_head "$pr")
   [[ $oid == "$match" ]] || refuse "Head branch was modified. Review and try the merge again."
-  squash_onto "$target_base" "$oid" "$title (#$n)"
-  update '.state = "MERGED"'
+  merged=$(squash_onto "$target_base" "$oid" "$title (#$n)")
+  # shellcheck disable=SC2016 # a jq filter, $sha is jq's
+  update '.state = "MERGED" | .mergeCommit = {oid: $sha}' --arg sha "$merged"
   echo "✓ Squashed and merged pull request $repo#$n ($title)" >&2
 }
 
@@ -391,6 +398,7 @@ refuse() {
 # Squashes commit $2 onto branch $1 in origin.git with message $3, as one
 # commit GitHub makes, by plumbing: a bare repo has no worktree to merge in.
 # The update is a compare-and-swap, so a base moved meanwhile fails it.
+# Prints the new commit.
 squash_onto() {
   local ref="refs/heads/$1" old tree new
   old=$(git --git-dir="$origin" rev-parse --verify "$ref")
@@ -400,6 +408,7 @@ squash_onto() {
     GIT_COMMITTER_NAME=GitHub GIT_COMMITTER_EMAIL=noreply@github.com \
     git --git-dir="$origin" commit-tree "$tree" -p "$old" -m "$3")
   git --git-dir="$origin" update-ref "$ref" "$new" "$old"
+  echo "$new"
 }
 
 # An approval by the owner at the head, the only review a flow gets.
@@ -441,6 +450,138 @@ api() {
     repos/*/*/contents) contents ;;
     *) no_fake "$@" ;;
   esac
+}
+
+# A GraphQL call as `gh api graphql` takes it: `-f key=value` a string,
+# `-F key=value` typed as gh types it (an integer, true, false or null, else a
+# string), the `query` field the query text and every other a variable. It
+# answers by the operation the query names; owner and name are ignored, there
+# being one repo.
+graphql() {
+  local call=("$@") query
+  shift 2
+  vars='{}' jq_filter=""
+  while (($# > 0)); do
+    case "$1" in
+      --jq | -q) jq_filter=$2 ;;
+      -f | --raw-field) field "$2" '.' ;;
+      # gh reads a file for -F key=@path: no flow passes one.
+      -F | --field)
+        [[ ${2#*=} != @* ]] || no_fake "${call[@]}"
+        field "$2" 'if test("^-?[0-9]+$") then tonumber
+          elif . == "true" then true elif . == "false" then false
+          elif . == "null" then null else . end'
+        ;;
+      *) no_fake "${call[@]}" ;;
+    esac
+    shift 2
+  done
+  query=$(jq -r '.query // ""' <<<"$vars")
+  vars=$(jq -c 'del(.query)' <<<"$vars")
+  [[ $query =~ ^[[:space:]]*query[[:space:]]+([A-Za-z_][A-Za-z0-9_]*) ]] || no_fake "${call[@]}"
+  case "${BASH_REMATCH[1]}" in
+    Gather) gather ;;
+    SimilarPrs) similar_prs ;;
+    *) no_fake "${call[@]}" ;;
+  esac
+}
+
+# Adds field $1, key=value, to vars, its value typed by the jq filter $2.
+field() {
+  [[ $1 == *=* ]] || {
+    echo "field \"$1\" requires a value separated by an '=' sign" >&2
+    exit 1
+  }
+  vars=$(jq -c --arg k "${1%%=*}" --arg v "${1#*=}" ".[\$k] = (\$v | $2)" <<<"$vars")
+}
+
+# GraphQL's shapes of a stored PR's comments and review threads, as jq
+# functions. The viewer is the owner, who posts every review a flow makes.
+# Comments are stored gh-shaped, {author: {login}, createdAt, body}; a stored
+# review has submittedAt instead, which stands for GitHub's createdAt. Review
+# threads are stored as {path, line, subjectType, diffSide, isResolved,
+# isOutdated, comments}.
+# shellcheck disable=SC2016 # jq functions, $owner is jq's
+graphql_shapes='
+  def connection(f): {totalCount: length, nodes: map(f)};
+  def comment: {viewerDidAuthor: (.author.login == $owner), author: {login: .author.login},
+    createdAt: (.createdAt // .submittedAt), body};
+  def comments: .comments // [] | connection(comment);
+  def threads: .reviewThreads // [] | connection({path, line, subjectType, diffSide, isResolved, isOutdated,
+    comments: comments});'
+
+# The Gather query: PR $number's body, refs, comments, reviews and review
+# threads, and the issues it closes. Issues are stored gh-shaped as
+# issues/<number>.json, {number, title, body, url, comments}; a PR's stored
+# closingIssuesReferences names them, [{number}].
+gather() {
+  local number base oid issues out
+  number=$(jq -r '.number | numbers' <<<"$vars")
+  if [[ -z $number ]]; then
+    # shellcheck disable=SC2016 # GitHub's words, $number the variable's name
+    echo 'gh: Variable $number of type Int! was provided invalid value' >&2
+    exit 1
+  fi
+  pr="$prs/$number.json"
+  if [[ ! -f $pr ]]; then
+    # gh prints GitHub's answer and the error both.
+    jq -n -c --argjson n "$number" '{data: {repository: {pullRequest: null}},
+      errors: [{type: "NOT_FOUND", path: ["repository", "pullRequest"],
+        message: "Could not resolve to a PullRequest with the number of \($n)."}]}'
+    echo "gh: Could not resolve to a PullRequest with the number of $number." >&2
+    exit 1
+  fi
+  base=$(jq -r .baseRefName "$pr")
+  base=$(head_oid "$base")
+  oid=$(pr_head "$pr")
+  issues=$(all_issues)
+  out=$(jq -c --arg owner "$owner" --arg base "$base" --arg oid "$oid" --argjson issues "$issues" "$graphql_shapes"'
+    {data: {repository: {pullRequest: {
+      body,
+      comments: comments,
+      closingIssuesReferences: (.closingIssuesReferences // [] | map($issues[.number | tostring])
+        | connection({number, title, body, url, comments: comments})),
+      baseRefOid: $base,
+      headRefOid: $oid,
+      reviews: (.reviews | connection(comment)),
+      reviewThreads: threads
+    }}}}' "$pr")
+  print "$out"
+}
+
+# Every stored issue as a JSON object keyed by its number.
+all_issues() {
+  local files=("$dir"/issues/*.json)
+  # With no issue the glob stays as written.
+  if [[ -f ${files[0]} ]]; then
+    jq -c -s 'map({key: (.number | tostring), value: .}) | from_entries' "${files[@]}"
+  else
+    echo '{}'
+  fi
+}
+
+# The SimilarPrs query: for each variable cN, a commit sha, the PR squash-merged
+# as that commit with its body, comments and review threads, as
+# `cN: object(oid: $cN) { ... on Commit {
+# associatedPullRequests } }` answers. A commit origin lacks is null; one no
+# merge made has no PR. GitHub also links a commit to the open PRs whose head
+# holds it: no flow asks that of an unmerged commit, so it is not faked.
+similar_prs() {
+  local all keys key sha answers=() out
+  all=$(all_prs)
+  keys=$(jq -r 'keys_unsorted[] | select(test("^c[0-9]+$"))' <<<"$vars")
+  for key in $keys; do
+    sha=$(jq -r --arg k "$key" '.[$k]' <<<"$vars")
+    if git --git-dir="$origin" rev-parse -q --verify "$sha^{commit}" >/dev/null; then
+      answers+=("$(jq -c --arg k "$key" --arg sha "$sha" --arg owner "$owner" "$graphql_shapes"'{($k): {associatedPullRequests: {nodes:
+        map(select(.mergeCommit.oid == $sha) | {number, title, url, state, body,
+          comments: comments, reviewThreads: threads})}}}' <<<"$all")")
+    else
+      answers+=("$(jq -n -c --arg k "$key" '{($k): null}')")
+    fi
+  done
+  out=$(jq -s -c 'add // {} | {data: {repository: .}}' <<<"${answers[*]-}")
+  print "$out"
 }
 
 branches() {

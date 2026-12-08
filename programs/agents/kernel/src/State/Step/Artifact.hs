@@ -43,6 +43,8 @@ module State.Step.Artifact (
     Repo (..),
     parseRepo,
     parsePrUrl,
+    PrAddress (..),
+    prAddress,
     prUrlRule,
     ShellPath,
     Topic (..),
@@ -132,6 +134,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Lazy qualified as Lazy
 import Data.Text.Lazy.Encoding qualified as Lazy
+import Numeric.Natural (Natural)
 import State.Category.Fuel (Area (..), Fuel, fuelName, parseByName, parseFuel)
 import State.FlowName (
     FlowName (ReviewFlow),
@@ -148,6 +151,7 @@ import State.Requirement.Id (
     parseRequirementId,
     requirementIdText,
  )
+import State.Show (parsePositive)
 import System.FilePath (isAbsolute)
 
 -- | The draft PR, synced from GitHub.
@@ -387,13 +391,22 @@ repoText repo = repo.owner <> "/" <> repo.name
 from 1, with no leading zero, so one PR has one spelling.
 -}
 parsePrUrl :: Text -> Maybe Url
-parsePrUrl raw = case Text.splitOn "/" <$> Text.stripPrefix "https://github.com/" raw of
-    Just [owner, name, "pull", number]
-        | Just _ <- parseRepo (owner <> "/" <> name)
-        , Just (lead, _) <- Text.uncons number
-        , lead /= '0'
-        , Text.all isDigit number ->
-            Just (Url raw)
+parsePrUrl raw = Url raw <$ parsePrAddress raw
+
+-- | A pull request as GitHub's API addresses it: its repository and number.
+data PrAddress = PrAddress {repo :: Repo, number :: Natural}
+    deriving stock (Eq, Show)
+
+{- | The address a 'parsePrUrl' URL names. Nothing for any other URL: 'Url'
+holds every URL a step reports, not PR URLs alone.
+-}
+prAddress :: Url -> Maybe PrAddress
+prAddress (Url raw) = parsePrAddress raw
+
+parsePrAddress :: Text -> Maybe PrAddress
+parsePrAddress raw = case Text.splitOn "/" <$> Text.stripPrefix "https://github.com/" raw of
+    Just [owner, name, "pull", number] ->
+        PrAddress <$> parseRepo (owner <> "/" <> name) <*> parsePositive number
     _ -> Nothing
 
 -- | What 'parsePrUrl' accepts, as a refusal names it.

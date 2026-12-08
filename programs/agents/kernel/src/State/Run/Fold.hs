@@ -102,6 +102,7 @@ module State.Run.Fold (
     currentFan,
     inScope,
     plantedBy,
+    gatheredBy,
 ) where
 
 import Control.Applicative ((<|>))
@@ -119,6 +120,7 @@ import Data.Ord (comparing)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Numeric.Natural (Natural)
 import State.Category.Effect (Eff (..), Handler (..))
 import State.Category.Flow (
@@ -131,6 +133,7 @@ import State.Category.Flow (
     namedState,
     qualify,
     qualifyText,
+    roleText,
     scopeNames,
  )
 import State.Category.Fuel (
@@ -288,6 +291,7 @@ import State.Step.Fan (
     mergeName,
  )
 import State.Step.Fuel (FuelStep, Outcome (..), Sing (Skip))
+import State.Step.Gather (GatherStep, Outcome (..))
 import State.Step.Pick (PickStep)
 import State.Step.Plan (Correction, Outcome (..), PlanStep, refineName)
 import State.Step.Review (
@@ -295,7 +299,7 @@ import State.Step.Review (
     ReviewStep (Review),
     Sing (PickRows, Review),
  )
-import State.Step.ReviewRun (Outcome (..), ReviewRunStep)
+import State.Step.ReviewRun (Outcome (..), ReviewRunStep, loopSource, riskLoop)
 import State.Step.Ship (Outcome (..), ShipStep, Sing (Ready))
 import State.Step.Ticket (Outcome (..), TicketStep)
 
@@ -1232,10 +1236,10 @@ applyArm g state n = \case
     ReviewerDropped reviewer -> going (inReviewers (Reviewer.dropped reviewer))
     ReviewerMoved reviewer move -> going (inReviewers (Reviewer.moved (fuelOf state) reviewer move))
     -- A review's event is taken at any step: its steps log what their workers did.
-    ReviewGathered origin source -> going (inReview (Right . Log.gathered origin source))
+    ReviewGathered origin source -> going (inReview (Log.gathered origin source))
     ShardPlanned shard -> going (inReview (Log.planned shard))
     FileReviewed reviewer shard path -> going (inReview (Log.reviewed reviewer shard path))
-    FindingRaised shard finding -> going (inReview (Log.raised shard finding))
+    FindingRaised raisedIn finding -> going (inReview (Log.raised raisedIn finding))
     FindingTriaged fid decision -> going (inReview (Log.triaged fid decision))
     -- A replay drops every void, so only an 'append' that is no 'appendTo' meets one.
     Voided target _ -> Left (NotVoidable target)
@@ -1671,6 +1675,10 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
         then Bifunctor.first EpicRefused (Epic.allMerged state.epics)
         else Right ()
     traverse_ (sliced state.slices) effect.slicing
+    -- The risk loop is a review's gather's last: its notes end the gather.
+    if effect.notesOf == Just riskLoop
+        then Bifunctor.first ReviewRefused (Log.gatherComplete state.review)
+        else Right ()
     case requirementsAt state.start of
         OwnLog -> heldAgainst state.requirements state name effect
         -- The fold reads one log: the shell checks against the parent's ('reviewHolds').
@@ -1782,6 +1790,10 @@ data Effect = Effect
     -- ^ What a review run's outcome needs of its requirement groups and reviewers.
     , picked :: Maybe Picks
     -- ^ A review run's judgement: its findings and verdicts.
+    , spawnsIn :: Maybe Name
+    -- ^ The research loop whose researcher the outcome spawns: its scope's innermost name.
+    , notesOf :: Maybe Name
+    -- ^ The research loop whose researchers' notes the outcome merges: its scope's innermost name.
     }
 
 {- | A review run's outcome needs: the groups it draws partition the live
@@ -1807,7 +1819,9 @@ outcome's scope.
 -}
 effects :: Natural -> ScopePath -> AnyOutcome -> Effect
 effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
-    GatherLayer -> none
+    GatherLayer ->
+        let loop = listToMaybe (reverse (scopeNames scope))
+         in none {spawnsIn = loop <* spawnOf o, notesOf = loop <* notesDone o}
     PlanLayer -> none {corrected = correctedBy o, staged = stagedBy o}
     BuildLayer -> none {draft = built o, slicing = slicingOf o}
     ReviewLayer -> none {problems = reviewProblems o, judged = judgedBy o}
@@ -1850,6 +1864,8 @@ effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
             , tierSet = Nothing
             , reviewing = Nothing
             , picked = Nothing
+            , spawnsIn = Nothing
+            , notesOf = Nothing
             }
 
 {- | Where a run keeps the requirements its review is checked against: its
@@ -1894,6 +1910,7 @@ heldAgainst requirements state event effect = do
 -- | The tier and facts a @tier@ records.
 tieredBy :: Outcome (s :: ReviewRunStep) l -> Maybe Tiered
 tieredBy = \case
+    GatherSourcesDone -> Nothing
     TierDone tiered -> Just tiered
     GroupDone _ -> Nothing
     ReviewGroupDone -> Nothing
@@ -1903,6 +1920,7 @@ tieredBy = \case
 -- | What a review run's outcome needs of its groups and reviewers.
 reviewingBy :: Outcome (s :: ReviewRunStep) l -> Maybe Reviewing
 reviewingBy = \case
+    GatherSourcesDone -> Nothing
     TierDone _ -> Nothing
     GroupDone groups -> Just (Partitions groups)
     ReviewGroupDone -> Nothing
@@ -1912,6 +1930,7 @@ reviewingBy = \case
 -- | The findings and verdicts a @judge@ records.
 judgementBy :: Outcome (s :: ReviewRunStep) l -> Maybe Picks
 judgementBy = \case
+    GatherSourcesDone -> Nothing
     TierDone _ -> Nothing
     GroupDone _ -> Nothing
     ReviewGroupDone -> Nothing
@@ -2060,6 +2079,67 @@ plantedBy g state n event = case (outcomeOf event, applyEvent g state n event) o
         Nothing -> []
     (Just _, Left _) -> []
     (Nothing, _) -> []
+
+{- | The source a review's research loop gathers ('loopSource'),
+logged in the write of the loop's @notes.done@, before it: the hand-back of
+each of the loop's researchers, in the order they were spawned. A
+researcher is the loop's by the spawn logged with its span, on the line
+before it, as the spawn hook writes both. None for any other event: the
+merged notes of another loop, or anything else.
+-}
+gatheredBy :: [Envelope] -> Natural -> Event -> [Event]
+gatheredBy logged n event = case outcomeOf event of
+    Just (scope, outcome)
+        | Just loop <- (effects n scope outcome).notesOf
+        , Just kind <- loopSource loop ->
+            [ReviewGathered Log.Gathered (Log.Body kind (handbacksIn loop))]
+    _ -> []
+  where
+    handbacksIn loop =
+        Text.intercalate
+            "\n\n"
+            [ "## " <> roleText start.role <> "\n\n" <> text
+            | (spawn, line) <- zip logged (drop 1 logged)
+            , spawn.seq + 1 == line.seq
+            , spawnedIn spawn.seq spawn.event == Just loop
+            , SpanStarted start <- [line.event]
+            , Just text <- [handbackOf (SpanId line.seq)]
+            ]
+    spawnedIn seq' spawn = do
+        (scope, outcome) <- outcomeOf spawn
+        (effects seq' scope outcome).spawnsIn
+    -- The last hand-back that ended the span: a real one replaces a closing message.
+    handbackOf span' =
+        listToMaybe . reverse $
+            [ text
+            | line <- logged
+            , SpanEnded ended (WithHandback _ text) _ <- [line.event]
+            , ended == span'
+            ]
+
+-- | The spawn of a research loop's researcher.
+spawnOf :: Outcome (s :: GatherStep) l -> Maybe ()
+spawnOf = \case
+    ResearchSpawned -> Just ()
+    ResearchHandedBack -> Nothing
+    InterviewAsked -> Nothing
+    DeriskResearchSpawned -> Just ()
+    DeriskResearchHandedBack -> Nothing
+    DeriskInterviewAsked -> Nothing
+    DiscussAsked -> Nothing
+    NotesDone -> Nothing
+
+-- | The merge of a research loop's notes.
+notesDone :: Outcome (s :: GatherStep) l -> Maybe ()
+notesDone = \case
+    NotesDone -> Just ()
+    ResearchSpawned -> Nothing
+    ResearchHandedBack -> Nothing
+    InterviewAsked -> Nothing
+    DeriskResearchSpawned -> Nothing
+    DeriskResearchHandedBack -> Nothing
+    DeriskInterviewAsked -> Nothing
+    DiscussAsked -> Nothing
 
 -- | The events that plant the reviewers of these groups, as 'plantedBy' says.
 planting :: RunState -> [NonEmpty RequirementId] -> [Event]

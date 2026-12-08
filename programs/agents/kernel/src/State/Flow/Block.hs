@@ -13,6 +13,8 @@ module State.Flow.Block (
     DeriskS,
     risk,
     RiskS,
+    reviewGather,
+    ReviewGatherS,
     researchLoop,
     ResearchLoopS,
     discuss,
@@ -67,6 +69,12 @@ import State.Step.Gather (GatherStep (..), Sing (..))
 import State.Step.Pick (Over, PickLabels)
 import State.Step.Plan (PlanStep (..), Sing (..), refineName)
 import State.Step.Review (ReviewStep (..), Sing (..))
+import State.Step.ReviewRun (
+    ReviewRunStep (GatherSources),
+    Sing (GatherSources),
+    contextLoop,
+    riskLoop,
+ )
 import State.Step.Ship (ShipStep (..), Sing (..))
 
 {- | Gather, derisk and propose until a plan is confirmed: both flows open
@@ -146,6 +154,22 @@ risk name = researchLoop name DeriskResearch (halved 1 gatherResearchers)
 
 type RiskS :: [(Symbol, Ty)] -> [Shape] -> Shape
 type RiskS ss bs = ResearchLoopS DeriskResearch ss bs
+
+{- | A review's gather: @gather@, which @state next@ takes itself, logs
+every source the shell reads; researchers then read the code around the
+change, and a pre-mortem asks how the change could fail. Each loop's notes
+log its researchers' hand-backs as a source ("State.Run.Fold"'s
+'State.Run.Fold.gatheredBy'), and the pre-mortem's end the gather: every
+kind of source logged. Both loops' caps are half the engineer's gathering.
+-}
+reviewGather :: Flow ReviewGatherS 'Ctx 'Nothing 'Ctx
+reviewGather =
+    Do GatherSources
+        :> researchLoop contextLoop Research (halved 1 gatherResearchers) End
+        :> risk riskLoop End
+
+type ReviewGatherS =
+    DoS GatherSources :>> ResearchLoopS Research '[] '[] :>> RiskS '[] '[]
 
 {- | Half of each level's cap, never below @least@. A per-group cap stays
 per group: the kernel counts no groups, so its row's prose says the half.

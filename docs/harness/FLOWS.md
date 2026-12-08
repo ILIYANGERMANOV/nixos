@@ -363,7 +363,7 @@ stateDiagram-v2
 |---|---|---|
 | lead (`you` in `state render states`) | `fuel`, `gather`, `interview`, `plan`, `present`, `confirm`, `draft`, `slice`, `pick`, `await_ci`, `ready`, `gaps`, `breakdown`, `merge`, `tier`, `group`, `judge`, `handback`, ... | decides, asks the user, records outcomes |
 | `researcher` | `research`, `derisk_research` | finds facts |
-| `skeptic` (researcher family) | `derisk_research` | runs a pre-mortem on the notes so far: how could the plan fail? |
+| `skeptic` (researcher family) | `derisk_research` | runs a pre-mortem on the notes so far: how could the work fail? |
 | `simplify-plan` | `simplify_plan` | reports where a plan could be simpler |
 | `generalizer` | `generalize_plan` | reports special cases one clean concept could cover |
 | `standards-plan` | `standards_plan` | reports where a plan could follow a standard |

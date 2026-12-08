@@ -297,7 +297,7 @@ let
   # `state` and `state-hook`: the flows' event log, advice and hooks (the
   # kernel), on PATH beside `ctx`.
   state = import ./kernel {
-    inherit pkgs haskell;
+    inherit pkgs haskell ctx;
     inherit (flows) steps;
     roles = pkgs.writeText "roles.json" (builtins.toJSON families);
     vocabulary = ./hooks/vocabulary.json;

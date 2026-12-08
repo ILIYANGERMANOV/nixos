@@ -10,11 +10,14 @@ module State.Cli.Shell (
     runArgvIO,
     storeDurability,
     recordedEvent,
+    AtGather (..),
+    gatherAt,
+    gatherSources,
     childJudgement,
 ) where
 
 import Control.Applicative ((<|>))
-import Control.Exception (IOException)
+import Control.Exception (Exception, IOException)
 import Control.Monad ((<=<))
 import Control.Monad qualified as Monad
 import Data.Aeson qualified as Aeson
@@ -27,7 +30,7 @@ import Data.Either (fromRight, partitionEithers)
 import Data.Foldable (for_, toList, traverse_)
 import Data.Functor (($>), (<&>))
 import Data.List (find, genericLength)
-import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -46,11 +49,13 @@ import Data.Text.IO qualified as TextIO
 import Data.Time (UTCTime)
 import Effectful (Eff, IOE, runEff, (:>))
 import Effectful.Error.Static (Error, catchError, runErrorNoCallStack)
-import Effectful.Exception (throwIO, try, tryJust)
+import Effectful.Exception (Handler (..), catches, throwIO, try, tryJust)
 import Effects.Clock (Clock, runClockIO)
 import Effects.Clock qualified as Clock
 import Effects.Console (Console, runConsoleIO)
 import Effects.Console qualified as Console
+import Effects.Ctx (Ctx, runCtxIO)
+import Effects.Ctx qualified as Ctx
 import Effects.Environment (Environment, lookupEnv, runEnvironmentIO)
 import Effects.FileSystem (RoFileSystem, WrFileSystem, runFileSystemIO)
 import Effects.FileSystem qualified as FileSystem
@@ -97,9 +102,10 @@ import State.Artifact (
     uriText,
     urlKindText,
  )
+import State.Category.Flow (ScopePath)
 import State.Category.Fuel (Fuel, unrecorded)
-import State.Category.Graph (Node (..), OpenGraph (..))
-import State.Category.Step (StateName, stateNameText)
+import State.Category.Graph (Node (..), OpenGraph (..), Place (..))
+import State.Category.Step (StateName, stateNameText, stepName)
 import State.Cli.Command (
     Block (..),
     BriefPart (..),
@@ -303,7 +309,9 @@ import State.Protocol.Relay (ContextLimits)
 import State.Protocol.Relay qualified as Relay
 import State.Requirement (Requirements)
 import State.Requirement qualified as Requirement
+import State.Review.Gather qualified as Gather
 import State.Review.Handback (exampleBlock, renderBlock)
+import State.Review.Log qualified as ReviewLog
 import State.Review.Reviewer (ReviewerId, reviewerIdText)
 import State.Review.Seed (Tiered (..), lockedNames, lockedReviewers)
 import State.Role (RoleDef (..), graphOf)
@@ -374,6 +382,7 @@ import State.Run.Event (
     runFlowName,
     runIdText,
     spansOf,
+    tookIn,
     verbatimText,
  )
 import State.Run.Event qualified as Event
@@ -421,13 +430,17 @@ import State.Run.Work.Task qualified as Task
 import State.Show (tshow)
 import State.Step.Artifact (
     PlanCall (ChildConfirms, ParentDecided),
+    PrAddress (..),
+    ReviewTarget (..),
     Shape (..),
     epicNameText,
+    prAddress,
     shellPathText,
     shellWord,
  )
 import State.Step.Catalog (outcome)
 import State.Step.Fuel (Outcome (LevelSet))
+import State.Step.ReviewRun qualified as ReviewRun
 import State.Table (Steps, familyOf, parseRoles, parseSteps)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath (equalFilePath, takeDirectory)
@@ -442,6 +455,7 @@ import System.Posix.Env.ByteString qualified as Posix
 type Shell es =
     ( Clock :> es
     , Console :> es
+    , Ctx :> es
     , Environment :> es
     , Error OpenRefusal :> es
     , Gh :> es
@@ -471,7 +485,7 @@ runArgvIO program = do
             let (durability, rest) = storeDurability decoded
              in runShellIO durability (program rest)
 
--- | A shell program against the real world: the process, its files, git and GitHub.
+-- | A shell program against the real world: the process, its files, git, ctx and GitHub.
 runShellIO ::
     Durability ->
     Eff
@@ -480,6 +494,7 @@ runShellIO ::
          , Error OpenRefusal
          , Git
          , Gh
+         , Ctx
          , WrFileSystem
          , RoFileSystem
          , Environment
@@ -496,6 +511,7 @@ runShellIO durability =
             . runConsoleIO
             . runEnvironmentIO
             . runFileSystemIO
+            . runCtxIO
             . runGhIO
             . runGitIO
             . runErrorNoCallStack
@@ -1903,15 +1919,22 @@ execute steps = \case
         (facts, told) <- readFacts
         top <- either (const Nothing) Just <$> Git.toplevel
         -- Next reads no registered file: what it decides comes from the fold.
-        orNoRun
-            <$> handingBack
-                steps
-                ( \stamp run -> case untaken stamp run of
-                    Just failure -> (eventsOnly [], Left failure)
-                    Nothing ->
-                        let (new, _, out) = adviceOf steps facts told top stamp run
-                         in (eventsOnly new, Right out)
-                )
+        gatheredHere >>= \case
+            Left failure -> pure (Left failure)
+            Right gathered ->
+                orNoRun
+                    <$> handingBack
+                        steps
+                        ( \stamp run -> case untaken stamp run of
+                            Just failure -> (eventsOnly [], Left failure)
+                            Nothing -> case commit stamp run (map (Cli,) (stillAtGather run.state gathered)) of
+                                Left refusal -> (eventsOnly [], Left (explainIn run.g run.state refusal))
+                                Right (written, after) ->
+                                    let (new, _, out) = adviceOf steps facts told top stamp after
+                                     in ( eventsOnly (map (.envelope) written <> new)
+                                        , Right (printed (recordedLines written) <> out)
+                                        )
+                        )
     HandbackOf role child worked -> saying $ do
         input <- Console.readStdin
         case decodeUtf8' input of
@@ -3383,12 +3406,15 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
         {- The file registered first, then the reviewers the outcome plants,
         then the outcome that names the file: the reviewers' await it leads
         to finds them, or it would pass at once. Only @group.done@ plants,
-        and its event reads no seq, so @n@ stays the file's next.
+        and its event reads no seq, so @n@ stays the file's next. A review's
+        research loop's notes log its researchers' hand-backs as a source
+        first, so the gather's end finds it.
         -}
         Right
             ( Plan
                 ( registered
                     <> Fold.plantedBy g state n event
+                    <> Fold.gatheredBy kept n event
                     <> [event]
                 )
                 (\after written -> printed unread <> recordedAs after recording written)
@@ -5626,6 +5652,130 @@ readFacts = do
             Git.numstat pr.draft.base >>= \case
                 Right out -> pure (facts (Just (changedLinesOf out)) (Just pr), [])
                 Left why -> pure (facts Nothing (Just pr), ["changed lines unknown - " <> why])
+
+{- | The write @state next@ logs at a review's @gather@, read before the
+lock, as GitHub may take its whole timeout: none when the run here stands
+elsewhere, or there is no run here, which the locked read tells.
+-}
+gatheredHere :: (Shell es) => Eff es (Either Failure [Event])
+gatheredHere =
+    runHere >>= \case
+        Nothing -> pure (Right [])
+        Just run ->
+            startedAs run >>= \case
+                Just Start {flow = Reviews _} ->
+                    replayedRun run >>= \case
+                        Right state -> maybe (pure (Right [])) gatherSources (gatherAt state)
+                        -- The locked read tells a log that does not replay.
+                        Left _ -> pure (Right [])
+                Just Start {flow = Leads _} -> pure (Right [])
+                Nothing -> pure (Right [])
+
+{- | The gather's write as the lock finds the run: none once another
+@state next@ took it past @gather@, which logged it then.
+-}
+stillAtGather :: RunState -> [Event] -> [Event]
+stillAtGather state gathered = maybe [] (const gathered) (gatherAt state)
+
+-- | A review run standing at its @gather@: the target it reviews, and the scopes the step sits in.
+data AtGather = AtGather {target :: ReviewTarget, scope :: ScopePath}
+
+gatherAt :: RunState -> Maybe AtGather
+gatherAt state = case state.start.flow of
+    Leads _ -> Nothing
+    Reviews target -> case state.at of
+        At place
+            | place.name == stepName ReviewRun.GatherSources ->
+                Just (AtGather target place.scope)
+            | otherwise -> Nothing
+        Out -> Nothing
+        Exit -> Nothing
+
+{- | Every source a review's gather reads itself, then the earlier findings
+of its PR, then its @gather.done@: the events @state next@ logs at
+@gather@, in one write. A PR's sources come from GitHub, its base and head
+fetched first when the repo lacks them; a diff with no PR has none of a
+PR's, and asks GitHub nothing. A read that fails is an outage, and nothing
+is logged: a source is never empty for want of a read.
+-}
+gatherSources ::
+    (Gh :> es, Git :> es, Ctx :> es) =>
+    AtGather -> Eff es (Either Failure [Event])
+gatherSources at =
+    ( Right . (<> [tookIn at.scope ReviewRun.GatherSourcesDone])
+        <$> gathering at.target
+    )
+        `catches` [ Handler (\(Gh.GhOutage why) -> failed why)
+                  , Handler (\(Ctx.CtxFailed why) -> failed why)
+                  , Handler (\(GatherFailed why) -> failed why)
+                  ]
+  where
+    failed why =
+        pure
+            ( Left
+                ( Failure
+                    Outage
+                    "the review's gather"
+                    (Text.strip why)
+                    (pure "retry state next once GitHub, git and ctx work")
+                )
+            )
+
+-- | Why a gather's read failed past its effect's own outage: a reply or folder that does not read.
+newtype GatherFailed = GatherFailed Text
+    deriving stock (Show)
+
+instance Exception GatherFailed
+
+gathering ::
+    (Gh :> es, Git :> es, Ctx :> es) => ReviewTarget -> Eff es [Event]
+gathering = \case
+    ReviewsPr url -> do
+        pr <-
+            readOr
+                "a GitHub PR URL"
+                (maybe (Left (Text.unpack (Codec.urlText url))) Right (prAddress url))
+        reply <-
+            readOr "the Gather reply" . Gather.parseGather
+                =<< Gh.graphql (Gather.gatherQuery pr)
+        fetched reply.baseOid Git.ShaOnOrigin
+        fetched reply.headOid (Git.PullHead pr.number)
+        diff <-
+            Ctx.branchDiff (Event.Branch (Codec.shaText reply.baseOid)) reply.headOid
+        commits <- readOr "ctx's similar file" (Gather.parseSimilarCommits diff.similar)
+        similar <- case nonEmpty commits of
+            Nothing -> pure ""
+            Just found ->
+                fmap Gather.similarPrsBody
+                    . readOr "the SimilarPrs reply"
+                    . Gather.parseSimilarPrs found
+                    =<< Gh.graphql (Gather.similarPrsQuery pr.repo (fmap (.sha) found))
+        let fromPr = Gather.fromPr reply
+        mechanical diff similar fromPr.sources
+            <&> (<> [FindingRaised (ReviewLog.PostedIn e.posted) e.finding | e <- fromPr.earlier])
+    ReviewsFrom base -> do
+        head' <-
+            maybe (throwIO (GatherFailed "HEAD has no commit")) pure =<< Git.headSha
+        diff <- Ctx.branchDiff base head'
+        commits <- readOr "ctx's similar file" (Gather.parseSimilarCommits diff.similar)
+        mechanical
+            diff
+            (Gather.similarCommitsBody commits)
+            [ReviewLog.Body kind "" | kind <- Gather.prKinds]
+  where
+    mechanical diff similar fromPr = do
+        index <- readOr "ctx's diff folder" (Gather.diffIndex diff.folder)
+        pure
+            [ ReviewGathered ReviewLog.Gathered source
+            | source <-
+                ReviewLog.DiffIndex index
+                    : ReviewLog.Body ReviewLog.RepoRules diff.rules
+                    : ReviewLog.Body ReviewLog.SimilarPrs similar
+                    : fromPr
+            ]
+    fetched sha from =
+        Git.fetchCommit sha from >>= either (throwIO . GatherFailed) pure
+    readOr what = either (\why -> throwIO (GatherFailed (what <> ": " <> Text.pack why))) pure
 
 {- | Each child the worktree's run counts running, by its own log, read under
 its lock in turn: its run when over, else its run and its newest line's

@@ -46,11 +46,13 @@ module State.Run.EventGen (
     genSlice,
     genShardId,
     genShardRef,
+    genRaisedIn,
     Split (..),
     splitPlan,
     genSplitRef,
     genShard,
     genSource,
+    genSourceOf,
     shardId,
     shardIds,
     plannedShard,
@@ -359,7 +361,7 @@ genEvent =
         , ShardPlanned <$> genShard
         , FileReviewed <$> Review.genReviewerId <*> genShardRef <*> Review.genPath
         , FindingRaised
-            <$> genShardRef
+            <$> genRaisedIn
             <*> Review.genFinding Review.genFindingId Review.genLocation
         , FindingTriaged <$> Review.genFindingId <*> Review.genDecision
         , Observed <$> genObservation
@@ -730,6 +732,9 @@ shardId = either (error . show) id . newShardId
 genShardRef :: Gen Log.ShardRef
 genShardRef = Gen.choice [pure Log.WholeDiff, Log.Planned <$> genShardId]
 
+genRaisedIn :: Gen Log.RaisedIn
+genRaisedIn = Gen.choice [Log.ThisRound <$> genShardRef, Log.PostedIn <$> Review.genRound]
+
 -- | How a review reads the diff: whole, or in the shards the lead plans.
 data Split = Whole | Sharded
     deriving stock (Show, Enum, Bounded)
@@ -759,11 +764,13 @@ genShard =
 
 -- | The diff's index of a few files, or a text of any kind, empty too.
 genSource :: Gen Log.Source
-genSource =
-    Gen.choice
-        [ Log.DiffIndex <$> Gen.list (Range.linear 0 3) genDiffFile
-        , Log.Body <$> Gen.enumBounded <*> genText
-        ]
+genSource = Gen.enumBounded >>= genSourceOf
+
+-- | A source of the kind: the diff's index of a few files, or a text, empty too.
+genSourceOf :: Log.SourceKind -> Gen Log.Source
+genSourceOf = \case
+    Log.DiffIndexKind -> Log.DiffIndex <$> Gen.list (Range.linear 0 3) genDiffFile
+    Log.BodyOf kind -> Log.Body kind <$> genText
 
 genDiffFile :: Gen Log.DiffFile
 genDiffFile =
@@ -1160,6 +1167,7 @@ likeIn = \case
         ReReviewClean _ -> ReReviewClean <$> genSha
         ReReviewRows _ -> ReReviewRows <$> genSha
     ReviewRunLayer -> \case
+        GatherSourcesDone -> pure GatherSourcesDone
         TierDone _ ->
             fmap TierDone $
                 Tiered <$> genTier <*> genFacts

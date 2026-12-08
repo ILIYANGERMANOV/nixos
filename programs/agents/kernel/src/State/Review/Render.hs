@@ -13,8 +13,12 @@ module State.Review.Render (
     Markdown,
     markdownText,
     render,
+    PostedBullet (..),
+    parseBullets,
+    parseInline,
 ) where
 
+import Control.Monad (guard)
 import Data.Char (toLower)
 import Data.Either (partitionEithers)
 import Data.List (sortOn)
@@ -46,6 +50,8 @@ import State.Review.Finding (
     locationText,
     mergeVerdict,
     origin,
+    parseLocation,
+    parseMarker,
     pathText,
     renderMarker,
     roundText,
@@ -58,6 +64,7 @@ import State.Step.Artifact (
     NonBlank,
     judgementLabel,
     nonBlankText,
+    parseNonBlank,
  )
 
 {- | One hunk's new (right) side, from its @\@\@ -a,b +start,count \@\@@
@@ -225,6 +232,70 @@ inlineBody posted (finding, severity) =
         ]
         <> "\n"
 
+-- | A summary bullet read back: all a 'bullet' shows of its finding.
+data PostedBullet = PostedBullet
+    { id :: FindingId
+    , posted :: Round
+    , severity :: Severity
+    , title :: NonBlank
+    , location :: Location
+    }
+    deriving stock (Eq, Show)
+
+{- | Each marker on a line of its own in a posted summary, with the bullet on
+the line above it read back, in order. A bullet that does not read back is
+'Left' with both lines as posted. Reviewer text holds no marker, so every
+marker is a bullet's.
+-}
+parseBullets :: Text -> [Either Text PostedBullet]
+parseBullets summary =
+    [ maybe (Left (above <> "\n" <> below)) Right (parseBullet marker above)
+    | (above, below) <- zip lines' (drop 1 lines')
+    , Just marker <- [parseMarker (Text.strip below)]
+    ]
+  where
+    lines' = Text.lines summary
+
+-- | 'bullet' undone.
+parseBullet :: (FindingId, Round) -> Text -> Maybe PostedBullet
+parseBullet (fid, posted) line = do
+    rest <- Text.stripPrefix "- **" line
+    let (named, afterSeverity) = Text.breakOn "** - " rest
+    severity <- severityNamed named
+    shown <- Text.stripPrefix "** - " afterSeverity >>= Text.stripSuffix "`"
+    -- A location holds no space nor backtick ('parsePath'), so its span opens at the last " `".
+    let (spaced, at) = Text.breakOnEnd " `" shown
+    titled <- Text.stripSuffix " `" spaced >>= again
+    title <- unescapeReviewerText titled
+    location <- parseLocation at
+    pure PostedBullet {id = fid, posted, severity, title, location}
+  where
+    again = case origin posted fid of
+        ThisRound -> Just
+        Earlier _ -> Text.stripPrefix "Raised again: "
+
+{- | An inline comment's body read back into its finding, at the location
+the comment sits on, with the round that posted it: 'inlineBody' undone.
+-}
+parseInline :: Location -> Text -> Maybe (Finding FindingId, Round)
+parseInline location body = case Text.splitOn "\n\n" (Text.strip body) of
+    [heading, bold, why', fix', marker] -> do
+        (fid, posted) <- parseMarker marker
+        (named, laneShown) <- Text.breakOn "** - " <$> Text.stripPrefix "**" heading
+        severity <- severityNamed named
+        title <-
+            unescapeReviewerText =<< (Text.stripPrefix "**" bold >>= Text.stripSuffix "**")
+        why <- unescapeReviewerText why'
+        fix <- unescapeReviewerText =<< Text.stripPrefix "**Fix:** " fix'
+        let finding = Finding {id = fid, location, severity, title, why, fix}
+        guard (laneShown == "** - " <> reviewerIdText (lane finding))
+        pure (finding, posted)
+    _ -> Nothing
+
+-- | A severity as 'severityText' spells it, exactly.
+severityNamed :: Text -> Maybe Severity
+severityNamed named = lookup named [(severityText s, s) | s <- [minBound .. maxBound]]
+
 coverageLine :: ReviewView -> Text
 coverageLine view =
     "Read "
@@ -379,7 +450,31 @@ reviewerText =
         first : rest ->
             first <> foldMap (\part -> (if opens part then "&lt;" else "<") <> part) rest
         [] -> text
-    opens part = any (`Text.isPrefixOf` Text.map toLower part) ["!--", "details", "/details"]
     leading text
-        | any (`Text.isPrefixOf` text) ["```", "~~~", "<"] = "\\" <> text
+        | startsBlock text = "\\" <> text
         | otherwise = text
+
+{- | 'reviewerText' undone, each step in reverse order. Not quite its inverse:
+text that held an escape's result as written (@&lt;details@, @--&gt;@, or a
+leading @\\<@) or leading spaces reads back changed. Reviewers write neither
+in practice, so the cost of a lossless escape is not worth it.
+-}
+unescapeReviewerText :: Text -> Maybe NonBlank
+unescapeReviewerText =
+    parseNonBlank . openers . Text.replace "--&gt;" "-->" . leading
+  where
+    leading text = case Text.stripPrefix "\\" text of
+        Just rest | startsBlock rest -> rest
+        _ -> text
+    openers text = case Text.splitOn "&lt;" text of
+        first : rest ->
+            first <> foldMap (\part -> (if opens part then "<" else "&lt;") <> part) rest
+        [] -> text
+
+-- | Whether a line starting with the text opens a code fence or an HTML block.
+startsBlock :: Text -> Bool
+startsBlock text = any (`Text.isPrefixOf` text) ["```", "~~~", "<"]
+
+-- | Whether text after a @<@ opens or closes a comment or a collapsed block.
+opens :: Text -> Bool
+opens part = any (`Text.isPrefixOf` Text.map toLower part) ["!--", "details", "/details"]

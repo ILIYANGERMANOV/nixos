@@ -469,6 +469,30 @@ spec = describe "Data.Payload.Event" $ do
                     annotate ("a payload that is no object: " <> show other)
                     failure
 
+    describe "finding" $ do
+        let raised =
+                Review.findingAt
+                    "1.blockers.1"
+                    (AtLine (Review.path "src/Main.hs") (Review.line 42))
+                    Review.Blocker
+            row = eventRow (line 2 (FindingRaised (Log.ThisRound Log.WholeDiff) raised))
+            decoded payload = (.event) <$> known (decodeRow shipped row {Row.payload = payload})
+            fields =
+                "\"finding\":\"1.blockers.1\",\"location\":\"src/Main.hs:42\",\"severity\":\"blocker\",\"title\":\"the limiter resets on restart\",\"why\":\"its count lives in memory\",\"fix\":\"keep the count in the store\""
+        it "reads a finding logged before the posted key as raised this round" $
+            decoded ("{" <> fields <> "}")
+                `shouldBe` Right (FindingRaised (Log.ThisRound Log.WholeDiff) raised)
+        it "reads a posted finding's round" $
+            decoded ("{" <> fields <> ",\"posted\":3}")
+                `shouldBe` Right (FindingRaised (Log.PostedIn (Review.round' 3)) raised)
+        it "refuses a posted finding that names a shard, or round 0" $
+            map
+                (either (const False) (const True) . decoded)
+                [ "{" <> fields <> ",\"posted\":3,\"shard\":\"api\"}"
+                , "{" <> fields <> ",\"posted\":0}"
+                ]
+                `shouldBe` [False, False]
+
     it "reads a row of a newer payload version as unknown" $
         decodeRow shipped (eventRow refused) {Row.schemaVersion = 2}
             `shouldBe` Unknown (unknownOf (eventRow refused) {Row.schemaVersion = 2})
@@ -1388,11 +1412,14 @@ eventGoldens =
                 (Review.path "src/Api.hs")
            ]
     , FindingRaised
-        Log.WholeDiff
+        (Log.ThisRound Log.WholeDiff)
         (raisedAt "1.blockers.1" (AtLine (Review.path "src/Main.hs") (Review.line 42)))
         :| [ FindingRaised
-                (Log.Planned (shardId "api"))
+                (Log.ThisRound (Log.Planned (shardId "api")))
                 (raisedAt "2.G1.3" (InFile (Review.path "src/Api.hs")))
+           , FindingRaised
+                (Log.PostedIn (Review.round' 2))
+                (raisedAt "1.tests.1" (InFile (Review.path "src/Api.hs")))
            ]
     , FindingTriaged (Review.findingId "1.blockers.1") (Review.Kept Review.Major)
         :| [ FindingTriaged (Review.findingId "1.blockers.1") (Review.Dropped reason)

@@ -345,8 +345,10 @@ def build(repo: Path, target: Range) -> Files:
             return files
 
 
-# The user's git config must not change what a folder holds.
+# The user's git config must not change what a folder holds. `-M` finds
+# renames at git's default 50% similarity, as GitHub's PR diff does.
 DIFF_FLAGS = (
+    "-M",
     "--no-color",
     "--no-ext-diff",
     "--no-textconv",

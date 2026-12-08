@@ -42,11 +42,13 @@ import State.Review.Finding (
     lane,
     lineNumber,
     pathText,
+    roundNumber,
     severityName,
  )
 import State.Review.Finding qualified as Review
 import State.Review.Log (
     Logged (..),
+    RaisedIn (..),
     ReviewLog (..),
     ShardRef,
     Triage (..),
@@ -96,7 +98,8 @@ findingInsert run logged =
         ( ("run_id", runIdValue run)
             :| [ ("finding_id", SqlText (findingIdText finding.id))
                , ("reviewer", SqlText (reviewerIdText (lane finding)))
-               , ("shard", SqlText (shardRefText logged.shard))
+               , ("shard", nullable (SqlText . shardRefText) shard)
+               , ("posted", nullable (integer . roundNumber) posted)
                , ("path", SqlText (pathText path))
                , ("line", nullable (integer . lineNumber) line)
                , ("severity", SqlText (severityName finding.severity))
@@ -108,6 +111,9 @@ findingInsert run logged =
         )
   where
     finding = logged.finding
+    (shard, posted) = case logged.raisedIn of
+        ThisRound ref -> (Just ref, Nothing)
+        PostedIn round' -> (Nothing, Just round')
     (path, line) = case finding.location of
         InFile p -> (p, Nothing)
         AtLine p l -> (p, Just l)
@@ -147,8 +153,12 @@ findings =
         , "  finding_id      TEXT    NOT NULL,"
         , "  -- The reviewer that raised it: a lane, or a group of requirements."
         , "  reviewer        TEXT    NOT NULL,"
-        , "  -- The shard it was raised in: a shard id, or 'whole diff' when the lead planned none."
-        , "  shard           TEXT    NOT NULL,"
+        , "  -- The shard it was raised in this round: a shard id, or 'whole diff' when the lead planned none."
+        , "  -- Set only when no earlier round posted it."
+        , "  shard           TEXT,"
+        , "  -- The latest earlier round that posted it on the PR, from 1. Set only when no shard is."
+        , "  posted          INTEGER"
+        , "                  CONSTRAINT findings_posted_positive CHECK (posted > 0),"
         , "  -- The file it sits in."
         , "  path            TEXT    NOT NULL,"
         , "  -- The line on the diff's new side, from 1. Optional: none for a finding on the whole file."
@@ -177,6 +187,7 @@ findings =
         , "  -- What is wrong, in a line."
         , "  title           TEXT    NOT NULL,"
         , "  PRIMARY KEY (run_id, finding_id),"
+        , "  CONSTRAINT findings_shard_xor_posted CHECK ((shard IS NULL) = (posted IS NOT NULL)),"
         , "  CONSTRAINT findings_triage_severity_iff_kept CHECK ((triage_severity IS NOT NULL) = (decision IS "
             <> enumLiteral (decisionCaseText KeptCase)
             <> ")),"
