@@ -363,7 +363,7 @@ update() {
 # Merges as gh and GitHub do: a merged PR only warns; a closed or draft PR or
 # a head moved since --match-head-commit's read is refused.
 merge() {
-  local state draft title target_base oid merged now
+  local state draft title target_base oid merged
   state=$(jq -r .state "$pr")
   draft=$(jq -r .isDraft "$pr")
   title=$(jq -r .title "$pr")
@@ -384,10 +384,8 @@ merge() {
   oid=$(pr_head "$pr")
   [[ $oid == "$match" ]] || refuse "Head branch was modified. Review and try the merge again."
   merged=$(squash_onto "$target_base" "$oid" "$title (#$n)")
-  now=$(utc_now)
-  # shellcheck disable=SC2016 # a jq filter, $sha and $now are jq's
-  update '.state = "MERGED" | .mergeCommit = {oid: $sha} | .mergedAt = $now' \
-    --arg sha "$merged" --arg now "$now"
+  # shellcheck disable=SC2016 # a jq filter, $sha is jq's
+  update '.state = "MERGED" | .mergeCommit = {oid: $sha}' --arg sha "$merged"
   echo "✓ Squashed and merged pull request $repo#$n ($title)" >&2
 }
 
@@ -549,7 +547,7 @@ similar_prs() {
     sha=$(jq -r --arg k "$key" '.[$k]' <<<"$vars")
     if git --git-dir="$origin" rev-parse -q --verify "$sha^{commit}" >/dev/null; then
       answers+=("$(jq -c --arg k "$key" --arg sha "$sha" '{($k): {associatedPullRequests: {nodes:
-        map(select(.mergeCommit.oid == $sha) | {number, title, url, state, mergedAt})}}}' <<<"$all")")
+        map(select(.mergeCommit.oid == $sha) | {number, title, url, state})}}}' <<<"$all")")
     else
       answers+=("$(jq -n -c --arg k "$key" '{($k): null}')")
     fi

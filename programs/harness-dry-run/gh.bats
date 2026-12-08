@@ -769,7 +769,6 @@ seed() {
 
   [ "$status" -eq 0 ]
   [ "$(jq -c '.data.repository.c0.associatedPullRequests.nodes[] | [.number, .title, .url, .state]' <<<"$output")" = '[1,"add a","https://github.com/harness-dry-run/toy/pull/1","MERGED"]' ]
-  [[ $(jq -r '.data.repository.c0.associatedPullRequests.nodes[0].mergedAt' <<<"$output") =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
 }
 
 @test "api graphql SimilarPrs gives a commit no merge made no PR, and an unknown one null" {
