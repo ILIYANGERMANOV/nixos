@@ -108,6 +108,15 @@ def test_a_subagents_background_spawn_is_denied(flavor: str, tmp_path: Path) -> 
 
 
 @flavors
+def test_a_subagents_spawn_with_no_background_key_is_denied(
+    flavor: str, tmp_path: Path
+) -> None:
+    told = denied(flavor, spawn_call(tmp_path, background=None, agent=WORKER))
+
+    assert "re-call with run_in_background: false" in told
+
+
+@flavors
 def test_a_subagents_foreground_spawn_is_allowed(flavor: str, tmp_path: Path) -> None:
     payload = spawn_call(tmp_path, background=False, agent=WORKER)
 
@@ -335,16 +344,20 @@ def shell_call(
     return snapshot_shaped(payload)
 
 
-def spawn_call(root: Path, *, background: bool, agent: str | None = None) -> JsonObject:
-    """A PreToolUse payload of an Agent call, by the lead unless `agent`."""
+def spawn_call(
+    root: Path, *, background: bool | None, agent: str | None = None
+) -> JsonObject:
+    """A PreToolUse payload of an Agent call, by the lead unless `agent`. A
+    `background` of None omits the key."""
+    flag: JsonObject = {} if background is None else {"run_in_background": background}
     spawn: JsonObject = {
         "tool_name": "Agent",
         "tool_input": {
             "description": "d",
             "prompt": "p",
             "subagent_type": "implementer",
-            "run_in_background": background,
-        },
+        }
+        | flag,
     }
     return snapshot_shaped(shell_call(root, "", agent) | spawn)
 

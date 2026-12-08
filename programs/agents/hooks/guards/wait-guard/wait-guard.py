@@ -26,7 +26,9 @@ returns the same log, and only the filter after it changes. This guards
 accidents, not an adversary: `gh api` goes unseen.
 
 A subagent's background child dies at its hand-back, so a subagent's delegate
-call with run_in_background is denied. The lead's is its default and allowed.
+call is denied unless its run_in_background is the boolean false: a missing key
+runs in the background in an interactive Claude session. The lead's spawn is
+always allowed.
 """
 
 import re
@@ -102,8 +104,10 @@ def main() -> None:
             case BeforeTool(
                 tool=Tool.DELEGATE,
                 agent=Agent(),
-                input={"run_in_background": True},
+                input={"run_in_background": False},
             ):
+                return
+            case BeforeTool(tool=Tool.DELEGATE, agent=Agent()):
                 print(emit_result(Deny(SPAWN_HINT)))
                 return
             case _:

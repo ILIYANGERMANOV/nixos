@@ -364,6 +364,12 @@ def neutral_input(tool: Tool, args: JsonObject) -> JsonObject:
     match tool, args.get("patchText"):
         case Tool.EDIT, str(patch):
             return named | patched_file(patch)
+        # OpenCode 1.19.6's task tool runs in the foreground when `background`
+        # is missing. Saying so keeps the vendor-free wait-guard, which denies a
+        # subagent's spawn without an explicit false, from denying it. A key
+        # the call sent keeps its place, so the event reads as Claude's does.
+        case Tool.DELEGATE, _:
+            return named | {"run_in_background": named.get("run_in_background", False)}
         case _:
             return named
 
