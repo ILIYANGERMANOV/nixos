@@ -114,11 +114,12 @@ genReviewText = do
         , "##"
         ]
 
-genFinding :: Gen Finding
-genFinding =
+-- | A finding keyed by the id given, at the location given.
+genFinding :: Gen i -> Gen Location -> Gen (Finding i)
+genFinding genId genAt =
     Finding
-        <$> genFindingId
-        <*> genLocation
+        <$> genId
+        <*> genAt
         <*> genSeverity
         <*> genReviewText
         <*> genReviewText

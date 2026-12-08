@@ -192,19 +192,22 @@ origin current fid
     | fid.round == current = ThisRound
     | otherwise = Earlier fid.round
 
--- | One problem a reviewer raised, with the severity the reviewer gave it.
-data Finding = Finding
-    { id :: FindingId
+{- | One problem a reviewer raised, with the severity the reviewer gave it.
+Keyed by @i@: the @F<k>@ local to a reviewer's hand-back, or the stored
+'FindingId' the kernel gives it in its place.
+-}
+data Finding i = Finding
+    { id :: i
     , location :: Location
     , severity :: Severity
     , title :: NonBlank
     , why :: NonBlank
     , fix :: NonBlank
     }
-    deriving stock (Eq, Show)
+    deriving stock (Eq, Show, Functor)
 
 -- | The reviewer, its lane or group, that raised the finding.
-lane :: Finding -> ReviewerId
+lane :: Finding FindingId -> ReviewerId
 lane finding = finding.id.reviewer
 
 -- | The lead's call on one finding, this round's or earlier: kept with a severity it may change, or dropped.

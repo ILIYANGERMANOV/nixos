@@ -45,6 +45,7 @@ import State.Cli.Shell.World (
  )
 import State.Cli.View qualified as View
 import State.Golden (golden)
+import State.Review.Handback (ReviewBlock (..), exampleBlock, parseBlock)
 import State.Role (flowText, graphOf, roleText, runnerRole)
 import State.Run.Event (Base (OnEpic), FlowName (..), Task (..))
 import State.Run.Event qualified as Event
@@ -3321,6 +3322,11 @@ spec = describe "the state binary" $ do
                         =<< state bin repo ["brief", "review-lead", "--section", "review_code"]
                 brief `shouldSatisfy` (planWrong `isSuffixOf`)
                 brief `shouldSatisfy` (not . any (`elem` stopRule))
+
+            it "prints a reviewer's hand-back block the kernel reads back" $ \repo -> do
+                block <- succeeded =<< state bin repo ["render", "review-handback"]
+                parseBlock (Map.keysSet exampleBlock.requirements) (Text.unlines block)
+                    `shouldBe` Right exampleBlock
 
             it "ends an engineer's brief with the line that starts its run under this one" $ \repo -> do
                 run <- tenXAtFanOut bin repo
