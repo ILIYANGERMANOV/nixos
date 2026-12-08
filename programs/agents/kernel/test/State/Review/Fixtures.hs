@@ -7,6 +7,7 @@ module State.Review.Fixtures (
     findingId,
     rid,
     text,
+    findingAt,
 ) where
 
 import Data.Maybe (fromMaybe)
@@ -14,11 +15,14 @@ import Data.Text (Text)
 import Numeric.Natural (Natural)
 import State.Requirement.Id (RequirementId, parseRequirementId)
 import State.Review.Finding (
+    Finding (..),
     FindingId,
     FindingNo,
     Line,
+    Location,
     Path,
     Round,
+    Severity,
     findingNoFrom,
     lineFrom,
     parseFindingId,
@@ -47,6 +51,19 @@ rid = known . parseRequirementId
 
 text :: Text -> NonBlank
 text = known . parseNonBlank
+
+{- | A finding with the id, at the location, of the severity. Its texts match
+the golden payload's, @test/golden/payload/finding.json@.
+-}
+findingAt :: Text -> Location -> Severity -> Finding FindingId
+findingAt fid location severity =
+    Finding
+        (findingId fid)
+        location
+        severity
+        (text "the limiter resets on restart")
+        (text "its count lives in memory")
+        (text "keep the count in the store")
 
 known :: Maybe a -> a
 known = fromMaybe (error "a test's literal parses")

@@ -944,7 +944,7 @@ reviewRun =
   where
     blockers = LaneId BlockersLane
     libHs = Review.path "src/Lib.hs"
-    raised shard fid location severity = FindingRaised shard (findingAt fid location severity)
+    raised shard fid location severity = FindingRaised shard (Review.findingAt fid location severity)
 
 -- | Blockers' finding at the location, under each call the lead can make, and none.
 loggedFindings :: [Log.Logged]
@@ -960,18 +960,7 @@ loggedFindings =
 
 -- | Blockers' first finding of round 1, a major one, at the location.
 aFinding :: Review.Location -> Review.Finding Review.FindingId
-aFinding location = findingAt "1.blockers.1" location Review.Major
-
-findingAt ::
-    Text -> Review.Location -> Review.Severity -> Review.Finding Review.FindingId
-findingAt fid location severity =
-    Review.Finding
-        (Review.findingId fid)
-        location
-        severity
-        (titled "the limiter resets on restart")
-        (titled "its count lives in memory")
-        (titled "keep the count in the store")
+aFinding location = Review.findingAt "1.blockers.1" location Review.Major
 
 mainHs :: Review.Path
 mainHs = Review.path "src/Main.hs"

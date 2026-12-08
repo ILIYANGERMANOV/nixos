@@ -252,14 +252,7 @@ spec = describe "State.Run.Fold" $ do
             raisedAt location =
                 FindingRaised
                     Log.WholeDiff
-                    ( Review.Finding
-                        fid
-                        location
-                        Review.Major
-                        (titled "the limiter resets on restart")
-                        (titled "its count lives in memory")
-                        (titled "keep the count in the store")
-                    )
+                    (Review.findingAt "1.blockers.1" location Review.Major)
             raised = raisedAt (Review.InFile (Review.path "src/Main.hs"))
         it "refuses a decision on a finding the review never raised" $
             reviewed [FindingTriaged fid (Review.Kept Review.Minor)]

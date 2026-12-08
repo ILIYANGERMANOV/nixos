@@ -66,7 +66,6 @@ import State.Category.Fuel (Fuel (..), fuelName)
 import State.Golden (golden)
 import State.Requirement (Version (..))
 import State.Review.Finding (
-    Finding (..),
     Location (..),
     dropReasonText,
     dropReasons,
@@ -1409,14 +1408,7 @@ eventGoldens =
            ]
     ]
   where
-    raisedAt fid location =
-        Finding
-            (Review.findingId fid)
-            location
-            Review.Blocker
-            (titled "the limiter resets on restart")
-            (titled "its count lives in memory")
-            (titled "keep the count in the store")
+    raisedAt fid location = Review.findingAt fid location Review.Blocker
     qid = QId child 3
     parent = runId "r7f2"
     child = runId "c1"
