@@ -334,6 +334,40 @@ spec = describe "State.Review.Gather" $ do
                         ]
                     )
 
+        it "names the comments and threads a similar PR's pages left out" $ do
+            let body =
+                    similarPrsBody
+                        <$> parseSimilarPrs
+                            (SimilarCommit shaA "Add a limiter" :| [])
+                            ( similarAnswer
+                                [ withPrs
+                                    [ object
+                                        [ "number" .= (12 :: Int)
+                                        , "title" .= ("Add a limiter" :: Text)
+                                        , "url" .= ("https://github.com/acme/api/pull/12" :: Text)
+                                        , "state" .= ("MERGED" :: Text)
+                                        , "body" .= ("" :: Text)
+                                        , "comments" .= connection 12 [theirs "Ship it."]
+                                        , "reviewThreads"
+                                            .= connection
+                                                14
+                                                [thread' ["comments" .= connection 7 [theirs "Why?"]] []]
+                                        ]
+                                    ]
+                                ]
+                            )
+            fmap
+                ( \b ->
+                    map
+                        (`Text.isInfixOf` b)
+                        [ "11 more comments not read."
+                        , "6 more comments in thread `src/limiter.ts:42` not read."
+                        , "13 more review threads not read."
+                        ]
+                )
+                body
+                `shouldBe` Right [True, True, True]
+
         it
             "gives a similar PR's conversation oldest first, losing and repeating no comment"
             $ hedgehog

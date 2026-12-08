@@ -125,35 +125,44 @@ gatherDocument =
         , "  repository(owner: $owner, name: $name) {"
         , "    pullRequest(number: $number) {"
         , "      body baseRefOid headRefOid"
-        , "      " <> commentsField
+        , "      " <> commentsField 100
         , "      closingIssuesReferences(first: 10) { totalCount nodes { number title body url "
-            <> commentsField
+            <> commentsField 100
             <> " } }"
         , "      reviews(first: 100) { totalCount nodes { " <> commentFields <> " } }"
-        , "      " <> threadsField
+        , "      " <> threadsField 100 100
         , "    }"
         , "  }"
         , "}"
         ]
 
--- | A PR's or an issue's first 100 comments.
-commentsField :: Text
-commentsField = "comments(first: 100) { totalCount nodes { " <> commentFields <> " } }"
+-- | A PR's or an issue's first comments, this many.
+commentsField :: Natural -> Text
+commentsField n =
+    "comments(first: "
+        <> tshow n
+        <> ") { totalCount nodes { "
+        <> commentFields
+        <> " } }"
 
 commentFields :: Text
 commentFields = "viewerDidAuthor author { login } createdAt body"
 
--- | A PR's first 100 review threads, each with its first 100 comments.
-threadsField :: Text
-threadsField =
-    "reviewThreads(first: 100) { totalCount nodes { path line subjectType diffSide isResolved isOutdated "
-        <> commentsField
+-- | A PR's first review threads, this many, each with its first comments, this many.
+threadsField :: Natural -> Natural -> Text
+threadsField threads comments =
+    "reviewThreads(first: "
+        <> tshow threads
+        <> ") { totalCount nodes { path line subjectType diffSide isResolved isOutdated "
+        <> commentsField comments
         <> " } }"
 
 {- | The PR GitHub links each commit to, one alias per commit, in one call,
 with its description, comments and review threads. Each sha is a variable of
 its own: no sha text is spliced into the document. ctx names at most 10
-commits, so at most 10 PRs: about 100,000 nodes, under GitHub's 500,000.
+commits, so at most 10 PRs. Their pages are small: an earlier PR is context,
+not the PR under review, and at 100 per page GitHub answered a heavy PR with
+a 502. 10 comments, 10 threads of 5 comments: at most 700 comments in all.
 -}
 similarPrsQuery :: Repo -> NonEmpty Sha -> GraphQl
 similarPrsQuery repo shas =
@@ -170,9 +179,9 @@ similarPrsQuery repo shas =
                             <> ": object(oid: $"
                             <> c
                             <> ") { ... on Commit { associatedPullRequests(first: 1) { nodes { number title url state body "
-                            <> commentsField
+                            <> commentsField 10
                             <> " "
-                            <> threadsField
+                            <> threadsField 10 5
                             <> " } } } }"
                        | c <- aliases
                        ]

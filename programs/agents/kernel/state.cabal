@@ -211,6 +211,7 @@ test-suite state-test
     Doubles.Random
     Effects.CtxSpec
     Effects.FileSystemSpec
+    Effects.GhSpec
     Effects.GitSpec
     Effects.LogSpec
     Effects.RandomSpec
