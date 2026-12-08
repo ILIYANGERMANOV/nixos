@@ -261,6 +261,12 @@ spec = describe "State.Review.Log" $ do
             fmap (.findings) (view (decide resets (Dropped (Rejected OutOfScope)) (raise resets empty)))
                 `shouldBe` Right [(resets, Dropped (Rejected OutOfScope))]
 
+        it "shows a finding demoted at triage with the reviewer's severity beside the triage's" $
+            fmap
+                (map (\(finding, decision) -> (finding.severity, decision)) . (.findings))
+                (view (decide resets (Kept Minor) (raise resets empty)))
+                `shouldBe` Right [(Major, Kept Minor)]
+
         it "is refused, naming them, while findings are untriaged" $
             fmap
                 (.findings)

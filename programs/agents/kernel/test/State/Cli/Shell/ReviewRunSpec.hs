@@ -8,10 +8,15 @@ import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString (ByteString)
 import Data.Entity.Event (EventRow (..))
+import Data.Foldable (for_)
 import Data.IORef (IORef)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import State.Cli.Shell.World
+import State.Review.Finding (Finding, FindingId, Location (InFile), Severity (Major, Minor))
+import State.Review.Fixtures qualified as Review
+import State.Review.Log qualified as Log
+import State.Run.Event (Event (FindingRaised))
 import Test.Hspec (
     Spec,
     before,
@@ -262,6 +267,31 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                ]
                            )
 
+        it
+            "refuses the triage while a finding has no decision, naming each, then judges the kept ones beside the bridge rows"
+            $ \world -> do
+                atTriage world
+                editLog world (appendEvent (FindingRaised (Log.PostedIn (Review.round' 1)) earlier))
+                editLog world (appendEvent (FindingRaised (Log.ThisRound Log.WholeDiff) found))
+                undecided <- state world (["record", "triage.done", "--row", "B1"] <> verdicts)
+                _ <- succeeded =<< state world (["record", "triage.done"] <> decisions <> ["--row", "B1"] <> verdicts)
+                _ <- succeeded =<< state world ["record", "handback.done"]
+                ended <- succeeded =<< state world ["next"]
+
+                (undecided.code, take 1 undecided.err)
+                    `shouldBe` (2, [unsettledLine "1.tests.1 2.blockers.1"])
+                take 1 ended `shouldBe` ["DONE R1=met R2=not-met findings: 2.blockers.1, B1"]
+
+        it "refuses the hand-back while a finding raised since the triage has no decision" $ \world -> do
+            atTriage world
+            editLog world (appendEvent (FindingRaised (Log.PostedIn (Review.round' 1)) earlier))
+            editLog world (appendEvent (FindingRaised (Log.ThisRound Log.WholeDiff) found))
+            _ <- succeeded =<< state world (["record", "triage.done"] <> decisions <> verdicts)
+            editLog world (appendEvent (FindingRaised (Log.ThisRound Log.WholeDiff) raisedLate))
+            refused <- state world ["record", "handback.done"]
+
+            (refused.code, take 1 refused.err) `shouldBe` (2, [unsettledLine "2.G1.1"])
+
         it "refuses the triage once a requirement added since sits in no group" $ \world -> do
             atGroup world
             _ <- succeeded =<< state world ["record", "review_plan.done", "code", "R1,R2"]
@@ -502,6 +532,35 @@ grouped world = do
     atGroup world
     _ <- succeeded =<< state world ["record", "review_plan.done", "code", "R1,R2"]
     pure ()
+
+-- | At @triage@: 'grouped', both reviewers sent and handed back.
+atTriage :: IORef World -> IO ()
+atTriage world = do
+    grouped world
+    for_ [("a1", "blockers"), ("a2", "G1")] $ \(agent, reviewer) -> do
+        spawnReviewer world agent reviewer
+        succeeded
+            =<< hook world "handback" (handedBackBy (reviewerRole reviewer) agent "READY\nOk.\n")
+
+{- | An earlier round's finding, this round's (round 2) and one raised after
+the triage, logged by hand: no command raises one until k6 parses the
+hand-back.
+-}
+earlier, found, raisedLate :: Finding FindingId
+earlier = Review.findingAt "1.tests.1" (InFile (Review.path "src/Api.hs")) Minor
+found = Review.findingAt "2.blockers.1" (InFile (Review.path "src/Api.hs")) Major
+raisedLate = Review.findingAt "2.G1.1" (InFile (Review.path "src/Ui.hs")) Major
+
+-- | A decision on 'earlier' and 'found', and the verdicts on R1 and R2.
+decisions, verdicts :: [Text]
+decisions = ["--decide", "1.tests.1=dropped:fixed", "--decide", "2.blockers.1=kept:minor"]
+verdicts = ["--verdict", "R1=met", "--verdict", "R2=not-met"]
+
+-- | The refusal's line naming the findings with no decision.
+unsettledLine :: Text -> Text
+unsettledLine ids =
+    "state record: the findings decided - the review decides every finding, and these have no decision: "
+        <> ids
 
 -- | The advice's first line at @triage@.
 triageAdvice :: Text

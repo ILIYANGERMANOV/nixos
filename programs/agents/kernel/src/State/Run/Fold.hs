@@ -103,6 +103,7 @@ module State.Run.Fold (
     inScope,
     plantedBy,
     gatheredBy,
+    picksFrom,
 ) where
 
 import Control.Applicative ((<|>))
