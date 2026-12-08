@@ -1,7 +1,7 @@
 {- | The CLI's and the hand-back protocol's spellings of the run's events:
 an event's type, a stop on the wire, a task's state as @state record task@
-names it, the task and breakdown files, and a span's token counts and a
-watchdog wait, which the hooks and the log spell alike. The log's payload is "Data.Payload.Event"'s.
+names it, the task and breakdown files, and a span's token counts, a model
+and a watchdog wait, which the hooks and the log spell alike. The log's payload is "Data.Payload.Event"'s.
 -}
 module State.Run.Codec (
     eventType,
@@ -32,6 +32,8 @@ module State.Run.Codec (
     instructionKindText,
     usageData,
     usageOf,
+    modelData,
+    modelOf,
     watchdogWaitData,
     watchdogWaitOf,
 ) where
@@ -51,6 +53,8 @@ import State.Run.Event (
     Event (..),
     HandoverReason (..),
     InstructionKind (..),
+    Model (..),
+    Provider (..),
     ReviewerMove (..),
     SliceEnding (..),
     SliceMove (..),
@@ -334,6 +338,28 @@ usageOf obj =
         <*> count "context_peak_tokens"
   where
     count key = obj .:? key >>= traverse ijsonNatural
+
+{- | A model by OpenTelemetry's GenAI keys, each left out when unknown:
+@request_model@ (@gen_ai.request.model@) and @provider_name@
+(@gen_ai.provider.name@), as in
+<https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/client-invoke-agent.md>.
+-}
+modelData :: Maybe Model -> Series
+modelData = foldMap $ \model ->
+    "request_model" .= model.name
+        <> foldMap (\(Provider provider) -> "provider_name" .= provider) model.provider
+
+{- | A model from the hook's session start or the log's payload: a key left
+out or @null@ is unknown, so a line before providers reads as none. A
+provider with no model is refused, as @agent_hook.py@'s @parse_model@ does.
+-}
+modelOf :: Object -> Parser (Maybe Model)
+modelOf obj =
+    (,) <$> obj .:? "request_model" <*> obj .:? "provider_name" >>= \case
+        (Just name, provider) -> pure (Just (Model name (Provider <$> provider)))
+        (Nothing, Nothing) -> pure Nothing
+        (Nothing, Just provider) ->
+            fail ("provider_name " <> show (provider :: Text) <> " names no request_model")
 
 {- | A watchdog wait: its times RFC 3339 UTC to the millisecond ('timeText'),
 its status OpenTelemetry's @http.response.status_code@.

@@ -117,11 +117,13 @@ import State.Run.Event (
     Judgement (..),
     Label (..),
     LedFlow (..),
+    Model (..),
     Need (..),
     Note (..),
     Op (..),
     Picks (..),
     PlanCall (..),
+    Provider (..),
     RefusalCode (..),
     Reply (..),
     Repo (..),
@@ -1169,10 +1171,18 @@ eventGoldens =
             (Just (absolutePath "/home/u/t.jsonl"))
             (Just (absolutePath "/home/u/repo"))
             (ByHarness Startup)
-            (Just "opus")
+            (Just (Model "opus" (Just (Provider "anthropic"))))
         )
         :| [ SessionStarted
                 (Session (Harness "opencode") Nothing Nothing (ByHarness Trigger.Resumed) Nothing)
+           , SessionStarted
+                ( Session
+                    (Harness "opencode")
+                    Nothing
+                    Nothing
+                    (ByHarness Trigger.Resumed)
+                    (Just (Model "glm-5" Nothing))
+                )
            ]
     , SpanStarted
         ( SpanStart
@@ -1181,7 +1191,7 @@ eventGoldens =
             (Harness "claude-code")
             "Build slice A.\nFuel: Max."
             (Just (SpanId 3))
-            (Just "opus")
+            (Just (Model "opus" (Just (Provider "anthropic"))))
         )
         :| [ SpanStarted
                 ( SpanStart
@@ -1191,6 +1201,15 @@ eventGoldens =
                     "find the codec"
                     Nothing
                     Nothing
+                )
+           , SpanStarted
+                ( SpanStart
+                    (AgentRole "Explore")
+                    (AgentRole "Explore")
+                    (Harness "opencode")
+                    "find the codec"
+                    Nothing
+                    (Just (Model "deepseek-v4" Nothing))
                 )
            ]
     , SpanEnded

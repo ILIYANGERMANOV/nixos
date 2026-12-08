@@ -29,6 +29,8 @@ module State.Run.Event (
     Session (..),
     Harness (..),
     parseHarness,
+    Model (..),
+    Provider (..),
     SpanId (..),
     SpanStart (..),
     SpanEnding (..),
@@ -478,7 +480,7 @@ data Session = Session
     -}
     , trigger :: Trigger
     -- ^ Why the session started on this run. Not @source@: an envelope's is who wrote it.
-    , model :: Maybe Text
+    , model :: Maybe Model
     -- ^ The model the harness asked for, when the hook names it.
     }
     deriving stock (Eq, Show)
@@ -489,6 +491,21 @@ newtype Harness = Harness Text
 
 parseHarness :: Text -> Maybe Harness
 parseHarness raw = if Text.null raw then Nothing else Just (Harness raw)
+
+{- | A model a request names, as OpenTelemetry's GenAI conventions do
+(<https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/client-invoke-agent.md>):
+@name@ is its provider's own id of it (@gen_ai.request.model@), never
+@provider/model@, and its provider (@gen_ai.provider.name@) is none when the
+harness does not tell it. A provider names no model alone.
+-}
+data Model = Model {name :: Text, provider :: Maybe Provider}
+    deriving stock (Eq, Show)
+
+{- | A provider as the harness names it, such as @anthropic@: open, as the
+kernel maps no harness's ids to OpenTelemetry's well-known values.
+-}
+newtype Provider = Provider Text
+    deriving stock (Eq, Show)
 
 {- | A subagent as its spawn saw it: its role and that role's family, its
 harness, its brief in full, the span of the agent that spawned it, and the
@@ -503,7 +520,7 @@ data SpanStart = SpanStart
     , brief :: Text
     , parent :: Maybe SpanId
     -- ^ None when the run's lead spawned it, which has no span.
-    , model :: Maybe Text
+    , model :: Maybe Model
     -- ^ The model the spawn named, when it named one.
     }
     deriving stock (Eq, Show)

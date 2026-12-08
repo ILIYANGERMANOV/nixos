@@ -674,7 +674,8 @@ CREATE TABLE spans (
   -- The id the harness gave this agent. Not unique: a continued agent keeps it in a new span.
   -- Always NULL for now: no event carries it.
   harness_agent_id         TEXT,
-  -- gen_ai.provider.name, such as anthropic. Always NULL for now: no event carries it.
+  -- gen_ai.provider.name, such as anthropic, as the harness names it. NULL: the harness did not tell it.
+  -- https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/client-invoke-agent.md
   provider_name            TEXT,
   -- gen_ai.request.model: the model asked for.
   request_model            TEXT,
@@ -750,8 +751,13 @@ SELECT
   sum(type = 'handover') AS handover_count,  -- how many handovers it wrote
   max(CASE WHEN type = 'session_started' THEN data ->> '$.harness' END) AS harness,
                                         -- the harness, from session_started. NULL: no such event
-  max(CASE WHEN type = 'session_started' THEN data ->> '$.transcript_path' END) AS transcript_path
+  max(CASE WHEN type = 'session_started' THEN data ->> '$.transcript_path' END) AS transcript_path,
                                         -- the session's transcript file, from session_started
+  max(CASE WHEN type = 'session_started' THEN data ->> '$.request_model' END) AS request_model,
+                                        -- gen_ai.request.model: the model the lead asked for, from session_started.
+                                        -- The lead has no span: this is where its model shows
+  max(CASE WHEN type = 'session_started' THEN data ->> '$.provider_name' END) AS provider_name
+                                        -- gen_ai.provider.name of that model, from session_started
 FROM events
 WHERE session_id IS NOT NULL
 GROUP BY run_id, session_id;
