@@ -992,7 +992,7 @@ commandInfo steps scope argv =
                             <*> maybe (Right (GroupCount 0)) (fmap GroupCount . groupsOf) groups
                   )
                     <$> textOption "fuel" (choices fuelName) "the review's Fuel"
-                    <*> textOption "tier" tierChoices "the diff's tier, as tier.done takes it"
+                    <*> textOption "tier" tierChoices "the diff's tier, as review_plan.done takes it"
                     <*> (concat <$> traverse factSwitch factSwitches)
                     <*> optional
                         ( textOption
@@ -1972,7 +1972,7 @@ oneLine raw =
         "answers, reasons and questions are one line each"
         (parseOneLine raw)
 
--- | A tier and its facts as @state reviewers@ takes them, refused as @tier.done@ refuses them.
+-- | A tier and its facts as @state reviewers@ takes them, refused as @review_plan.done@ refuses them.
 tieredNamed :: (Text -> Bool) -> Text -> Either Failure Tiered
 tieredNamed on raw = case tieredBy on raw of
     Right tiered -> Right tiered
@@ -2880,7 +2880,7 @@ explain g fuel at = \case
                            ]
                     )
             )
-            `commented` "each kept with a severity or dropped with a reason, as state record --help says; with the --row and --verdict flags it had"
+            `commented` "each kept with a severity or dropped with a reason, as the triage step's task says; with the --row and --verdict flags it had"
     {- The line that records this outcome of a review run's step, at that
     step: a run elsewhere is moved there first. -}
     atStep done line =

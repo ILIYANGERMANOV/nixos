@@ -2555,7 +2555,7 @@ unworked state scope = \case
 {- | The last grouping's reviewers no reviewer planted, live or dropped,
 stands for yet: one dropped since was planted, and holds no await. A group
 reviewer is matched by its requirements, not its number: this kernel's
-@group.done@ finds its reviewers planted already, by numbers past those its
+@review_plan.done@ finds its reviewers planted already, by numbers past those its
 own 'planting' would give. An older log's regroup that drew a group it had
 may leave before that group's new plant (a known gap: old logs only).
 -}

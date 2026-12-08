@@ -866,7 +866,8 @@ recordables =
             triageDone
             ""
             []
-            [ Flag "decide" ("<finding-id>=" <> decisionUsage) Repeated
+            [ -- The decision's forms are long: the step's task text and a refusal spell them.
+              Flag "decide" "<finding-id>=<decision>" Repeated
             , Flag "row" "<label>" Repeated
             , Flag "verdict" ("R<number>=<" <> choices judgementText <> ">") Repeated
             ]

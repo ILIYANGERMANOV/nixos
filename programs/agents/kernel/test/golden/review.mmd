@@ -1,14 +1,32 @@
 stateDiagram-v2
   direction TB
+  state "context/researchers" as context__researchers
+  state "context/notes" as context__notes
+  state "context/research" as context__research
+  state "risk/researchers" as risk__researchers
+  state "risk/notes" as risk__notes
+  state "risk/derisk_research" as risk__derisk_research
   [*] --> fuel
-  fuel --> tier: set
-  tier --> group: done
-  group --> review_group: done
+  fuel --> gather: set
+  gather --> context: done
+  context --> context__researchers: enough
+  context --> context__research: research
+  context__researchers --> context__notes: done
+  context__researchers --> context__researchers: handed_back
+  context__notes --> risk: done
+  context__research --> context: spawned
+  risk --> risk__researchers: enough
+  risk --> risk__derisk_research: research
+  risk__researchers --> risk__notes: done
+  risk__researchers --> risk__researchers: handed_back
+  risk__notes --> review_plan: done
+  risk__derisk_research --> risk: spawned
+  review_plan --> review_group: done
   review_group --> review_agents: each_done
   review_group --> review_group: spawned
-  review_agents --> judge: done
+  review_agents --> triage: done
   review_agents --> review_agents: handed_back
-  judge --> handback: done
+  triage --> handback: done
   handback --> [*]: done
   classDef scheduler fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
   class review_group,review_agents scheduler

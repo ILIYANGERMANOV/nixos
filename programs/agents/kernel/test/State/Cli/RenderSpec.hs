@@ -98,7 +98,9 @@ spec = describe "State.Cli.Render" $ do
                            ,
                                ( "review-lead"
                                ,
-                                   [ "Reviewers per plan"
+                                   [ "Researchers"
+                                   , "Derisk researchers"
+                                   , "Reviewers per plan"
                                    , "Retries per reviewer"
                                    , "Successors per reviewer"
                                    , "Requirement groups"

@@ -45,7 +45,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
     it "state next at review_plan says the tier seeds the locked reviewers" $ \world -> do
         advice <- atPlan world ["--pr", prUrl]
         advice
-            `shouldContain` [ "  the tier and facts you record seed the locked reviewers, never dropped: state reviewers --tier <tier> with the same switches names them first"
+            `shouldContain` [ "  the tier and facts you record seed the locked reviewers, never dropped: state reviewers with the same --tier and switches names them first"
                             ]
 
     it "refuses a review run with no target, logging no run" $ \world -> do
@@ -565,7 +565,7 @@ unsettledLine ids =
 -- | The advice's first line at @triage@.
 triageAdvice :: Text
 triageAdvice =
-    "RUN state record triage.done [--decide <finding-id>=kept:<nit|minor|major|blocker>|dropped:<not_reproduced|duplicate|out_of_scope|no_rule|fixed|refuted>]... [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]..."
+    "RUN state record triage.done [--decide <finding-id>=<decision>]... [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]..."
 
 -- | The lead pipes a reviewer's hand-back in, as the hook would have recorded it.
 leadHandsBack :: IORef World -> Text -> ByteString -> IO [Text]

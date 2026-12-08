@@ -253,10 +253,10 @@ let
         task = "Review the diff for the lane or requirement group your prompt names, as your role and prompt say, and hand back your finding blocks as the bar's Return says.";
       };
       triage = reviewStep {
-        task = "Review: triage the reviewers' findings and judge each requirement as your role's Phase 4 says, then run `state record triage.done` with `--decide <finding-id>=kept:<severity>|dropped:<reason>` for each finding the review logged, `--row <label>` for each finding you keep, and `--verdict R<number>=<met|not-met|unverified>` for each live requirement.";
+        task = "Review: triage the reviewers' findings and judge each requirement as your role's Phase 4 says, then run `state record triage.done` with `--decide <finding-id>=<decision>` for each finding the review logged, a decision being `kept:` and its severity (nit, minor, major, blocker) or `dropped:` and why (not_reproduced, duplicate, out_of_scope, no_rule; fixed or refuted for an earlier round's finding alone), `--row <label>` for each finding you keep, and `--verdict R<number>=<met|not-met|unverified>` for each live requirement.";
       };
       handback = reviewStep {
-        task = "Review: hand back once, the findings and a verdict per requirement id, as your role's Output says. Then run `state record handback.done --assessment <one line>`.";
+        task = "Review: hand back once, the findings and a verdict per requirement id, as your role's Output says. Then run `state record handback.done --assessment <text>` with your one-line assessment.";
       };
     };
 in

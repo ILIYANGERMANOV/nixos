@@ -612,7 +612,7 @@ spec = describe "Effects.Store.Projection" $ do
                                    , "src/Main.hs" :: Text
                                    , Nothing :: Maybe Int
                                    , Just ("dropped" :: Text)
-                                   , Just ("fixed" :: Text)
+                                   , Just ("out_of_scope" :: Text)
                                    )
                                , ("1.blockers.1", "src/Main.hs", Just 3, Just "kept", Nothing)
                                , ("1.tests.1", "src/Lib.hs", Nothing, Nothing, Nothing)
@@ -949,7 +949,9 @@ reviewRun =
                     "1.G1.1"
                     (Review.InFile mainHs)
                     Review.Minor
-               , FindingTriaged (Review.findingId "1.G1.1") (Review.Dropped Review.Fixed)
+               , FindingTriaged
+                    (Review.findingId "1.G1.1")
+                    (Review.Dropped (Review.Rejected Review.OutOfScope))
                , raised ui "1.tests.1" (Review.InFile libHs) Review.Nit
                ]
         )

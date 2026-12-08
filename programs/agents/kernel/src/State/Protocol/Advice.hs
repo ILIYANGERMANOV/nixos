@@ -579,7 +579,7 @@ data End
     | -- | The url of what the run's flow ends in, when the run keeps one.
       OutputEnd (Maybe Url)
     | {- | A review run's judgement, its one hand-back: a verdict per
-      requirement id, then the findings it keeps. None before @judge@.
+      requirement id, then the findings it keeps. None before @triage@.
       -}
       ReviewEnd (Maybe Picks)
     deriving stock (Eq, Show)
@@ -2467,7 +2467,7 @@ reviewers@ names them first. A diff swept alone takes no group at all.
 -}
 seededLines :: Fuel -> [Text]
 seededLines fuel =
-    "the tier and facts you record seed the locked reviewers, never dropped: state reviewers --tier <tier> with the same switches names them first"
+    "the tier and facts you record seed the locked reviewers, never dropped: state reviewers with the same --tier and switches names them first"
         : [ "a trivial diff at Low is swept alone: record no group; no reviewer runs and you judge every requirement"
           | sweptAlone fuel (Code Trivial)
           ]

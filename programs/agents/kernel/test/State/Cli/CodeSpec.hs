@@ -206,7 +206,9 @@ linesProblems steps refusal fixes =
 {- | Where the remedy is to go on with the run or wait for a worker: its fix
 is @state next@ (D3), and only these codes' may be. A wrong child's or
 reviewer's id gets it too: the refusal holds only the id given, and @next@
-names the run's own. So does a review event's: no command writes one yet. A gap or need to close gets it only when the run has
+names the run's own. So does a review event's that no command writes yet:
+a shard, a read or a finding; a triage's decisions are refused with
+their own fix. A gap or need to close gets it only when the run has
 none open; an event refused, only at a state that records none; a void,
 only of the run's started line.
 -}

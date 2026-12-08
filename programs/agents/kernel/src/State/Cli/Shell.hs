@@ -2101,8 +2101,8 @@ reviewRequirements at state = case at of
     OwnLog -> state.requirements
     ParentLog parents -> parents
 
-{- | The judgement the parent's latest child review run recorded at
-@judge@, read from the child's log: none with no child review, or before
+{- | The judgement the parent's latest child review run derived at
+@triage@, read from the child's log: none with no child review, or before
 the latest one judged.
 -}
 childJudgement :: (Log :> es) => RunId -> Eff es (Either Failure (Maybe Picks))
