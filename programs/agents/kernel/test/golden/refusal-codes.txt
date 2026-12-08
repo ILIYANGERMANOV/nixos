@@ -69,6 +69,8 @@ finding_id_taken
 shard_id_taken
 unknown_shard
 mixed_shards
+gathered_twice
+gather_incomplete
 requirement_unjudged
 grouped_not_live
 groups_overlap

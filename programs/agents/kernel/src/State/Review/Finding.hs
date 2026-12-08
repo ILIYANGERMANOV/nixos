@@ -11,6 +11,8 @@ module State.Review.Finding (
     severityName,
     Round,
     roundFrom,
+    firstRound,
+    nextRound,
     roundNumber,
     roundText,
     parseRound,
@@ -90,6 +92,12 @@ newtype Round = Round Natural
 
 roundFrom :: Natural -> Maybe Round
 roundFrom = fmap Round . positive
+
+firstRound :: Round
+firstRound = Round 1
+
+nextRound :: Round -> Round
+nextRound (Round n) = Round (n + 1)
 
 roundNumber :: Round -> Natural
 roundNumber (Round n) = n

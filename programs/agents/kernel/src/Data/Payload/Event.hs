@@ -34,6 +34,7 @@ import Data.Aeson.Encoding (
     unsafeToEncoding,
  )
 import Data.Aeson.Key qualified as Aeson (Key)
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Parser, Series, parseEither)
 import Data.Bifunctor (first)
 import Data.Entity.Event (EventRow (..))
@@ -85,6 +86,7 @@ import State.Review.Log (
     Change (..),
     ChangeCase (..),
     DiffFile (..),
+    RaisedIn (..),
     Shard (..),
     ShardRef (..),
     SourceKind (..),
@@ -569,9 +571,9 @@ eventData = \case
             <> "after" .= map shardIdText shard.after
     FileReviewed reviewer shard path ->
         reviewerIdData reviewer <> shardRefData shard <> "path" .= Review.pathText path
-    FindingRaised shard finding ->
+    FindingRaised raisedIn finding ->
         findingIdData finding.id
-            <> shardRefData shard
+            <> raisedInData raisedIn
             <> "location" .= Review.locationText finding.location
             <> "severity" .= Review.severityName finding.severity
             <> "title" .= Artifact.nonBlankText finding.title
@@ -799,7 +801,7 @@ eventOf kind obj = case kind of
             <*> (obj .: "path" >>= pathNamed)
     "finding" ->
         FindingRaised
-            <$> shardRefAt obj
+            <$> raisedInAt obj
             <*> ( Review.Finding
                     <$> findingIdAt obj
                     <*> (obj .: "location" >>= named "location, path[:line]" Review.parseLocation)
@@ -1100,6 +1102,28 @@ shardRefData = \case
 
 shardRefAt :: Object -> Parser ShardRef
 shardRefAt obj = maybe WholeDiff Planned <$> (obj .:? "shard" >>= traverse shardIdNamed)
+
+{- | A finding an earlier round posted carries the @posted@ round and no
+@shard@: a finding without the key, as every one logged before it was,
+was raised this round.
+-}
+raisedInData :: RaisedIn -> Series
+raisedInData = \case
+    ThisRound shard -> shardRefData shard
+    PostedIn posted -> "posted" .= Review.roundNumber posted
+
+raisedInAt :: Object -> Parser RaisedIn
+raisedInAt obj =
+    obj .:? "posted" >>= \case
+        Nothing -> ThisRound <$> shardRefAt obj
+        Just n
+            | KeyMap.member "shard" obj ->
+                fail "a finding posted by an earlier round names no shard"
+            | otherwise ->
+                PostedIn
+                    <$> ( ijsonNatural n
+                            >>= maybe (fail "a posted round counts from 1") pure . Review.roundFrom
+                        )
 
 shardIdNamed :: Text -> Parser ShardId
 shardIdNamed = either (fail . Text.unpack) pure . newShardId

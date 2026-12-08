@@ -1232,10 +1232,10 @@ applyArm g state n = \case
     ReviewerDropped reviewer -> going (inReviewers (Reviewer.dropped reviewer))
     ReviewerMoved reviewer move -> going (inReviewers (Reviewer.moved (fuelOf state) reviewer move))
     -- A review's event is taken at any step: its steps log what their workers did.
-    ReviewGathered origin source -> going (inReview (Right . Log.gathered origin source))
+    ReviewGathered origin source -> going (inReview (Log.gathered origin source))
     ShardPlanned shard -> going (inReview (Log.planned shard))
     FileReviewed reviewer shard path -> going (inReview (Log.reviewed reviewer shard path))
-    FindingRaised shard finding -> going (inReview (Log.raised shard finding))
+    FindingRaised raisedIn finding -> going (inReview (Log.raised raisedIn finding))
     FindingTriaged fid decision -> going (inReview (Log.triaged fid decision))
     -- A replay drops every void, so only an 'append' that is no 'appendTo' meets one.
     Voided target _ -> Left (NotVoidable target)

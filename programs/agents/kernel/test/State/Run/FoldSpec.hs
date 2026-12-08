@@ -117,6 +117,8 @@ import State.Run.EventGen (
     genReading,
     genReply,
     genSaid,
+    genSource,
+    genSourceOf,
     genSpanEnding,
     genStop,
     genTaskState,
@@ -251,7 +253,7 @@ spec = describe "State.Run.Fold" $ do
             fid = Review.findingId "1.blockers.1"
             raisedAt location =
                 FindingRaised
-                    Log.WholeDiff
+                    (Log.ThisRound Log.WholeDiff)
                     (Review.findingAt "1.blockers.1" location Review.Major)
             raised = raisedAt (Review.InFile (Review.path "src/Main.hs"))
         it "refuses a decision on a finding the review never raised" $
@@ -284,7 +286,7 @@ spec = describe "State.Run.Fold" $ do
         let readIn shard = FileReviewed (GroupId 1) shard (Review.path "src/Api.hs")
             raisedIn shard =
                 FindingRaised
-                    shard
+                    (Log.ThisRound shard)
                     ( Review.findingAt
                         "1.blockers.1"
                         (Review.InFile (Review.path "src/Api.hs"))
@@ -313,6 +315,45 @@ spec = describe "State.Run.Fold" $ do
         it "refuses a shard planned after a finding raised in the whole diff" $
             reviewed [raisedIn Log.WholeDiff, plannedFor "src/Api.hs"]
                 `shouldBe` Left (ReviewRefused Log.MixedShards)
+        it "takes an earlier round's finding beside planned shards, in either order" $ do
+            let earlier =
+                    FindingRaised
+                        (Log.PostedIn (Review.round' 1))
+                        ( Review.findingAt
+                            "1.tests.1"
+                            (Review.InFile (Review.path "src/Api.hs"))
+                            Review.Minor
+                        )
+            Map.keys . (.found)
+                <$> reviewed [earlier, plannedFor "src/Api.hs", raisedIn (Log.Planned api)]
+                `shouldBe` Right [fid, Review.findingId "1.tests.1"]
+            Map.keys . (.found) <$> reviewed [plannedFor "src/Api.hs", earlier]
+                `shouldBe` Right [Review.findingId "1.tests.1"]
+        it "gather_is_total" . hedgehog $ do
+            let every = [minBound .. maxBound]
+            kinds <- forAll (Gen.choice [pure every, Gen.subsequence every])
+            gathered <-
+                forAll
+                    ( Gen.shuffle
+                        =<< traverse (\kind -> (,) <$> Gen.enumBounded <*> genSourceOf kind) kinds
+                    )
+            let missing = filter (`notElem` kinds) [minBound .. maxBound]
+            cover 5 "every kind" (null missing)
+            log' <- evalEither (reviewed (map (uncurry ReviewGathered) gathered))
+            Log.gatherComplete log'
+                === maybe (Right ()) (Left . Log.GatherIncomplete) (nonEmpty missing)
+        it "a_round_gathering_the_same_source_again_logs_it_once" . hedgehog $ do
+            origin <- forAll Gen.enumBounded
+            source <- forAll genSource
+            let once = [ReviewGathered origin source]
+            reviewed (once <> once) === reviewed once
+        it "a_round_never_gathers_a_kind_twice" . hedgehog $ do
+            kind <- forAll Gen.enumBounded
+            let ofKind = (,) <$> Gen.enumBounded <*> genSourceOf kind
+            earlier <- forAll ofKind
+            later <- forAll (Gen.filter (/= earlier) ofKind)
+            reviewed (map (uncurry ReviewGathered) [earlier, later])
+                === Left (ReviewRefused (Log.GatheredTwice kind))
 
     describe "the 10x's fan-out" $ do
         let tenXLog events = logOf (Started (startOf TenX (ByUser OwnPr)) :| events)

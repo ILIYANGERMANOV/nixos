@@ -7,9 +7,12 @@ module State.Review.Log (
     ReviewLog (..),
     empty,
     Logged (..),
+    RaisedIn (..),
+    currentRound,
     Triage (..),
     Refusal (..),
     gathered,
+    gatherComplete,
     planned,
     reviewed,
     raised,
@@ -34,7 +37,7 @@ module State.Review.Log (
 ) where
 
 import Data.Either (partitionEithers)
-import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set (Set)
@@ -42,7 +45,15 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import State.Category.Fuel (Fuel)
 import State.Requirement.Id (RequirementId)
-import State.Review.Finding (Decision, Finding (..), FindingId, Path, Round)
+import State.Review.Finding (
+    Decision,
+    Finding (..),
+    FindingId,
+    Path,
+    Round,
+    firstRound,
+    nextRound,
+ )
 import State.Review.Render (Hunk, ReviewView (..))
 import State.Review.Reviewer (ReviewerId)
 import State.Run.Id (ShardId, shardIdText)
@@ -50,8 +61,8 @@ import State.Step.Artifact (Judgement, NonBlank)
 
 -- | A review run's log of its review: empty before its first review event.
 data ReviewLog = ReviewLog
-    { sources :: [(SourceOrigin, Source)]
-    -- ^ Oldest first.
+    { sources :: Map SourceKind (SourceOrigin, Source)
+    -- ^ Each kind gathered once a round: only 'gathered' writes it, so a key matches its source's kind.
     , plan :: Map ShardId Shard
     -- ^ The shards the lead split the diff into: none when it reviews the diff whole.
     , coverage :: Map (ReviewerId, ShardRef) (Set Path)
@@ -63,14 +74,20 @@ data ReviewLog = ReviewLog
 empty :: ReviewLog
 empty =
     ReviewLog
-        { sources = []
+        { sources = Map.empty
         , plan = Map.empty
         , coverage = Map.empty
         , found = Map.empty
         }
 
--- | A finding as raised, in the shard that raised it, and the lead's call on it.
-data Logged = Logged {finding :: Finding FindingId, shard :: ShardRef, triage :: Triage}
+-- | A finding as raised, where it was raised, and the lead's call on it.
+data Logged = Logged {finding :: Finding FindingId, raisedIn :: RaisedIn, triage :: Triage}
+    deriving stock (Eq, Show)
+
+{- | Where a finding was raised: in a shard this round, or by an earlier
+round, the latest that posted it, as gather reads it back from the PR.
+-}
+data RaisedIn = ThisRound ShardRef | PostedIn Round
     deriving stock (Eq, Show)
 
 -- | The lead's latest call on a finding: a re-triage replaces it.
@@ -91,10 +108,28 @@ data Refusal
       after one.
       -}
       MixedShards
+    | -- | Another source of a kind the round gathered already, of either origin: a kind is gathered once.
+      GatheredTwice SourceKind
+    | -- | A gather that ends with these kinds of source missing: a review reads every kind.
+      GatherIncomplete (NonEmpty SourceKind)
     deriving stock (Eq, Show)
 
-gathered :: SourceOrigin -> Source -> ReviewLog -> ReviewLog
-gathered origin source log' = log' {sources = log'.sources <> [(origin, source)]}
+{- | The source joins the log under its kind. The same source of the same
+origin again, as a retried write logs it, is a no-op.
+-}
+gathered :: SourceOrigin -> Source -> ReviewLog -> Either Refusal ReviewLog
+gathered origin source log' =
+    (\sources -> log' {sources})
+        <$> loggedOnce (GatheredTwice kind) id kind (origin, source) log'.sources
+  where
+    kind = sourceKind source
+
+-- | Refused, naming them, while any kind of source is missing: a gather is total.
+gatherComplete :: ReviewLog -> Either Refusal ()
+gatherComplete log' =
+    case nonEmpty (filter (`Map.notMember` log'.sources) [minBound .. maxBound]) of
+        Nothing -> Right ()
+        Just missing -> Left (GatherIncomplete missing)
 
 {- | A shard joins the plan, unless a file was read or a finding raised in
 the whole diff. The same shard again is a no-op.
@@ -108,7 +143,21 @@ planned shard log'
   where
     readWhole =
         any ((== WholeDiff) . snd) (Map.keys log'.coverage)
-            || any ((== WholeDiff) . (.shard)) log'.found
+            || any ((== ThisRound WholeDiff) . (.raisedIn)) log'.found
+
+{- | The round this review is: one past the latest round that posted an
+earlier finding, else the first.
+-}
+currentRound :: ReviewLog -> Round
+currentRound log' =
+    maybe
+        firstRound
+        nextRound
+        ( maximumMay
+            [posted | Logged {raisedIn = PostedIn posted} <- Map.elems log'.found]
+        )
+  where
+    maximumMay = fmap maximum . nonEmpty
 
 {- | The reviewer read the file in the shard: the whole diff while none is
 planned, or a planned one. Coverage is a set: any order or repeat of the same reads gives the
@@ -123,21 +172,27 @@ reviewed reviewer shard path log' =
         }
         <$ inPlan shard log'.plan
 
-{- | A reviewer raised the finding in the shard, the whole diff while none
-is planned or a planned one, untriaged. The same finding again, as a retried write logs it, is a
-no-op: it keeps its decision.
+{- | The finding joins the log untriaged: raised by a reviewer in a shard
+this round, the whole diff while none is planned or a planned one, or
+posted by an earlier round, which no shard of this one holds. The same
+finding again, as a retried write logs it, is a no-op: it keeps its
+decision.
 -}
-raised :: ShardRef -> Finding FindingId -> ReviewLog -> Either Refusal ReviewLog
-raised shard finding log' =
-    inPlan shard log'.plan
+raised :: RaisedIn -> Finding FindingId -> ReviewLog -> Either Refusal ReviewLog
+raised raisedIn finding log' =
+    inThisRound
         *> ( (\found -> log' {found})
                 <$> loggedOnce
                     (FindingTaken finding.id)
-                    (\logged -> (logged.finding, logged.shard))
+                    (\logged -> (logged.finding, logged.raisedIn))
                     finding.id
-                    (Logged finding shard Untriaged)
+                    (Logged finding raisedIn Untriaged)
                     log'.found
            )
+  where
+    inThisRound = case raisedIn of
+        ThisRound shard -> inPlan shard log'.plan
+        PostedIn _ -> Right ()
 
 -- | Refused unless the shard is the whole diff of an empty plan, or one the plan holds.
 inPlan :: ShardRef -> Map ShardId Shard -> Either Refusal ()
@@ -171,14 +226,13 @@ loggedOnce taken compared key new entries = case Map.lookup key entries of
         | compared old == compared new -> Right entries
         | otherwise -> Left taken
 
-{- | The view the posted review shows: the round, fuel, run, the lead's
+{- | The view the posted review shows: the fuel, run, the lead's
 assessment, the requirements' verdicts and the generated files no reviewer
-read, given, and the rest from the log. The shards and reviewers counted
-are those that read a file. Refused, with their ids, while any finding is
-untriaged: the review shows a decision on each.
+read, given, and the rest, the round too, from the log. The shards and
+reviewers counted are those that read a file. Refused, with their ids,
+while any finding is untriaged: the review shows a decision on each.
 -}
 reviewView ::
-    Round ->
     Fuel ->
     Text ->
     NonBlank ->
@@ -186,12 +240,12 @@ reviewView ::
     [Path] ->
     ReviewLog ->
     Either (NonEmpty FindingId) ReviewView
-reviewView current fuel run assessment requirements skipped log' =
+reviewView fuel run assessment requirements skipped log' =
     case partitionEithers (map decided (Map.elems log'.found)) of
         ([], findings) ->
             Right
                 ReviewView
-                    { round = current
+                    { round = currentRound log'
                     , fuel
                     , run
                     , shards = count (Set.map snd (Map.keysSet log'.coverage))
@@ -252,9 +306,11 @@ data Source = DiffIndex [DiffFile] | Body BodyKind Text
 
 -- | A 'Source''s kind alone, without its files or text.
 data SourceKind = DiffIndexKind | BodyOf BodyKind
-    deriving stock (Eq, Show)
+    deriving stock (Eq, Ord, Show)
 
--- | 'DiffIndexKind', then each 'BodyKind' in order, so 'parseByName' reads every kind.
+{- | 'DiffIndexKind', then each 'BodyKind' in order, so 'parseByName' reads
+every kind. The same order as 'Ord''s.
+-}
 instance Bounded SourceKind where
     minBound = DiffIndexKind
     maxBound = BodyOf maxBound
@@ -290,7 +346,7 @@ data BodyKind
     | EarlierThreads
     | CodeContext
     | Risk
-    deriving stock (Eq, Show, Enum, Bounded)
+    deriving stock (Eq, Ord, Show, Enum, Bounded)
 
 bodyKindText :: BodyKind -> Text
 bodyKindText = \case
