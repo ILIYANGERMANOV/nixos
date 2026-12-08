@@ -25,6 +25,7 @@ from agent_hook import (
     Harness,
     Json,
     JsonObject,
+    Model,
     PromptExpansion,
     Role,
     SessionId,
@@ -42,6 +43,7 @@ from hypothesis import strategies as st
 from json_strategies import json_objects, json_values
 from opencode_adapter import (
     HARNESS,
+    model_ref,
     parse_opencode,
     parse_tools,
     verdict_to_opencode,
@@ -56,6 +58,7 @@ from plugin_envelopes import (
     call_tokens,
     envelope,
     in_child,
+    model_of,
     task_output,
 )
 
@@ -75,19 +78,21 @@ CALLED = CallId(CALL)
 # ---- Envelopes, as the plugin sends them --------------------------------------------
 
 
-def message(
+def message(  # noqa: PLR0913 - one parameter per envelope field
     parts: Sequence[Json] = (),
     running: Sequence[str] = (),
     *,
     first: bool = False,
     created: bool = True,
     spent: JsonObject | None = None,
+    model: Json = None,
 ) -> JsonObject:
     return envelope(
         "message",
         first=first,
         created=created,
         parts=[*parts],
+        model=model,
         agents={CHILD: "implementer"},
         running=[*running],
         spent={} if spent is None else spent,
@@ -230,6 +235,80 @@ def test_a_child_whose_agent_is_not_yet_known_has_no_role() -> None:
 
     assert isinstance(event, BeforeTool)
     assert event.agent == Agent(AgentId(CHILD), None)
+
+
+# ---- A spawn's model -------------------------------------------------------------------
+
+LEAD_MODEL = model_of("anthropic", "claude-opus-5-5")
+
+
+def spawn_model(payload: JsonObject) -> tuple[Json, str | None]:
+    """The model a spawn names, as the kernel reads it, and its provider."""
+    event = parse_opencode(payload, TOOLS)
+    assert isinstance(event, BeforeTool)
+    return event.input.get("model"), event.provider
+
+
+def test_a_spawn_names_its_agents_configured_model_and_provider() -> None:
+    payload = before(
+        "task", SPAWN_ARGS, model=LEAD_MODEL, agent_models={"implementer": "zai/glm-5"}
+    )
+
+    assert spawn_model(payload) == ("glm-5", "zai")
+
+
+def test_a_spawn_of_an_agent_with_no_model_names_the_spawners() -> None:
+    payload = before(
+        "task", SPAWN_ARGS, model=LEAD_MODEL, agent_models={"reviewer": "zai/glm-5"}
+    )
+
+    assert spawn_model(payload) == ("claude-opus-5-5", "anthropic")
+
+
+def test_a_spawn_with_no_model_known_names_none() -> None:
+    assert spawn_model(before("task", SPAWN_ARGS)) == (None, None)
+
+
+def test_a_configured_model_splits_at_its_first_slash() -> None:
+    payload = before(
+        "task",
+        SPAWN_ARGS,
+        agent_models={"implementer": "openrouter/anthropic/claude-x"},
+    )
+
+    assert spawn_model(payload) == ("anthropic/claude-x", "openrouter")
+
+
+def test_any_other_call_names_no_model() -> None:
+    payload = before(
+        "read", {"filePath": "a"}, model=LEAD_MODEL, agent_models={"build": "zai/glm-5"}
+    )
+
+    assert spawn_model(payload) == (None, None)
+
+
+@given(
+    st.text(min_size=1).filter(lambda provider: "/" not in provider),
+    st.text(min_size=1),
+)
+def test_a_provider_and_model_joined_by_a_slash_split_back(
+    provider: str, model: str
+) -> None:
+    assert model_ref(f"{provider}/{model}") == Model(model, provider)
+
+
+@pytest.mark.parametrize("ref", ["glm-5", "/glm-5", "zai/", 7, {"modelID": "glm-5"}])
+def test_a_model_not_as_opencode_names_one_is_refused(ref: Json) -> None:
+    with pytest.raises(ValueError):
+        _ = model_ref(ref)
+
+
+def test_a_rewritten_spawn_hands_no_model_back_to_the_task_tool() -> None:
+    rewritten = SPAWN_ARGS | {"model": "glm-5", "prompt": "Fuel: Low"}
+
+    told = verdict_to_opencode(Allow(None, rewritten), Tool.DELEGATE)
+
+    assert told == {"args": SPAWN_ARGS | {"prompt": "Fuel: Low"}}
 
 
 # ---- A tool that ran -----------------------------------------------------------------
@@ -405,6 +484,17 @@ def test_the_leads_first_message_starts_an_opencode_session_with_no_transcript(
 ) -> None:
     assert parse_opencode(message(first=True, created=created), TOOLS) == (
         SessionStart(SESSION, CWD, None, source, Harness("opencode"), None, None),
+    )
+
+
+def test_the_leads_first_message_starts_the_session_on_the_model_it_asks_for() -> None:
+    # chat.message's message.model carries the variant too.
+    asked = model_of("zai", "glm-5") | {"variant": "high"}
+
+    assert parse_opencode(message(first=True, model=asked), TOOLS) == (
+        SessionStart(
+            SESSION, CWD, None, Source.STARTUP, HARNESS, None, Model("glm-5", "zai")
+        ),
     )
 
 
@@ -592,6 +682,10 @@ def test_a_patch_of_several_files_or_none_is_an_edit_of_no_one_file(
             spent={CHILD: {"input": 1}},
         ),
         before("bash", {"command": "ls"}) | {"callID": None},
+        before("bash", {"command": "ls"}) | {"model": "glm-5"},
+        {k: v for k, v in before("read", {}).items() if k != "agentModels"},
+        before("task", SPAWN_ARGS, agent_models={"implementer": "glm-5"}),
+        message() | {"model": {"modelID": "glm-5"}},
     ],
 )
 def test_an_envelope_it_cannot_read_is_refused(payload: Json) -> None:
@@ -648,14 +742,17 @@ def idle(running: list[str]) -> JsonObject:
     return envelope("idle", running=[*running])
 
 
-def message_of(
+def message_of(  # noqa: PLR0913 - one parameter per envelope field
     parts: list[Json],
     running: list[str],
     first: bool,  # noqa: FBT001 - a builder's field
     created: bool,  # noqa: FBT001 - a builder's field
     spent: JsonObject,
+    model: Json,
 ) -> JsonObject:
-    return message(parts, running, first=first, created=created, spent=spent)
+    return message(
+        parts, running, first=first, created=created, spent=spent, model=model
+    )
 
 
 def called_by(shape: JsonObject, caller: JsonObject) -> JsonObject:
@@ -676,6 +773,12 @@ task_texts = st.builds(
 parts = st.lists(
     st.builds(text_part, st.booleans(), task_texts | st.text()), max_size=3
 )
+providers = st.text(min_size=1).filter(lambda provider: "/" not in provider)
+asked_models = st.none() | st.builds(model_of, st.text(), st.text())
+agent_models = st.dictionaries(
+    st.sampled_from(["implementer", "reviewer"]),
+    st.builds("{}/{}".format, providers, st.text(min_size=1)),
+)
 callers = st.just(cast("JsonObject", {})) | st.builds(
     child_caller, ids.filter(lambda child: child != LEAD), st.none() | st.text()
 )
@@ -683,7 +786,20 @@ well_formed = st.builds(
     called_by,
     st.one_of(
         st.builds(
-            before, tool_names, json_objects, st.lists(st.text()), call=st.text()
+            before,
+            tool_names,
+            json_objects,
+            st.lists(st.text()),
+            call=st.text(),
+            model=asked_models,
+            agent_models=agent_models,
+        ),
+        st.builds(
+            before,
+            st.just("task"),
+            st.just(SPAWN_ARGS),
+            model=asked_models,
+            agent_models=agent_models,
         ),
         st.builds(
             after,
@@ -696,7 +812,13 @@ well_formed = st.builds(
         ),
         st.builds(task_ran, task_texts, st.lists(ids), spents),
         st.builds(
-            message_of, parts, st.lists(ids), st.booleans(), st.booleans(), spents
+            message_of,
+            parts,
+            st.lists(ids),
+            st.booleans(),
+            st.booleans(),
+            spents,
+            asked_models,
         ),
         st.builds(command, st.text()),
         st.builds(idle, st.lists(ids)),
@@ -747,6 +869,8 @@ FIELDS = [
     "args",
     "callID",
     "history",
+    "model",
+    "agentModels",
     "output",
     "tokens",
     "running",

@@ -30,6 +30,7 @@ from agent_hook import (
     Hook,
     HookName,
     Json,
+    Model,
     Note,
     Observed,
     PromptExpansion,
@@ -75,7 +76,7 @@ START = SessionStart(
     Source.RESUME,
     Harness("claude-code"),
     Path("/home/u/.claude/projects/p/s1.jsonl"),
-    "claude-opus-5-5",
+    Model("claude-opus-5-5", None),
 )
 CLAUDE = Harness("claude-code")
 TRANSCRIPT = Path("/home/u/.claude/projects/p/s1.jsonl")
@@ -146,7 +147,7 @@ events: st.SearchStrategy[Event] = st.one_of(
         st.sampled_from(Source),
         harnesses,
         st.none() | abs_paths,
-        st.none() | texts,
+        st.none() | st.builds(Model, texts, st.none() | texts),
         launch_dir=st.none() | abs_paths,
     ),
     st.builds(
@@ -162,6 +163,7 @@ events: st.SearchStrategy[Event] = st.one_of(
         launch_dir=st.none() | abs_paths,
         call=calls,
         usage=usages,
+        provider=st.none() | texts,
     ),
     st.builds(
         AfterTool,
@@ -449,6 +451,20 @@ def without(wire: dict[str, Json], key: str) -> Json:
             | {"waits": [WAIT | {"start_time": "2026-12-04T00:18:11.717+00:00"}]},
             id="a time with an offset",
         ),
+        pytest.param(
+            SESSION_START | {"provider_name": "anthropic"},
+            id="a provider with no model",
+        ),
+        pytest.param(
+            SESSION_START | {"request_model": 7}, id="request model not a string"
+        ),
+        pytest.param(
+            SESSION_START | {"request_model": "glm-5", "provider_name": 7},
+            id="session start provider not a string",
+        ),
+        pytest.param(
+            BEFORE_SHELL | {"provider_name": 7}, id="tool call provider not a string"
+        ),
     ],
 )
 def test_an_event_outside_the_contract_is_an_error(wire: Json) -> None:
@@ -558,6 +574,36 @@ def test_a_session_start_with_no_transcript_or_model_reads_none() -> None:
 
     assert parse_event(json.dumps(wire)) == replace(
         START, harness=Harness("opencode"), transcript=None, model=None
+    )
+
+
+def test_a_session_start_reads_its_models_provider() -> None:
+    wire = COMMON | {
+        "event": "sessionStart",
+        "agent": None,
+        "source": "resume",
+        "transcript_path": str(TRANSCRIPT),
+        "request_model": "glm-5",
+        "provider_name": "zai",
+    }
+
+    assert parse_event(json.dumps(wire)) == replace(START, model=Model("glm-5", "zai"))
+
+
+def test_a_spawn_reads_the_provider_of_its_agents_model() -> None:
+    wire = COMMON | {
+        "event": "beforeTool",
+        "agent": None,
+        "tool": "delegate",
+        "call": None,
+        "input": {"prompt": "brief", "model": "glm-5"},
+        "history": [],
+        "usage": None,
+        "provider_name": "zai",
+    }
+
+    assert parse_event(json.dumps(wire)) == replace(
+        SPAWN, input={"prompt": "brief", "model": "glm-5"}, provider="zai"
     )
 
 

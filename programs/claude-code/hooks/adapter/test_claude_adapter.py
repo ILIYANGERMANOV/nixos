@@ -31,6 +31,7 @@ from agent_hook import (
     Harness,
     Json,
     JsonObject,
+    Model,
     Note,
     Observed,
     PromptExpansion,
@@ -404,7 +405,7 @@ def test_a_session_start_reads_its_source_transcript_and_model() -> None:
         Source.COMPACT,
         Harness("claude-code"),
         Path("/home/u/.claude/projects/p/abc123.jsonl"),
-        "claude-opus-5-5",
+        Model("claude-opus-5-5", None),
     )
 
 
@@ -427,7 +428,7 @@ def test_a_cleared_session_starts_in_its_new_session() -> None:
         Source.CLEAR,
         Harness("claude-code"),
         Path(transcript),
-        "claude-opus-5-5",
+        Model("claude-opus-5-5", None),
     )
 
 
