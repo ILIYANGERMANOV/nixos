@@ -270,10 +270,8 @@ that was red before it?
 3. The assumptions.
 
 **Then the part that differs:** in a run, the `Reviewer: <id>` line SPAWN
-names. Then the agent's depth, and its files with their line ranges in
-`diff`. A lane agent on a shard gets every file its shard assigns: until
-each is read the kernel hands it over to a successor. Otherwise pick its
-files by angle.
+names. Then the agent's depth, and its files by angle with their line
+ranges in `diff`.
 
 - The blockers agent at DEEP: the routed references, each as its path
   under `~/.claude/skills/deep-security/references/`.
