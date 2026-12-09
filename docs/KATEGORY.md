@@ -181,11 +181,6 @@ on:
         description: PR number to review
         required: true
 
-# One review per PR at a time. A second dispatch waits instead of racing.
-concurrency:
-  group: pr-review-${{ inputs.pr }}
-  cancel-in-progress: false
-
 permissions: {}
 
 jobs:
@@ -203,11 +198,14 @@ jobs:
       fuel: max                   # low | balanced | max; caps reviewers, never skips a stage
       lead-model: <model id>      # default: DeepSeek Pro
       worker-model: <model id>    # default: DeepSeek Flash
-      extra-nix-config: |         # your own binary caches, if any
-        extra-substituters = https://<your-cache>.cachix.org
-        extra-trusted-public-keys = <your-cache>.cachix.org-1:<key>
+      cachix-name: your-cache     # a Cachix cache to pull from
+      cachix-push: true           # and push to; needs a write token
+      extra-nix-config: |         # other caches, read-only
+        extra-substituters = https://cache.example.org
+        extra-trusted-public-keys = cache.example.org-1:<key>
     secrets:
       api-key: ${{ secrets.LLM_API_KEY }}
+      cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }} # optional
 ```
 
 - Pin `@<sha>` to a full commit. It also pins the review tool: the workflow
@@ -216,12 +214,18 @@ jobs:
   must match: `deepseek`, `anthropic`, `openai` or `openrouter`.
 - The workflow checks out the pull request with its whole history and
   installs Nix itself. Your dev shell is not used.
+- Caches: `cachix-name` for a Cachix cache it pulls from, and pushes to
+  with `cachix-push: true` and a write token. A private cache needs at
+  least a read token. `extra-nix-config` for other caches, read-only.
+- One review of a pull request runs at a time. A second dispatch waits.
+- Reviewers can `git fetch` a private repository: the review job's
+  read-only token serves git.
 - It posts one review on the reviewed commit: a summary with the verdict,
   plus inline comments. It never approves. A second run on the same commit
   posts nothing.
 - Each run uploads the artifact `pr-review-<pr>-<attempt>` for 14 days: the
   run store, the lead's notes, `review.json` and `review.md`. The key and the
-  token are replaced by `*` first. OpenCode's transcripts are never uploaded.
+  tokens are replaced by `*` first. OpenCode's transcripts are never uploaded.
 - A pull request from a fork is skipped with a notice.
 
 > [!WARNING]
@@ -240,6 +244,9 @@ jobs:
 > - Anyone who can push or comment can inject instructions, and an agent's
 >   shell can read the key from its process. Use a low-limit key made for
 >   reviews only.
+> - The Cachix token is readable too. With a write token, an injected agent
+>   can push paths to your cache that your other builds then pull. Prefer a
+>   read token and `cachix-push: false`.
 > - The artifact upload runs later in the same `review` job, with the
 >   runner's artifact and cache token. An injected agent could rewrite that
 >   step through `$GITHUB_ENV` or the action's files, and poison the

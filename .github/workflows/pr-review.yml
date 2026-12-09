@@ -34,10 +34,21 @@ on:
         description: Lines added to nix.conf, such as your own binary caches.
         type: string
         default: ""
+      cachix-name:
+        description: A Cachix cache to pull from, and push to with cachix-push. Empty uses no Cachix.
+        type: string
+        default: ""
+      cachix-push:
+        description: Push the paths the review builds to cachix-name. Needs a write token in cachix-auth-token.
+        type: boolean
+        default: false
     secrets:
       api-key:
         description: The key of the models' provider.
         required: true
+      cachix-auth-token:
+        description: The token of cachix-name. A read token for a private cache, a write token to push.
+        required: false
 
 permissions: {}
 
@@ -46,6 +57,11 @@ jobs:
     runs-on: ubuntu-24.04
     # A cold build takes 6-10 minutes and a max review runs many reviewers.
     timeout-minutes: 120
+    # One review of a pull request at a time. A group apart from the post
+    # job's, so the two never wait on each other.
+    concurrency:
+      group: pr-review-${{ github.repository }}-${{ inputs.pr }}
+      cancel-in-progress: false
     permissions:
       contents: read # the pull request's checkout
       pull-requests: read # the pull request, its reviews and comments
@@ -139,13 +155,23 @@ jobs:
       - if: steps.gate.outputs.run == 'true'
         uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
-          # The numtide cache holds OpenCode, as in check.yml.
+          # The numtide cache holds OpenCode, as in check.yml. The netrc line
+          # lets Nix read a private Cachix cache: cachix-action writes the
+          # token there.
           extra_nix_config: |
             experimental-features = nix-command flakes
             allow-import-from-derivation = false
             extra-substituters = https://cache.numtide.com
             extra-trusted-public-keys = niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=
+            ${{ inputs.cachix-name != '' && 'netrc-file = /home/runner/.config/nix/netrc' || '' }}
             ${{ inputs.extra-nix-config }}
+
+      - if: steps.gate.outputs.run == 'true' && inputs.cachix-name != ''
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        with:
+          name: ${{ inputs.cachix-name }}
+          authToken: ${{ secrets.cachix-auth-token }}
+          skipPush: ${{ !inputs.cachix-push }}
 
       # The key lives in this step's env only, under the name the provider
       # reads. Every shell the agent runs can still read it (docs/KATEGORY.md):
@@ -165,6 +191,9 @@ jobs:
           TOOL_REPO: ${{ steps.tool.outputs.repo }}
           TOOL_SHA: ${{ steps.tool.outputs.sha }}
         run: |
+          # Both checkouts drop their credentials, so git fetches by the
+          # reviewers would be anonymous and fail on a private repository.
+          gh auth setup-git
           export "$KEY_VAR=$API_KEY"
           unset API_KEY
           tool="github:$TOOL_REPO/$TOOL_SHA"
@@ -210,15 +239,16 @@ jobs:
             esac
           done
 
-      # Fail closed: a file that still holds the key or the token is deleted
-      # and the step fails, so nothing is uploaded. OpenCode's transcripts are
-      # never staged.
+      # Fail closed: a file that still holds a key or a token is deleted and
+      # the step fails, so nothing is uploaded. OpenCode's transcripts are
+      # never staged. The Cachix token sits in HOME, where the agent can read it.
       - name: Stage and redact the run's store and notes
         id: redact
         if: always() && steps.review.outcome != 'skipped'
         env:
           API_KEY: ${{ secrets.api-key }}
           GH_TOKEN: ${{ github.token }}
+          CACHIX_AUTH_TOKEN: ${{ secrets.cachix-auth-token }}
           NOTES: ${{ steps.gate.outputs.notes }}
         run: |
           report="$RUNNER_TEMP/pr-review-report"
@@ -233,7 +263,7 @@ jobs:
             echo '::notice::The review left nothing to upload.'
             exit 0
           fi
-          python3 -I "$RUNNER_TEMP/post.py" redact --env API_KEY --env GH_TOKEN \
+          python3 -I "$RUNNER_TEMP/post.py" redact --env API_KEY --env GH_TOKEN --env CACHIX_AUTH_TOKEN \
             --out "$RUNNER_TEMP/pr-review-artifact" "${found[@]}"
 
       - if: always() && steps.redact.outcome == 'success'
