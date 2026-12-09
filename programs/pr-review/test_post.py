@@ -21,9 +21,9 @@ from post import (
     BODY_LIMIT,
     BOT,
     COUNT_SENTENCE,
-    GhError,
     SUMMARY_MARKER,
     Comment,
+    GhError,
     Report,
     Summary,
     UsageError,
@@ -158,6 +158,21 @@ def test_the_422_fallback_of_a_review_with_no_inline_comment_is_its_summary() ->
     body = fallback_payload(Report(HEAD, summary, ()))["body"]
 
     assert body == summary.head + summary.marker
+
+
+def test_an_inline_comment_on_the_first_line_parses() -> None:
+    inline = [{"path": "a.py", "line": 1, "body": "b"}]
+    report = json.dumps(
+        {
+            **golden_json(),
+            "rendered": {
+                "summary": "<!-- review:summary round:1 -->",
+                "inline": inline,
+            },
+        }
+    )
+
+    assert parse_report(report).inline == (Comment("a.py", 1, "b"),)
 
 
 def test_a_summary_ending_in_a_newline_keeps_it_after_its_marker() -> None:
