@@ -16,7 +16,12 @@
 # origin.git as GitHub does. `pr review --approve` is refused, as GitHub
 # refuses an author's self-approval, unless HARNESS_DRY_RUN_AS_OWNER=1 says
 # the repo's owner calls. `api` answers a compare, a commit's check-runs, a
-# PR's commits, the branches and the default branch's root contents.
+# PR's commits, the branches and the default branch's root contents, all GET.
+# It also lists a PR's reviews, and creates one by a POST of the JSON body
+# --input names, as github-actions[bot]: a create-review's comments become
+# review threads. A seeded file review-422 in the state dir fails the next
+# create-review as GitHub refuses an unresolvable line, HTTP 422, and is
+# used up by it. `pr view` serves isCrossRepository as stored, else false.
 # `api graphql` answers the review gather's two queries, picked by their
 # operation name: Gather reads a PR, its conversation and the issues it
 # closes, SimilarPrs maps commits to the PRs squash-merged as them.
@@ -139,8 +144,8 @@ main() {
     "api graphql") graphql "$@" ;;
     api\ *)
       parse_flags "$@"
-      [[ -z $target ]] || no_fake "$@"
-      api "$@"
+      [[ -n $target ]] || no_fake "$@"
+      api "$target" "$@"
       ;;
     *) no_fake "$@" ;;
   esac
@@ -152,15 +157,17 @@ no_fake() {
 }
 
 # Sets target, fields, jq_filter, title, body, base, head, draft, log, squash,
-# match, approve, on_branch, on_commit and limit from the flags the faked
-# calls share, after the two words naming the call. A flag none of them knows
-# is no fake.
+# match, approve, on_branch, on_commit, limit, method and input from the flags
+# the faked calls share, after the words naming the call. A flag none of
+# them knows, or an api-only flag on another call, is no fake.
 parse_flags() {
   local call=("$@")
-  shift 2
+  # api's one positional word, its endpoint, may come after its flags, so
+  # it is the target.
+  if [[ $1 == api ]]; then shift; else shift 2; fi
   target="" fields="" jq_filter="" title="" body="" base="" head="" match=""
-  on_branch="" on_commit="" limit=20
-  draft=false log=false squash=false approve=false
+  on_branch="" on_commit="" limit=20 method="" input=""
+  draft=false log=false squash=false approve=false paginate=false
   while (($# > 0)); do
     # A flag with a value takes two words, the rest one.
     case "$1" in
@@ -180,6 +187,11 @@ parse_flags() {
       --limit | -L) limit=$2 ;;
       # CI answers at once, so --watch's poll interval changes nothing.
       --interval | -i) ;;
+      --method | -X) method=$2 ;;
+      --input) input=$2 ;;
+      # Every list fits one page here, so following the next pages changes
+      # nothing.
+      --paginate) paginate=true && shift && continue ;;
       --draft | -d) draft=true && shift && continue ;;
       --log | --log-failed) log=true && shift && continue ;;
       --squash | -s) squash=true && shift && continue ;;
@@ -190,6 +202,7 @@ parse_flags() {
     esac
     shift 2
   done
+  [[ ${call[0]} == api || $method$input == "" && $paginate == false ]] || no_fake "${call[@]}"
 }
 
 # Sets n and pr to the PR the call names, or the current branch's, failing as
@@ -293,11 +306,12 @@ repo_view() {
 }
 
 # The stored PR $1 with what GitHub derives: its head commit, and mergeable,
-# always MERGEABLE since a conflict makes `pr merge` fail loudly instead.
+# always MERGEABLE since a conflict makes `pr merge` fail loudly instead. A PR
+# is from this repo's own branch unless a test seeds isCrossRepository.
 pr_object() {
   local oid
   oid=$(pr_head "$1")
-  jq -c --arg oid "$oid" '. + {headRefOid: $oid, mergeable: "MERGEABLE"}' "$1"
+  jq -c --arg oid "$oid" '{isCrossRepository: false} + . + {headRefOid: $oid, mergeable: "MERGEABLE"}' "$1"
 }
 
 # Prints a JSON answer, through --jq when it is given, compact as gh prints
@@ -432,24 +446,112 @@ utc_now() {
   date -u +%Y-%m-%dT%H:%M:%SZ
 }
 
-# The REST calls the merge loop makes, on any owner and repo.
+# The REST calls the merge loop and the PR review make, on any owner and repo.
+# Takes the endpoint, then the call. As gh does, the method is GET, or POST
+# when --input gives a body.
 api() {
-  case "$2" in
-    repos/*/*/compare/*...*) compare "${2#repos/*/*/compare/}" ;;
-    repos/*/*/commits/*/check-runs*)
-      target=${2#repos/*/*/commits/}
+  local endpoint=$1
+  shift
+  [[ -n $method || -z $input ]] || method=POST
+  method=${method:-GET}
+  case "$method $endpoint" in
+    "GET repos/"*/*/compare/*...*) compare "${endpoint#repos/*/*/compare/}" ;;
+    "GET repos/"*/*/commits/*/check-runs*)
+      target=${endpoint#repos/*/*/commits/}
       check_runs "${target%%/check-runs*}"
       ;;
-    repos/*/*/pulls/*/commits)
-      target=${2#repos/*/*/pulls/}
+    "GET repos/"*/*/pulls/*/commits)
+      target=${endpoint#repos/*/*/pulls/}
       target=${target%/commits}
       resolve_pr
       pr_commits
       ;;
-    repos/*/*/branches) branches ;;
-    repos/*/*/contents) contents ;;
+    "GET repos/"*/*/pulls/*/reviews)
+      rest_pr "$endpoint" /reviews
+      reviews
+      ;;
+    "POST repos/"*/*/pulls/*/reviews)
+      rest_pr "$endpoint" /reviews
+      create_review
+      ;;
+    "GET repos/"*/*/branches) branches ;;
+    "GET repos/"*/*/contents) contents ;;
     *) no_fake "$@" ;;
   esac
+}
+
+# Sets n and pr to the PR REST path $1, ending in $2, names, failing as gh
+# does on an unknown one.
+rest_pr() {
+  n=${1#repos/*/*/pulls/}
+  n=${n%"$2"}
+  pr="$prs/$n.json"
+  [[ $n =~ ^[0-9]+$ && -f $pr ]] || http_error 404 "Not Found" '[]'
+}
+
+# Fails as gh does on an HTTP error: GitHub's JSON answer on stdout, unfiltered
+# by --jq, and its message, each of its errors and the status on stderr.
+http_error() {
+  local answer message
+  answer=$(jq -n -c --arg m "$2" --argjson e "$3" --arg s "$1" \
+    '{message: $m} + (if $e == [] then {} else {errors: $e} end)
+      + {documentation_url: "https://docs.github.com/rest", status: $s}')
+  message=$(jq -r '[.message] + (.errors // []) | join("\n")' <<<"$answer")
+  printf '%s\n' "$answer"
+  printf 'gh: %s (HTTP %s)\n' "$message" "$1" >&2
+  exit 1
+}
+
+# A stored review as GitHub's REST API gives it, numbered $id, as a jq
+# function. Reviews are stored gh-shaped, as `pr review` writes them.
+# shellcheck disable=SC2016 # a jq function, $url is jq's
+rest_review='def rest_review($id): {id: $id, user: {login: .author.login}, body, state,
+  html_url: "\($url)#pullrequestreview-\($id)", author_association: .authorAssociation,
+  submitted_at: .submittedAt, commit_id: .commit.oid};'
+
+# PR $pr's reviews, oldest first, each numbered by its place, as GitHub lists
+# them.
+reviews() {
+  local url out
+  url=$(pr_url "$n")
+  out=$(jq -c --arg url "$url" "$rest_review"'
+    .reviews | to_entries | map(.key as $k | .value | rest_review($k + 1))' "$pr")
+  print "$out"
+}
+
+# Creates a review on PR $pr from the JSON body --input names, as
+# github-actions[bot], at its commit_id or else the head, under the lock like
+# create. Each comment opens a review thread. GitHub also refuses a comment
+# whose line is outside the diff; that is not checked here, only seeded.
+create_review() {
+  local request oid now url out
+  request=$(cat -- "$input")
+  url=$(pr_url "$n")
+  jq -e . <<<"$request" >/dev/null 2>&1 || http_error 400 "Problems parsing JSON" '[]'
+  jq -e '(.event | IN("APPROVE", "REQUEST_CHANGES", "COMMENT"))
+    and all(.comments // [] | .[]; (.path | type) == "string" and (.body | type) == "string"
+      and (.line | type) == "number")' \
+    <<<"$request" >/dev/null || http_error 422 "Unprocessable Entity" '[]'
+  oid=$(pr_head "$pr")
+  now=$(utc_now)
+  {
+    flock 9
+    if [[ -f $dir/review-422 ]]; then
+      rm "$dir/review-422"
+      http_error 422 "Unprocessable Entity" '["Line could not be resolved"]'
+    fi
+    # The request goes in on stdin: a long review passes an argument's limit.
+    # shellcheck disable=SC2016 # a jq filter, $req, $bot, $oid and $now are jq's
+    update '$req[0] as $r | ($r.commit_id // $oid) as $sha | {author: {login: $bot}, authorAssociation: "NONE",
+        body: ($r.body // ""), commit: {oid: $sha}, submittedAt: $now,
+        state: {APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED"}[$r.event]} as $review
+      | .reviews += [$review]
+      | .reviewThreads += [$r.comments // [] | .[] | {path, line, subjectType: "LINE", diffSide: (.side // "RIGHT"),
+          isResolved: false, isOutdated: false, comments: [{author: $review.author, createdAt: $now, body}]}]' \
+      --slurpfile req /dev/stdin --arg bot "github-actions[bot]" --arg oid "$oid" --arg now "$now" <<<"$request"
+    out=$(jq -c --arg url "$url" "$rest_review"'.reviews | length as $id | last | rest_review($id)' "$pr")
+  } 9>"$dir/lock"
+  print "$out"
 }
 
 # A GraphQL call as `gh api graphql` takes it: `-f key=value` a string,

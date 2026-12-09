@@ -543,6 +543,109 @@ origin() {
   [ "$output" = "a"$'\t'"$(origin rev-parse a)"$'\n'"feat"$'\t'"$(origin rev-parse feat)"$'\n'"main"$'\t'"$(origin rev-parse main)" ]
 }
 
+@test "pr view serves a PR from the repo's own branch as not cross-repository" {
+  pr_adding a
+
+  run gh pr view 1 --json isCrossRepository,headRefOid
+
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"isCrossRepository":false,"headRefOid":"'"$(origin rev-parse a)"'"}' ]
+}
+
+@test "pr view serves a seeded fork PR as cross-repository" {
+  pr_adding a
+  seed '.isCrossRepository = true'
+
+  run gh pr view 1 --json isCrossRepository
+
+  [ "$output" = '{"isCrossRepository":true}' ]
+}
+
+@test "api reviews lists the PR's reviews in GitHub's REST shape, across --paginate" {
+  pr_adding a
+  HARNESS_DRY_RUN_AS_OWNER=1 gh pr review 1 --approve 2>/dev/null
+
+  run gh api --paginate repos/harness-dry-run/toy/pulls/1/reviews \
+    --jq '.[] | [.id, .user.login, .state, .commit_id, .author_association, .html_url] | @tsv'
+
+  [ "$status" -eq 0 ]
+  [ "$output" = "1"$'\tharness-dry-run\tAPPROVED\t'"$(origin rev-parse a)"$'\tOWNER\thttps://github.com/harness-dry-run/toy/pull/1#pullrequestreview-1' ]
+}
+
+@test "api reviews of an unknown PR is not found, as gh words it" {
+  run --separate-stderr gh api repos/harness-dry-run/toy/pulls/9/reviews
+
+  [ "$status" -eq 1 ]
+  [ "$stderr" = 'gh: Not Found (HTTP 404)' ]
+  [ "$(jq -r .status <<<"$output")" = 404 ]
+}
+
+# The request body of a create-review commenting once on a.txt.
+review_request() {
+  jq -n -c --arg sha "$1" '{commit_id: $sha, event: "COMMENT", body: "summary",
+    comments: [{path: "a.txt", line: 1, side: "RIGHT", body: "nit"}]}'
+}
+
+@test "api POST of --input creates a review by github-actions[bot], listed after" {
+  pr_adding a
+  review_request "$(origin rev-parse a)" >request.json
+
+  run gh api repos/harness-dry-run/toy/pulls/1/reviews --input request.json --jq '[.id, .user.login, .state, .body] | @tsv'
+
+  [ "$status" -eq 0 ]
+  [ "$output" = $'1\tgithub-actions[bot]\tCOMMENTED\tsummary' ]
+  run gh api repos/harness-dry-run/toy/pulls/1/reviews --jq '.[] | [.user.login, .commit_id] | @tsv'
+  [ "$output" = "github-actions[bot]"$'\t'"$(origin rev-parse a)" ]
+}
+
+@test "api POST of a review from stdin opens a review thread per comment" {
+  pr_adding a
+
+  review_request "$(origin rev-parse a)" | gh api --method POST repos/o/r/pulls/1/reviews --input - >/dev/null
+
+  run gather 1 --jq '.data.repository.pullRequest.reviewThreads.nodes[] | [.path, .line, .diffSide, .comments.nodes[0].author.login, .comments.nodes[0].body] | @tsv'
+  [ "$output" = $'a.txt\t1\tRIGHT\tgithub-actions[bot]\tnit' ]
+}
+
+@test "api POST of a review with no valid event is unprocessable, as GitHub refuses it" {
+  pr_adding a
+
+  run --separate-stderr gh api -X POST repos/o/r/pulls/1/reviews --input - <<<'{"event": "LGTM"}'
+
+  [ "$status" -eq 1 ]
+  [ "$stderr" = 'gh: Unprocessable Entity (HTTP 422)' ]
+  [ "$(jq '.reviews | length' "$HARNESS_DRY_RUN_GH_STATE/prs/1.json")" = 0 ]
+}
+
+@test "a seeded review-422 fails the next create-review as an unresolved line, then it succeeds" {
+  pr_adding a
+  review_request "$(origin rev-parse a)" >request.json
+  touch "$HARNESS_DRY_RUN_GH_STATE/review-422"
+
+  run --separate-stderr gh api repos/o/r/pulls/1/reviews --input request.json --jq .id
+
+  [ "$status" -eq 1 ]
+  [ "$stderr" = $'gh: Unprocessable Entity\nLine could not be resolved (HTTP 422)' ]
+  [ "$(jq -c .errors <<<"$output")" = '["Line could not be resolved"]' ]
+  run gh api repos/o/r/pulls/1/reviews --input request.json --jq .id
+  [ "$status" -eq 0 ]
+  [ "$output" = 1 ]
+}
+
+@test "a POST to a read-only api path has no fake" {
+  run --separate-stderr gh api -X POST repos/o/r/branches
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'gh api -X POST repos/o/r/branches'* ]]
+}
+
+@test "an api-only flag on another call has no fake" {
+  run --separate-stderr gh pr view --paginate
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'no fake for `gh pr view --paginate`'* ]]
+}
+
 @test "repo view names the repo, its default branch and its URLs" {
   run gh repo view harness-dry-run/toy --json nameWithOwner,defaultBranchRef,url,sshUrl
 
