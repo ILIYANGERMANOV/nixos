@@ -3,6 +3,7 @@ module State.Review.PacketSpec (spec) where
 import Data.Char (isSpace, toUpper)
 import Data.Either (isRight)
 import Data.List.NonEmpty (NonEmpty (..))
+import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Hedgehog (Gen, cover, forAll, (===))
@@ -10,7 +11,7 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Golden (golden)
 import State.Review.Finding (Location (..), Severity (..))
-import State.Review.Fixtures (findingAt, line, path)
+import State.Review.Fixtures (findingAt, line, path, text)
 import State.Review.Log (
     BodyKind (..),
     Change (..),
@@ -18,7 +19,7 @@ import State.Review.Log (
     DiffFile (..),
     RaisedIn (..),
     Refusal (UnknownShard),
-    ReviewLog,
+    ReviewLog (..),
     Shard (..),
     ShardRef (..),
     Source (..),
@@ -26,6 +27,8 @@ import State.Review.Log (
  )
 import State.Review.Packet (fenced, packet)
 import State.Review.Render (Hunk (..))
+import State.Review.Reviewer (Lane (..), ReviewerId (..))
+import State.Review.Slot (Slot (..))
 import State.Run.Event (Event (..))
 import State.Run.EventGen (logOf, shardId, started, titled)
 import State.Run.Fold (RunState (..), replay)
@@ -40,21 +43,60 @@ spec = describe "State.Review.Packet" $ do
         "gives a seams slot the same packet from the same log: its shard, the map and the findings before it"
         $ golden
             "packet/seams.md"
-            (either (error . show) id (packet (logged sharded) (Planned seams)))
+            (either (error . show) id (packet (logged sharded) (blockersOn (Planned seams))))
 
     it
         "gives a whole-diff slot the sources a shard's packet ends with, and no shard nor shard map"
-        $ packet (logged gathers) WholeDiff
+        $ packet (logged gathers) (blockersOn WholeDiff)
             `shouldBe` snd . Text.breakOn "## Gathered sources"
-                <$> packet (logged sharded) (Planned seams)
+                <$> packet (logged sharded) (blockersOn (Planned seams))
 
     it "refuses a slot on a shard the plan lacks" $
-        packet (logged gathers) (Planned seams) `shouldBe` Left (UnknownShard seams)
+        packet (logged gathers) (blockersOn (Planned seams))
+            `shouldBe` Left (UnknownShard seams)
+
+    it "tells a slot's next attempt the assigned files its attempts left unread" $
+        earlierOf
+            ( packet
+                ( logged
+                    ( sharded
+                        <> [FileReviewed (LaneId BlockersLane) (Planned seams) (path "src/Api.hs")]
+                    )
+                )
+                (blockersOn (Planned seams))
+            )
+            `shouldBe` Right
+                [ "## Your slot's earlier attempts"
+                , ""
+                , "Files still to read, the others read already: src/Ui.hs"
+                ]
+
+    it "tells a slot's next attempt why the kernel rejected its last hand-back" $
+        earlierOf
+            ( packet
+                (logged sharded)
+                    { rejected = Map.singleton (blockersOn WholeDiff) (text "No `## Coverage` line.")
+                    }
+                (blockersOn WholeDiff)
+            )
+            `shouldBe` Right
+                [ "## Your slot's earlier attempts"
+                , ""
+                , "The last hand-back was rejected: No `## Coverage` line."
+                ]
 
     it "fences any text with exactly one closing tag" . hedgehog $ do
         pieces <- forAll (Gen.list (Range.linear 0 12) genPiece)
         cover 30 "the text holds a closing tag" (any isRight pieces)
         closingTags (fenced "pr_body" (foldMap (either id id) pieces)) === 1
+
+-- | The blockers lane's slot on this shard.
+blockersOn :: ShardRef -> Slot
+blockersOn = Slot (LaneId BlockersLane)
+
+-- | A packet's lines before its first blank line after a heading's: its opening section.
+earlierOf :: Either Refusal Text -> Either Refusal [Text]
+earlierOf = fmap (take 3 . Text.lines)
 
 -- | The review's log after these events.
 logged :: [Event] -> ReviewLog

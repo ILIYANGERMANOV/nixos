@@ -23,6 +23,7 @@ module State.Review.Log (
     uncovered,
     freshFindingIds,
     judged,
+    handedBack,
     shardPath,
     shardOrder,
     reviewed,
@@ -33,6 +34,7 @@ module State.Review.Log (
     settled,
     reviewView,
     diffOf,
+    diffFiles,
     hunks,
     ShardRef (..),
     shardRefText,
@@ -95,6 +97,8 @@ data ReviewLog = ReviewLog
     -- ^ The shards the lead split the diff into: none when it reviews the diff whole.
     , coverage :: Map Slot (Set Path)
     -- ^ The files each reviewer read in each shard it reviewed.
+    , rejected :: Map Slot NonBlank
+    -- ^ Why the kernel rejected each slot's latest hand-back, while its latest was ('handedBack').
     , found :: Map FindingId Logged
     , judged :: Map RequirementId (Judgement, NonBlank)
     -- ^ The latest reviewer's judgement of each requirement, and its reason.
@@ -107,6 +111,7 @@ empty =
         { sources = Map.empty
         , plan = Map.empty
         , coverage = Map.empty
+        , rejected = Map.empty
         , found = Map.empty
         , judged = Map.empty
         }
@@ -415,6 +420,13 @@ judged ::
 judged slot rid judgement reason log' =
     log' {judged = Map.insert rid (judgement, reason) log'.judged}
         <$ inPlan slot.shard log'.plan
+
+{- | A slot's attempt ended on a hand-back, rejected for this reason, if it
+was: the slot's next attempt reads it ('State.Review.Packet.packet').
+-}
+handedBack :: Slot -> Maybe NonBlank -> ReviewLog -> ReviewLog
+handedBack slot rejection log' =
+    log' {rejected = Map.alter (const rejection) slot log'.rejected}
 
 {- | The finding joins the log untriaged: raised by a reviewer in a shard
 this round, the whole diff while none is planned or a planned one, or

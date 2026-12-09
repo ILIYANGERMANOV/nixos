@@ -35,6 +35,7 @@ module State.Cli.Shell.World (
     reviewerRole,
     childJudged,
     plantedReviewers,
+    cleanHandback,
     delegating,
     untaskedChild,
     atWorktree,
@@ -594,7 +595,8 @@ childJudged world parent groups judgement = do
         , ["override", "review_plan", "the sources are gathered"]
         , ["record", "review_plan.done", "code"] <> groups
         ]
-    reviewers <- plantedReviewers <$> (succeeded =<< state world ["tasks"])
+    tasks <- succeeded =<< state world ["tasks"]
+    let reviewers = plantedReviewers tasks
     mapM_
         (\reviewer -> succeeded =<< state world ["reviewer", "spawned", reviewer])
         reviewers
@@ -603,7 +605,7 @@ childJudged world parent groups judgement = do
             succeeded
                 =<< stateIn
                     world
-                    "READY\nReviewed.\n"
+                    (encodeUtf8 (cleanHandback tasks reviewer))
                     ["handback", reviewerRole reviewer, "--reviewer", reviewer]
         )
         reviewers
@@ -615,6 +617,26 @@ plantedReviewers :: [Text] -> [Text]
 plantedReviewers = concatMap $ \line -> case Text.words line of
     "reviewer" : reviewer : _ -> [reviewer]
     _ -> []
+
+{- | A clean review's hand-back by this reviewer, planted as these @state
+tasks@ lines list it: it read no file, found nothing, and judges met each
+requirement its group lists. Enough on a diff reviewed whole, where no slot
+hands over.
+-}
+cleanHandback :: [Text] -> Text -> Text
+cleanHandback tasks reviewer =
+    Text.unlines (["READY", "## Coverage", "## Findings", "none"] <> verdicts)
+  where
+    verdicts = case concatMap grouped tasks of
+        [] -> []
+        listed -> "## Requirements" : [requirement <> " Met it holds" | requirement <- listed]
+    -- @reviewer G1 (group of R1 R2): planned@
+    grouped line = case Text.words line of
+        "reviewer" : named : "(group" : "of" : rest
+            | named == reviewer ->
+                let (before, closing) = break (Text.isSuffixOf "):") rest
+                 in before <> map (Text.dropEnd 2) (take 1 closing)
+        _ -> []
 
 -- | The role a reviewer of this slot runs as, as its SPAWN names it.
 reviewerRole :: Text -> Text

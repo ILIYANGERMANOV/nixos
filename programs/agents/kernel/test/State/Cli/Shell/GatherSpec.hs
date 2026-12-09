@@ -15,6 +15,7 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
 import Effects.Ctx (CtxDiff (..))
 import State.Category.Graph (Node (At), OpenGraph (..), graph)
 import State.Cli.Shell qualified as Shell
@@ -113,13 +114,13 @@ spec = describe "State.Cli.Shell gather" $ do
                     , ["risk/notes.done"]
                     , ["review_plan.done", "code", "R1,R2"]
                     ]
-            reviewers <- World.plantedReviewers <$> ran ["tasks"]
-            for_ reviewers $ \reviewer -> do
+            tasks <- ran ["tasks"]
+            for_ (World.plantedReviewers tasks) $ \reviewer -> do
                 _ <- ran ["reviewer", "spawned", reviewer]
                 World.succeeded
                     =<< World.stateIn
                         world
-                        "READY\nReviewed.\n"
+                        (encodeUtf8 (World.cleanHandback tasks reviewer))
                         ["handback", World.reviewerRole reviewer, "--reviewer", reviewer]
             -- The earlier round's finding the gather read is decided, or the triage is refused.
             judged <-

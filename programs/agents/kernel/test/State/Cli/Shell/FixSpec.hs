@@ -725,7 +725,8 @@ goingOn =
         ( "version_done"
         , \code world -> do
             grouped world
-            reviewerEnded world 1 "READY\nReviewed.\n"
+            tasks <- succeeded =<< state world ["tasks"]
+            reviewerEnded world 1 (encodeUtf8 (cleanHandback tasks "G1"))
             fixedAfter world code ["reviewer", "spawned", "G1"]
         )
     ,
@@ -864,13 +865,13 @@ judging world = judgingIn world ["R1,R2"]
 judgingIn :: IORef World -> [Text] -> IO ()
 judgingIn world groups = do
     groupedIn world groups
-    reviewers <- plantedReviewers <$> (succeeded =<< state world ["tasks"])
-    for_ reviewers $ \reviewer -> do
+    tasks <- succeeded =<< state world ["tasks"]
+    for_ (plantedReviewers tasks) $ \reviewer -> do
         _ <- succeeded =<< state world ["reviewer", "spawned", reviewer]
         succeeded
             =<< stateIn
                 world
-                "READY\nReviewed.\n"
+                (encodeUtf8 (cleanHandback tasks reviewer))
                 ["handback", reviewerRole reviewer, "--reviewer", reviewer]
 
 -- | The call refused with this code, then its first fix line run as written.

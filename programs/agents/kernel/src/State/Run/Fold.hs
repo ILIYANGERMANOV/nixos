@@ -19,6 +19,7 @@ module State.Run.Fold (
     ledger,
     returnOf,
     spanSlice,
+    spanReviewer,
     endSpan,
     spanOpen,
     agentEndedIn,
@@ -1180,7 +1181,9 @@ applyArm g state n = \case
                     }
             )
                 <$> case worker.node of
-                    OnReviewer reviewer -> inReviewers (Reviewer.ended reviewer ending)
+                    OnReviewer reviewer ->
+                        handedBack reviewer (endingRejection ending)
+                            <$> inReviewers (Reviewer.ended reviewer ending)
                     OnSlice _ -> Right state
                     OnNoNode -> Right state
         (_, []) -> case (ending, break (isSpan ended) state.messageEnded) of
@@ -1196,6 +1199,10 @@ applyArm g state n = \case
                             OnReviewer reviewer -> Reviewer.replaced reviewer told state.reviewers
                             OnSlice _ -> state.reviewers
                             OnNoNode -> state.reviewers
+                        , review = case worker.node of
+                            OnReviewer reviewer -> Log.handedBack reviewer (rejection told) state.review
+                            OnSlice _ -> state.review
+                            OnNoNode -> state.review
                         }
             (WithHandback _ _, (_, [])) -> Left (SpanNotOpen ended)
             (NoHandback, _) -> Left (SpanNotOpen ended)
@@ -1249,7 +1256,14 @@ applyArm g state n = \case
     -- A reviewer's event is taken at any step: the review flow plants them.
     ReviewerPlanted placed -> going (inReviewers (Reviewer.planted n placed))
     ReviewerDropped reviewer -> going (inReviewers (Reviewer.dropped reviewer))
-    ReviewerMoved reviewer move -> going (inReviewers (Reviewer.moved (fuelOf state) reviewer move))
+    ReviewerMoved reviewer move ->
+        going
+            ( ( case move of
+                    Event.ReviewerHandedBack told _ -> handedBack reviewer (rejection told)
+                    Event.ReviewerSent -> id
+              )
+                <$> inReviewers (Reviewer.moved (fuelOf state) reviewer move)
+            )
     -- A review's event is taken at any step: its steps log what their workers did.
     ReviewGathered origin source -> going (inReview (Log.gathered origin source))
     ShardPlanned shard -> going (inReview (Log.planned shard))
@@ -1276,6 +1290,7 @@ applyArm g state n = \case
     inReview change =
         (\review -> state {review})
             <$> Bifunctor.first ReviewRefused (change state.review)
+    handedBack reviewer told moved = moved {review = Log.handedBack reviewer told moved.review}
     afterMove scoped fan task = \case
         Event.Round _ -> reopened g n scoped
         InCi _ -> Right
@@ -1300,6 +1315,19 @@ applyArm g state n = \case
         RunActive -> joined g n moved
         RunStopped _ -> moved
         RunFinished -> moved
+
+-- | Why the kernel rejected the hand-back a span ended on, if it did.
+endingRejection :: SpanEnding -> Maybe NonBlank
+endingRejection = \case
+    WithHandback told _ -> rejection told
+    NoHandback -> Nothing
+    FinalMessage _ -> Nothing
+
+-- | Why the kernel rejected a hand-back, if it did.
+rejection :: Event.Told -> Maybe NonBlank
+rejection = \case
+    Event.Rejected why -> Just why
+    Event.Told _ -> Nothing
 
 -- | The run's open gaps, each as @run:seq@ names it.
 openGaps :: RunState -> [EventRef]
@@ -1382,6 +1410,14 @@ while the span is open, or a hand-back may still replace its end.
 -}
 spanSlice :: RunState -> SpanId -> Maybe SliceId
 spanSlice state span' = workerSlice =<< find (isSpan span') (state.workers <> state.messageEnded)
+
+-- | The reviewer the span's worker works, if its brief names one: as 'spanSlice' finds a slice.
+spanReviewer :: RunState -> SpanId -> Maybe Slot
+spanReviewer state span' =
+    find (isSpan span') (state.workers <> state.messageEnded) >>= \worker -> case worker.node of
+        OnReviewer reviewer -> Just reviewer
+        OnSlice _ -> Nothing
+        OnNoNode -> Nothing
 
 {- | The event ending this span so, when it is open, or a real hand-back
 replacing the closing message it ended on (a harness may re-prompt an agent
