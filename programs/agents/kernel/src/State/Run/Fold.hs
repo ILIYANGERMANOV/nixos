@@ -104,6 +104,7 @@ module State.Run.Fold (
     inScope,
     plantedBy,
     gatheredBy,
+    inheritedSources,
     picksFrom,
 ) where
 
@@ -180,7 +181,8 @@ import State.Category.Step (
     stateNameText,
     stepAwaits,
  )
-import State.FlowName (FlowName (..))
+import State.Flow.Block (deriskName, gatherName)
+import State.FlowName (FlowName (..), LedFlow (..))
 import State.Requirement (RequirementId, Requirements)
 import State.Requirement qualified as Requirement
 import State.Review.Finding qualified as Finding
@@ -2171,30 +2173,59 @@ plantedBy g state n event = case (outcomeOf event, applyEvent g state n event) o
     (Nothing, _) -> Nothing
 
 {- | The source a review's research loop gathers ('loopSource'),
-logged in the write of the loop's @notes.done@, before it: the hand-back of
-each of the loop's researchers, in the order they were spawned. A
-researcher is the loop's by the spawn logged with its span, on the line
-before it, as the spawn hook writes both. None for any other event: the
-merged notes of another loop, or anything else.
+logged in the write of the loop's @notes.done@, before it: its
+researchers' hand-backs ('handbacksIn'). None for any other event: the
+merged notes of another loop, or anything else. None either for a kind
+the review holds already, of either origin: an inherited one stays.
 -}
-gatheredBy :: [Envelope] -> Natural -> Event -> [Event]
-gatheredBy logged n event = case outcomeOf event of
+gatheredBy ::
+    Map Log.SourceKind (Log.SourceOrigin, Log.Source) ->
+    [Envelope] ->
+    Natural ->
+    Event ->
+    [Event]
+gatheredBy sources logged n event = case outcomeOf event of
     Just (scope, outcome)
         | Just loop <- (effects n scope outcome).notesOf
-        , Just kind <- loopSource loop ->
-            [ReviewGathered Log.Gathered (Log.Body kind (handbacksIn loop))]
+        , Just kind <- loopSource loop
+        , Map.notMember (Log.BodyOf kind) sources ->
+            [ReviewGathered Log.Gathered (Log.Body kind (handbacksIn logged loop))]
     _ -> []
+
+{- | The sources a review run inherits from its parent's log: an engineer
+parent's @gather@ researchers' hand-backs as its code context, and its
+@derisk@ loop's, the skeptic's among them, as its risk. None of a loop with
+no hand-back, nor from any other parent: the review's own loop gathers it.
+-}
+inheritedSources :: [Envelope] -> [Event]
+inheritedSources parent = case runStart . (.event) =<< listToMaybe parent of
+    Just Start {flow = Leads Engineer} ->
+        [ ReviewGathered Log.Inherited (Log.Body kind text)
+        | (kind, loop) <- [(Log.CodeContext, gatherName), (Log.Risk, deriskName)]
+        , let text = handbacksIn parent loop
+        , not (Text.null text)
+        ]
+    Just Start {flow = Leads TenX} -> []
+    Just Start {flow = Leads Architect} -> []
+    Just Start {flow = Reviews _} -> []
+    Nothing -> []
+
+{- | The hand-back of each researcher of a research loop, in the order they
+were spawned, each under its role. A researcher is the loop's by the spawn
+logged with its span, on the line before it, as the spawn hook writes both.
+-}
+handbacksIn :: [Envelope] -> Name -> Text
+handbacksIn logged loop =
+    Text.intercalate
+        "\n\n"
+        [ "## " <> roleText start.role <> "\n\n" <> text
+        | (spawn, line) <- zip logged (drop 1 logged)
+        , spawn.seq + 1 == line.seq
+        , spawnedIn spawn.seq spawn.event == Just loop
+        , SpanStarted start <- [line.event]
+        , Just text <- [handbackOf (SpanId line.seq)]
+        ]
   where
-    handbacksIn loop =
-        Text.intercalate
-            "\n\n"
-            [ "## " <> roleText start.role <> "\n\n" <> text
-            | (spawn, line) <- zip logged (drop 1 logged)
-            , spawn.seq + 1 == line.seq
-            , spawnedIn spawn.seq spawn.event == Just loop
-            , SpanStarted start <- [line.event]
-            , Just text <- [handbackOf (SpanId line.seq)]
-            ]
     spawnedIn seq' spawn = do
         (scope, outcome) <- outcomeOf spawn
         (effects seq' scope outcome).spawnsIn

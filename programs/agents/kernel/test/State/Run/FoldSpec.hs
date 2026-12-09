@@ -129,6 +129,7 @@ import State.Run.EventGen (
     genSpanEnding,
     genStop,
     genTaskState,
+    genText,
     genVerdicts,
     hookLine,
     line,
@@ -428,12 +429,14 @@ spec = describe "State.Run.Fold" $ do
             written =
                 foldl
                     ( \logged event ->
-                        logged
-                            <> Fold.gatheredBy
-                                (toList (logOf (started :| logged)))
-                                (genericLength logged + 1)
-                                event
-                            <> [event]
+                        let soFar = logOf (started :| logged)
+                         in logged
+                                <> Fold.gatheredBy
+                                    (either (error . show) (.review.sources) (replay gatherGraph soFar))
+                                    (toList soFar)
+                                    (genericLength logged + 1)
+                                    event
+                                <> [event]
                     )
                     []
             gathered events = (.review.sources) <$> replay gatherGraph (logOf (started :| written events))
@@ -447,12 +450,12 @@ spec = describe "State.Run.Fold" $ do
                       ]
             researcher = AgentRole "researcher"
             -- The spawn and its span, logged together, then its hand-back: the span is seq n.
-            handedBack n scope text =
-                [ tookIn (scopePath scope) ResearchSpawned
+            handedBackBy spawn role n text =
+                [ spawn
                 , SpanStarted
                     ( SpanStart
-                        researcher
-                        researcher
+                        role
+                        role
                         (Harness "claude-code")
                         "Read it."
                         Nothing
@@ -460,6 +463,11 @@ spec = describe "State.Run.Fold" $ do
                     )
                 , SpanEnded (SpanId n) (WithHandback (Told ReadyWord) text) unreported
                 ]
+            handedBack n scope = handedBackBy (tookIn (scopePath scope) ResearchSpawned) researcher n
+            -- A parent's log, its start seq 0: each loop's researcher spawned, then handed back.
+            parentOf flow events = toList (logOf (Started (startOf flow (ByUser OwnPr)) :| events))
+            inGather = handedBackBy (tookIn (scopePath Block.gatherName) ResearchSpawned) researcher
+            inDerisk = handedBackBy (tookIn (scopePath Block.deriskName) DeriskResearchSpawned)
             -- The span's seq: after the sources logged first.
             -- The block is in no flow yet, so no flow draws its picks: the block's own.
             pick step way =
@@ -475,6 +483,18 @@ spec = describe "State.Run.Fold" $ do
                     : Took mempty (pick "context" "research")
                     : handedBack span' "context" "READY callers of parse"
                         <> enough "context"
+            riskResearched span' =
+                Took mempty (pick "risk" "research")
+                    : handedBackBy
+                        (tookIn (scopePath "risk") DeriskResearchSpawned)
+                        researcher
+                        span'
+                        "READY a risk"
+                        <> enough "risk"
+            inheritedContext =
+                ReviewGathered
+                    Log.Inherited
+                    (Log.Body Log.CodeContext "## researcher\n\nREADY from the parent")
         it
             "logs each loop's hand-backs as its source at its notes, and ends with every kind"
             $ fmap
@@ -489,6 +509,67 @@ spec = describe "State.Run.Fold" $ do
         it "refuses the gather's end while any kind of source is missing" $
             gathered (drop 1 mechanical <> throughContext 9 <> enough "risk")
                 `shouldBe` Left (ReviewRefused (Log.GatherIncomplete (Log.DiffIndexKind :| [])))
+        it
+            "inherits an engineer's gather hand-backs as code context and its derisk ones as risk"
+            $ Fold.inheritedSources
+                ( parentOf
+                    Engineer
+                    ( inGather 2 "READY callers of parse"
+                        <> inDerisk (AgentRole "skeptic") 5 "READY it breaks on empty input"
+                        <> inDerisk researcher 8 "READY empty input is rejected upstream"
+                    )
+                )
+                `shouldBe` [ ReviewGathered
+                                Log.Inherited
+                                (Log.Body Log.CodeContext "## researcher\n\nREADY callers of parse")
+                           , ReviewGathered
+                                Log.Inherited
+                                ( Log.Body
+                                    Log.Risk
+                                    "## skeptic\n\nREADY it breaks on empty input\n\n## researcher\n\nREADY empty input is rejected upstream"
+                                )
+                           ]
+        it "inherits nothing of an engineer's loop with no hand-back" $
+            Fold.inheritedSources
+                ( parentOf
+                    Engineer
+                    ( take 2 (inGather 2 "READY never handed back")
+                        <> inDerisk researcher 4 "READY a risk"
+                    )
+                )
+                `shouldBe` [ ReviewGathered Log.Inherited (Log.Body Log.Risk "## researcher\n\nREADY a risk")
+                           ]
+        it "inherits_only_from_an_engineer_parent" . hedgehog $ do
+            flow <- forAll Gen.enumBounded
+            cover 10 "an engineer" (flow == Engineer)
+            let inherited =
+                    Fold.inheritedSources
+                        ( parentOf
+                            flow
+                            (inGather 2 "READY callers" <> inDerisk researcher 5 "READY a risk")
+                        )
+            case flow of
+                Engineer -> length inherited === 2
+                TenX -> inherited === []
+                Architect -> inherited === []
+        it "keeps an inherited code context through the context loop's notes" $
+            fmap
+                (Map.lookup (Log.BodyOf Log.CodeContext))
+                (gathered (inheritedContext : mechanical <> throughContext 11 <> enough "risk"))
+                `shouldBe` Right
+                    ( Just
+                        ( Log.Inherited
+                        , Log.Body Log.CodeContext "## researcher\n\nREADY from the parent"
+                        )
+                    )
+        it "a_loop's_notes_never_replace_a_kind_already_gathered" . hedgehog $ do
+            origin <- forAll Gen.enumBounded
+            text <- forAll genText
+            let earlier = ReviewGathered origin (Log.Body Log.Risk text)
+            fmap
+                (Map.lookup (Log.BodyOf Log.Risk))
+                (gathered (earlier : mechanical <> throughContext 11 <> riskResearched 18))
+                === Right (Just (origin, Log.Body Log.Risk text))
 
     describe "the 10x's fan-out" $ do
         let tenXLog events = logOf (Started (startOf TenX (ByUser OwnPr)) :| events)

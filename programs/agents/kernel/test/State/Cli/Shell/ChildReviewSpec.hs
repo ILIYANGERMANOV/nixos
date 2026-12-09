@@ -7,6 +7,7 @@ child or by the parent's fallback, settles the await on to pick.
 module State.Cli.Shell.ChildReviewSpec (spec) where
 
 import Control.Monad ((<=<))
+import Data.Functor ((<&>))
 import Data.IORef (IORef, modifyIORef', readIORef)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
@@ -14,13 +15,17 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
 import Doubles.FileSystem (Disk (..))
+import Effects.Ctx (CtxDiff (..))
 import State.Cli.Shell qualified as Shell
 import State.Cli.Shell.World
 import State.Protocol.Advice (Readiness (..))
 import State.Requirement (Version (..))
+import State.Review.Gather (DiffFolder (..))
+import State.Review.Log qualified as Log
 import State.Run.Event (
+    Branch (..),
     Envelope (..),
-    Event,
+    Event (ReviewGathered),
     Judgement (..),
     Label (..),
     Picks (..),
@@ -560,6 +565,49 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                                    ]
                                )
 
+    describe "its gather under an engineer" $ do
+        it
+            "inherits the engineer's research as code context and risk, gathers the rest, and its loops' notes keep them"
+            $ \world -> do
+                engineer <- engineerResearchedAtReview world
+                gathered <- baseReviewGathered world engineer
+                notesDone <-
+                    traverse
+                        (state world . ("record" :))
+                        [ ["context.enough"]
+                        , ["context/notes.done"]
+                        , ["risk.enough"]
+                        , ["risk/notes.done"]
+                        ]
+                sources <- childSources world
+
+                map (.code) notesDone `shouldBe` [0, 0, 0, 0]
+                [(kind, origin) | (kind, origin, _) <- sources]
+                    `shouldBe` [ ("code_context", Log.Inherited)
+                               , ("risk", Log.Inherited)
+                               , ("diff_index", Log.Gathered)
+                               , ("repo_rules", Log.Gathered)
+                               , ("similar_prs", Log.Gathered)
+                               , ("pr_body", Log.Gathered)
+                               , ("linked_issue", Log.Gathered)
+                               , ("earlier_threads", Log.Gathered)
+                               ]
+                [body | (kind, _, body) <- sources, kind `elem` ["code_context", "risk"]]
+                    `shouldBe` [ "## researcher\n\nREADY callers of parse"
+                               , "## skeptic\n\nREADY it breaks on empty input"
+                               ]
+                filter ("inherited" `Text.isInfixOf`) gathered
+                    `shouldBe` [ "  code_context is inherited from the parent engineer run's research: take enough and spawn no researcher"
+                               ]
+
+        it "refuses its gather, writing nothing, when the parent's log does not read" $ \world -> do
+            engineer <- engineerAtReview world
+            _ <- baseReview world engineer
+            editLog world (const [])
+            refused <- state world ["next"]
+            sources <- childSources world
+            (refused.code, sources) `shouldBe` (2, [])
+
     it "a standalone review run still lists its own requirements" $ \world -> do
         _ <- startedIn world ["--flow", "review", "--pr", prUrl]
         _ <- succeeded =<< state world ["requirement", "add", "--source", "plan", "Own"]
@@ -569,6 +617,71 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
 -- | A review run started under this run from its worktree, which it holds: later calls run in the child's own; its id.
 reviewHere :: IORef World -> Text -> IO Text
 reviewHere world parent = startedIn world (reviewInit parent)
+
+{- | 'engineerAtReview', a researcher handing back in its gather and a
+skeptic in its derisk, each spawned and handed back by the hooks; its id.
+-}
+engineerResearchedAtReview :: IORef World -> IO Text
+engineerResearchedAtReview world = do
+    _ <- drive world atResearch
+    researched "researcher" "a1" "READY callers of parse"
+    _ <-
+        driveOn
+            world
+            [ Record ["gather.enough"]
+            , Record ["gather/notes.done"]
+            , Record ["derisk.research"]
+            ]
+    researched "skeptic" "a2" "READY it breaks on empty input"
+    _ <-
+        driveOn
+            world
+            ( [Record ["derisk.enough"], Record ["derisk/notes.done"], Planned]
+                <> refinePasses
+                <> [Record ["confirm.confirmed"], OpenPr, Commit]
+                <> oneSlice
+            )
+    addRequirements world
+    runOf world
+  where
+    researched role agent report = do
+        _ <- succeeded =<< hook world "spawn" (spawnedAs role agent)
+        _ <- succeeded =<< hook world "bind" (spawnResultOf role agent)
+        _ <- succeeded =<< hook world "handback" (handedBackBy role agent report)
+        pure ()
+
+{- | A Balanced review run of the diff from @main@ started under this run,
+at its gather, ctx holding that diff; later calls run in the child's own worktree.
+-}
+baseReview :: IORef World -> Text -> IO ()
+baseReview world parent = do
+    _ <-
+        startedIn
+            world
+            ["--notes", "/review", "--parent", parent, "--flow", "review", "--base", "main"]
+    modifyIORef' world $ \w ->
+        w
+            { ctxDiffs =
+                [((Branch "main", headOf w.commits), CtxDiff (DiffFolder "" "" "" "") "" "")]
+            }
+    _ <- succeeded =<< state world ["record", "fuel.set", "balanced"]
+    pure ()
+
+-- | As 'baseReview', then its gather by @state next@: what that prints.
+baseReviewGathered :: IORef World -> Text -> IO [Text]
+baseReviewGathered world parent = baseReview world parent >> (succeeded =<< state world ["next"])
+
+-- | The sources the review run at @/review@ logged, in order: each one's kind, origin and body.
+childSources :: IORef World -> IO [(Text, Log.SourceOrigin, Text)]
+childSources world =
+    loggedIn world "/review" <&> \envelopes ->
+        [ (Log.sourceKindText (Log.sourceKind source), origin, bodyOf source)
+        | ReviewGathered origin source <- map (.event) envelopes
+        ]
+  where
+    bodyOf = \case
+        Log.Body _ text -> text
+        Log.DiffIndex _ -> ""
 
 -- | The init of a review run of the PR under this run.
 reviewInit :: Text -> [Text]
