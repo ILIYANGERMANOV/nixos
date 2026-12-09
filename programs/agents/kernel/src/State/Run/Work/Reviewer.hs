@@ -108,7 +108,7 @@ roleOf = \case
 
 {- | A slot per node, as a span. Its caps by Fuel: live slots per plan
 ('pastCap'); retries and successors of a version. The advice sends at most
-16 workers at once ('sendable'), whatever the Fuel.
+24 workers at once ('sendable'), whatever the Fuel.
 -}
 kind :: Kind AsSpan Slot Placed Void
 kind =
@@ -118,8 +118,8 @@ kind =
         , runsAs =
             AsSpan
                 { successors = PerFuel {low = 1, balanced = 2, max = 3}
-                , perPlan = PerFuel {low = 8, balanced = 24, max = 60}
-                , inFlight = AtMost 16
+                , perPlan = PerFuel {low = 8, balanced = 24, max = 80}
+                , inFlight = AtMost 24
                 }
         , key = placedSlot
         , after = (.after)

@@ -3469,6 +3469,9 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
     -- A review's shards are planned at its plan step, before their reviewers are planted.
     Record (Plain (ShardPlanned _))
         | not (atStepOf reviewPlanDone state.at) -> Left (Refusing ShardOutsidePlan)
+    Record (Plain (ShardPlanned shard))
+        | Left refusal <- ReviewLog.plannable shard state.review ->
+            Left (Refusing (FoldRefused (Fold.ReviewRefused refusal)))
     Record (Plain (ShardDropped _))
         | not (atStepOf reviewPlanDone state.at) -> Left (Refusing ShardOutsidePlan)
     Record (Plain (ShardDropped shard))

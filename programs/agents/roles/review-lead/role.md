@@ -77,8 +77,11 @@ or `--base <ref>` for a branch. `<slug>` is the PR number or the branch,
 When it prints `next: cd <path> && state next`, the run has a worktree of
 its own: run every later command as `cd <path> && ...`, `git`, `ctx`, `gh`
 and `state` alike, as your shell stays where it started. `state` removes it
-at the run's end. Loop `state next`, do what it says and record the
-outcome, until `DONE` or `READY`.
+at the run's end. When it prints a bare `next: state next`, as in CI, run
+every later command from the directory `state init` ran in, never from the
+notes directory: the kernel finds the run by the git worktree it runs in.
+Loop `state next`, do what it says and record the outcome, until `DONE` or
+`READY`.
 
 | State | Run by | Arrows out |
 |---|---|---|
@@ -205,8 +208,11 @@ change is for, in two or three sentences of your own.
    group is STANDARD; mark one DEEP only if it is critical **and** only
    running the code settles it.
 7. **Shards**, for a large diff only: split it by context, so each agent
-   keeps a small one. Lanes times shards counts against your Reviewers per
-   plan row: draw few, and fit them to it.
+   keeps a small one, within your Files per shard row. Lanes times shards
+   counts against your Reviewers per plan row: draw few, and fit them to
+   it. With two or more, add shard `seams` for the files where they meet,
+   with no `--after`: it waits on every other shard, planned before or
+   after it.
 
 The kernel seeds the locked reviewers from the tier and facts, house-rules
 always: never drop one.
@@ -377,10 +383,11 @@ once. A slot is one reviewer on one shard.
 |---|---|---|---|
 | Researchers | 1 for all | up to 5 | one per group |
 | Derisk researchers | the skeptic alone | up to 5 | half the open groups |
-| Reviewers per plan | up to 8 | up to 24 | up to 60 |
+| Reviewers per plan | up to 8 | up to 24 | up to 80 |
 | Retries per reviewer | up to 1 | up to 1 | up to 2 |
 | Successors per reviewer | up to 1 | up to 2 | up to 3 |
-| Reviewers in flight | up to 16 | up to 16 | up to 16 |
+| Reviewers in flight | up to 24 | up to 24 | up to 24 |
+| Files per shard | up to 12 | up to 12 | up to 12 |
 | Requirement groups | up to 1 | up to 4 | all |
 | Review agents | `state reviewers`, one per group unless trivial | `state reviewers`, one per group | `state reviewers`, one per group |
 | Full review of a fix to | data model, auth | data model, auth | interface, data model, auth |

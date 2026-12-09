@@ -420,8 +420,6 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
 
         it "refuses a plan leaving a file of the diff in no shard, naming it" $ \world -> do
             atShards world
-            _ <- succeeded =<< state world ["shard", "drop", "seams"]
-            _ <- succeeded =<< addShard world "seams" ["src/Wire.hs"] ["api"]
             _ <- succeeded =<< state world ["shard", "drop", "ui"]
 
             refusedPlan
@@ -436,14 +434,78 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 world
                 "state record: review_plan.done - these assigned paths cover no file of the diff: docs"
 
-        it "refuses a plan whose seams shard waits on fewer than every other shard" $ \world -> do
-            atShards world
-            _ <- succeeded =<< state world ["shard", "drop", "seams"]
-            _ <- succeeded =<< addShard world "seams" ["src/Wire.hs"] ["api"]
+        it
+            "refuses a plan of two or more shards with no seams shard, its fix adding one"
+            $ \world -> do
+                atShards world
+                _ <- succeeded =<< state world ["shard", "drop", "seams"]
+                _ <- succeeded =<< addShard world "wire" ["src/Wire.hs"] []
+                refused <- planShards world
 
-            refusedPlan
-                world
-                "state record: review_plan.done - a plan of two or more shards ends with shard seams, after every other one, and it does not wait on: ui"
+                (refused.code, refused.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state record: review_plan.done - a plan of two or more shards holds shard seams, which waits on every other one, and it has none beside: api, ui, wire"
+                                   , "fix: state shard add seams --title \"<title>\" --why \"<why>\" --assign 'src/Api.hs'  # an --assign per file where the shards meet, this one a path the plan assigns; it waits on every other shard with no --after"
+                                   ]
+                               )
+
+        it "waits seams on a shard planned after it, with no --after" $ \world -> do
+            atShards world
+            _ <- succeeded =<< state world ["shard", "drop", "ui"]
+            _ <- succeeded =<< addShard world "ui" ["src/Ui.hs"] []
+            _ <- succeeded =<< planShards world
+            first <- spawnsAdvised world
+
+            first
+                `shouldBe` [ "SPAWN house-rules-reviewer --reviewer house-rules@ui background: no"
+                           , "SPAWN blockers-reviewer --reviewer blockers@ui background: no"
+                           , "SPAWN house-rules-reviewer --reviewer house-rules@api background: no"
+                           , "SPAWN blockers-reviewer --reviewer blockers@api background: no"
+                           ]
+
+        it
+            "refuses a shard covering more files of the diff than a shard holds, its fix splitting it"
+            $ \world -> do
+                let files = ["src/F" <> Text.pack (show n) <> ".hs" | n <- [1 .. 13 :: Int]]
+                atPlanWithDiff "balanced" world files
+                refused <- addShard world "core" ["src"] []
+
+                (refused.code, refused.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state shard: core - it covers 13 files of the diff, past the 12 a reviewer reads whole: "
+                                        <> Text.unwords files
+                                   , "fix: state shard add core --title 'the core' --why 'it changes' "
+                                        <> Text.unwords (map (\file -> "--assign '" <> file <> "'") (take 12 files))
+                                        <> "  # its first 12; then another shard for the rest, 12 files at most each"
+                                   ]
+                               )
+
+        it
+            "refuses seams after named shards, and a shard after seams, each fix dropping the edge"
+            $ \world -> do
+                atShards world
+                _ <- succeeded =<< state world ["shard", "drop", "seams"]
+                seamsAfter <- addShard world "seams" ["src/Wire.hs"] ["api"]
+                afterSeams <- addShard world "wire" ["src/Wire.hs"] ["api", "seams"]
+
+                map (\ran -> (ran.code, ran.err)) [seamsAfter, afterSeams]
+                    `shouldBe` [
+                                   ( 2
+                                   ,
+                                       [ "state shard: seams - it waits on every other shard already, so it names no --after"
+                                       , "fix: state shard add seams --title 'the seams' --why 'it changes' --assign 'src/Wire.hs'  # without --after"
+                                       ]
+                                   )
+                               ,
+                                   ( 2
+                                   ,
+                                       [ "state shard: wire - shard seams waits on every other shard, so none waits on it"
+                                       , "fix: state shard add wire --title 'the wire' --why 'it changes' --assign 'src/Wire.hs' --after api  # without seams in --after"
+                                       ]
+                                   )
+                               ]
 
         it "refuses a plan past the reviewer cap at its Fuel" $ \world -> do
             atShardsAt "low" world
@@ -453,16 +515,20 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 ["--changes-model", "--changes-tests"]
                 "state record: review_plan.done - its plants leave 16 live reviewers, past the cap of 8 at the run's Fuel"
 
-        it "refuses to drop a shard another waits on" $ \world -> do
-            atShards world
-            refused <- state world ["shard", "drop", "api"]
+        it
+            "refuses to drop a shard another waits on, and drops one seams alone waits on"
+            $ \world -> do
+                atShards world
+                _ <- succeeded =<< addShard world "wire" ["src/Wire.hs"] ["api"]
+                refused <- state world ["shard", "drop", "api"]
+                _ <- succeeded =<< state world ["shard", "drop", "ui"]
 
-            (refused.code, take 1 refused.err)
-                `shouldBe` ( 2
-                           ,
-                               [ "state shard: api - these shards wait on it: seams. A shard is dropped once none waits on it"
-                               ]
-                           )
+                (refused.code, take 1 refused.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state shard: api - these shards wait on it: wire. A shard is dropped once none waits on it"
+                                   ]
+                               )
 
         it "refuses, on a regroup, to drop a shard its planted reviewers sit on" $ \world -> do
             atShards world
@@ -631,7 +697,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 atShards world
                 for_ ["seams", "ui", "api"] $ \shard -> succeeded =<< state world ["shard", "drop", shard]
                 _ <- succeeded =<< addShard world "api" ["src/Api.hs", "src/Ui.hs"] []
-                _ <- succeeded =<< addShard world "seams" ["src/Wire.hs"] ["api"]
+                _ <- succeeded =<< addShard world "seams" ["src/Wire.hs"] []
                 _ <- succeeded =<< planShards world
                 spawnReviewer world "a1" "blockers@api"
                 _ <-
@@ -885,7 +951,7 @@ atPlanWithRequirements world = do
     addRequirements world
 
 {- | At @review_plan@ with R1 and R2 and a gathered diff of three files:
-shards api and ui, and seams after both.
+shards api and ui, and seams, which waits on both.
 -}
 atShards :: IORef World -> IO ()
 atShards = atShardsAt "balanced"
@@ -893,6 +959,17 @@ atShards = atShardsAt "balanced"
 -- | 'atShards' at this Fuel.
 atShardsAt :: Text -> IORef World -> IO ()
 atShardsAt fuel world = do
+    atPlanWithDiff fuel world ["src/Api.hs", "src/Ui.hs", "src/Wire.hs"]
+    for_
+        [ ("api", ["src/Api.hs"])
+        , ("ui", ["src/Ui.hs"])
+        , ("seams", ["src/Wire.hs"])
+        ]
+        $ \(shard, assigned) -> succeeded =<< addShard world shard assigned []
+
+-- | At @review_plan@ at this Fuel with R1 and R2 and a gathered diff of these files, each modified.
+atPlanWithDiff :: Text -> IORef World -> [Text] -> IO ()
+atPlanWithDiff fuel world files = do
     _ <- atPlanAt fuel world ["--pr", prUrl]
     addRequirements world
     editLog
@@ -904,17 +981,11 @@ atShardsAt fuel world = do
                     Log.Diff
                         { headSha = Nothing
                         , lastPosted = Nothing
-                        , files = map changed ["src/Api.hs", "src/Ui.hs", "src/Wire.hs"]
+                        , files = map changed files
                         }
                 )
             )
         )
-    for_
-        [ ("api", ["src/Api.hs"], [])
-        , ("ui", ["src/Ui.hs"], [])
-        , ("seams", ["src/Wire.hs"], ["api", "ui"])
-        ]
-        $ \(shard, assigned, after) -> succeeded =<< addShard world shard assigned after
   where
     changed file = Log.DiffFile (Review.path file) Log.Modified False [Hunk 1 1]
 

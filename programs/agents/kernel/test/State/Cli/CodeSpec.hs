@@ -8,6 +8,7 @@ import Data.Char (isAsciiLower)
 import Data.Foldable (toList)
 import Data.List (nub)
 import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -60,6 +61,7 @@ import State.Run.EventGen (
     runId,
     shardId,
     sliceId,
+    titled,
     uri,
  )
 import State.Run.Fold (Barred (..), Break (..), Refusal (..), RunState (..))
@@ -484,7 +486,18 @@ constructorSamples given =
         , ReviewRefused (Log.Unassigned (Review.path "src/Api.hs" :| []))
         , ReviewRefused (Log.Unmatched (Review.path "src/Gone.hs" :| []))
         , ReviewRefused
-            (Log.SeamsLacks (shardId "ui" :| []) (shardId "api" :| [shardId "ui"]))
+            ( Log.SeamsMissing
+                (shardOf "api" ["src/Api.hs"] [] :| [shardOf "ui" ["src/Ui.hs"] []])
+            )
+        , ReviewRefused (Log.SeamsAfter (shardOf "seams" ["src/Wire.hs"] ["api", "ui"]))
+        , ReviewRefused (Log.AfterSeams (shardOf "ui" ["src/Ui.hs"] ["api", "seams"]))
+        , ReviewRefused
+            ( Log.ShardTooLarge
+                (shardOf "api" ["src"] [])
+                ( Review.path "src/F1.hs"
+                    :| [Review.path ("src/F" <> Text.pack (show n) <> ".hs") | n <- [2 .. 13 :: Int]]
+                )
+            )
         , ReviewRefused (Log.GatheredTwice (Log.BodyOf Log.Risk))
         , ReviewRefused (Log.GatherIncomplete (Log.DiffIndexKind :| []))
         , ReviewRefused (Log.NotThisRound (Review.findingId "2.blockers.1"))
@@ -553,3 +566,14 @@ requirement = requirementId 1
 
 epic :: EpicName
 epic = epicNamed "auth"
+
+-- | A shard under this id, assigning these paths, after these shards.
+shardOf :: Text -> [Text] -> [Text] -> Log.Shard
+shardOf id' assigned after =
+    Log.Shard
+        (shardId id')
+        (titled ("the " <> id'))
+        (titled "its files change together")
+        (Review.path <$> NonEmpty.fromList assigned)
+        []
+        (map shardId after)

@@ -14,6 +14,9 @@ module State.Review.Log (
     gathered,
     gatherComplete,
     planned,
+    plannable,
+    maxShardFiles,
+    waitsOn,
     shardDropped,
     planHolds,
     unassigned,
@@ -152,10 +155,18 @@ data Refusal
       Unassigned (NonEmpty Path)
     | -- | A plan assigning these paths, which cover no file of the diff.
       Unmatched (NonEmpty Path)
-    | {- | A plan of two or more shards whose 'seamsShard' waits on none of
-      @lacking@, or that has none: it waits on every other shard, @others@.
+    | -- | A plan of these two or more shards with no 'seamsShard', which would wait on them all.
+      SeamsMissing (NonEmpty Shard)
+    | {- | A 'seamsShard' planned after named shards: it waits on every other
+      shard already ('waitsOn'), so it names none.
       -}
-      SeamsLacks {lacking :: NonEmpty ShardId, others :: NonEmpty ShardId}
+      SeamsAfter Shard
+    | -- | A shard planned after 'seamsShard', which waits on it: a cycle.
+      AfterSeams Shard
+    | {- | A shard covering these files of the diff, none generated, more
+      than 'maxShardFiles': its reviewers could not read them all.
+      -}
+      ShardTooLarge Shard (NonEmpty Path)
     | {- | A review that reads the diff whole and in planned shards: a
       whole-diff read or finding once a shard is planned, or a shard planned
       after one.
@@ -196,8 +207,9 @@ gatherComplete log' =
 
 {- | A shard joins the plan, after shards the plan holds, unless a file was
 read or a finding raised in the whole diff. The same shard again is a
-no-op. As each waits only on shards planned before it, the plan has no
-cycle.
+no-op. As each waits only on shards planned before it, and 'seamsShard' on
+every other ('waitsOn') while 'plannable' keeps it out of any @after@, the
+plan has no cycle.
 -}
 planned :: Shard -> ReviewLog -> Either Refusal ReviewLog
 planned shard log'
@@ -211,13 +223,55 @@ planned shard log'
         any ((== WholeDiff) . (.shard)) (Map.keys log'.coverage)
             || any ((== ThisRound WholeDiff) . (.raisedIn)) log'.found
 
+{- | Refused for a shard @state shard add@ must not plan: a 'seamsShard'
+after named shards, a shard after 'seamsShard', or one covering more than
+'maxShardFiles' files of the gathered diff. Checked as the shard is added,
+never in the fold, so an older log, whose seams named its @--after@ and
+whose shards held any number of files, replays.
+-}
+plannable :: Shard -> ReviewLog -> Either Refusal ()
+plannable shard log'
+    | shard.id == seamsShard, not (null shard.after) = Left (SeamsAfter shard)
+    | seamsShard `elem` shard.after = Left (AfterSeams shard)
+    | otherwise = case nonEmpty covered of
+        Just files | length files > maxShardFiles -> Left (ShardTooLarge shard files)
+        _ -> Right ()
+  where
+    covered =
+        [ file.path
+        | file <- diffFiles log'
+        , not file.generated
+        , any (`covers` file.path) shard.assigned
+        ]
+
+{- | The most files of the diff a shard covers: a reviewer reads its whole
+shard within its tool-call budget and still follows related code.
+-}
+maxShardFiles :: Int
+maxShardFiles = 12
+
+{- | The shards a planned shard waits on: every other planned one for
+'seamsShard', whatever @after@ an older kernel stored for it, else its own
+@after@. Derived, so seams waits on a shard planned after it too.
+-}
+waitsOn :: Map ShardId Shard -> Shard -> [ShardId]
+waitsOn plan shard
+    | shard.id == seamsShard = filter (/= seamsShard) (Map.keys plan)
+    | otherwise = shard.after
+
 {- | The shard leaves the plan, refused while another waits on it or any of
 these live reviewers' slots sits on it. Dropping one the plan lacks holds
-already.
+already. 'seamsShard' never holds a drop back: it waits on whatever shards
+remain.
 -}
 shardDropped :: [Slot] -> ShardId -> ReviewLog -> Either Refusal ReviewLog
 shardDropped live shard log' =
-    case ( nonEmpty [other.id | other <- Map.elems log'.plan, shard `elem` other.after]
+    case ( nonEmpty
+            [ other.id
+            | other <- Map.elems log'.plan
+            , other.id /= seamsShard
+            , shard `elem` other.after
+            ]
          , nonEmpty [slot | slot <- live, slot.shard == Planned shard]
          ) of
         (Just waiting, _) -> Left (ShardNeeded shard waiting)
@@ -226,7 +280,7 @@ shardDropped live shard log' =
 
 {- | The laws a plan of shards keeps as its reviewers are planted: every
 file of the diff in some shard, every path assigned covering a file of it,
-and a plan of two or more ending with 'seamsShard'. A plan of no shard
+and a plan of two or more holding 'seamsShard'. A plan of no shard
 reviews the whole diff, and a review that gathered no diff index has no
 file to cover: each holds. Checked as @review_plan.done@ is recorded, never
 in the fold, so every log replays.
@@ -234,17 +288,16 @@ in the fold, so every log replays.
 planHolds :: ReviewLog -> Either Refusal ()
 planHolds log' = case Map.elems log'.plan of
     [] -> Right ()
-    shards@(_ : _) -> diffCovered shards *> seamsLast
+    shards@(first : rest) -> diffCovered shards *> seamsPlanned (first :| rest)
   where
     diffCovered shards = case diffOf log' of
         Just diff ->
             refusedFor Unmatched (unmatched diff.files shards)
                 *> refusedFor Unassigned (unassigned diff.files shards)
         Nothing -> Right ()
-    seamsLast = case (seamsLacks log'.plan, nonEmpty (Map.keys (Map.delete seamsShard log'.plan))) of
-        (lacking : more, Just others) -> Left (SeamsLacks (lacking :| more) others)
-        ([], _) -> Right ()
-        (_ : _, Nothing) -> Right ()
+    seamsPlanned shards = case shards of
+        _ :| _ : _ | seamsShard `notElem` fmap (.id) shards -> Left (SeamsMissing shards)
+        _ -> Right ()
     refusedFor refusal = maybe (Right ()) (Left . refusal) . nonEmpty
 
 {- | The files of the diff, none generated, that no shard's assigned path
@@ -266,19 +319,6 @@ unmatched files shards =
     , assigned <- toList shard.assigned
     , not (any (covers assigned . (.path)) files)
     ]
-
-{- | The shards 'seamsShard' does not wait on, in a plan of two or more:
-every other shard when the plan has none.
--}
-seamsLacks :: Map ShardId Shard -> [ShardId]
-seamsLacks plan
-    | Map.size plan < 2 = []
-    | otherwise =
-        [ shard
-        | shard <- Map.keys plan
-        , shard /= seamsShard
-        , shard `notElem` maybe [] (.after) (Map.lookup seamsShard plan)
-        ]
 
 {- | An assigned path covers a file: the file itself, or a directory
 holding it, at a @/@ boundary as a git pathspec does, so @api@ covers
@@ -309,8 +349,9 @@ shardOrder log' =
         ( concatMap
             flattenSCC
             ( stronglyConnComp
-                [ ((Planned shard.id, map Planned shard.after), shard.id, shard.after)
+                [ ((Planned shard.id, map Planned waits), shard.id, waits)
                 | shard <- Map.elems log'.plan
+                , let waits = waitsOn log'.plan shard
                 ]
             )
         ) of
