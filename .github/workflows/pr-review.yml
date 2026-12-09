@@ -319,8 +319,31 @@ jobs:
             fi
           done
 
+      # models.tsv: each OpenCode session's agent, model, tokens and cost.
+      # The agents could have planted a trap in opencode.db or HOME, so the
+      # query runs before the fresh post.py checkout, with no secret and no
+      # GITHUB_* file to write. The runner's sqlite3 runs with no init file,
+      # and -safe denies it writefile() and shell commands. Opened read-write,
+      # it checkpoints the WAL into the db the debug artifact uploads.
+      - name: Query the models of the agents
+        if: always() && inputs.debug && steps.review.outcome != 'skipped'
+        continue-on-error: true
+        run: |
+          debug="$RUNNER_TEMP/pr-review-debug"
+          mkdir -p "$debug"
+          # Its output stays out of the public log, as the review's does.
+          env -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STATE -u GITHUB_STEP_SUMMARY \
+            /usr/bin/sqlite3 -init /dev/null -safe -batch -bail -header -separator "$(printf '\t')" \
+            "$HOME/.opencode-kategory-review/data/opencode/opencode.db" \
+            'SELECT id, parent_id, agent, model, tokens_input, tokens_output, tokens_reasoning,
+              tokens_cache_read, tokens_cache_write, cost, time_created, time_updated
+            FROM session ORDER BY time_created' \
+            </dev/null >"$debug/models.tsv" 2>"$debug/models.log" ||
+            { echo '::error::The models.tsv query on opencode.db failed.'; exit 1; }
+
       # A fresh post.py: the agents could write to any file they reach, the
-      # workspace included. It replaces the pull request's checkout.
+      # workspace included. It replaces the pull request's checkout. No step
+      # after it runs code the agents could have touched.
       - if: always() && steps.review.outcome != 'skipped'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -366,31 +389,20 @@ jobs:
           retention-days: 14
 
       # Its own redact call and artifact, so a leak here never blocks the
-      # review's artifact or its post. models.tsv is each OpenCode session's
-      # agent, model, tokens and cost.
+      # review's artifact or its post. Debug is best effort: its steps never
+      # fail the job, which would skip the post.
       - name: Stage and redact the debug data
         id: debug
         if: always() && inputs.debug && steps.review.outcome != 'skipped'
+        continue-on-error: true
         env:
           API_KEY: ${{ secrets.api-key }}
           GH_TOKEN: ${{ github.token }}
           CACHIX_AUTH_TOKEN: ${{ secrets.cachix-auth-token }}
-          TOOL_REPO: ${{ steps.tool.outputs.repo }}
-          TOOL_SHA: ${{ steps.tool.outputs.sha }}
           PRIVATE: ${{ github.event.repository.private }}
         run: |
           home="$HOME/.opencode-kategory-review"
           debug="$RUNNER_TEMP/pr-review-debug"
-          mkdir -p "$debug"
-          # Its output stays out of the public log, as the review's does.
-          if ! nix run "github:$TOOL_REPO/$TOOL_SHA#review" -- db --format tsv \
-            'SELECT id, parent_id, agent, model, tokens_input, tokens_output, tokens_reasoning,
-              tokens_cache_read, tokens_cache_write, cost, time_created, time_updated
-            FROM session ORDER BY time_created' \
-            </dev/null >"$debug/models.tsv" 2>"$debug/models.log"; then
-            echo '::error::The models.tsv query on opencode.db failed.'
-            exit 1
-          fi
           found=()
           for path in "$home/data/opencode/opencode.db" "$home/data/opencode/log" \
             "$home/state/state/bindings" "$debug/models.tsv" "$debug/models.log"; do
@@ -409,6 +421,7 @@ jobs:
 
       # upload-artifact leaves out hidden files, such as a dotfile in a log dir.
       - if: always() && steps.debug.outcome == 'success'
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pr-review-debug-${{ inputs.pr }}-${{ github.run_attempt }}

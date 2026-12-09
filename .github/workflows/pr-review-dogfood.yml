@@ -38,8 +38,11 @@ jobs:
     uses: ./.github/workflows/pr-review.yml # zizmor: ignore[self-repository]
     with:
       pr: ${{ inputs.pr }}
+      # A dispatch hands a number input on as a string, which the callee's
+      # number input rejects: fromJSON restores the type. A boolean arrives
+      # typed.
       debug: ${{ inputs.debug }}
-      budget-minutes: ${{ inputs.budget-minutes }}
+      budget-minutes: ${{ fromJSON(inputs.budget-minutes) }}
     # Only the one key, never `secrets: inherit`.
     secrets:
       api-key: ${{ secrets.DEEPSEEK_API_KEY }}
