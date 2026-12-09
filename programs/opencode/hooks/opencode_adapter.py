@@ -86,6 +86,7 @@ from agent_hook import (
     AgentStop,
     Allow,
     BeforeTool,
+    Caller,
     CallId,
     ContextSize,
     Deny,
@@ -100,11 +101,13 @@ from agent_hook import (
     PromptExpansion,
     ProviderName,
     Role,
+    Root,
     SessionEnded,
     SessionId,
     SessionStart,
     SkillName,
     Source,
+    Spawned,
     Tool,
     Usage,
     Verdict,
@@ -242,8 +245,7 @@ def table_tools(entry: Json) -> list[Json]:
 def parse_opencode(payload: Json, tools: ToolNames) -> Asked:
     match payload:
         case {"directory": str(directory)}:
-            session, agent = parse_caller(payload)
-            led = started_as(payload)
+            session, caller = parse_caller(payload)
             cwd = Path(directory)
         case _:
             raise ValueError("the envelope is no object with a directory")
@@ -262,14 +264,13 @@ def parse_opencode(payload: Json, tools: ToolNames) -> Asked:
             called = BeforeTool(
                 session,
                 tool_cwd(cwd, tool, args),
-                agent,
+                caller,
                 tool,
                 neutral_input(tool, args),
                 tuple(as_str(command) for command in history)
                 if tool == Tool.SHELL
                 else (),
                 harness=HARNESS,
-                lead_role=led,
                 call=CallId(call),
             )
             return with_model(
@@ -290,13 +291,12 @@ def parse_opencode(payload: Json, tools: ToolNames) -> Asked:
             ran = AfterTool(
                 session,
                 tool_cwd(cwd, tool, args),
-                agent,
+                caller,
                 tool,
                 neutral_input(tool, args),
                 output,
                 context_size(tokens),
                 harness=HARNESS,
-                lead_role=led,
                 call=CallId(call),
             )
             return tool_ran(ran, output.get("output"), running_ids(running), spent)
@@ -313,7 +313,7 @@ def parse_opencode(payload: Json, tools: ToolNames) -> Asked:
             still = running_ids(running)
             asked = model_ref(model)
             return started(
-                session, cwd, agent, led, asked, first=first, created=created
+                session, cwd, caller, asked, first=first, created=created
             ) + tuple(
                 event
                 for result in background_results(parts)
@@ -333,15 +333,14 @@ def parse_opencode(payload: Json, tools: ToolNames) -> Asked:
                 PromptExpansion(
                     session,
                     cwd,
-                    agent,
+                    caller,
                     SkillName(command),
                     None,
                     harness=HARNESS,
-                    lead_role=led,
                 ),
             )
         case {"hook": "idle", "running": list() as running}:
-            return idled(session, cwd, agent, led, running_ids(running))
+            return idled(session, cwd, caller, running_ids(running))
         case _:
             raise ValueError(
                 "not a before, after, message, command or idle envelope with its fields"
@@ -372,30 +371,24 @@ def tool_ran(
             return (ran,)
 
 
-def parse_caller(payload: JsonObject) -> tuple[SessionId, Agent | None]:
-    """The neutral session is the root's; the lead is no agent, and a child is
-    the agent its own session id names, of the role its agent name gives."""
-    match payload:
-        case {"sessionID": str(own), "rootID": str(root)} if own == root:
-            return SessionId(root), None
-        case {"sessionID": str(own), "rootID": str(root), "agent": str(role)}:
-            return SessionId(root), Agent(AgentId(own), Role(role))
-        case {"sessionID": str(own), "rootID": str(root), "agent": None}:
-            return SessionId(root), Agent(AgentId(own), None)
-        case _:
-            raise ValueError("the envelope names no sessionID, rootID and agent")
-
-
-def started_as(payload: JsonObject) -> Role | None:
-    """The agent the lead runs as, from its first message on (`opencode run
-    --agent`, else the default one); None for a child's envelope."""
+def parse_caller(payload: JsonObject) -> tuple[SessionId, Caller]:
+    """The neutral session is the root's. The lead is the root, of the agent
+    it runs as from its first message on (`opencode run --agent`, else the
+    default one); a child is the agent its own session id names, of the role
+    its agent name gives."""
     match payload:
         case {"sessionID": str(own), "rootID": str(root), "agent": str(role)} if (
             own == root
         ):
-            return Role(role)
+            return SessionId(root), Root(Role(role))
+        case {"sessionID": str(own), "rootID": str(root)} if own == root:
+            return SessionId(root), Root(None)
+        case {"sessionID": str(own), "rootID": str(root), "agent": str(role)}:
+            return SessionId(root), Spawned(Agent(AgentId(own), Role(role)))
+        case {"sessionID": str(own), "rootID": str(root), "agent": None}:
+            return SessionId(root), Spawned(Agent(AgentId(own), None))
         case _:
-            return None
+            raise ValueError("the envelope names no sessionID, rootID and agent")
 
 
 def vendor_free(tools: ToolNames, name: str) -> Tool:
@@ -500,8 +493,7 @@ def model_ref(ref: Json) -> Model | None:
 def started(  # noqa: PLR0913 - each a fact of the message that starts it
     session: SessionId,
     cwd: Path,
-    agent: Agent | None,
-    lead_role: Role | None,
+    caller: Caller,
     model: Model | None,
     *,
     first: bool,
@@ -511,44 +503,28 @@ def started(  # noqa: PLR0913 - each a fact of the message that starts it
     lead this process did not see created was resumed. OpenCode has no hook
     after a compaction, so no start is a compact one. Its hooks name no
     transcript."""
-    match first, agent:
+    match first, caller:
         case False, _:
             return ()
-        case True, None:
+        case True, Root():
             source = Source.STARTUP if created else Source.RESUME
-            return (
-                SessionStart(
-                    session,
-                    cwd,
-                    None,
-                    source,
-                    HARNESS,
-                    None,
-                    model,
-                    lead_role=lead_role,
-                ),
-            )
-        case True, Agent():
+            return (SessionStart(session, cwd, caller, source, HARNESS, None, model),)
+        case True, Spawned(agent=agent):
             return (AgentStart(session, cwd, agent, harness=HARNESS),)
 
 
 def idled(
     session: SessionId,
     cwd: Path,
-    agent: Agent | None,
-    lead_role: Role | None,
+    caller: Caller,
     running: tuple[AgentId, ...],
 ) -> tuple[Event, ...]:
     """Only the lead going idle is a stop: a child stops when its result
     reaches its parent (task_ended)."""
-    match agent:
-        case None:
-            return (
-                AgentStop(
-                    session, cwd, None, running, harness=HARNESS, lead_role=lead_role
-                ),
-            )
-        case Agent():
+    match caller:
+        case Root():
+            return (AgentStop(session, cwd, caller, running, harness=HARNESS),)
+        case Spawned():
             return ()
 
 
@@ -669,26 +645,26 @@ def task_ended(  # noqa: PLR0913 - each a fact of the envelope its events carry
         case Running():
             return ()
         case Completed(child=child, text=text):
-            agent = Agent(child, role)
+            caller = Spawned(Agent(child, role))
             usage = spent_usage(spent, child)
             return (
                 BeforeTool(
                     session,
                     cwd,
-                    agent,
+                    caller,
                     Tool.HANDBACK,
                     {"message": text},
                     harness=HARNESS,
                     usage=usage,
                 ),
-                AgentStop(session, cwd, agent, still, harness=HARNESS, usage=usage),
+                AgentStop(session, cwd, caller, still, harness=HARNESS, usage=usage),
             )
         case Failed(child=child):
             return (
                 AgentStop(
                     session,
                     cwd,
-                    Agent(child, role),
+                    Spawned(Agent(child, role)),
                     still,
                     harness=HARNESS,
                     usage=spent_usage(spent, child),

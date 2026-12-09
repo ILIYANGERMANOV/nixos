@@ -30,10 +30,12 @@ from agent_hook import (
     PromptExpansion,
     ProviderName,
     Role,
+    Root,
     SessionId,
     SessionStart,
     SkillName,
     Source,
+    Spawned,
     Tool,
     Usage,
     Verdict,
@@ -76,6 +78,7 @@ SESSION = SessionId(LEAD)
 WORKER = Agent(AgentId(CHILD), Role("implementer"))
 # The agent the lead's envelopes name: OpenCode's default one.
 BUILD = Role("build")
+BUILD_LEAD = Root(BUILD)
 CALLED = CallId(CALL)
 
 
@@ -192,11 +195,10 @@ def test_a_tool_call_takes_its_vendor_free_name_and_claude_shaped_input(
     assert parse_opencode(before(tool, args), TOOLS) == BeforeTool(
         SESSION,
         CWD,
-        None,
+        BUILD_LEAD,
         neutral,
         named,
         harness=HARNESS,
-        lead_role=BUILD,
         call=CALLED,
     )
 
@@ -207,12 +209,11 @@ def test_a_shell_call_carries_the_sessions_earlier_commands() -> None:
     assert parse_opencode(payload, TOOLS) == BeforeTool(
         SESSION,
         CWD,
-        None,
+        BUILD_LEAD,
         Tool.SHELL,
         {"command": "gh run view 7"},
         ("ls", "gh run view 7"),
         harness=HARNESS,
-        lead_role=BUILD,
         call=CALLED,
     )
 
@@ -239,14 +240,14 @@ def test_a_child_sessions_call_is_its_agents_in_the_root_session() -> None:
     event = parse_opencode(in_child(before("bash", {"command": "ls"})), TOOLS)
 
     assert isinstance(event, BeforeTool)
-    assert (event.session, event.agent) == (SESSION, WORKER)
+    assert (event.session, event.caller) == (SESSION, Spawned(WORKER))
 
 
 def test_a_child_whose_agent_is_not_yet_known_has_no_role() -> None:
     event = parse_opencode(in_child(before("bash", {"command": "ls"}), None), TOOLS)
 
     assert isinstance(event, BeforeTool)
-    assert event.agent == Agent(AgentId(CHILD), None)
+    assert event.caller == Spawned(Agent(AgentId(CHILD), None))
 
 
 # ---- A spawn's model -------------------------------------------------------------------
@@ -339,13 +340,12 @@ def test_a_shell_result_is_its_stdout_with_the_context_size() -> None:
         AfterTool(
             SESSION,
             CWD,
-            None,
+            BUILD_LEAD,
             Tool.SHELL,
             {"command": "state init --task t1"},
             {"stdout": "run 0a1b2c3d\n"},
             ContextSize(300_500, 298_000),
             harness=HARNESS,
-            lead_role=BUILD,
             call=CALLED,
         ),
     )
@@ -358,12 +358,11 @@ def test_another_tools_result_is_opencodes_own() -> None:
         AfterTool(
             SESSION,
             CWD,
-            None,
+            BUILD_LEAD,
             Tool.OTHER,
             {"pattern": "*"},
             {"title": "t", "output": "a.py", "metadata": {}},
             harness=HARNESS,
-            lead_role=BUILD,
             call=CALLED,
         ),
     )
@@ -380,18 +379,24 @@ def test_a_finished_task_hands_its_last_reply_back_then_stops_then_binds() -> No
 
     assert parse_opencode(payload, TOOLS) == (
         BeforeTool(
-            SESSION, CWD, WORKER, Tool.HANDBACK, {"message": reply}, harness=HARNESS
+            SESSION,
+            CWD,
+            Spawned(WORKER),
+            Tool.HANDBACK,
+            {"message": reply},
+            harness=HARNESS,
         ),
-        AgentStop(SESSION, CWD, WORKER, (AgentId("ses_other"),), harness=HARNESS),
+        AgentStop(
+            SESSION, CWD, Spawned(WORKER), (AgentId("ses_other"),), harness=HARNESS
+        ),
         AfterTool(
             SESSION,
             CWD,
-            None,
+            BUILD_LEAD,
             Tool.DELEGATE,
             SPAWN_ARGS,
             {"agentId": CHILD},
             harness=HARNESS,
-            lead_role=BUILD,
             call=CALLED,
         ),
     )
@@ -477,8 +482,8 @@ def test_a_failed_task_stops_with_no_hand_back() -> None:
     payload = after("task", SPAWN_ARGS, task_output("error", "boom"))
 
     match parse_opencode(payload, TOOLS):
-        case (AgentStop(agent=agent, running=()), AfterTool()):
-            assert agent == WORKER
+        case (AgentStop(caller=caller, running=()), AfterTool()):
+            assert caller == Spawned(WORKER)
         case other:
             pytest.fail(f"not a stop then an afterTool: {other!r}")
 
@@ -502,12 +507,11 @@ def test_the_leads_first_message_starts_an_opencode_session_with_no_transcript(
         SessionStart(
             SESSION,
             CWD,
-            None,
+            BUILD_LEAD,
             source,
             Harness("opencode"),
             None,
             None,
-            lead_role=BUILD,
         ),
     )
 
@@ -520,12 +524,11 @@ def test_the_leads_first_message_starts_the_session_on_the_model_it_asks_for() -
         SessionStart(
             SESSION,
             CWD,
-            None,
+            BUILD_LEAD,
             Source.STARTUP,
             HARNESS,
             None,
             Model(ModelId("glm-5"), ProviderName("zai")),
-            lead_role=BUILD,
         ),
     )
 
@@ -553,12 +556,12 @@ def test_a_background_tasks_end_in_the_parents_message_hands_back_and_stops() ->
         BeforeTool(
             SESSION,
             CWD,
-            WORKER,
+            Spawned(WORKER),
             Tool.HANDBACK,
             {"message": "READY abc"},
             harness=HARNESS,
         ),
-        AgentStop(SESSION, CWD, WORKER, (), harness=HARNESS),
+        AgentStop(SESSION, CWD, Spawned(WORKER), (), harness=HARNESS),
     )
 
 
@@ -579,20 +582,17 @@ def test_a_command_expands_a_skill() -> None:
         PromptExpansion(
             SESSION,
             CWD,
-            None,
+            BUILD_LEAD,
             SkillName("engineer"),
             None,
             harness=HARNESS,
-            lead_role=BUILD,
         ),
     )
 
 
 def test_the_root_going_idle_stops_the_lead_with_its_running_children() -> None:
     assert parse_opencode(envelope("idle", running=[CHILD]), TOOLS) == (
-        AgentStop(
-            SESSION, CWD, None, (AgentId(CHILD),), harness=HARNESS, lead_role=BUILD
-        ),
+        AgentStop(SESSION, CWD, BUILD_LEAD, (AgentId(CHILD),), harness=HARNESS),
     )
 
 
@@ -600,16 +600,16 @@ def test_a_lead_run_as_a_role_is_still_the_lead_and_names_it() -> None:
     payload = before("bash", {"command": "ls"}) | {"agent": "review-lead"}
 
     match parse_opencode(payload, TOOLS):
-        case BeforeTool(agent=agent, lead_role=role):
-            assert (agent, role) == (None, Role("review-lead"))
+        case BeforeTool(caller=caller):
+            assert caller == Root(Role("review-lead"))
         case asked:
             raise AssertionError(asked)
 
 
 def test_a_child_agent_names_its_own_role_not_a_lead_role() -> None:
     match parse_opencode(in_child(before("bash", {"command": "ls"})), TOOLS):
-        case BeforeTool(agent=agent, lead_role=role):
-            assert (agent, role) == (WORKER, None)
+        case BeforeTool(caller=caller):
+            assert caller == Spawned(WORKER)
         case asked:
             raise AssertionError(asked)
 
@@ -686,11 +686,10 @@ def test_a_patch_of_one_file_is_an_edit_of_it(lines: list[str]) -> None:
     assert parse_opencode(before("apply_patch", args), TOOLS) == BeforeTool(
         SESSION,
         CWD,
-        None,
+        BUILD_LEAD,
         Tool.EDIT,
         args | {"file_path": "notes.md"},
         harness=HARNESS,
-        lead_role=BUILD,
         call=CALLED,
     )
 
@@ -711,11 +710,10 @@ def test_a_patch_of_several_files_or_none_is_an_edit_of_no_one_file(
     assert parse_opencode(before("apply_patch", args), TOOLS) == BeforeTool(
         SESSION,
         CWD,
-        None,
+        BUILD_LEAD,
         Tool.EDIT,
         args,
         harness=HARNESS,
-        lead_role=BUILD,
         call=CALLED,
     )
 

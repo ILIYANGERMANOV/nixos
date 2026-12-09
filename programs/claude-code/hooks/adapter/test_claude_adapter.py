@@ -37,11 +37,13 @@ from agent_hook import (
     Observed,
     PromptExpansion,
     Role,
+    Root,
     SessionEnded,
     SessionId,
     SessionStart,
     SkillName,
     Source,
+    Spawned,
     Tool,
     Usage,
     Verdict,
@@ -403,7 +405,7 @@ def test_a_session_start_reads_its_source_transcript_and_model() -> None:
     assert parse_claude(SESSION_START, TOOLS, NO_TRANSCRIPT) == SessionStart(
         SessionId("abc123"),
         Path("/work/repo"),
-        None,
+        Root(None),
         Source.COMPACT,
         Harness("claude-code"),
         Path("/home/u/.claude/projects/p/abc123.jsonl"),
@@ -426,7 +428,7 @@ def test_a_cleared_session_starts_in_its_new_session() -> None:
     assert parse_claude(payload, TOOLS, NO_TRANSCRIPT) == SessionStart(
         SessionId(cleared),
         Path("/work/repo"),
-        None,
+        Root(None),
         Source.CLEAR,
         Harness("claude-code"),
         Path(transcript),
@@ -464,7 +466,7 @@ def test_a_recorded_typed_skill_is_its_command_name(payload: JsonObject) -> None
     assert parse_claude(payload, TOOLS, NO_TRANSCRIPT) == PromptExpansion(
         SessionId(cast("str", payload["session_id"])),
         Path(cast("str", payload["cwd"])),
-        None,
+        Root(None),
         SkillName(cast("str", payload["command_name"])),
         cast("str", payload["command_args"]),
         harness=HARNESS,
@@ -499,9 +501,11 @@ def test_a_recorded_subagent_stop_is_that_subagent_stopping(
     event = parse_claude(payload, TOOLS, NO_TRANSCRIPT)
 
     assert isinstance(event, AgentStop)
-    assert event.agent == Agent(
-        AgentId(cast("str", payload["agent_id"])),
-        Role(cast("str", payload["agent_type"])),
+    assert event.caller == Spawned(
+        Agent(
+            AgentId(cast("str", payload["agent_id"])),
+            Role(cast("str", payload["agent_type"])),
+        )
     )
 
 
@@ -528,14 +532,14 @@ def test_a_recorded_stop_is_the_lead_stopping(payload: JsonObject) -> None:
     event = parse_claude(payload, TOOLS, NO_TRANSCRIPT)
 
     assert isinstance(event, AgentStop)
-    assert event.agent is None
+    assert event.caller == Root(None)
 
 
 def test_the_leads_stop_has_no_agent_and_its_running_background_agents() -> None:
     assert parse_claude(LEAD_STOP, TOOLS, NO_TRANSCRIPT) == AgentStop(
         SessionId("abc123"),
         Path("/work/repo"),
-        None,
+        Root(None),
         (AgentId("b1"),),
         harness=HARNESS,
         transcript=MAIN_TRANSCRIPT,
@@ -548,7 +552,7 @@ def test_a_stop_with_no_background_tasks_has_none_running() -> None:
     assert parse_claude(payload, TOOLS, NO_TRANSCRIPT) == AgentStop(
         SessionId("abc123"),
         Path("/work/repo"),
-        None,
+        Root(None),
         (),
         harness=HARNESS,
         transcript=MAIN_TRANSCRIPT,
@@ -580,7 +584,7 @@ def test_a_lead_tool_call_has_no_agent() -> None:
     assert parse_claude(SPAWN, TOOLS, NO_TRANSCRIPT) == BeforeTool(
         SessionId("abc123"),
         Path("/work/repo"),
-        None,
+        Root(None),
         Tool.DELEGATE,
         {
             "description": "Implement slice 1",
@@ -599,7 +603,7 @@ def test_a_subagent_is_its_id_and_its_type_as_role() -> None:
     assert event == BeforeTool(
         SessionId("abc123"),
         Path("/work/repo"),
-        Agent(AgentId("a1b2"), Role("implementer")),
+        Spawned(Agent(AgentId("a1b2"), Role("implementer"))),
         Tool.HANDBACK,
         {"message": "READY commit abc"},
         harness=HARNESS,
@@ -649,13 +653,13 @@ def test_a_tool_with_no_vendor_free_name_is_other() -> None:
 def test_a_subagent_with_no_type_has_no_role(payload: JsonObject) -> None:
     event = parse_claude(payload, TOOLS, NO_TRANSCRIPT)
 
-    assert caller(event) == Agent(AgentId("a1b2"), None)
+    assert caller(event) == Spawned(Agent(AgentId("a1b2"), None))
 
 
 def test_a_subagent_claude_names_no_id_is_a_subagent_with_no_id() -> None:
     event = parse_claude(HANDBACK | {"agent_id": None}, TOOLS, NO_TRANSCRIPT)
 
-    assert caller(event) == Agent(None, None)
+    assert caller(event) == Spawned(Agent(None, None))
 
 
 def every_path_holds(lines: list[JsonObject]) -> Reads:
@@ -696,7 +700,7 @@ def test_a_lead_started_as_an_agent_type_is_still_the_lead_of_that_role(
 ) -> None:
     event = parse_claude(payload | {"agent_type": "review-lead"}, TOOLS, NO_TRANSCRIPT)
 
-    assert caller(event) is None
+    assert caller(event) == Root(Role("review-lead"))
     assert json.loads(emit_event(event))["lead_role"] == "review-lead"
 
 
@@ -1519,7 +1523,7 @@ def test_a_subagents_failed_request_is_its_agent_error_with_claudes_text() -> No
     assert parse_claude(SUBAGENT_FAILED, TOOLS, NO_TRANSCRIPT) == AgentError(
         SessionId("d603f942-1831-4d8a-96c9-4c6bb0af1d7f"),
         Path("/work/probe"),
-        Agent(AgentId("a7574cbf10c57090f"), Role("bad-child")),
+        Spawned(Agent(AgentId("a7574cbf10c57090f"), Role("bad-child"))),
         ErrorKind.INVALID_REQUEST,
         cast("str", SUBAGENT_FAILED["last_assistant_message"]),
         harness=HARNESS,
@@ -1533,7 +1537,7 @@ def test_the_leads_failed_request_is_an_agent_error_of_no_agent() -> None:
     event = parse_claude(LEAD_FAILED, TOOLS, NO_TRANSCRIPT)
 
     assert isinstance(event, AgentError)
-    assert event.agent is None
+    assert event.caller == Root(None)
 
 
 @pytest.mark.parametrize(
