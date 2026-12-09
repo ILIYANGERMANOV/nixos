@@ -434,7 +434,7 @@ many run at once. A slot is one reviewer on one shard.
 | Successors per reviewer | up to 1 | up to 2 | up to 3 |
 | Reviewers in flight | up to 16 | up to 16 | up to 16 |
 | Requirement groups | up to 1 | up to 4 | all |
-| Review agents | `state reviewers`, or the sweep | `state reviewers`, one per group | `state reviewers`, one per group |
+| Review agents | `state reviewers`, one per group unless trivial | `state reviewers`, one per group | `state reviewers`, one per group |
 | Full review of a fix to | data model, auth | data model, auth | interface, data model, auth |
 | Large fix widens on | rewritten history | rewritten history | history, size, file count |
 

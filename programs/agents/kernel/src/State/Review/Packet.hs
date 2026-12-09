@@ -14,7 +14,6 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import State.Review.BodyKind (BodyKind (..))
 import State.Review.Finding (Path, findingIdText, pathText)
 import State.Review.Handback (renderFinding)
 import State.Review.Log (
@@ -152,25 +151,14 @@ sources log'
                 | (kind, (_, source)) <- Map.toList log'.sources
                 ]
 
-{- | A source as the reviewer reads it. What the PR's author or others wrote
-is fenced: the PR's texts, its earlier threads, other PRs and the diff's
-paths. The repo's rules and the researchers' hand-backs are ours.
+{- | A source as the reviewer reads it, every kind fenced: the PR's author
+can write any of them, the repo's rules and the context researchers quote
+from the PR's head included.
 -}
 framed :: SourceKind -> Text -> [Text]
 framed kind text
     | Text.all isSpace text = ["None found."]
-    | otherwise = case kind of
-        DiffIndexKind -> fence
-        BodyOf body -> case body of
-            PrBody -> fence
-            LinkedIssue -> fence
-            SimilarPrs -> fence
-            EarlierThreads -> fence
-            RepoRules -> Text.lines text
-            CodeContext -> Text.lines text
-            Risk -> Text.lines text
-  where
-    fence = Text.lines (fenced (sourceKindText kind) text)
+    | otherwise = Text.lines (fenced (sourceKindText kind) text)
 
 sourceText :: Source -> Text
 sourceText = \case

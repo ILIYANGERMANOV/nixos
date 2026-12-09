@@ -182,7 +182,7 @@ requirement_ungrouped
   fix: state override review_plan "<why>" && state record review_plan.done "<tier>" R1,R2  # one group of every live requirement; with the switches it had
 too_many_groups
   fix: state override review_plan "<why>" && state record review_plan.done "<tier>" R1,R2  # one group of every live requirement; with the switches it had
-swept_alone
+groups_on_trivial
   fix: state override review_plan "<why>" && state record review_plan.done "<tier>"  # with the switches it had
 not_at_fan
   fix: state next

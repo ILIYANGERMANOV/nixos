@@ -2811,10 +2811,10 @@ explain g fuel at = \case
                 "the requirement groups"
                 (tshow count <> " groups, past the cap of " <> tshow cap <> " at the run's Fuel")
                 (regroupFix live)
-    SweptAlone ->
+    GroupsOnTrivial ->
         refused
             "the requirement groups"
-            "a trivial diff at Low is swept alone: no group, no reviewer, you judge every requirement"
+            "a trivial diff at Low takes no group: house-rules reviews it alone and you judge every requirement"
             ( atStep at reviewPlanDone (recordPlan [])
                 `commented` "with the switches it had"
             )
@@ -3400,7 +3400,7 @@ refusalCode =
                 Requirement.Overlapping {} -> "groups_overlap"
                 Requirement.Ungrouped {} -> "requirement_ungrouped"
                 Requirement.TooManyGroups {} -> "too_many_groups"
-            SweptAlone -> "swept_alone"
+            GroupsOnTrivial -> "groups_on_trivial"
             NotAtFan -> "not_at_fan"
             NotVoidable {} -> "not_voidable"
             VoidBreaks {} -> "void_breaks"
