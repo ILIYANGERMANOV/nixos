@@ -1337,6 +1337,7 @@ rejection :: Event.Told -> Maybe NonBlank
 rejection = \case
     Event.Rejected why -> Just why
     Event.Told _ -> Nothing
+    Event.Trimmed _ _ -> Nothing
 
 -- | The run's open gaps, each as @run:seq@ names it.
 openGaps :: RunState -> [EventRef]

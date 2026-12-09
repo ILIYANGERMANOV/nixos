@@ -13,8 +13,10 @@ module State.Review.Handback (
     exampleBlock,
 ) where
 
+import Control.Applicative ((<|>))
 import Control.Monad (guard)
 import Data.Char (isAlphaNum, isDigit, isLetter, isSpace)
+import Data.Either (partitionEithers)
 import Data.List (find)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -36,16 +38,17 @@ import State.Review.Finding (
     Location (..),
     Path,
     Severity (..),
+    atLine,
     findingNoFrom,
     findingNoText,
+    findingNosPast,
     lineFrom,
-    locationPath,
     locationText,
     parseFindingNo,
-    parseLocation,
     parsePath,
     parseSeverity,
     pathText,
+    readLocation,
     severityText,
  )
 import State.Step.Artifact (
@@ -58,12 +61,14 @@ import State.Step.Artifact (
  )
 
 {- | What one reviewer's hand-back says: the files it covered, its findings
-keyed by their local @F<k>@, and a verdict with its reason on each
-requirement its slot lists.
+keyed by their local @F<k>@, the finding bullets it could not read, and a
+verdict with its reason on each requirement its slot lists.
 -}
 data ReviewBlock = ReviewBlock
     { coverage :: [Path]
     , findings :: [Finding FindingNo]
+    , dropped :: [Text]
+    -- ^ Each bullet under Findings that reads as no finding, its lines as written.
     , requirements :: Map RequirementId (Judgement, NonBlank)
     }
     deriving stock (Eq, Show)
@@ -73,10 +78,6 @@ data BlockError
     = MissingSection Section
     | -- | A line its section's grammar does not fit, kept as written.
       MalformedLine Section Text
-    | -- | A finding with no why, or no @Fix:@ line.
-      IncompleteFinding FindingNo
-    | RepeatedFinding FindingNo
-    | OutsideCoverage FindingNo Path
     | RepeatedRequirement RequirementId
     | UnlistedRequirement RequirementId
     | MissingRequirements (Set RequirementId)
@@ -94,6 +95,15 @@ the reviewer's slot lists. It tolerates what reviewers write around it:
   a closing fence still reads.
 * A finding header may be a CommonMark bullet, @- F1@, @* F1@ or @+ F1@, or
   bold, @**F1**@.
+* A finding's place reads leniently ('readLocation'): a line range, a
+  GitHub anchor, backticks, or a path whose lines do not read.
+* A finding bullet with no severity, title, why or @Fix:@ line is kept
+  with a neutral stand-in for each ('findingOf'). One with no path-like
+  place reads as no finding: it is dropped and kept as written, so the
+  others stand.
+* A finding in a file @## Coverage@ does not list is kept, and a number
+  given again is taken anew past the highest ('renumbered').
+* A verdict's reason loses a dash or a colon before it: @R1 Met - why@.
 * A path loses git's @a/@ or @b/@ diff prefix, unless the path as written
   is a diff file.
 * Under Findings or Requirements, an unindented line that opens with no
@@ -111,16 +121,18 @@ parseBlock diffFiles listed raw = do
     let (coverageLines, atFindings) = break (heading Findings) afterCoverage
     afterFindings <- under Findings atFindings
     coverage <- traverse coveragePath (filter (not . Text.null) coverageLines)
-    (written, afterList) <- findingsIn afterFindings
+    (bullets, afterList) <-
+        findingsIn (Set.union diffFiles (Set.fromList coverage)) afterFindings
     maybe
         (Right ())
         (Left . MalformedLine Findings)
         (find looksLikeFinding afterList)
-    let findings = map (\f -> f {location = onPath (unprefixed diffFiles) f.location}) written
-    maybe (Right ()) (Left . RepeatedFinding) (firstRepeated (map (.id) findings))
-    maybe (Right ()) Left (listToMaybe (mapMaybe (outside coverage) findings))
+    let (dropped, written) = partitionEithers bullets
+        findings =
+            renumbered
+                (map (\f -> f {location = onPath (unprefixed diffFiles) f.location}) written)
     requirements <- requirementsIn listed afterList
-    pure ReviewBlock {coverage, findings, requirements}
+    pure ReviewBlock {coverage, findings, dropped, requirements}
   where
     coveragePath line =
         maybe
@@ -129,7 +141,7 @@ parseBlock diffFiles listed raw = do
             (parsePath line)
     onPath f = \case
         InFile file -> InFile (f file)
-        AtLine file line -> AtLine (f file) line
+        AtLines file lines' -> AtLines (f file) lines'
 
 {- | The path without git's @a/@ or @b/@ diff prefix, unless the path as
 written is a diff file. Two traps: a file under a real top-level @a/@ or
@@ -159,27 +171,41 @@ headingText = \case
     Findings -> "## Findings"
     Requirements -> "## Requirements"
 
--- | A finding whose file the reviewer did not list as covered.
-outside :: [Path] -> Finding FindingNo -> Maybe BlockError
-outside coverage finding
-    | path `elem` coverage = Nothing
-    | otherwise = Just (OutsideCoverage finding.id path)
+{- | The findings in order, each number a finding repeats taken anew from
+past the highest written, so a slip in numbering loses no finding.
+-}
+renumbered :: [Finding FindingNo] -> [Finding FindingNo]
+renumbered findings =
+    [ maybe f (\no -> f {id = no}) (Map.lookup at fresh)
+    | (at, f) <- zip [0 :: Int ..] findings
+    ]
   where
-    path = locationPath finding.location
+    nos = map (.id) findings
+    seenBefore = zipWith Set.member nos (scanl (flip Set.insert) Set.empty nos)
+    repeats = [at | (at, True) <- zip [0 ..] seenBefore]
+    fresh = Map.fromList (zip repeats (findingNosPast nos))
 
--- | The findings up to the first line that is not one, and the lines after them.
-findingsIn :: [Text] -> Either BlockError ([Finding FindingNo], [Text])
-findingsIn = \case
+{- | The finding bullets up to the first line that is not one, each read as
+a finding or kept as written, and the lines after them.
+-}
+findingsIn ::
+    Set Path ->
+    [Text] ->
+    Either BlockError ([Either Text (Finding FindingNo)], [Text])
+findingsIn known = \case
     [] -> Right ([], [])
     line : rest
-        | Text.null line || isNone line || fence line -> findingsIn rest
+        | Text.null line || isNone line || fence line -> findingsIn known rest
         | indented line -> Left (MalformedLine Findings line)
         | Just header <- findingHeader line -> do
             let (body, after) = span (\l -> Text.null l || indented l) rest
-            finding <-
-                findingOf line header (filter (not . Text.null) (map Text.strip body))
-            (others, left) <- findingsIn after
-            pure (finding : others, left)
+                bullet =
+                    maybe
+                        (Left (Text.stripEnd (Text.unlines (line : body))))
+                        Right
+                        (findingOf known header (filter (not . Text.null) (map Text.strip body)))
+            (others, left) <- findingsIn known after
+            pure (bullet : others, left)
         | otherwise -> Right ([], line : rest)
 
 {- | The header as @F<k> ...@, from @F1@, a CommonMark bullet (@- F1@,
@@ -209,29 +235,69 @@ looksLikeFinding line = case filter (Text.any isLetter) (Text.words line) of
 
 {- | One finding from its header, @F<k> <place> <Severity> <title>@, and its
 indented lines: the why, then the @Fix:@ line. A further line goes on with
-the one above it. The line as written goes into a refusal.
+the one above it. Only a header with no path-like word reads as no
+finding: a part left out takes a neutral stand-in triage corrects, so no
+finding is lost. The place is the first path-like word ('pathLike'). The
+severity is the word after it, else a severity word before it, else Minor;
+the other words make the title, and a missing title is the header as
+written; a missing why or fix says so.
 -}
-findingOf :: Text -> Text -> [Text] -> Either BlockError (Finding FindingNo)
-findingOf written header body = case headerOf of
-    Nothing -> Left (MalformedLine Findings written)
-    Just (no, location, severity, title) -> maybe (Left (IncompleteFinding no)) Right $ do
-        why <- joined whyLines
-        fix <- case fixLines of
-            fixLine : more -> joined (Text.drop (Text.length "Fix:") fixLine : more)
-            [] -> Nothing
-        pure Finding {id = no, location, severity, title, why, fix}
+findingOf :: Set Path -> Text -> [Text] -> Maybe (Finding FindingNo)
+findingOf known header body = do
+    let (k, afterK) = word header
+    no <- Text.stripPrefix "F" k >>= parseFindingNo
+    (before, location, after) <- splitAtFirst place (Text.words afterK)
+    let (severity, titleWords) = case after of
+            rated : rest | Just given <- severityWord rated -> (given, before <> rest)
+            _ -> case splitAtFirst severityWord before of
+                Just (pre, given, post) -> (given, pre <> post <> after)
+                Nothing -> (Minor, before <> after)
+    title <- parseNonBlank (Text.unwords titleWords) <|> parseNonBlank header
+    pure
+        Finding
+            { id = no
+            , location
+            , severity
+            , title
+            , why = fromMaybe (knownNonBlank "The reviewer gave no why.") (joined whyLines)
+            , fix =
+                fromMaybe (knownNonBlank "The reviewer gave no fix.") $ case fixLines of
+                    fixLine : more -> joined (Text.drop (Text.length "Fix:") fixLine : more)
+                    [] -> Nothing
+            }
   where
-    headerOf = do
-        let (k, afterK) = word header
-            (place, afterPlace) = word afterK
-            (rated, title) = word afterPlace
-        (,,,)
-            <$> (Text.stripPrefix "F" k >>= parseFindingNo)
-            <*> parseLocation place
-            <*> parseSeverity rated
-            <*> parseNonBlank (Text.strip title)
     (whyLines, fixLines) = break (Text.isPrefixOf "fix:" . Text.toLower) body
     joined = parseNonBlank . Text.strip . Text.unwords
+    place written = do
+        location <- readLocation written
+        guard (pathLike known (locationPath location))
+        pure location
+    locationPath = \case
+        InFile file -> file
+        AtLines file _ -> file
+    severityWord = parseSeverity . Text.dropAround (not . isAlphaNum)
+
+{- | A path a reviewer meant as one: it holds a @/@ or a @.@ before its last
+character, or names a diff or Coverage file, such as @Justfile@. A word
+such as @Major@ or @Typo@ is none, and nor is a sentence's last word.
+-}
+pathLike :: Set Path -> Path -> Bool
+pathLike known file =
+    Set.member file known
+        || Text.any (== '/') written
+        || Text.any (== '.') (Text.dropEnd 1 written)
+  where
+    written = pathText file
+
+-- | The items before the first that reads, what it reads as, and the items after it.
+splitAtFirst :: (a -> Maybe b) -> [a] -> Maybe ([a], b, [a])
+splitAtFirst readItem = go []
+  where
+    go seen = \case
+        [] -> Nothing
+        item : rest -> case readItem item of
+            Just read' -> Just (reverse seen, read', rest)
+            Nothing -> go (item : seen) rest
 
 -- | The verdicts, checked against the listed ids.
 requirementsIn ::
@@ -273,15 +339,19 @@ verdictOf line = maybe (Left (MalformedLine Requirements line)) Right $ do
             | judgement <- [minBound .. maxBound]
             , Just why <- [afterLabel (judgementLabel judgement)]
             ]
-    reason <- parseNonBlank (Text.strip why)
+    reason <-
+        parseNonBlank (Text.dropWhile (\c -> isSpace c || c `elem` separators) why)
     pure (requirement, (judgement, reason))
   where
     (rid, afterId) = word line
-    -- The label in any case, then a space: @Met@ never reads as @Metric@.
+    -- What reviewers put between the label and the reason: @Met - why@, @Met: why@.
+    separators = ['-', '–', '—', ':'] :: [Char]
+    -- The label in any case, then a space or a colon: @Met@ never reads as @Metric@.
     afterLabel label = case Text.splitAt (Text.length label) (Text.stripStart afterId) of
         (front, rest)
             | Text.toLower front == Text.toLower label
-            , Just (' ', why) <- Text.uncons rest ->
+            , Just (next, why) <- Text.uncons rest
+            , next == ' ' || next == ':' ->
                 Just why
         _ -> Nothing
 
@@ -330,20 +400,6 @@ renderBlockError = \case
             <> line
             <> "\". "
             <> shape section
-    IncompleteFinding no ->
-        "Finding "
-            <> localId no
-            <> " has no why or no `Fix:` line. Indent both under its header, the why first."
-    RepeatedFinding no ->
-        "Two findings are numbered "
-            <> localId no
-            <> ". Number each finding once: F1, F2, F3."
-    OutsideCoverage no path ->
-        "Finding "
-            <> localId no
-            <> " is in "
-            <> code (pathText path)
-            <> ", which `## Coverage` does not list. List every file you read there."
     RepeatedRequirement rid ->
         requirementIdText rid <> " has two verdicts. Give each listed requirement one."
     UnlistedRequirement rid ->
@@ -360,7 +416,7 @@ renderBlockError = \case
         Coverage ->
             "Under `## Coverage`, write each file you read as its repo path, one per line, with no bullet or backticks."
         Findings ->
-            "Under `## Findings`, write each finding as `F<k> <path>[:<line>] <Severity> <title>`, Severity one of "
+            "Under `## Findings`, write each finding as `F<k> <path>[:<line>[-<end>]] <Severity> <title>`, Severity one of "
                 <> Text.intercalate ", " (map severityText [minBound .. maxBound])
                 <> ", then its why and its `Fix:` line indented. Write `none` for no finding. Keep every finding in that one list."
         Requirements ->
@@ -368,8 +424,9 @@ renderBlockError = \case
                 <> Text.intercalate "|" (map judgementLabel [minBound .. maxBound])
                 <> " <reason>`."
 
-{- | The block as 'parseBlock' reads it back. A clean review writes @none@;
-the Requirements section is left out when it holds no verdict.
+{- | The block as 'parseBlock' reads it back, its dropped bullets left out. A
+clean review writes @none@; the Requirements section is left out when it
+holds no verdict.
 -}
 renderBlock :: ReviewBlock -> Text
 renderBlock block =
@@ -418,7 +475,7 @@ exampleBlock =
         , findings =
             [ Finding
                 { id = known (findingNoFrom 1)
-                , location = AtLine checked (known (lineFrom 42))
+                , location = atLine checked (known (lineFrom 42))
                 , severity = Major
                 , title = text "A blank name no longer falls back to the default"
                 , why =
@@ -427,6 +484,7 @@ exampleBlock =
                 , fix = text "Match a blank name in the fallback arm again."
                 }
             ]
+        , dropped = []
         , requirements =
             Map.fromList
                 [ (firstId, (Met, text "The command prints the new block."))

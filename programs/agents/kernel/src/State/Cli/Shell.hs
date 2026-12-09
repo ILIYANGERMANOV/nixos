@@ -221,7 +221,10 @@ import State.Protocol.Binding (
     goalFile,
     leadFile,
     ledFile,
+    modelFile,
+    modelIn,
     renderBinding,
+    renderModel,
     renderSpanLink,
     resolve,
     sessionDir,
@@ -356,6 +359,7 @@ import State.Run.Event (
     Instruction (..),
     InstructionKind (GoalInstruction),
     Label (..),
+    Model,
     NonBlank,
     Picks (..),
     RefusalCode (..),
@@ -400,7 +404,7 @@ import State.Run.Fold (
     replay,
  )
 import State.Run.Fold qualified as Fold
-import State.Run.Gap (Evidence (..), GapArea (..))
+import State.Run.Gap (Evidence (..))
 import State.Run.Gap qualified as Gap
 import State.Run.Id (
     EventRef (..),
@@ -821,6 +825,20 @@ stashGoal call typed =
                 Nothing -> FileSystem.removeFile (goalFile slot)
         Nothing -> pure ""
 
+{- | Keeps the model a session started with in the caller's slot, for the
+bind of its @state init@ to log ('sessionBound'): the session starts before
+its run does. A start that names none removes an older one. A disk error is
+told.
+-}
+stashModel :: (Shell es) => HookName -> Call -> Maybe Model -> Eff es Text
+stashModel name call model =
+    slotFor call.session (keyOf call.agent) >>= \case
+        Just slot ->
+            telling name Nothing . ("" <$) $ case model of
+                Just named -> writeWhole (modelFile slot) (renderModel named)
+                Nothing -> FileSystem.removeFile (modelFile slot)
+        Nothing -> pure ""
+
 -- | What an act says; a disk or git error is its text too, naming the run when one is known.
 telling :: HookName -> Maybe RunId -> Eff es Text -> Eff es Text
 telling name run act = try act <&> either (aboutKnown run . hookError name) id
@@ -934,7 +952,10 @@ wantAt steps name call want bound linked = case want of
     SpanHandback message usage ->
         maybe (pure "") (endLinked call.session (endingOf message) usage) linked
     Hook.HandedBack {} -> atRun steps name call want bound
-    ResumeRun _ -> atRun steps name call want bound
+    ResumeRun opened ->
+        (<>)
+            <$> stashModel name call opened.model
+            <*> atRun steps name call want bound
     -- The route hook denies an unbound lead's spawn: no agent runs, so its run records none.
     SpawnRole role spawn -> case bound of
         Just _ -> atRun steps name call want bound
@@ -960,8 +981,8 @@ ends that reviewer's worker as the kernel settles it ('reviewerTold'), with
 the events its block adds first, and keeps the text on the event. One the
 hook or the lead recorded already logs nothing.
 -}
-reviewerHandback :: Stamp -> Loaded -> Review.Slot -> Text -> Plan
-reviewerHandback stamp run reviewer message
+reviewerHandback :: Stamp -> Loaded -> AgentRole -> Review.Slot -> Text -> Plan
+reviewerHandback stamp run role reviewer message
     | Reviewer.holds (Fold.fuelOf run.state) reviewer move run.state.reviewers =
         reviewerAlready reviewer move
     | otherwise =
@@ -969,22 +990,27 @@ reviewerHandback stamp run reviewer message
             (added <> [ReviewerMoved reviewer move])
             (\_ new -> printed (recordedLines new))
   where
-    (added, told') = reviewerTold stamp run reviewer message
+    (added, told') = reviewerTold stamp run role reviewer message
     move = ReviewerHandedBack told' (Just message)
 
-{- | What a reviewer's hand-back tells, and the events its block adds, which
-the run takes ('Attempt.settleAttempt'): rejected, adding none, when it is
-malformed or the run refuses its events. A slot the plan lacks is told by
-its token, as any hand-back is: the work graph refuses or ignores its end.
+{- | What a reviewer's hand-back tells, and the events it adds, which the run
+takes ('Attempt.settleAttempt'): its block's, less the finding bullets it
+could not read, which the told keeps; none when it is malformed or the run
+refuses its events, so rejected. Its @Gap:@ lines log however it settles,
+met at the step the run is at. A slot the plan lacks is told by its token,
+as any hand-back is: the work graph refuses or ignores its end.
 -}
-reviewerTold :: Stamp -> Loaded -> Review.Slot -> Text -> ([Event], Event.Told)
-reviewerTold stamp run reviewer message =
+reviewerTold ::
+    Stamp -> Loaded -> AgentRole -> Review.Slot -> Text -> ([Event], Event.Told)
+reviewerTold stamp run role reviewer message =
     case Attempt.attemptCtx run.state.review run.state.reviewers reviewer of
         Nothing -> ([], Event.Told (handbackWord (tokenOf message)))
-        Just ctx -> case Attempt.settleAttempt ctx refusal message of
-            Attempt.Accepted added word -> (added, Event.Told word)
-            Attempt.Refused why -> ([], Event.Rejected why)
+        Just ctx -> case Attempt.settleAttempt ctx here role refusal message of
+            (gaps, Attempt.Accepted added word dropped) ->
+                (added <> gaps, maybe (Event.Told word) (Event.Trimmed word) (nonEmpty dropped))
+            (gaps, Attempt.Refused why) -> (gaps, Event.Rejected why)
   where
+    here = Handback.stepArea (askedAt run.state)
     refusal added = case commit stamp run (map (Cli,) added) of
         Right _ -> Nothing
         Left refused' ->
@@ -1083,8 +1109,13 @@ bindAnswer steps name call bind slot bound = case bind of
                 (fmap (>>= parseVerbatim) . FileSystem.readText . goalFile)
                 slot
         briefed <- maybe (spawnBrief slot) (pure . Right . Just) typed
+        model <-
+            maybe
+                (pure Nothing)
+                (fmap (>>= modelIn) . FileSystem.readText . modelFile)
+                slot
         let (told, goal) = either (\failure -> (failureText "bind" failure, Nothing)) ("",) briefed
-        sessionBound steps call goal run >>= \case
+        sessionBound steps call model goal run >>= \case
             Right () -> told <$ traverse_ (FileSystem.removeFile . goalFile) slot
             Left failure -> pure (told <> failureText "bind" failure)
     BindSpawned child toolCall worker -> do
@@ -1148,7 +1179,8 @@ spawnBrief slot =
             ]
 
 {- | The caller's session started on the run its @state init@ bound it to,
-logged once, by the session's own facts ('initSession'). A new session lost
+logged once, by the session's own facts and the model its start asked for
+('stashModel', 'initSession'). A new session lost
 every agent the run had at work, as a fresh start does ('restartOf'): a resume
 from a session whose start hook read another worktree's run still sends them
 again. The goal the caller typed with its lead skill ('stashGoal'), else the
@@ -1158,8 +1190,13 @@ resumed run's own, wins.
 -}
 sessionBound ::
     (Shell es) =>
-    Steps -> Call -> Maybe Verbatim -> RunId -> Eff es (Either Failure ())
-sessionBound steps call typed run = Monad.void <$> onLog start run
+    Steps ->
+    Call ->
+    Maybe Model ->
+    Maybe Verbatim ->
+    RunId ->
+    Eff es (Either Failure ())
+sessionBound steps call model typed run = Monad.void <$> onLog start run
   where
     start stamp loaded =
         let events = started loaded <> goal loaded
@@ -1168,7 +1205,7 @@ sessionBound steps call typed run = Monad.void <$> onLog start run
                 loaded
                 (Cli <$ events)
                 (Right (Plan events (\_ _ -> mempty)))
-    started loaded = case initSession call loaded.logged of
+    started loaded = case initSession call model loaded.logged of
         Just session ->
             SessionStarted session
                 : maybeToList (restartOf steps Startup loaded.state)
@@ -1686,7 +1723,7 @@ runAnswer steps call found want = case want of
                 -- A reviewer's hand-back is settled first ('reviewerTold'), any other's told by its token.
                 (added, spanEnding) = case ownLink >>= Fold.spanReviewer run.state . (.spanId) of
                     Just slot ->
-                        (`WithHandback` message) <$> reviewerTold stamp run slot message
+                        (`WithHandback` message) <$> reviewerTold stamp run role slot message
                     Nothing -> ([], endingOf message)
                 -- Its span ends with its hand-back, in one write: a refused hand-back ends none.
                 ended =
@@ -2031,7 +2068,7 @@ execute steps = \case
                                 run
                                 ( unlogged $ case worked of
                                     Just (WorkedReviewer reviewer) ->
-                                        Right (reviewerHandback stamp run reviewer message)
+                                        Right (reviewerHandback stamp run role reviewer message)
                                     Just (WorkedSlice slice) -> workerHandback (Just slice)
                                     Nothing -> workerHandback Nothing
                                 )
@@ -3469,6 +3506,9 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
     -- A review's shards are planned at its plan step, before their reviewers are planted.
     Record (Plain (ShardPlanned _))
         | not (atStepOf reviewPlanDone state.at) -> Left (Refusing ShardOutsidePlan)
+    Record (Plain (ShardPlanned shard))
+        | Left refusal <- ReviewLog.plannable shard state.review ->
+            Left (Refusing (FoldRefused (Fold.ReviewRefused refusal)))
     Record (Plain (ShardDropped _))
         | not (atStepOf reviewPlanDone state.at) -> Left (Refusing ShardOutsidePlan)
     Record (Plain (ShardDropped shard))
@@ -3941,7 +3981,7 @@ namedEvent g state reviewed judged worktreeHead n = \case
         Right
             ( Gapped
                 ( Gap.filed
-                    (GapArea (Ask.flattened (stateNameText (askedAt state))))
+                    (Handback.stepArea (askedAt state))
                     (Role.role (runFlowName state.start.flow)).name
                     gap
                 )

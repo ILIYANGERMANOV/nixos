@@ -583,7 +583,7 @@ eventData = \case
     FindingRaised raisedIn finding ->
         findingIdData finding.id
             <> raisedInData raisedIn
-            <> "location" .= Review.locationText finding.location
+            <> locationData finding.location
             <> "severity" .= Review.severityName finding.severity
             <> "title" .= Artifact.nonBlankText finding.title
             <> "why" .= Artifact.nonBlankText finding.why
@@ -824,7 +824,7 @@ eventOf kind obj = case kind of
             <$> raisedInAt obj
             <*> ( Review.Finding
                     <$> findingIdAt obj
-                    <*> (obj .: "location" >>= named "location, path[:line]" Review.parseLocation)
+                    <*> locationAt obj
                     <*> findingSeverityAt obj
                     <*> nonBlankAt "title"
                     <*> nonBlankAt "why"
@@ -976,14 +976,43 @@ endingOf obj =
             Nothing -> pure ()
             Just _ -> fail (show key <> " has no place beside this status_code")
 
-{- | A hand-back as its end event tells it: the token, and for a rejected
-one @failed@ with the reason as @handback_error@. An event logged before
-the kernel rejected any has no @handback_error@ and reads as told. Refused
-beside any token but @failed@, so a ready hand-back never carries an error.
+{- | A finding's place: @location@ is @path@ or @path:start@, as every kernel
+reads it, and a range of more than one line adds its end as @end_line@, a
+new optional key, so an older kernel still reads the event, at its start.
+-}
+locationData :: Review.Location -> Series
+locationData = \case
+    Review.InFile path -> "location" .= Review.pathText path
+    Review.AtLines path lines' ->
+        "location"
+            .= Review.locationText (Review.atLine path (Review.linesStart lines'))
+            <> foldMap (("end_line" .=) . Review.lineNumber) (Review.rangeEnd lines')
+
+-- | Strict: an @end_line@ only on a line, and past it.
+locationAt :: Object -> Parser Review.Location
+locationAt obj = do
+    location <-
+        obj .: "location" >>= named "location, path[:line]" Review.parseLocation
+    obj .:? "end_line" >>= \case
+        Nothing -> pure location
+        Just n -> case (location, Review.lineFrom n) of
+            (Review.AtLines path lines', Just end)
+                | end > Review.linesStart lines' ->
+                    pure (Review.AtLines path (Review.spanning (Review.linesStart lines') end))
+            _ -> fail "\"end_line\" is a line past the location's own"
+
+{- | A hand-back as its end event tells it: the token, beside it the finding
+bullets the kernel dropped as @handback_dropped@, not empty, and for a
+rejected one @failed@ with the reason as @handback_error@. An event logged
+before the kernel rejected or dropped any has neither key and reads as
+told. @handback_error@ is refused beside any token but @failed@, so a ready
+hand-back never carries an error, and beside @handback_dropped@.
 -}
 toldData :: Told -> Series
 toldData = \case
     Told word -> "handback_token" .= tokenWordName word
+    Trimmed word dropped ->
+        "handback_token" .= tokenWordName word <> "handback_dropped" .= dropped
     Rejected reason ->
         "handback_token" .= tokenWordName FailedWord
             <> "handback_error" .= Artifact.nonBlankText reason
@@ -992,8 +1021,12 @@ toldOf :: Object -> Parser Told
 toldOf obj = do
     word <-
         obj .: "handback_token" >>= named "handback token" (parseByName tokenWordName)
+    dropped <- obj .:? "handback_dropped"
     obj .:? "handback_error" >>= \case
-        Nothing -> pure (Told word)
+        Nothing -> pure (maybe (Told word) (Trimmed word) dropped)
+        Just _
+            | Just _ <- dropped ->
+                fail "\"handback_error\" has no place beside \"handback_dropped\""
         Just reason -> case word of
             FailedWord -> Rejected <$> named "handback error" Artifact.parseNonBlank reason
             ReadyWord -> besideToken word

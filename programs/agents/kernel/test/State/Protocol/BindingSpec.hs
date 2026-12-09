@@ -6,7 +6,7 @@ import Hedgehog (Gen, forAll, tripping, (===))
 import Hedgehog.Gen qualified as Gen
 import State.Protocol.Binding
 import State.Run.Event (SessionId (..))
-import State.Run.EventGen (genRunId, runId)
+import State.Run.EventGen (genModel, genRunId, runId)
 import State.Run.Id (RunId, runIdText)
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
@@ -41,6 +41,15 @@ spec = describe "the agent-to-run binding" $ do
                 , ""
                 ]
                 `shouldBe` replicate 6 Nothing
+
+    describe "the model a session started with, in its model file" $ do
+        it "model_round_trips" . hedgehog $ do
+            model <- forAll genModel
+            tripping model renderModel modelIn
+
+        it "reads no model off a file that names none" $
+            map modelIn ["", "{}", "deepseek", "{\"provider_name\":\"deepseek\"}"]
+                `shouldBe` replicate 4 Nothing
 
     describe "where a hook finds the caller's run" $ do
         let binding = runId "0a1b2c3d"

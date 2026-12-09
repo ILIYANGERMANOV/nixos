@@ -2515,9 +2515,11 @@ shardsLines :: [Text]
 shardsLines =
     [ "shard the diff by context: " <> shardAddUsage
     , "no shard reviews it whole; every picked lane reviews every shard; every changed file but a generated one is in a shard"
-    , "two or more shards end with shard "
+    , "two or more shards hold shard "
         <> shardIdText seamsShard
-        <> ", after every other; "
+        <> ", with no --after: it waits on every other; at most "
+        <> tshow Log.maxShardFiles
+        <> " files of the diff a shard; "
         <> shardDropUsage
         <> " takes one back"
     ]

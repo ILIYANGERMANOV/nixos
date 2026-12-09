@@ -39,6 +39,7 @@ from post import (
     fallback_payload,
     fallback_summary,
     fit,
+    last_lines,
     main,
     parse_report,
     provider_key,
@@ -129,6 +130,61 @@ def test_the_payload_comments_on_the_head_with_the_summary_and_right_side_commen
             }
         ],
     }
+
+
+def test_a_comment_over_lines_is_sent_from_its_start_line_on_the_new_side() -> None:
+    report = Report(HEAD, Summary("s\n", MARKER), (Comment("a.py", 9, "b", 3),))
+
+    assert review_payload(report)["comments"] == [
+        {
+            "path": "a.py",
+            "start_line": 3,
+            "start_side": "RIGHT",
+            "line": 9,
+            "side": "RIGHT",
+            "body": "b",
+        }
+    ]
+
+
+def test_the_retry_after_a_422_sends_each_comment_on_its_last_line_alone() -> None:
+    report = Report(
+        HEAD,
+        Summary("s\n", MARKER),
+        (Comment("a.py", 9, "b", 3), Comment("b.py", 4, "c")),
+    )
+
+    assert last_lines(report) == Report(
+        HEAD, report.summary, (Comment("a.py", 9, "b"), Comment("b.py", 4, "c"))
+    )
+
+
+def test_a_comment_with_a_start_line_below_its_line_parses() -> None:
+    report = report_json(
+        MARKER, [{"path": "a.py", "line": 9, "startLine": 3, "body": "b"}]
+    )
+
+    assert parse_report(report).inline == (Comment("a.py", 9, "b", 3),)
+
+
+@pytest.mark.parametrize("start", [9, 10, 0, True, "3"])
+def test_a_start_line_not_below_its_line_is_malformed(start: object) -> None:
+    report = report_json(
+        MARKER, [{"path": "a.py", "line": 9, "startLine": start, "body": "b"}]
+    )
+
+    with pytest.raises(UsageError):
+        _ = parse_report(report)
+
+
+def test_the_422_fallback_names_a_comment_over_lines_by_its_range() -> None:
+    report = Report(
+        HEAD,
+        Summary("## Verdict\n\nI left 1 comment on the diff.\n\n", MARKER),
+        (Comment("a.py", 9, "first\n", 3),),
+    )
+
+    assert "**`a.py` lines 3-9**\n\nfirst\n" in str(fallback_payload(report)["body"])
 
 
 def test_the_422_fallback_moves_the_inline_bodies_before_the_marker_and_counts_0() -> (
@@ -533,11 +589,16 @@ def test_secrets_refuse_an_unset_name() -> None:
 
 # Properties
 
-comments = st.builds(
-    Comment,
-    path=st.text(min_size=1, max_size=40),
-    line=st.integers(min_value=1, max_value=10**6),
-    body=st.text(max_size=200),
+comments = st.integers(min_value=1, max_value=10**6).flatmap(
+    lambda line: st.builds(
+        Comment,
+        path=st.text(min_size=1, max_size=40),
+        line=st.just(line),
+        body=st.text(max_size=200),
+        start_line=st.none()
+        if line == 1
+        else st.none() | st.integers(min_value=1, max_value=line - 1),
+    )
 )
 
 
@@ -599,6 +660,9 @@ def test_the_payload_keeps_each_comment_in_order_on_the_new_side_of_the_head(
     assert payload["commit_id"] == report.head_sha
     assert [c["body"] for c in sent] == [c.body for c in report.inline]
     assert all(c["side"] == "RIGHT" for c in sent)
+    assert [(c.get("start_line"), c.get("start_side")) for c in sent] == [
+        (c.start_line, None if c.start_line is None else "RIGHT") for c in report.inline
+    ]
 
 
 key_like = st.text(
@@ -721,9 +785,25 @@ def gh_json(env: dict[str, str], args: list[str]) -> dict[str, str]:
     return cast("dict[str, str]", json.loads(out))
 
 
-def run_post(env: dict[str, str], tmp_path: Path) -> subprocess.CompletedProcess[str]:
+def run_post(
+    env: dict[str, str], tmp_path: Path, inline: list[dict[str, object]] | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Posts the golden report on the PR's head, its inline comments replaced
+    when given."""
+    golden_report = golden_json()
+    rendered = cast("dict[str, object]", golden_report["rendered"])
     report = tmp_path / "review.json"
-    _ = report.write_text(json.dumps({**golden_json(), "headSha": head_of(env)}))
+    _ = report.write_text(
+        json.dumps(
+            {
+                **golden_report,
+                "headSha": head_of(env),
+                "rendered": rendered
+                if inline is None
+                else {**rendered, "inline": inline},
+            }
+        )
+    )
     return post_py(env, ["post", "--pr", "1", "--report", str(report)])
 
 
@@ -819,6 +899,44 @@ def test_after_a_422_one_retry_posts_every_inline_body_in_the_summary(
     assert create_calls(github) == 2
 
 
+RANGED: list[dict[str, object]] = [
+    {"path": "src/a.py", "startLine": 1, "line": 2, "body": "over two lines\n"}
+]
+
+
+@needs_fake_gh
+def test_a_post_puts_a_comment_over_lines_on_one_thread_from_its_start_line(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    result = run_post(github, tmp_path, RANGED)
+
+    assert result.returncode == 0, result.stderr
+    threads = stored_pr(github)["reviewThreads"]
+    assert [(t["path"], t.get("startLine"), t["line"]) for t in threads] == [
+        ("src/a.py", 1, 2)
+    ]
+    assert create_calls(github) == 1
+
+
+@needs_fake_gh
+def test_after_a_422_a_comment_over_lines_is_posted_on_its_last_line_first(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    (Path(github["HARNESS_DRY_RUN_GH_STATE"]) / "review-422").touch()
+
+    result = run_post(github, tmp_path, RANGED)
+
+    assert result.returncode == 0, result.stderr
+    pr = stored_pr(github)
+    assert [r["body"] for r in pr["reviews"]] == [
+        golden().summary.head + golden().summary.marker
+    ]
+    assert [
+        (t["path"], t.get("startLine"), t["line"]) for t in pr["reviewThreads"]
+    ] == [("src/a.py", None, 2)]
+    assert create_calls(github) == 2
+
+
 # A whole review run, then its post: the review flow driven as the pipeline's
 # OpenCode drives it, the plugin's envelopes through the built adapter into the
 # real kernel, offline against the fake gh. Its laws have their own unit and
@@ -896,9 +1014,8 @@ def review_run(
     step("risk/notes.done")
     _ = state("requirement", "add", "--source", "pr_body", "a is 2")
     for shard, path in SHARDS.items():
-        last = ["--after", "sa,sb"] if shard == "seams" else []
         add = ["shard", "add", shard, "--title", shard, "--why", shard]
-        _ = state(*add, "--assign", path, *last)
+        _ = state(*add, "--assign", path)
     step("review_plan.done", "code", "R1")
     batches: list[dict[str, str]] = []
     for _ in range(2):

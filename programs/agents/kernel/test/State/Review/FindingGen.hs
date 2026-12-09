@@ -4,6 +4,7 @@ module State.Review.FindingGen (
     genRound,
     genFindingNo,
     genLine,
+    genLines,
     genPath,
     genLocation,
     genReviewerId,
@@ -29,6 +30,7 @@ import State.Review.Finding (
     FindingId (..),
     FindingNo,
     Line,
+    Lines,
     Location (..),
     Marker (..),
     MergeVerdict,
@@ -37,8 +39,10 @@ import State.Review.Finding (
     Severity,
     findingNoFrom,
     lineFrom,
+    oneLine,
     parsePath,
     roundFrom,
+    spanning,
  )
 import State.Review.Reviewer (ReviewerId (..))
 import State.Step.Artifact (NonBlank, knownNonBlank)
@@ -75,8 +79,12 @@ genPath = do
   where
     part = Gen.frequency [(8, Gen.alphaNum), (1, Gen.element ['-', '_', '.'])]
 
+-- | One line or more, either end first.
+genLines :: Gen Lines
+genLines = Gen.choice [oneLine <$> genLine, spanning <$> genLine <*> genLine]
+
 genLocation :: Gen Location
-genLocation = Gen.choice [InFile <$> genPath, AtLine <$> genPath <*> genLine]
+genLocation = Gen.choice [InFile <$> genPath, AtLines <$> genPath <*> genLines]
 
 -- | Every lane, hyphenated names included, or a requirement group.
 genReviewerId :: Gen ReviewerId

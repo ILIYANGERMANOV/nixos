@@ -25,7 +25,7 @@ import Control.Monad (guard)
 import Data.Char (toLower)
 import Data.Either (partitionEithers)
 import Data.Foldable (toList)
-import Data.List (sortOn)
+import Data.List (find, sortOn)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Ord (Down (..))
@@ -41,7 +41,7 @@ import State.Review.Finding (
     DropReason (..),
     Finding (..),
     FindingId,
-    Line,
+    Lines,
     Location (..),
     Marker (..),
     MergeVerdict (..),
@@ -52,12 +52,18 @@ import State.Review.Finding (
     Severity,
     lane,
     lineNumber,
+    linesEnd,
+    linesStart,
+    linesText,
+    locationPath,
     locationText,
     mergeVerdict,
+    oneLine,
     origin,
-    parseLocation,
     parseMarker,
     pathText,
+    rangeEnd,
+    readLocation,
     renderMarker,
     roundText,
     severityText,
@@ -98,7 +104,7 @@ data ReviewView = ReviewView
     , requirements :: Map RequirementId (Judgement, Maybe NonBlank)
     -- ^ Each requirement's verdict, and the reviewers' reason for it when they gave one.
     , checked :: Map ReviewerId (Set Path)
-    -- ^ The files each aspect's reviewers read.
+    -- ^ The diff's files each aspect's reviewers read: none read for context alone.
     , uncovered :: Map ReviewerId (Set Path)
     -- ^ The files each aspect's reviewers were assigned and left unread: no aspect with none.
     , skipped :: [Path]
@@ -112,8 +118,10 @@ data RenderedReview = RenderedReview
     }
     deriving stock (Eq, Show)
 
--- | A comment on one line of the diff's new (right) side.
-data InlineComment = InlineComment {path :: Path, line :: Line, body :: Markdown}
+{- | A comment on lines of the diff's new (right) side, one hunk holding them
+all: GitHub's @start_line@ and @line@.
+-}
+data InlineComment = InlineComment {path :: Path, lines :: Lines, body :: Markdown}
     deriving stock (Eq, Show)
 
 -- | Text to post as GitHub Markdown, built here alone.
@@ -135,39 +143,49 @@ render hunks view =
     RenderedReview
         { summary = Markdown (summaryOf view (length anchored) listed)
         , inline =
-            [ InlineComment {path, line, body = Markdown (inlineBody view.round kept)}
-            | (path, line, kept) <- anchored
+            [ InlineComment
+                { path
+                , lines = lines'
+                , body = Markdown (inlineBody view.round kept)
+                }
+            | (path, lines', kept) <- anchored
             ]
         }
   where
     (anchored, listed) =
         partitionEithers
             [ case placement hunks view.round finding of
-                Inline path line -> Left (path, line, kept)
-                InSummary -> Right kept
+                Inline path lines' -> Left (path, lines', kept)
+                InlineEnd path lines' -> Left (path, oneLine (linesEnd lines'), kept)
+                Summary -> Right kept
             | (finding, Kept severity) <- view.findings
             , let kept = (finding, severity)
             ]
 
--- | Where the posted review shows a kept finding: on its line, or in the summary.
-data Placement = Inline Path Line | InSummary
+{- | Where the posted review shows a kept finding: over its lines, on its
+last line alone, or in the summary.
+-}
+data Placement = Inline Path Lines | InlineEnd Path Lines | Summary
     deriving stock (Eq, Show)
 
-{- | Inline when the finding is this round's and its line is inside a hunk;
-every other kept finding is a summary bullet, since one bad anchor makes
-GitHub refuse the whole review.
+{- | A finding of this round goes inline over its lines when one hunk holds
+them all, else on its last line when a hunk holds that one; every other kept
+finding is a summary bullet, since one bad anchor makes GitHub refuse the
+whole review. A range across hunks is never posted whole, as GitHub's rule
+for one is unconfirmed.
 -}
 placement :: Hunks -> Round -> Finding FindingId -> Placement
 placement hunks current finding = case (origin current finding.id, finding.location) of
-    (ThisRound, AtLine path line)
-        | inHunks hunks path line -> Inline path line
-    _ -> InSummary
-
-inHunks :: Hunks -> Path -> Line -> Bool
-inHunks hunks path line = any holds (Map.findWithDefault [] path hunks)
+    (ThisRound, AtLines path lines') ->
+        case find (`holds` linesEnd lines') (Map.findWithDefault [] path hunks) of
+            Just hunk
+                | holds hunk (linesStart lines') -> Inline path lines'
+                | otherwise -> InlineEnd path lines'
+            Nothing -> Summary
+    (ThisRound, InFile _) -> Summary
+    (Earlier _, _) -> Summary
   where
-    holds hunk = hunk.start <= at && at < hunk.start + hunk.count
-    at = lineNumber line
+    holds hunk line = hunk.start <= lineNumber line && lineNumber line < hunk.start + hunk.count
 
 -- | The summary bullets show at most this many findings; the rest collapse.
 visibleBullets :: Int
@@ -255,13 +273,29 @@ inlineBody :: Round -> Kept -> Text
 inlineBody posted (finding, severity) =
     Text.intercalate
         "\n\n"
-        [ "**" <> severityText severity <> "** - " <> reviewerIdText (lane finding)
+        [ "**"
+            <> severityText severity
+            <> "** - "
+            <> reviewerIdText (lane finding)
+            <> foldMap (rangeLabel <>) (rangeOf finding.location)
         , "**" <> reviewerText finding.title <> "**"
         , reviewerText finding.why
         , "**Fix:** " <> reviewerText finding.fix
         , renderMarker (FindingMarker finding.id posted)
         ]
         <> "\n"
+
+{- | A range's lines as text, @64-72@, which an inline comment's heading
+shows: 'State.Review.Gather' reads a thread's last line alone, so the range
+reads back from the text.
+-}
+rangeOf :: Location -> Maybe Text
+rangeOf = \case
+    AtLines _ lines' -> linesText lines' <$ rangeEnd lines'
+    InFile _ -> Nothing
+
+rangeLabel :: Text
+rangeLabel = " - lines "
 
 -- | A summary bullet read back: all a 'bullet' shows of its finding.
 data PostedBullet = PostedBullet
@@ -298,7 +332,7 @@ parseBullet fid posted line = do
     let (spaced, at) = Text.breakOnEnd " `" shown
     titled <- Text.stripSuffix " `" spaced >>= again
     title <- unescapeReviewerText titled
-    location <- parseLocation at
+    location <- readLocation at
     pure PostedBullet {id = fid, posted, severity, title, location}
   where
     again = case origin posted fid of
@@ -306,14 +340,19 @@ parseBullet fid posted line = do
         Earlier _ -> Text.stripPrefix "Raised again: "
 
 {- | An inline comment's body read back into its finding, at the location
-the comment sits on, with the round that posted it: 'inlineBody' undone.
+the comment sits on or the range its heading shows in that file, with the
+round that posted it: 'inlineBody' undone.
 -}
 parseInline :: Location -> Text -> Maybe (Finding FindingId, Round)
-parseInline location body = case Text.splitOn "\n\n" (Text.strip body) of
+parseInline at body = case Text.splitOn "\n\n" (Text.strip body) of
     [heading, bold, why', fix', marker] -> do
         FindingMarker fid posted <- parseMarker marker
-        (named, laneShown) <- Text.breakOn "** - " <$> Text.stripPrefix "**" heading
+        (named, afterSeverity) <- Text.breakOn "** - " <$> Text.stripPrefix "**" heading
         severity <- severityNamed named
+        let (laneShown, ranged) = Text.breakOn rangeLabel afterSeverity
+        location <- case Text.stripPrefix rangeLabel ranged of
+            Nothing -> Just at
+            Just range -> readLocation (pathText (locationPath at) <> ":" <> range)
         title <-
             unescapeReviewerText =<< (Text.stripPrefix "**" bold >>= Text.stripSuffix "**")
         why <- unescapeReviewerText why'

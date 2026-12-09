@@ -69,6 +69,7 @@ import State.Protocol.Handback (
     tokenWords,
  )
 import State.Requirement qualified as Requirement
+import State.Review.Log qualified as ReviewLog
 import State.Review.Seed (reviewAgents)
 import State.Role (
     FlowName (..),
@@ -226,7 +227,10 @@ spawnRows = \case
     ArchitectFlow -> []
     ReviewFlow ->
         capRows (Work.spanCaps Reviewer.kind)
-            <> [ FuelRow "Requirement groups" (fmap groupsCell Requirement.requirementGroups)
+            <> [ FuelRow
+                    "Files per shard"
+                    (byLevel (const ("up to " <> tshow ReviewLog.maxShardFiles)))
+               , FuelRow "Requirement groups" (fmap groupsCell Requirement.requirementGroups)
                , FuelRow "Review agents" reviewAgents
                , fullReviewRow
                , FuelRow "Large fix widens on" largeFixWidens

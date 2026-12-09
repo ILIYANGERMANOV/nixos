@@ -12,7 +12,7 @@ import Hedgehog (Gen, cover, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Golden (golden)
-import State.Review.Finding (Location (..), Severity (..))
+import State.Review.Finding (Location (..), Severity (..), atLine)
 import State.Review.Fixtures (findingAt, line, path, text)
 import State.Review.Log (
     BodyKind (..),
@@ -109,8 +109,8 @@ earlierOf = fmap (take 3 . Text.lines)
 logged :: [Event] -> ReviewLog
 logged events = either (error . show) (.review) (replay g (logOf (started :| events)))
 
-{- | Shards api and ui, and seams after both, with a finding raised on each
-of the two.
+{- | Shards api and ui, and seams, which waits on both with no @after@, with
+a finding raised on each of the two.
 -}
 sharded :: [Event]
 sharded =
@@ -140,11 +140,11 @@ sharded =
                     "the API and the UI meet here"
                     ["src/Api.hs", "src/Ui.hs"]
                     []
-                    [api, ui]
+                    []
                 )
            , FindingRaised
                 (ThisRound (Planned api))
-                (findingAt "1.blockers.1" (AtLine (path "src/Api.hs") (line 3)) Major)
+                (findingAt "1.blockers.1" (atLine (path "src/Api.hs") (line 3)) Major)
            , FindingRaised
                 (ThisRound (Planned ui))
                 (findingAt "1.tests.1" (InFile (path "src/Ui.hs")) Minor)

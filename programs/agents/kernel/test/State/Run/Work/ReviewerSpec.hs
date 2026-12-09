@@ -198,21 +198,21 @@ spec = describe "State.Run.Work.Reviewer" $ do
                 `shouldBe` Left (SpanRefused (SpanGraph (Unknown (Slot tests api))))
 
         it
-            "plants past the cap, which is the record's to refuse: 8, 24 and 60 live slots"
-            $ ( length (Work.nodesOf Reviewer.kind (planted (groupsTo 61)))
+            "plants past the cap, which is the record's to refuse: 8, 24 and 80 live slots"
+            $ ( length (Work.nodesOf Reviewer.kind (planted (groupsTo 81)))
               , [ Reviewer.pastCap fuel (plants count) Work.empty
-                | (fuel, cap) <- [(Low, 8), (Balanced, 24), (Max, 60)]
+                | (fuel, cap) <- [(Low, 8), (Balanced, 24), (Max, 80)]
                 , count <- [cap, cap + 1]
                 ]
               )
-                `shouldBe` ( 61
+                `shouldBe` ( 81
                            ,
                                [ Nothing
                                , Just (PastCap 9 8)
                                , Nothing
                                , Just (PastCap 25 24)
                                , Nothing
-                               , Just (PastCap 61 60)
+                               , Just (PastCap 81 80)
                                ]
                            )
 
@@ -226,7 +226,7 @@ spec = describe "State.Run.Work.Reviewer" $ do
         it "law: a plan past the cap at a Fuel is past it at every lower Fuel"
             . hedgehog
             $ do
-                count <- forAll (Gen.integral (Range.constant 0 70))
+                count <- forAll (Gen.integral (Range.constant 0 95))
                 let past =
                         map (\fuel -> isJust (Reviewer.pastCap fuel (plants count) Work.empty)) [Low ..]
                 cover 5 "past every cap" (and past)
@@ -302,21 +302,21 @@ spec = describe "State.Run.Work.Reviewer" $ do
              in ((,) <$> sendable Low <*> sendable Max) <$> failedTwice
                     `shouldBe` Right ([Slot tests seams], [Slot tests api])
 
-        it "sends at most 16 at once, less those running" $
-            let twenty = planted (groupsTo 20)
+        it "sends at most 24 at once, less those running" $
+            let thirty = planted (groupsTo 30)
                 running =
                     fromRight'
                         ( foldM
                             (\work n -> Work.sent Reviewer.kind Max (gid n) (Revision 1) work)
-                            twenty
+                            thirty
                             [1 .. 10]
                         )
-             in map (length . Reviewer.sendable Max) [twenty, running]
-                    `shouldBe` [16, 6]
+             in map (length . Reviewer.sendable Max) [thirty, running]
+                    `shouldBe` [24, 14]
 
-        it "law: never more workers in flight than 16" . hedgehog $ do
+        it "law: never more workers in flight than 24" . hedgehog $ do
             fuel <- forAll Gen.enumBounded
-            count <- forAll (Gen.integral (Range.constant 1 60))
+            count <- forAll (Gen.integral (Range.constant 1 80))
             sentTo <- forAll (Gen.subsequence [1 .. count])
             let work =
                     foldl
@@ -324,8 +324,8 @@ spec = describe "State.Run.Work.Reviewer" $ do
                         (planted (groupsTo count))
                         sentTo
                 inFlight = length (Reviewer.sendable fuel work) + length (Work.busy Reviewer.kind work)
-            cover 10 "past 16 slots" (count > 16)
-            assert (inFlight <= max 16 (length sentTo))
+            cover 10 "past 24 slots" (count > 24)
+            assert (inFlight <= max 24 (length sentTo))
 
         it "seeds only the lanes the plan lacks" $
             Reviewer.planting

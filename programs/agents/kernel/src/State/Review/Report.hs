@@ -46,8 +46,11 @@ import State.Review.Finding (
     fingerprintText,
     lane,
     lineNumber,
+    linesEnd,
+    linesStart,
     origin,
     pathText,
+    rangeEnd,
     roundNumber,
     roundText,
     severityName,
@@ -232,13 +235,20 @@ uncoveredJson :: Map ReviewerId (Set Path) -> Map Text [Text]
 uncoveredJson =
     fmap (map pathText . Set.toAscList) . Map.mapKeysWith Set.union ruleText
 
+{- | GitHub's review comment fields by their names: @line@ the last line,
+@startLine@ the first only when the comment spans more than one.
+-}
 inlineJson :: InlineComment -> Value
 inlineJson comment =
     object
-        [ "path" .= pathText comment.path
-        , "line" .= lineNumber comment.line
-        , "body" .= markdownText comment.body
-        ]
+        ( [ "path" .= pathText comment.path
+          , "line" .= lineNumber (linesEnd comment.lines)
+          , "body" .= markdownText comment.body
+          ]
+            <> [ "startLine" .= lineNumber (linesStart comment.lines)
+               | Just _ <- [rangeEnd comment.lines]
+               ]
+        )
 
 -- | A SARIF @result@, by its names; what SARIF has no name for is a property.
 findingJson :: Finding FindingId -> Reported -> Value
@@ -273,11 +283,14 @@ locationJson location =
   where
     (path, region) = case location of
         InFile file -> (file, [])
-        AtLine file line ->
+        AtLines file lines' ->
             ( file
             ,
                 [ "region"
-                    .= object ["startLine" .= lineNumber line, "endLine" .= lineNumber line]
+                    .= object
+                        [ "startLine" .= lineNumber (linesStart lines')
+                        , "endLine" .= lineNumber (linesEnd lines')
+                        ]
                 ]
             )
 
@@ -296,7 +309,8 @@ suppressions = \case
 placementName :: Shown -> Text
 placementName = \case
     Posted (Inline _ _) -> "inline"
-    Posted InSummary -> "summary"
+    Posted (InlineEnd _ _) -> "inline"
+    Posted Summary -> "summary"
     Suppressed _ -> "unposted"
 
 verdictName :: MergeVerdict -> Text

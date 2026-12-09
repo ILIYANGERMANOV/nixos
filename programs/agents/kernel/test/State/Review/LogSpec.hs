@@ -25,6 +25,7 @@ import State.Review.Finding (
     Path,
     Round,
     Severity (..),
+    atLine,
     pathText,
     roundNumber,
  )
@@ -63,7 +64,9 @@ import State.Review.Log (
     gathered,
     hunks,
     judged,
+    maxShardFiles,
     planHolds,
+    plannable,
     planned,
     raised,
     remaining,
@@ -71,6 +74,7 @@ import State.Review.Log (
     reviewed,
     settled,
     shardDropped,
+    shardOrder,
     shardPath,
     triaged,
     unassigned,
@@ -387,16 +391,21 @@ spec = describe "State.Review.Log" $ do
             planned (planShard "api" ["src/Api.hs"] ["ui"]) empty
                 `shouldBe` Left (UnknownShard (shardId "ui"))
 
-        it "drops a shard once no shard waits on it, and one it lacks as a no-op" $
-            let two = plannedAll [planShard "api" ["src"] [], planShard "seams" ["src"] ["api"]]
-             in ( shardDropped [] (shardId "api") two
-                , Map.keys . (.plan)
-                    <$> (shardDropped [] (shardId "seams") two >>= shardDropped [] (shardId "api"))
-                , shardDropped [] (shardId "ui") two
-                )
-                    `shouldBe` ( Left (ShardNeeded (shardId "api") (shardId "seams" :| []))
-                               , Right []
-                               , Right two
+        it
+            "drops a shard once no shard but seams waits on it, and one it lacks as a no-op"
+            $ let three =
+                    plannedAll
+                        [ planShard "api" ["src"] []
+                        , planShard "ui" ["ui"] ["api"]
+                        , planShard "seams" ["src"] ["api", "ui"]
+                        ]
+               in ( shardDropped [] (shardId "api") three
+                  , Map.keys . (.plan) <$> shardDropped [] (shardId "ui") three
+                  , shardDropped [] (shardId "docs") three
+                  )
+                    `shouldBe` ( Left (ShardNeeded (shardId "api") (shardId "ui" :| []))
+                               , Right [shardId "api", shardId "seams"]
+                               , Right three
                                )
 
         it "refuses to drop a shard a live reviewer's slot sits on, naming those slots" $
@@ -443,24 +452,81 @@ spec = describe "State.Review.Log" $ do
                 `shouldBe` (Right (), Right ())
 
         it
-            "law Seams: two or more shards end with seams after every other, naming the edges it lacks"
+            "law Seams: two or more shards hold seams, planned anywhere and with any after an older kernel stored"
             $ let index = [changed "src/Api.hs", changed "ui/App.tsx"]
                   holds = planHolds . (`withIndex` index) . plannedAll
                   api' = planShard "api" ["src"] []
                   ui = planShard "ui" ["ui"] []
-                  others = shardId "api" :| [shardId "ui"]
                in map
                     holds
                     [ [planShard "api" ["src", "ui"] []]
                     , [api', ui]
+                    , [planShard "seams" ["src"] [], api', ui]
                     , [api', ui, planShard "seams" ["src"] ["api"]]
-                    , [api', ui, planShard "seams" ["src"] ["api", "ui"]]
                     ]
                     `shouldBe` [ Right ()
-                               , Left (SeamsLacks others others)
-                               , Left (SeamsLacks (shardId "ui" :| []) others)
+                               , Left (SeamsMissing (api' :| [ui]))
+                               , Right ()
                                , Right ()
                                ]
+
+        it
+            "law: seams waits on every other shard and comes last, however the plan is built"
+            . hedgehog
+            $ do
+                count <- forAll (Gen.int (Range.linear 1 5))
+                at <- forAll (Gen.int (Range.linear 0 count))
+                let ids = ["s" <> Text.pack (show n) | n <- [1 .. count]]
+                    (before, after) = splitAt at [planShard id' ["src"] [] | id' <- ids]
+                    log' = plannedAll (before <> [planShard "seams" ["src"] []] <> after)
+                    order = NonEmpty.toList (shardOrder log')
+                fst (last order) === Planned (shardId "seams")
+                fmap Set.fromList (lookup (Planned (shardId "seams")) order)
+                    === Just (Set.fromList (map (Planned . shardId) ids))
+
+        it "law: dropping any shard but seams keeps a plan that holds" . hedgehog $ do
+            count <- forAll (Gen.int (Range.linear 2 5))
+            dropped <- forAll (Gen.int (Range.linear 1 count))
+            let ids = ["s" <> Text.pack (show n) | n <- [1 .. count]]
+                log' =
+                    plannedAll
+                        ([planShard id' ["src"] [] | id' <- ids] <> [planShard "seams" ["src"] []])
+            (shardDropped [] (shardId ("s" <> Text.pack (show dropped))) log' >>= planHolds)
+                === Right ()
+
+        describe "a shard state shard add plans" $ do
+            let index =
+                    [ changed ("src/F" <> Text.pack (show n) <> ".hs")
+                    | n <- [1 .. maxShardFiles + 1 :: Int]
+                    ]
+                many' =
+                    (empty `withIndex` index)
+                        { plan = (plannedAll [planShard "api" ["lib"] []]).plan
+                        }
+            it "refuses seams after named shards: it waits on every other already" $
+                plannable (planShard "seams" ["src/F1.hs"] ["api"]) many'
+                    `shouldBe` Left (SeamsAfter (planShard "seams" ["src/F1.hs"] ["api"]))
+
+            it "refuses a shard after seams, which would wait on it" $
+                plannable (planShard "ui" ["src/F1.hs"] ["api", "seams"]) many'
+                    `shouldBe` Left (AfterSeams (planShard "ui" ["src/F1.hs"] ["api", "seams"]))
+
+            it "refuses a shard covering more files of the diff than its cap, naming them" $
+                plannable (planShard "ui" ["src"] []) many'
+                    `shouldBe` Left
+                        ( ShardTooLarge
+                            (planShard "ui" ["src"] [])
+                            (NonEmpty.fromList (map (.path) index))
+                        )
+
+            it "takes a shard at its cap, a generated file left out of the count" $
+                let generated = case index of
+                        file : rest -> file {generated = True} : rest
+                        [] -> []
+                 in ( plannable (planShard "ui" ["src"] []) (empty `withIndex` generated)
+                    , plannable (planShard "ui" ["src"] []) empty
+                    )
+                        `shouldBe` (Right (), Right ())
 
         it
             "law: a path normalises a trailing slash and refuses an empty, . or .. segment"
@@ -542,6 +608,21 @@ spec = describe "State.Review.Log" $ do
                         , uncovered = Map.empty
                         , skipped = [lockfile]
                         }
+
+        it "shows a file read for context, outside the diff, as no file checked" $
+            fmap
+                (.checked)
+                ( view
+                    ( either (error . show) id $
+                        readAll
+                            Sharded
+                            [ (LaneId BlockersLane, Planned (shardId "db"), limiter)
+                            , (LaneId BlockersLane, Planned (shardId "db"), path "src/Context.hs")
+                            ]
+                            >>= gathered Gathered (DiffIndex limiterDiff)
+                    )
+                )
+                `shouldBe` Right (Map.singleton (LaneId BlockersLane) (Set.singleton limiter))
 
         it "shows the round after the latest that posted a finding" $
             fmap
@@ -671,7 +752,7 @@ spec = describe "State.Review.Log" $ do
     raise finding = either (error . show) id . raised (ThisRound WholeDiff) finding
     posted finding = either (error . show) id . raised (PostedIn (round' 2)) finding
     decide finding decision = either (error . show) id . triaged finding.id decision
-    resets = findingAt "1.blockers.1" (AtLine limiter (line 42)) Major
+    resets = findingAt "1.blockers.1" (atLine limiter (line 42)) Major
     leaks = findingAt "1.G1.1" (InFile (path "src/Pool.hs")) Major
     -- Two shards that both assign src/Ui.hs.
     twoShards =
@@ -821,14 +902,14 @@ isAssigned assignment file = case assignment of
     Left' -> False
 
 {- | The entries split over one to three shards, the first entry in two when
-they overlap; two or more end with seams, after every other.
+they overlap; two or more end with seams, which waits on every other.
 -}
 shardsOf :: Bool -> NonEmpty Path -> [Shard]
 shardsOf overlap entries = case mapMaybe nonEmpty parts of
     [one] -> [shardOver "s0" one []]
     several ->
         zipWith (\one part -> shardOver one part []) ids several
-            <> [shardOver "seams" (NonEmpty.head entries :| []) (take (length several) ids)]
+            <> [shardOver "seams" (NonEmpty.head entries :| []) []]
   where
     ids = ["s" <> Text.pack (show n) | n <- [0 :: Int ..]]
     parts =

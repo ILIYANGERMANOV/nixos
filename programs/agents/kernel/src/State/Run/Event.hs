@@ -573,17 +573,20 @@ data SpanEnding = WithHandback Told Text | NoHandback | FinalMessage Text
     deriving stock (Eq, Show)
 
 {- | What a hand-back's end event tells of it: the token its line 1 opened
-with, or the kernel's rejection of a reviewer's hand-back it could not take
-(a malformed block, or events the log refused), with the reason. A rejection
-counts as @FAILED@, so a retry may follow.
+with; that token for a reviewer's hand-back the kernel took without the
+finding bullets it could not read, each kept as written; or the kernel's
+rejection of a reviewer's hand-back it could not take (a malformed block,
+or events the log refused), with the reason. A rejection counts as
+@FAILED@, so a retry may follow.
 -}
-data Told = Told TokenWord | Rejected NonBlank
+data Told = Told TokenWord | Trimmed TokenWord (NonEmpty Text) | Rejected NonBlank
     deriving stock (Eq, Show)
 
 -- | The token the hand-back counts as: a rejected one failed.
 toldWord :: Told -> TokenWord
 toldWord = \case
     Told word -> word
+    Trimmed word _ -> word
     Rejected _ -> FailedWord
 
 -- | The word a hand-back's line 1 opens with, one per hand-back token.

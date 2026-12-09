@@ -104,6 +104,7 @@ spec = describe "State.Cli.Render" $ do
                                    , "Retries per reviewer"
                                    , "Successors per reviewer"
                                    , "Reviewers in flight"
+                                   , "Files per shard"
                                    , "Requirement groups"
                                    , "Review agents"
                                    , "Full review of a fix to"

@@ -11,6 +11,7 @@ is at, so each hook first reads the agent's binding to its run:
 <root>/<session>/lead-<main|agent id>       the lead skill an agent began (@engineer@)
 <root>/<session>/led-<main|agent id>        the run an agent's own @state init@ bound it to
 <root>/<session>/goal-<main|agent id>       the goal typed with a lead skill, until its run logs it
+<root>/<session>/model-<main|agent id>      the model the session started with, for its run's bind to log
 @
 
 The root is @$XDG_STATE_HOME/state/bindings@. A binding's text is the run
@@ -40,19 +41,29 @@ module State.Protocol.Binding (
     leadFile,
     ledFile,
     goalFile,
+    modelFile,
+    renderModel,
+    modelIn,
     sessionDir,
     slottedAgents,
     Lookup (..),
     resolve,
 ) where
 
+import Control.Monad (join)
+import Data.Aeson (decodeStrict, pairs)
+import Data.Aeson.Encoding (encodingToLazyByteString)
+import Data.Aeson.Types (parseMaybe)
+import Data.ByteString.Lazy qualified as LBS
 import Data.Char (isSpace)
 import Data.List (isPrefixOf)
 import Data.Maybe (listToMaybe, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
 import State.Artifact (pathComponent)
-import State.Run.Event (SessionId (..))
+import State.Run.Codec (modelData, modelOf)
+import State.Run.Event (Model, SessionId (..))
 import State.Run.Id (
     AgentId (..),
     Key (..),
@@ -167,6 +178,24 @@ removes it.
 goalFile :: Slot -> FilePath
 goalFile slot = slot.dir </> (goalPrefix <> slot.name)
 
+{- | The model the session's latest start asked for, as 'renderModel' writes
+it: a harness starts the session before its @state init@ makes the run, so
+the bind logs it ('Session'). A start that names none removes it. Kept past
+the bind, as a later bind of the same session leads with the same model.
+-}
+modelFile :: Slot -> FilePath
+modelFile slot = slot.dir </> (modelPrefix <> slot.name)
+
+-- | A model file's text: the model by the hook payload's own keys ('modelData').
+renderModel :: Model -> Text
+renderModel model =
+    decodeUtf8Lenient
+        (LBS.toStrict (encodingToLazyByteString (pairs (modelData (Just model)))))
+
+-- | The model a model file's text names; any other text names none.
+modelIn :: Text -> Maybe Model
+modelIn text = join (parseMaybe modelOf =<< decodeStrict (encodeUtf8 text))
+
 -- | The session's own agent's slot, and the prefixes of the files beside a slot.
 mainName
     , stashPrefix
@@ -174,7 +203,8 @@ mainName
     , spanPrefix
     , leadPrefix
     , ledPrefix
-    , goalPrefix ::
+    , goalPrefix
+    , modelPrefix ::
         FilePath
 mainName = "main"
 stashPrefix = "handback-"
@@ -183,6 +213,7 @@ spanPrefix = "span-"
 leadPrefix = "lead-"
 ledPrefix = "led-"
 goalPrefix = "goal-"
+modelPrefix = "model-"
 
 -- | The directory of a slot's session, whose names 'slottedAgents' reads.
 sessionDir :: Slot -> FilePath
@@ -197,7 +228,14 @@ slottedAgents names =
     , not
         ( any
             (`isPrefixOf` name)
-            [stashPrefix, stopPrefix, spanPrefix, leadPrefix, ledPrefix, goalPrefix]
+            [ stashPrefix
+            , stopPrefix
+            , spanPrefix
+            , leadPrefix
+            , ledPrefix
+            , goalPrefix
+            , modelPrefix
+            ]
         )
     ]
 

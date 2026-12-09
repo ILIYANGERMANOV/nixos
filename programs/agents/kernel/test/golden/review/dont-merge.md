@@ -46,9 +46,9 @@ Round 1 · Fuel Max · 1 shard · 6 reviewers · run `8f3c2a1e`
 <!-- review:summary round:1 -->
 
 
-<!-- inline comment on src/limiter.ts:35 -->
+<!-- inline comment on src/limiter.ts:35-37 -->
 
-**Blocker** - blockers
+**Blocker** - blockers - lines 35-37
 
 **The check compares the count with the wrong limit.**
 
