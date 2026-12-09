@@ -25,7 +25,7 @@ fails: major, the trigger names that caller.
 </example>
 <example>
 `parseDate` now returns `null` instead of throwing. Its two callers both
-check for `null` in the diff. Refuted: `NONE`.
+check for `null` in the diff. Refuted: `## Findings` says `none`.
 </example>
 </examples>
 
@@ -35,4 +35,4 @@ check for `null` in the diff. Refuted: `NONE`.
 
 ## Output
 
-The bar's `READY` line, then its finding blocks, or `NONE`.
+The bar's Return: line 1 `READY`, then its block.

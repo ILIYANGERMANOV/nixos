@@ -37,6 +37,5 @@ most expensive thing to fix later, so read schemas and migrations first.
 A finding needs a written rule the diff plainly contradicts: the engineering
 instructions, `ui-coding` or the repo's written rules your instructions'
 Repo rules list.
-Then it is **major**. Its `trigger` names what a record can now hold or lose.
-Its `evidence` quotes the rule verbatim with its file, next to the offending
-lines.
+Then it is **major**. Its why names what a record can now hold or lose, and
+quotes the rule verbatim with its file, next to the offending lines.

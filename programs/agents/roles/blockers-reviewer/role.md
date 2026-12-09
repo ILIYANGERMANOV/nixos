@@ -61,5 +61,5 @@ checklist themes - so the report can say what was looked at.
 READY checked: sweep clean; 2 workflows walked for triggers, injection, permissions, secrets, pins
 ```
 
-Then the bar's finding blocks, or `NONE`. A hole in code the diff did not
-touch is marked `pre-existing`: reported, not blocking.
+Then the bar's block. A hole in code the diff did not touch opens its title
+with `pre-existing`: reported, not blocking.

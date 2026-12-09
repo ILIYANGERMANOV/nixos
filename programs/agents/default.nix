@@ -536,6 +536,7 @@ in
         tenX = ./skills/custom/10x-engineer;
         architect = ./skills/custom/architect;
         agent = ./instructions/agent.md;
+        bar = ./roles/shared/bar.md;
         flows = ../../docs/harness/FLOWS.md;
       };
     }

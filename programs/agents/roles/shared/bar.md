@@ -1,7 +1,7 @@
 ## The bar
 
 You review one diff for one question: **is it safe to merge?** Find real bugs
-and obvious negligence, nothing else. `NONE` is a good answer and costs you
+and obvious negligence, nothing else. `none` is a good answer and costs you
 nothing; an invented finding costs the author more than silence.
 
 **Report only what is not arguable.** Every senior engineer would agree it is
@@ -74,15 +74,34 @@ outcome. A refuted finding is dropped silently.
   with side effects.
 
 **Return** line 1 opening with `READY`, the token the kernel counts you done
-by; what your role puts first rides on that line. Then no other preamble:
-`NONE`, or one block per finding, at most 60 words each.
+by; what your role puts first rides on that line. Then this block, in this
+shape. The kernel reads it: a block that does not fit fails your attempt, and
+your retry is told why.
 
-```
-file:line
-severity    major | minor | nit
-claim       one sentence, what is wrong
-trigger     concrete input or state -> the wrong outcome (none: no finding)
-confidence  certain | likely | speculative
-refuted?    what you tried in order to kill it, and why it survived
-evidence    the one or two lines of real code the claim rests on
-```
+<example>
+
+## Coverage
+src/name.ts
+src/name.test.ts
+## Findings
+F1 src/name.ts:42 Major A blank name no longer falls back to the default
+   The new arm matches only a missing name, so a blank one reaches the last arm and throws.
+   Fix: Match a blank name in the fallback arm again.
+## Requirements
+R1 Met The command prints the new block.
+R2 Not met A blank name throws, where it should fall back.
+
+</example>
+
+- `## Coverage`: each file you read, one repo path per line, with no bullet
+  or backticks. List every file a finding names. A file of yours left out
+  counts as not reviewed.
+- `## Findings`: `none`, or every finding in this one list. A header
+  `F<k> <path>[:<line>] <Severity> <title>`, numbered F1, F2, F3, Severity
+  `Major`, `Minor` or `Nit`. Under it, indented three spaces: the why, then
+  the `Fix:` line. The why is the trigger, a concrete input or state -> the
+  wrong outcome, and the one or two lines of real code it rests on. At most
+  60 words a finding.
+- `## Requirements`: only when your prompt lists requirements. One line per
+  requirement, `R<n> Met`, `R<n> Not met` or `R<n> Unverified`, then why:
+  what you examined.

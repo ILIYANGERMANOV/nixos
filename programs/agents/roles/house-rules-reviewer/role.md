@@ -31,7 +31,7 @@ lines, fix: call `formatDate`.
 The repo's `CLAUDE.md` says "Errors are logged with `log.warn`", and the
 engineering instructions say "no log-and-rethrow". The diff logs a warning
 and returns an error value. The repo rule wins and the diff follows it:
-`NONE`.
+`## Findings` says `none`.
 </example>
 </examples>
 
@@ -55,14 +55,10 @@ nothing.
 
 ## Output
 
-The bar's `READY` line, then its finding blocks, or `NONE`, at most five:
-past that you are reporting taste. Each is **minor**. Its `trigger` names what the violation
-makes possible, such as the code now kept in sync by hand. Its `evidence`
-quotes the rule verbatim with its file (a line number only when you have
-one) next to the offending lines. The review-lead never loads the rules: it
-judges on your quote alone and drops a paraphrase.
-
-```
-evidence    engineering instructions "DRY: do not repeat yourself."
-            vs src/report.ts:40-58, the third copy of the same formatter.
-```
+The bar's Return: line 1 `READY`, then its block, with at most five
+findings: past that you are reporting taste. Each is **Minor**. Its why
+names what the violation makes possible, such as the code now kept in sync
+by hand. It quotes the rule verbatim with its file (a line number only when
+you have one) next to the offending lines. The review-lead never loads the
+rules: it judges on your quote alone and drops a paraphrase. A quote:
+`engineering instructions "DRY: do not repeat yourself." vs src/report.ts:40-58`.
