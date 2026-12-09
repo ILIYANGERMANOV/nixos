@@ -359,13 +359,6 @@ replyWith reviews =
   where
     none = object ["totalCount" .= (0 :: Int), "nodes" .= ([] :: [Value])]
 
--- | Each gathered source's kind and text, in order: a diff index shows none.
+-- | Each gathered source's kind and body, in order: a diff index shows none.
 sourcesOf :: [Event] -> [(Text, Text)]
-sourcesOf events =
-    [ (Log.sourceKindText (Log.sourceKind source), textOf source)
-    | ReviewGathered Log.Gathered source <- events
-    ]
-  where
-    textOf = \case
-        Log.DiffIndex _ -> ""
-        Log.Body _ text -> text
+sourcesOf events = [(kind, body) | (kind, Log.Gathered, body) <- World.reviewSources events]

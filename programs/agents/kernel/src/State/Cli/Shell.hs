@@ -2229,11 +2229,15 @@ reportReview pr format =
 
 -- | The run's log replayed, read without the lock.
 replayedRun :: (Log :> es) => RunId -> Eff es (Either Failure RunState)
-replayedRun run =
+replayedRun run = (>>= fmap snd . replayed run) <$> wholeLog run
+
+-- | The run's whole log, read without the lock: one that does not read, or holds nothing, refuses.
+wholeLog :: (Log :> es) => RunId -> Eff es (Either Failure (NonEmpty Envelope))
+wholeLog run =
     Log.readUntil run Nothing <&> \case
         Left unread -> Left (unreadRefusal run unread)
         Right Log.Logged {events = []} -> Left (noSuchRun run)
-        Right Log.Logged {events = first : rest} -> snd <$> replayed run (first :| rest)
+        Right Log.Logged {events = first : rest} -> Right (first :| rest)
 
 -- | The lines a gap's evidence names: each must be stored, in any run.
 evidenceOf :: RunCommand -> [EventRef]
@@ -3549,7 +3553,7 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
             ( Plan
                 ( registered
                     <> planted
-                    <> Fold.gatheredBy kept n event
+                    <> Fold.gatheredBy state.review.sources kept n event
                     <> decisionsOf recording
                     <> [event]
                 )
@@ -5811,7 +5815,9 @@ readFacts = do
 
 {- | The write @state next@ logs at a review's @gather@, read before the
 lock, as GitHub may take its whole timeout: none when the run here stands
-elsewhere, or there is no run here, which the locked read tells.
+elsewhere, or there is no run here, which the locked read tells. A review
+started by a run inherits what that run's log holds ('Fold.inheritedSources'):
+a parent log that does not read refuses, and nothing is written.
 -}
 gatheredHere :: (Shell es) => Eff es (Either Failure [Event])
 gatheredHere =
@@ -5819,13 +5825,24 @@ gatheredHere =
         Nothing -> pure (Right [])
         Just run ->
             startedAs run >>= \case
-                Just Start {flow = Reviews _} ->
+                Just start@Start {flow = Reviews _} ->
                     replayedRun run >>= \case
-                        Right state -> maybe (pure (Right [])) gatherSources (gatherAt state)
+                        Right state -> case gatherAt state of
+                            Nothing -> pure (Right [])
+                            Just at ->
+                                inheritedBy (parentRun start.principal) >>= \case
+                                    Left failure -> pure (Left failure)
+                                    Right inherited -> fmap (inherited <>) <$> gatherSources at
                         -- The locked read tells a log that does not replay.
                         Left _ -> pure (Right [])
                 Just Start {flow = Leads _} -> pure (Right [])
                 Nothing -> pure (Right [])
+
+-- | The sources a review inherits from the run that started it, read without the lock: none with no parent.
+inheritedBy :: (Log :> es) => Maybe RunId -> Eff es (Either Failure [Event])
+inheritedBy = \case
+    Nothing -> pure (Right [])
+    Just parent -> fmap (Fold.inheritedSources . toList) <$> wholeLog parent
 
 {- | The gather's write as the lock finds the run: none once another
 @state next@ took it past @gather@, which logged it then.

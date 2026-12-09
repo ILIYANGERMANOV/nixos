@@ -23,6 +23,10 @@ requirements`, and records its rows and verdicts.
   removes it once the child hands back or stops. Add none yourself.
 - **The plan's path** goes in the prompt: its Out of scope and Trade-offs
   & gaps are the child's assumptions. Hand it no requirements file.
+- **Your research** reaches the child by `state`. Your gather and derisk
+  researchers' hand-backs become its code context and pre-mortem; a loop
+  with none leaves the child to research it. Paste no research or derisk
+  notes into its prompt.
 - **`<dir>`** is a fresh notes dir per child run, never yours or an earlier
   child's: a finished run's dir starts no other run.
   `/tmp/review-<owner>-<repo>-<PR>-<head short sha>/` fits, plus `-2` for a
@@ -39,7 +43,7 @@ child's run id: its `state init` prints it, and its return names it.
 A `re_review` is a review-lead with no run: its prompt is "`<PR> --fixes
 <sha>`, `Fuel: <level>`, `Tier: <tier>`, requirements file `<path>`",
 `<sha>` the last return's `Reviewed head`, `<tier>` the first review's:
-the child run records it at `review_plan`, and its Security line names it. Write `<path>` fresh each pass:
+the child run records it at `review_plan`: read it in `state dump <child run>`. Write `<path>` fresh each pass:
 `state requirements`, a line naming the plan's path for assumptions, then a "finding N is fixed: <What and Impact>" line
 per fixed row. A diff that
 changes a skill gets a dry run in round 1, as your Skill dry run row says: one fresh

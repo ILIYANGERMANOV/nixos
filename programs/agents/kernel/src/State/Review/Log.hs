@@ -597,7 +597,7 @@ data Shard = Shard
     }
     deriving stock (Eq, Show)
 
--- | Read by this run, or inherited from an earlier round's run.
+-- | Gathered by this run, or inherited from its parent engineer run.
 data SourceOrigin = Gathered | Inherited
     deriving stock (Eq, Show, Enum, Bounded)
 
