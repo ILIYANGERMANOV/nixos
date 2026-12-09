@@ -205,7 +205,7 @@ let
       review_code = {
         runner = "review-lead";
         lead = "Review: spawn a review-lead on the code the talk names, ${spawnMode}; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task:";
-        task = "Review the code, branch or PR your prompt names, as your role says, and hand back the findings.";
+        task = "Review the code, branch or PR your prompt names without a run, as your role's Steps say, and hand back the report your role's Output names.";
         tools = [
           "read"
           "shell"
@@ -240,23 +240,23 @@ let
     {
       # Taken by `state next` itself, which logs every source the shell reads.
       gather = reviewStep {
-        task = "Review: run `state next`: it reads the PR, the diff and the repo's rules and logs each as a source.";
+        task = "Review: `state next` reads the PR, the diff and the repo's rules and logs each as a source. Then write the diff, the intent and the mutation data as your role's gather says, and record `gather.done`.";
       };
       review_plan = reviewStep {
-        task = "Review: judge the diff's tier and facts as your role's Phase 1 says. Add each requirement with `state requirement add --source plan` (under `--parent`, none: you judge the parent's), then draw the requirement groups as your role's Phase 2 says. For a large diff, split it into shards by context with `state shard add <id> --title <title> --why <why> --assign <path>... [--after <id>,...]` (`state shard drop <id>` to redo one): every file in some shard, every assigned path covering a file (Partition), and two or more shards end with shard `seams`, `--after` every other one. Each lane reviews each shard, requirement groups `seams` alone, within your Reviewers per plan cap. Run `state record review_plan.done <docs-only|code|sensitive> <R<number>,...>` with the facts that hold (`--changes-model`, `--changes-tests`, `--sweep-hit`, `--trivial`), one `R<number>,...` argument per group and none for no group. The kernel seeds the locked reviewers from the tier and facts: never drop one.";
+        task = "Review: plan the review as your role's review_plan says. Add each requirement with `state requirement add --source <pr_body|linked_issue> \"<text>\"`, by where it comes from (under `--parent`, none: the parent's are the run's). For a large diff, split it into shards by context with `state shard add <id> --title \"<title>\" --why \"<why>\" --assign <path>... [--context <path>]... [--after <id>,...]` (`state shard drop <id>` to redo one): every file in some shard, every assigned path covering a file (Partition), and two or more shards end with shard `seams`, `--after` every other one. Each lane reviews each shard, requirement groups `seams` alone, within your Reviewers per plan cap. Run `state record review_plan.done <docs-only|code|sensitive> <R<number>,...>` with the facts that hold (`--changes-model`, `--changes-tests`, `--sweep-hit`, `--trivial`), one `R<number>,...` argument per group and none for no group. The kernel seeds the locked reviewers from the tier and facts, house-rules always: never drop one.";
       };
       # Forked: each reviewer runs it while the run awaits the group of reviewers.
       review_group = reviewStep {
         runner = "reviewer";
         prose = reviewerProse "reviewer";
-        lead = "Review: spawn the role each SPAWN names, one per locked reviewer and per requirement group, each in the foreground. The await moves on by itself once each handed back. Each reviewer's task:";
+        lead = "Review: spawn the role each SPAWN line names, one per line, each in the foreground, its prompt as your role's review_group says. The await moves on by itself once each handed back. Each reviewer's task:";
         task = "Review the diff for the lane or requirement group your prompt names, as your role and prompt say, and hand back as the bar's Return says: `READY`, then the Coverage, Findings and Requirements block.";
       };
       triage = reviewStep {
-        task = "Review: triage the reviewers' findings and judge each requirement as your role's Phase 4 says. Then run `state record triage.done` with: one `--decide` for each finding the run logged, by the id `state next` lists, a reviewer's or an earlier review's on the PR; and one `--verdict` for each live requirement. The kept findings are the rows. A decision is kept with a severity or dropped with a reason: a wrong one is refused with every form. Only an earlier round's finding is dropped as fixed or refuted. A refusal names each logged finding still undecided.";
+        task = "Review: triage the reviewers' findings and settle each requirement as your role's triage says. Then run `state record triage.done` with: one `--decide` for each finding the run logged, by the id `state next` lists, a reviewer's or an earlier review's on the PR; and one `--verdict` for each live requirement. The kept findings are the rows. A decision is kept with a severity or dropped with a reason: a wrong one is refused with every form. Only an earlier round's finding is dropped as fixed or refuted. A refusal names each logged finding still undecided.";
       };
       handback = reviewStep {
-        task = "Review: hand back once, the findings and a verdict per requirement id, as your role's Output says. Then run `state record handback.done --assessment <text>` with your one-line assessment.";
+        task = "Review: run `state record handback.done --assessment \"<text>\"` with the one line your role's handback says: the kernel renders the report and derives the verdict from your triage. Then run `state next` once more and hand back as it says, naming your run under `--parent`.";
       };
     };
 in
