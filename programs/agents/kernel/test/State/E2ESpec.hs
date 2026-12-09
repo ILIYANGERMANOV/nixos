@@ -36,6 +36,7 @@ import State.Category.Fuel (Fuel (Low))
 import State.Category.Graph (Node (At), OpenGraph (..), Place (..), placeName)
 import State.Category.Step (stateNameText)
 import State.Cli.Shell.World (
+    cleanHandback,
     nextIn,
     oneSliceTranscript,
     ownWorktreeNamed,
@@ -5788,7 +5789,8 @@ reviewedIn bin lead groups judgement = do
         , ["override", "review_plan", "the sources are gathered"]
         , ["record", "review_plan.done", "code"] <> groups
         ]
-    reviewers <- plantedReviewers <$> run ["tasks"]
+    tasks <- run ["tasks"]
+    let reviewers = plantedReviewers tasks
     mapM_ (\reviewer -> run ["reviewer", "spawned", reviewer]) reviewers
     mapM_
         ( \reviewer ->
@@ -5796,7 +5798,7 @@ reviewedIn bin lead groups judgement = do
                 =<< stateIn
                     bin
                     lead
-                    "READY\nReviewed.\n"
+                    (Text.unpack (cleanHandback tasks (Text.pack reviewer)))
                     [ "handback"
                     , Text.unpack (reviewerRole (Text.pack reviewer))
                     , "--reviewer"
