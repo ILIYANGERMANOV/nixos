@@ -43,7 +43,7 @@ child's run id: its `state init` prints it, and its return names it.
 A `re_review` is a review-lead with no run: its prompt is "`<PR> --fixes
 <sha>`, `Fuel: <level>`, `Tier: <tier>`, requirements file `<path>`",
 `<sha>` the last return's `Reviewed head`, `<tier>` the first review's:
-the child run records it at `review_plan`, and its Security line names it. Write `<path>` fresh each pass:
+the child run records it at `review_plan`: read it in `state dump <child run>`. Write `<path>` fresh each pass:
 `state requirements`, a line naming the plan's path for assumptions, then a "finding N is fixed: <What and Impact>" line
 per fixed row. A diff that
 changes a skill gets a dry run in round 1, as your Skill dry run row says: one fresh
