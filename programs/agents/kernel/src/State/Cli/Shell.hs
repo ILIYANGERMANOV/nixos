@@ -2155,7 +2155,7 @@ reportReview pr format =
                 ( Failure
                     Outage
                     ("run " <> runIdText run)
-                    ("its finished review does not settle: " <> Text.pack (show refusal))
+                    ("its finished review does not settle: " <> tshow refusal)
                     (pure ("state dump " <> runIdText run))
                 )
         Right report -> Right $ case report.outcome of

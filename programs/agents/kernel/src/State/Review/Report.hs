@@ -22,11 +22,9 @@ module State.Review.Report (
 
 import Data.Aeson (Value, object, (.=))
 import Data.Aeson qualified as Aeson
-import Data.ByteString.Lazy qualified as LBS
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Text.Encoding qualified as Text
 import State.Requirement.Id (RequirementId, requirementIdText)
 import State.Review.Finding (
     Decision (..),
@@ -66,6 +64,7 @@ import State.Review.Reviewer (aspectText, ruleText)
 import State.Run.Fold (RunState (..), Standing (..), fuelOf, standingOf)
 import State.Run.Id (RunId, runIdText)
 import State.Run.Lifecycle (StatusCase (..), statusName)
+import State.Show (jsonText, tshow)
 import State.Step.Artifact (
     Judgement,
     NonBlank,
@@ -147,7 +146,7 @@ data Format = PlainText | Json | MarkdownSummary
 printed :: Format -> ReviewReport -> Text
 printed = \case
     PlainText -> plainText
-    Json -> (<> "\n") . Text.decodeUtf8 . LBS.toStrict . Aeson.encode . json
+    Json -> (<> "\n") . jsonText . json
     MarkdownSummary -> \report -> case report.outcome of
         Unfinished _ -> ""
         Finished hunks view -> markdownText (render hunks view).summary <> "\n"
@@ -173,8 +172,6 @@ plainText report =
                         <> tshow (length [() | (_, Dropped _) <- view.findings])
                         <> " dropped"
                     ]
-  where
-    tshow = Text.pack . show
 
 {- | The report as @review-report.v1.schema.json@ states it. A finished run
 adds its review: the verdict, the lead's assessment, the requirements, what

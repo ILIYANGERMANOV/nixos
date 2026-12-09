@@ -386,15 +386,11 @@ skillInit conditions skill = case conditions <> place of
     [] -> line
     said -> line `commented` Text.intercalate ", " said
   where
-    line = initLineOf (flowOf skill)
-    place = case skill of
-        EngineerSkill -> []
-        TenXSkill -> ["in the run directory Intake or Resume names"]
-        ArchitectSkill -> []
-    flowOf = \case
-        EngineerSkill -> EngineerFlow
-        TenXSkill -> TenXFlow
-        ArchitectSkill -> ArchitectFlow
+    line = initLineOf flow
+    (flow, place) = case skill of
+        EngineerSkill -> (EngineerFlow, [])
+        TenXSkill -> (TenXFlow, ["in the run directory Intake or Resume names"])
+        ArchitectSkill -> (ArchitectFlow, [])
 
 -- | A write a run must see, as a denial names it; 'Nothing' for any other call.
 writeOf :: Gate -> Maybe Text
