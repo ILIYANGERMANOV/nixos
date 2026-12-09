@@ -6,17 +6,24 @@ turns these red."""
 
 import json
 import os
+import re
+import shlex
 import sqlite3
 import subprocess
 import tempfile
 from collections.abc import Generator, Iterable, Iterator
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from datetime import datetime
+from itertools import combinations
 from pathlib import Path
 from typing import cast
 
 import pytest
+from agent_hook import JsonObject
 from hypothesis import assume, given
 from hypothesis import strategies as st
+from plugin_envelopes import LEAD, after, answer, before, task_output
 from post import (
     BODY_LIMIT,
     BOT,
@@ -646,8 +653,9 @@ needs_fake_gh = pytest.mark.skipif(
 
 @pytest.fixture
 def github(tmp_path: Path) -> Iterator[dict[str, str]]:
-    """The env of a post step against PR #1 of the fake GitHub, from a
-    branch pushed to its origin, as gh.bats sets it up."""
+    """The env of a post step against PR #1 of the fake GitHub: `feat`
+    changes three files of `main`, both pushed to its origin, as gh.bats sets
+    it up. The repo is `tmp_path / "repo"`, on `feat`."""
     assert FAKE_GH is not None
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -655,6 +663,7 @@ def github(tmp_path: Path) -> Iterator[dict[str, str]]:
     state = tmp_path / "gh"
     state.mkdir()
     repo = tmp_path / "repo"
+    origin = tmp_path / "origin.git"
     env = {
         **os.environ,
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
@@ -665,22 +674,23 @@ def github(tmp_path: Path) -> Iterator[dict[str, str]]:
         "GIT_COMMITTER_NAME": "t",
         "GIT_COMMITTER_EMAIL": "t@example.invalid",
     }
-    for argv in (
-        ["git", "init", "-q", "--bare", str(tmp_path / "origin.git")],
-        ["git", "init", "-q", "-b", "feat", str(repo)],
-        [
-            "git",
-            "-C",
-            str(repo),
-            "remote",
-            "add",
-            "origin",
-            str(tmp_path / "origin.git"),
-        ],
-        ["git", "-C", str(repo), "commit", "-q", "--allow-empty", "-m", "c"],
-        ["git", "-C", str(repo), "push", "-q", "origin", "HEAD"],
-    ):
-        _ = subprocess.run(argv, env=env, check=True)
+
+    def git(*args: str) -> None:
+        _ = subprocess.run(["git", "-C", str(repo), *args], env=env, check=True)
+
+    _ = subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+    _ = subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+    git("remote", "add", "origin", str(origin))
+    # Three files, so a review run of the PR has a file for each of two
+    # shards and one for its seams slot.
+    write_files(repo, BASE_FILES)
+    git("add", "-A")
+    git("commit", "-q", "-m", "base")
+    git("push", "-q", "origin", "main")
+    git("checkout", "-q", "-b", "feat")
+    write_files(repo, {path: text.upper() for path, text in BASE_FILES.items()})
+    git("commit", "-q", "-a", "-m", "change")
+    git("push", "-q", "origin", "feat")
     _ = subprocess.run(
         ["gh", "pr", "create", "--title", "t", "--body", "b"],
         cwd=repo,
@@ -689,6 +699,15 @@ def github(tmp_path: Path) -> Iterator[dict[str, str]]:
         capture_output=True,
     )
     yield env
+
+
+BASE_FILES = {"src/a.py": "a = 1\n", "src/b.py": "b = 1\n", "README.md": "hi\n"}
+
+
+def write_files(repo: Path, files: dict[str, str]) -> None:
+    for path, text in files.items():
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        _ = (repo / path).write_text(text)
 
 
 def head_of(env: dict[str, str]) -> str:
@@ -798,3 +817,195 @@ def test_after_a_422_one_retry_posts_every_inline_body_in_the_summary(
     assert golden().inline[0].body in str(pr["reviews"][0]["body"])
     assert pr.get("reviewThreads", []) == []
     assert create_calls(github) == 2
+
+
+# A whole review run, then its post: the review flow driven as the pipeline's
+# OpenCode drives it, the plugin's envelopes through the built adapter into the
+# real kernel, offline against the fake gh. Its laws have their own unit and
+# property tests in the kernel; this holds the pieces together.
+
+PR_URL = "https://github.com/o/r/pull/1"
+# Each shard the review plan adds, by the one file it assigns.
+SHARDS = {"sa": "src/a.py", "sb": "src/b.py", "seams": "README.md"}
+# What review_plan.done plants for them: the code tier locks house-rules and
+# blockers, at balanced Fuel, on each shard; R1's group G1 reviews seams alone.
+SHARD_SLOTS = {"house-rules@sa", "blockers@sa", "house-rules@sb", "blockers@sb"}
+SEAMS_SLOTS = {"house-rules@seams", "blockers@seams", "G1@seams"}
+# blockers@sa's one finding, by the id triage's `state next` lists it under.
+FINDING = "1.blockers.1"
+SPAWN = re.compile(r"^SPAWN (\S+) --reviewer (\S+) ", re.MULTILINE)
+
+
+@dataclass(frozen=True)
+class ReviewRun:
+    env: dict[str, str]
+    # Each batch of reviewers `state next` told the lead to spawn, slot to role.
+    batches: list[dict[str, str]]
+    # `state report review --json`, as the workflow writes it.
+    report: Path
+
+
+@pytest.fixture
+def review_run(
+    github: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> ReviewRun:
+    """A finished review run of PR #1, with two file shards and seams after
+    them, one finding kept. The lead's loop is `state next`, then its record;
+    the hooks record each spawn and hand-back, in OpenCode's order."""
+    repo = tmp_path / "repo"
+    env = github | {
+        # Where the pipeline's wrapper keeps the run store.
+        "XDG_STATE_HOME": str(tmp_path / "xdg"),
+        "CTX_STORE": str(tmp_path / "ctx"),
+        # The plugin names the lead's session to every shell (kategory.js).
+        "STATE_SESSION": LEAD,
+    }
+    # The adapter runs in this process's env, as the plugin's hooks run in
+    # OpenCode's. The state wrapper appends gh, git and ctx to PATH, so the
+    # fake gh before them wins; an older ctx earlier on a local PATH would break
+    # gather, and python-tests' PATH has none.
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+    def state(*args: str) -> str:
+        done = subprocess.run(
+            [os.environ["STATE"], *args],
+            cwd=repo,
+            env=env,
+            capture_output=True,
+            encoding="utf-8",
+            check=False,
+        )
+        assert done.returncode == 0, f"state {shlex.join(args)}: {done.stderr}"
+        return done.stdout
+
+    def step(*outcome: str) -> None:
+        _ = state("next")
+        _ = state("record", *outcome)
+
+    init = ["init", "--notes", str(tmp_path / "notes"), "--flow", "review"]
+    init += ["--pr", PR_URL]
+    started = state(*init)
+    # The lead's shell call that ran it binds the lead to its run.
+    command: JsonObject = {"command": shlex.join(["state", *init])}
+    _ = answer(after("bash", command, started, directory=repo))
+    step("fuel.set", "balanced")
+    step("context.enough")
+    step("context/notes.done")
+    step("risk.enough")
+    step("risk/notes.done")
+    _ = state("requirement", "add", "--source", "pr_body", "a is 2")
+    for shard, path in SHARDS.items():
+        last = ["--after", "sa,sb"] if shard == "seams" else []
+        add = ["shard", "add", shard, "--title", shard, "--why", shard]
+        _ = state(*add, "--assign", path, *last)
+    step("review_plan.done", "code", "R1")
+    batches: list[dict[str, str]] = []
+    for _ in range(2):
+        spawns = cast("list[tuple[str, str]]", SPAWN.findall(state("next")))
+        batch = {slot: role for role, slot in spawns}
+        review(repo, batch)
+        batches.append(batch)
+    step("triage.done", "--decide", f"{FINDING}=kept:major", "--verdict", "R1=met")
+    step("handback.done", "--assessment", "a changed its value")
+    report = tmp_path / "review.json"
+    _ = report.write_text(state("report", "review", "--pr", PR_URL, "--json"))
+    return ReviewRun(env, batches, report)
+
+
+def review(repo: Path, batch: dict[str, str]) -> None:
+    """Spawn every reviewer of `batch` at once, as parallel task calls, then
+    take each one's hand-back: a task's end tells its hand-back, then its bind."""
+    calls = {slot: reviewer_call(slot, role) for slot, role in batch.items()}
+    for slot, args in calls.items():
+        _ = answer(before("task", args, directory=repo, call=f"call_{slot}"))
+    for slot, args in calls.items():
+        text = task_output("completed", handback(slot), child=f"ses_{slot}")
+        _ = answer(after("task", args, text, directory=repo, call=f"call_{slot}"))
+
+
+def reviewer_call(slot: str, role: str) -> JsonObject:
+    """A reviewer's task call: its brief's `Reviewer:` line names its slot."""
+    return {
+        "description": slot,
+        "prompt": f"Fuel: Balanced\nReviewer: {slot}\nReview the diff.",
+        "subagent_type": role,
+    }
+
+
+def handback(slot: str) -> str:
+    """A reviewer's hand-back in the bar's shape: it covers its shard's file;
+    blockers@sa finds one problem there, G1 settles R1."""
+    path = SHARDS[slot.split("@")[1]]
+    found = (
+        f"F1 {path}:1 Major a changed its value\n   callers read 1\n   Fix: keep 1"
+        if slot == "blockers@sa"
+        else "none"
+    )
+    settled = "\n## Requirements\nR1 Met a is 2" if slot.startswith("G") else ""
+    return f"READY\n## Coverage\n{path}\n## Findings\n{found}{settled}"
+
+
+@needs_fake_gh
+def test_a_review_run_posts_its_kept_finding_on_the_prs_head(
+    review_run: ReviewRun,
+) -> None:
+    report = cast("dict[str, object]", json.loads(review_run.report.read_text()))
+
+    result = post_py(
+        review_run.env, ["post", "--pr", "1", "--report", str(review_run.report)]
+    )
+
+    assert result.returncode == 0, result.stderr
+    findings = cast("list[dict[str, dict[str, str]]]", report["findings"])
+    assert (report["verdict"], [f["properties"]["findingId"] for f in findings]) == (
+        "changes_needed",
+        [FINDING],
+    )
+    pr = stored_pr(review_run.env)
+    assert [r["commit"] for r in pr["reviews"]] == [{"oid": head_of(review_run.env)}]
+    assert [(t["path"], t["line"]) for t in pr["reviewThreads"]] == [("src/a.py", 1)]
+
+
+@needs_fake_gh
+def test_a_review_run_spawns_the_shards_reviewers_together_and_seams_after(
+    review_run: ReviewRun,
+) -> None:
+    spans = reviewer_spans(Path(review_run.env["XDG_STATE_HOME"]))
+
+    assert [set(batch) for batch in review_run.batches] == [SHARD_SLOTS, SEAMS_SLOTS]
+    assert set(spans) == SHARD_SLOTS | SEAMS_SLOTS
+    ended = {slot: end for slot, (_, end) in spans.items() if end is not None}
+    assert set(ended) == set(spans)
+    for a, b in combinations(sorted(SHARD_SLOTS), 2):
+        assert spans[a][0] < ended[b] and spans[b][0] < ended[a], (a, b)
+    last_shard_end = max(ended[slot] for slot in SHARD_SLOTS)
+    assert all(spans[slot][0] >= last_shard_end for slot in SEAMS_SLOTS)
+
+
+def reviewer_spans(
+    state_home: Path,
+) -> dict[str, tuple[datetime, datetime | None]]:
+    """Each reviewer's span in the run store, by the slot its brief names:
+    when it started, and when it ended if it did."""
+    store = state_home / "state" / "kernel-v2.db"
+    with closing(sqlite3.connect(store)) as db:
+        rows = cast(
+            "list[tuple[str, str, str | None]]",
+            db.execute("SELECT brief, started_at, ended_at FROM spans").fetchall(),
+        )
+    return {
+        slot_of(brief): (
+            datetime.fromisoformat(start),
+            None if end is None else datetime.fromisoformat(end),
+        )
+        for brief, start, end in rows
+    }
+
+
+def slot_of(brief: str) -> str:
+    match re.search(r"^Reviewer: (\S+)$", brief, re.MULTILINE):
+        case None:
+            raise AssertionError(f"a span's brief names no reviewer: {brief}")
+        case found:
+            return found[1]

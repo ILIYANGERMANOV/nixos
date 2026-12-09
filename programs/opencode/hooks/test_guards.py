@@ -15,6 +15,7 @@ from plugin_envelopes import (
     CHILD,
     LEAD,
     after,
+    answer,
     before,
     call_tokens,
     envelope,
@@ -22,8 +23,6 @@ from plugin_envelopes import (
     task_output,
 )
 
-ADAPTER = os.environ["AGENT_HOOK_OPENCODE"]
-TOOLS_FILE = os.environ["AGENT_HOOK_OPENCODE_TOOLS"]
 MANIFEST = Path(os.environ["AGENT_HOOK_OPENCODE_MANIFEST"])
 
 # opencode-kategory ships no secret files, so its profile has no secret guard:
@@ -176,19 +175,6 @@ def test_crossing_300k_gives_the_lead_the_notice(tmp_path: Path) -> None:
 
 
 # ---- The plugin's side ------------------------------------------------------------------
-
-
-def answer(payload: JsonObject, manifest: Path = MANIFEST) -> JsonObject:
-    """What the plugin reads back from the profile's hooks for `payload`."""
-    done = subprocess.run(
-        [ADAPTER, TOOLS_FILE, str(manifest)],
-        input=json.dumps(payload),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert (done.returncode, done.stderr) == (0, ""), done.stderr
-    return cast("JsonObject", json.loads(done.stdout))
 
 
 def shell(
