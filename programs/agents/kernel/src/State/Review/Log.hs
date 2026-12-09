@@ -21,6 +21,7 @@ module State.Review.Log (
     decided,
     settled,
     reviewView,
+    diffOf,
     hunks,
     ShardRef (..),
     shardRefText,

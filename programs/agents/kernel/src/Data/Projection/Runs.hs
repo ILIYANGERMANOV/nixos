@@ -68,6 +68,7 @@ import State.Run.Fold (
     recordedPr,
     standingOf,
  )
+import State.Run.Lifecycle (StatusCase (..), statusName)
 import State.Step.Artifact (verdictKeyText)
 
 projection :: Projection
@@ -109,20 +110,11 @@ data RunStatus = Active | Stopped Stop | Finished
     deriving stock (Eq, Show)
 
 -- | A run's status as its row spells it: 'RunStatus' with the stop dropped.
-data StatusCase = ActiveCase | StoppedCase | FinishedCase
-    deriving stock (Eq, Show, Enum, Bounded)
-
 statusCase :: RunStatus -> StatusCase
 statusCase = \case
     Active -> ActiveCase
     Stopped _ -> StoppedCase
     Finished -> FinishedCase
-
-statusName :: StatusCase -> Text
-statusName = \case
-    ActiveCase -> "active"
-    StoppedCase -> "stopped"
-    FinishedCase -> "finished"
 
 -- | A stay of a run at one flow state: from the line that moved it in, until the next one that moved it.
 data StepVisitRow = StepVisitRow

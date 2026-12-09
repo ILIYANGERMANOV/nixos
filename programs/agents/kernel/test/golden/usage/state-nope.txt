@@ -59,7 +59,7 @@ Available commands:
   gap                      Move a gap on: a fix proposed, fixed, or won't fix;
                            or name who owns its fix
   retier                   Move a note or artifact, by its seq, to another tier
-  report                   Print a fixed report over every run, as TSV
+  report                   Print a fixed report as TSV, or a PR's review
   sql                      Run one read-only SELECT on the run store, as TSV
   roles                    Print each role and its family
   help                     Print this help
@@ -70,5 +70,6 @@ roles: researcher simplify-plan generalizer standards-plan align-plan implemente
 areas (--touches): interface|data-model|auth
 
 Exit 0 ok; 2 bad usage, a bad log line or a refused event; 1 a git or disk failure.
+Exit 3: state report review's run is not finished, or no run reviews the PR.
 A refusal prints `state <command>: what - why`, then `fix: <command>`.
 Run 'state <command> --help' for a command's arguments.

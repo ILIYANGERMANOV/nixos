@@ -116,6 +116,7 @@ stateCalls steps cwd command =
         OnRun _ -> True
         -- They read every run and write nothing, whatever directory they run in.
         Report _ _ -> False
+        ReportReview _ _ -> False
         Sql _ -> False
 
 {- | Why a subagent's command is denied: a @state init@ in it starts a user's

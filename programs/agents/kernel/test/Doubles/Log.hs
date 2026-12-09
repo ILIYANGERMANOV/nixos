@@ -54,7 +54,15 @@ import Effects.Log (
     loggedUntil,
  )
 import Effects.Store.Events (Batch (..), Write (..), misnumbered, placingTypes)
-import State.Run.Event (RunId, runIdText)
+import State.Run.Event (
+    Envelope (..),
+    Event (Started),
+    ReviewTarget (ReviewsPr),
+    RunFlow (Reviews),
+    RunId,
+    Start (flow),
+    runIdText,
+ )
 
 {- | Each run as the store keeps it, in the order they started, as the
 store's rowid keeps them, and the store's blobs by key.
@@ -115,6 +123,16 @@ runLogInMemory upcasts = interpret $ \_ -> \case
         get <&> \(Runs _ kept _) -> case lookup run kept of
             Just Kept {placed = Just at} -> Just (Text.unpack at.worktree)
             _ -> Nothing
+    LatestReviewOf pr ->
+        get <&> \store ->
+            listToMaybe
+                ( reverse
+                    [ run
+                    | (run, rows) <- rowsOf store
+                    , Just (Right Envelope {event = Started start}) <- [firstOf upcasts rows]
+                    , start.flow == Reviews (ReviewsPr pr)
+                    ]
+                )
     -- SQLite computes these: their specs run the real store (#552), never this double.
     Report _ _ -> throwIO (userError "the in-memory store has no SQL: reports run on SQLite")
     Sql _ ->

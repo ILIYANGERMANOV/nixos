@@ -312,6 +312,7 @@ import State.Requirement qualified as Requirement
 import State.Review.Gather qualified as Gather
 import State.Review.Handback (exampleBlock, renderBlock)
 import State.Review.Log qualified as ReviewLog
+import State.Review.Report qualified as Review
 import State.Review.Reviewer (ReviewerId, reviewerIdText)
 import State.Review.Seed (Tiered (..), lockedNames, lockedReviewers)
 import State.Role (RoleDef (..), graphOf)
@@ -402,6 +403,7 @@ import State.Run.Gap qualified as Gap
 import State.Run.Id (EventRef (..), digestOf, eventRefText, numberedText)
 import State.Run.Job (Found (..))
 import State.Run.Job qualified as Job
+import State.Run.Lifecycle (statusName)
 import State.Run.Observation qualified as Observation
 import State.Run.Place (
     Relocation (Moves, Stays),
@@ -437,7 +439,9 @@ import State.Step.Artifact (
     prAddress,
     shellPathText,
     shellWord,
+    urlText,
  )
+import State.Step.Artifact qualified as Artifact
 import State.Step.Catalog (outcome)
 import State.Step.Fuel (Outcome (LevelSet))
 import State.Step.ReviewRun qualified as ReviewRun
@@ -541,6 +545,10 @@ data Told
       the arm, or a wake that failed, exit 1: why, on stderr.
       -}
       Unwatched Text
+    | {- | A review run's report, on stdout, while the run has not finished,
+      exit 3: why, on stderr. A gate tells it from an error, exit 1.
+      -}
+      Unfinished Text Text
 
 -- | A command's text, said.
 saying :: (Functor f) => f (Either Failure Text) -> f (Either Failure Told)
@@ -562,6 +570,7 @@ main argv =
                         Right (Said out) -> Console.out out $> ExitSuccess
                         Right (Woken reminder) -> Console.err reminder $> ExitFailure 2
                         Right (Unwatched why) -> Console.err why $> ExitFailure 1
+                        Right (Unfinished out why) -> Console.out out *> Console.err why $> ExitFailure 3
                         Left failure -> failed sub failure
   where
     failed sub failure = Console.err (failureText sub failure) $> exitOf failure.exit
@@ -1912,6 +1921,7 @@ execute steps = \case
     Register location from by labels tier -> saying $ registerArtifact location from by labels tier
     Dump run -> saying $ dump run
     Report kind window -> saying $ Right <$> Log.report kind window
+    ReportReview pr format -> reportReview pr format
     Sql statement -> saying $ Bifunctor.first sqlRefused <$> Log.sql statement
     Resume run k -> saying $ resumePacket run k
     Next -> saying $ do
@@ -2117,6 +2127,48 @@ childJudgement parent = do
     isReview = \case
         Reviews _ -> True
         Leads _ -> False
+
+{- | @state report review@: the report of the review run started last on
+the PR. One that has not finished prints its report all the same and says
+why on stderr, exit 3: a gate tells it from an error. No review run of the
+PR is 'NotStored', exit 3 too.
+-}
+reportReview ::
+    (Log :> es) => Artifact.Url -> Review.Format -> Eff es (Either Failure Told)
+reportReview pr format =
+    Log.latestReviewOf pr >>= \case
+        Nothing ->
+            pure
+                ( Left
+                    ( Failure
+                        NotStored
+                        ("--pr " <> urlText pr)
+                        "no review run of this PR is in the run store"
+                        (pure reviewInitFix)
+                    )
+                )
+        Just run -> (>>= told run) <$> replayedRun run
+  where
+    told run state = case Review.reviewReport pr state of
+        Left refusal ->
+            Left
+                ( Failure
+                    Outage
+                    ("run " <> runIdText run)
+                    ("its finished review does not settle: " <> Text.pack (show refusal))
+                    (pure ("state dump " <> runIdText run))
+                )
+        Right report -> Right $ case report.outcome of
+            Review.Finished _ _ -> Said (Review.printed format report)
+            Review.Unfinished _ ->
+                Unfinished
+                    (Review.printed format report)
+                    ( "state report review: run "
+                        <> runIdText run
+                        <> " is "
+                        <> statusName (Review.statusOf report.outcome)
+                        <> " - its review is final once the run finishes\n"
+                    )
 
 -- | The run's log replayed, read without the lock.
 replayedRun :: (Log :> es) => RunId -> Eff es (Either Failure RunState)
