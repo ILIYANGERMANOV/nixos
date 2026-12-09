@@ -134,6 +134,7 @@ import State.Category.Step (EventName, Outcome, StateName (..))
 import State.FlowName (LedFlow (..))
 import State.Requirement qualified as Requirement
 import State.Review.Finding qualified as Review
+import State.Review.Handback (Concern)
 import State.Review.Log qualified as Log
 import State.Review.Reviewer (ReviewerId)
 import State.Review.Slot (Placed, Slot)
@@ -573,19 +574,25 @@ data SpanEnding = WithHandback Told Text | NoHandback | FinalMessage Text
     deriving stock (Eq, Show)
 
 {- | What a hand-back's end event tells of it: the token its line 1 opened
-with; that token for a reviewer's hand-back the kernel took without the
-finding bullets it could not read, each kept as written; or the kernel's
-rejection of a reviewer's hand-back it could not take (a malformed block,
-or events the log refused), with the reason. A rejection counts as
-@FAILED@, so a retry may follow.
+with; that token for a reviewer's hand-back the kernel took with what of it
+did not read, its concern; or the kernel's rejection of a reviewer's
+hand-back it could not take (events the log refused, or once a malformed
+block), with the reason. A rejection counts as @FAILED@, so a retry may
+follow. 'Trimmed' is how logs before concerns kept a reviewer's finding
+bullets it could not read, each as written: replay only, no code writes it.
 -}
-data Told = Told TokenWord | Trimmed TokenWord (NonEmpty Text) | Rejected NonBlank
+data Told
+    = Told TokenWord
+    | Concerned TokenWord Concern
+    | Trimmed TokenWord (NonEmpty Text)
+    | Rejected NonBlank
     deriving stock (Eq, Show)
 
 -- | The token the hand-back counts as: a rejected one failed.
 toldWord :: Told -> TokenWord
 toldWord = \case
     Told word -> word
+    Concerned word _ -> word
     Trimmed word _ -> word
     Rejected _ -> FailedWord
 

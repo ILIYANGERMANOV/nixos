@@ -75,6 +75,7 @@ import State.Review.Finding (
  )
 import State.Review.Finding qualified as Review
 import State.Review.Fixtures qualified as Review
+import State.Review.Handback (Concern (..))
 import State.Review.Log (changeCaseText, sourceKindText, sourceOriginText)
 import State.Review.Log qualified as Log
 import State.Review.Render (Hunk (..))
@@ -488,6 +489,30 @@ spec = describe "Data.Payload.Event" $ do
                 ]
                 `shouldSatisfy` \case
                     [ Right (SpanEnded _ (WithHandback (Trimmed ReadyWord ("F2 :3" :| [])) "READY") _)
+                        , Left _
+                        , Left _
+                        ] -> True
+                    _ -> False
+        it
+            "reads handback_concern as what the kernel did not read, never empty or beside another"
+            $ map
+                endedAs
+                [ "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"blocked\",\"handback_concern\":[\"No `## Coverage` section.\"],\"handback\":\"BLOCKED\"}"
+                , "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"ready\",\"handback_concern\":[],\"handback\":\"READY\"}"
+                , "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"ready\",\"handback_concern\":[\"x\"],\"handback_dropped\":[\"F2 :3\"],\"handback\":\"READY\"}"
+                , "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"failed\",\"handback_concern\":[\"x\"],\"handback_error\":\"x\",\"handback\":\"READY\"}"
+                ]
+                `shouldSatisfy` \case
+                    [ Right
+                            ( SpanEnded
+                                    _
+                                    ( WithHandback
+                                            (Concerned BlockedWord (Concern ("No `## Coverage` section." :| [])))
+                                            "BLOCKED"
+                                        )
+                                    _
+                                )
+                        , Left _
                         , Left _
                         , Left _
                         ] -> True
@@ -1400,6 +1425,16 @@ eventGoldens =
                 ( WithHandback
                     (Trimmed ReadyWord ("F2 :3 Major no path\n   Why.\n   Fix: Fix." :| []))
                     "READY\n## Coverage\nsrc/Main.hs\n## Findings\nF2 :3 Major no path\n   Why.\n   Fix: Fix."
+                )
+                unreported
+           , SpanEnded
+                (SpanId 10)
+                ( WithHandback
+                    ( Concerned
+                        BlockedWord
+                        (Concern ("Unread above every section: No shell." :| ["No verdict on R1."]))
+                    )
+                    "BLOCKED no access\nNo shell."
                 )
                 unreported
            , SpanEnded (SpanId 6) NoHandback unreported

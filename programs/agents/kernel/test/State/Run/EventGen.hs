@@ -155,6 +155,7 @@ import State.Requirement (Version (..))
 import State.Requirement qualified as Requirement
 import State.Review.FindingGen qualified as Review
 import State.Review.Fixtures qualified as ReviewFixture
+import State.Review.Handback (Concern (..))
 import State.Review.Log qualified as Log
 import State.Review.Render (Hunk (..))
 import State.Review.Reviewer (LockedReviewer (..), Reviewer (..), reviewerId)
@@ -596,7 +597,14 @@ genSpanEnding =
 
 -- | A hand-back as told: by any token, or rejected with a reason.
 genTold :: Gen Told
-genTold = Gen.choice [Told <$> Gen.enumBounded, Rejected <$> genNonBlank]
+genTold =
+    Gen.choice
+        [ Told <$> Gen.enumBounded
+        , Concerned
+            <$> Gen.enumBounded
+            <*> (Concern <$> Gen.nonEmpty (Range.linear 1 3) genText)
+        , Rejected <$> genNonBlank
+        ]
 
 -- | Token counts, each reported or not, independently.
 genUsage :: Gen Usage

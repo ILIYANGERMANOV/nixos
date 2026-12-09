@@ -10,23 +10,31 @@ module State.Protocol.Attempt (
     settleAttempt,
 ) where
 
-import Data.Bifunctor qualified as Bifunctor
 import Data.Foldable (toList)
 import Data.List (sortOn)
+import Data.List.NonEmpty (nonEmpty)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as Text
 import State.Protocol.Handback (
-    Handback (..),
-    handbackGaps,
-    handbackWord,
+    lineOneWord,
+    messageGaps,
     parseHandback,
+    proseLines,
     refusalText,
  )
 import State.Requirement.Id (RequirementId)
 import State.Review.Finding (Finding (..), FindingId, Path)
-import State.Review.Handback (ReviewBlock (..), parseBlock, renderBlockError)
+import State.Review.Handback (
+    Concern (..),
+    ReviewBlock (..),
+    omission,
+    parseBlock,
+    renderBlockError,
+ )
 import State.Review.Log (DiffFile (..), RaisedIn (..), ReviewLog)
 import State.Review.Log qualified as Log
 import State.Review.Reviewer (Reviewer (..))
@@ -75,21 +83,21 @@ attemptCtx log' work slot =
             }
 
 {- | How an attempt settles: its hand-back taken, with the events its block
-adds, in order, the token its end records and the finding bullets it
-dropped, as written; or refused with the reason its retry reads, adding
-nothing.
+adds, in order, the token its end records and what of it the kernel did not
+read; or refused with the reason its retry reads, adding nothing.
 -}
-data Settled = Accepted [Event] TokenWord [Text] | Refused NonBlank
+data Settled = Accepted [Event] TokenWord (Maybe Concern) | Refused NonBlank
     deriving stock (Eq, Show)
 
 {- | The attempt a hand-back of this text settles, given why the run refuses
 events, if it does, and the gaps its @Gap:@ lines log, met here by this
-worker, however it settles. A token other than @READY@ is the worker's own
-word and adds nothing; a @READY@, or no token, carries the block
-('parseBlock'), less the bullets that read as no finding. It ends @AWAIT@,
-handing over to a successor, while files the slot must read stay unread
-('Log.Remaining'). Refused: a hand-back whose trailers or block do not
-parse, or whose events the run refuses, so its span still ends.
+worker, however it settles. Under any token its block is taken as far as it
+reads ('parseBlock'), and what does not read, a trailer among it, is its
+concern; a hand-back that is not @READY@ did not finish, so a section or a
+verdict it left out is none. A @READY@, or no token, ends @AWAIT@, handing
+over to a successor, while files the slot must read stay unread
+('Log.Remaining'); any other token is the worker's own word. Refused: a
+hand-back whose events the run refuses, so its span still ends.
 -}
 settleAttempt ::
     AttemptCtx ->
@@ -99,24 +107,25 @@ settleAttempt ::
     Text ->
     ([Event], Settled)
 settleAttempt ctx here agent refusal message =
-    ( either (const []) (handbackGaps here agent) handback
-    , either Refused id $ do
-        parsed <- Bifunctor.first (knownNonBlank . refusalText) handback
-        case handbackWord parsed.token of
-            ReadyWord -> do
-                block <-
-                    Bifunctor.first
-                        (knownNonBlank . renderBlockError)
-                        (parseBlock ctx.diffFiles ctx.listed message)
-                let events = blockEvents ctx block
-                maybe
-                    (Right (Accepted events (readWord ctx.handover block.coverage) block.dropped))
-                    (Left . knownNonBlank)
-                    (refusal events)
-            other -> Right (Accepted [] other [])
+    ( messageGaps here agent message
+    , maybe
+        ( Accepted
+            events
+            told
+            (Concern <$> nonEmpty (trailers <> map renderBlockError unread))
+        )
+        (Refused . knownNonBlank)
+        (refusal events)
     )
   where
-    handback = parseHandback message
+    said = fromMaybe ReadyWord (lineOneWord message)
+    (block, errors) =
+        parseBlock ctx.diffFiles ctx.listed (Text.unlines (proseLines message))
+    events = blockEvents ctx block
+    (told, unread) = case said of
+        ReadyWord -> (readWord ctx.handover block.coverage, errors)
+        other -> (other, filter (not . omission) errors)
+    trailers = either (pure . refusalText) (const []) (parseHandback message)
 
 {- | The block as events: each file read, each finding under its fresh id in
 its @F<k>@ order, then each requirement's verdict.

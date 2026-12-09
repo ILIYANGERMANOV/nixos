@@ -88,8 +88,10 @@ outcome. A refuted finding is dropped silently.
 
 **Return** line 1 opening with `READY`, the token the kernel counts you done
 by; what your role puts first rides on that line. Then this block, in this
-shape. The kernel reads it: a block that does not fit fails your attempt, and
-your retry is told why.
+shape. The kernel reads it under any token, so a `BLOCKED` or `FAILED`
+hand-back keeps the findings it lists. Write nothing else but trailers such
+as `Gap:` lines: any line that does not fit goes to the lead to settle by
+hand.
 
 <example>
 

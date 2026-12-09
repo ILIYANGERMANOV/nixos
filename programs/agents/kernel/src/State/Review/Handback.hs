@@ -6,6 +6,9 @@ module State.Review.Handback (
     ReviewBlock (..),
     BlockError (..),
     Section (..),
+    Concern (..),
+    concernItems,
+    omission,
     parseBlock,
     renderBlockError,
     renderBlock,
@@ -15,9 +18,10 @@ module State.Review.Handback (
 
 import Control.Applicative ((<|>))
 import Control.Monad (guard)
-import Data.Char (isAlphaNum, isDigit, isLetter, isSpace)
+import Data.Char (isAlphaNum, isDigit, isSpace)
 import Data.Either (partitionEithers)
-import Data.List (find)
+import Data.List (find, partition)
+import Data.List.NonEmpty (NonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
@@ -61,23 +65,23 @@ import State.Step.Artifact (
  )
 
 {- | What one reviewer's hand-back says: the files it covered, its findings
-keyed by their local @F<k>@, the finding bullets it could not read, and a
-verdict with its reason on each requirement its slot lists.
+keyed by their local @F<k>@, and a verdict with its reason on each
+requirement its slot lists.
 -}
 data ReviewBlock = ReviewBlock
     { coverage :: [Path]
     , findings :: [Finding FindingNo]
-    , dropped :: [Text]
-    -- ^ Each bullet under Findings that reads as no finding, its lines as written.
     , requirements :: Map RequirementId (Judgement, NonBlank)
     }
     deriving stock (Eq, Show)
 
--- | Why a block does not parse: each one the reviewer fixes on its retry.
+-- | What of a block does not read: each one the lead settles ('Concern').
 data BlockError
     = MissingSection Section
     | -- | A line its section's grammar does not fit, kept as written.
       MalformedLine Section Text
+    | -- | A line above every section, kept as written.
+      StrayLine Text
     | RepeatedRequirement RequirementId
     | UnlistedRequirement RequirementId
     | MissingRequirements (Set RequirementId)
@@ -86,62 +90,89 @@ data BlockError
 data Section = Coverage | Findings | Requirements
     deriving stock (Eq, Show, Enum, Bounded)
 
-{- | The block in a hand-back, given the diff's files and the requirements
-the reviewer's slot lists. It tolerates what reviewers write around it:
+{- | What a reviewer's hand-back says that the kernel did not read, one
+item per error, for the lead to raise as findings or drop.
+-}
+newtype Concern = Concern (NonEmpty Text)
+    deriving stock (Eq, Show)
 
-* Lines before @## Coverage@, line 1 and an opening code fence among them,
-  are skipped, and so are blank lines.
-* A code fence line under Findings is skipped, so @## Requirements@ after
-  a closing fence still reads.
+concernItems :: Concern -> NonEmpty Text
+concernItems (Concern items) = items
+
+{- | The block in a reviewer's hand-back, below its line 1, given the diff's
+files and the requirements the reviewer's slot lists, and each error in it.
+Total: what does not read is an error beside the rest, never in place of
+it, and every non-blank line but a heading or a code fence is read into the
+block or kept, as written, in an error. It tolerates what reviewers write:
+
+* A section heading, @## Coverage@, @## Findings@ or @## Requirements@,
+  may come in any case and order, and once more to go on with its section.
+* A code fence line, opening or closing, is skipped, and so are blank lines.
+* A Coverage line may be a bulleted, backticked or cited path: @- src/a.ts@,
+  @`src/a.ts`@, @src/a.ts:12@.
 * A finding header may be a CommonMark bullet, @- F1@, @* F1@ or @+ F1@, or
   bold, @**F1**@.
 * A finding's place reads leniently ('readLocation'): a line range, a
   GitHub anchor, backticks, or a path whose lines do not read.
 * A finding bullet with no severity, title, why or @Fix:@ line is kept
   with a neutral stand-in for each ('findingOf'). One with no path-like
-  place reads as no finding: it is dropped and kept as written, so the
-  others stand.
+  place is an error, kept as written.
 * A finding in a file @## Coverage@ does not list is kept, and a number
   given again is taken anew past the highest ('renumbered').
 * A verdict's reason loses a dash or a colon before it: @R1 Met - why@.
 * A path loses git's @a/@ or @b/@ diff prefix, unless the path as written
   is a diff file.
-* Under Findings or Requirements, an unindented line that opens with no
-  @F<k>@ or @R<n>@ ends the block: the trailers, which so never join a
-  finding. A line after it that still looks like a finding header,
-  @1. F2@ or @### F2@, is refused, so no finding drops silently.
 * @none@, or no line at all, under Findings is a clean review.
-* With no requirement listed, the Requirements section is ignored, present
-  or not. With some listed, each must have its verdict, and no other may.
+* With no requirement listed, verdicts and @none@ under Requirements are
+  ignored. With some listed, each must have its verdict, and no other may:
+  a verdict given again or on an unlisted one is an error, the first
+  listed verdict standing.
 -}
 parseBlock ::
-    Set Path -> Set RequirementId -> Text -> Either BlockError ReviewBlock
-parseBlock diffFiles listed raw = do
-    afterCoverage <- under Coverage (map Text.stripEnd (Text.lines raw))
-    let (coverageLines, atFindings) = break (heading Findings) afterCoverage
-    afterFindings <- under Findings atFindings
-    coverage <- traverse coveragePath (filter (not . Text.null) coverageLines)
-    (bullets, afterList) <-
-        findingsIn (Set.union diffFiles (Set.fromList coverage)) afterFindings
-    maybe
-        (Right ())
-        (Left . MalformedLine Findings)
-        (find looksLikeFinding afterList)
-    let (dropped, written) = partitionEithers bullets
-        findings =
-            renumbered
-                (map (\f -> f {location = onPath (unprefixed diffFiles) f.location}) written)
-    requirements <- requirementsIn listed afterList
-    pure ReviewBlock {coverage, findings, dropped, requirements}
+    Set Path -> Set RequirementId -> Text -> (ReviewBlock, [BlockError])
+parseBlock diffFiles listed raw =
+    ( ReviewBlock {coverage, findings, requirements}
+    , map StrayLine (filter (not . Text.null) preamble)
+        <> [ MissingSection section
+           | section <- [Coverage, Findings]
+           , all ((/= section) . fst) sections
+           ]
+        <> coverageErrors
+        <> findingErrors
+        <> requirementErrors
+    )
   where
+    (preamble, sections) =
+        sectioned (filter (not . fence) (map Text.stripEnd (Text.lines raw)))
+    lines' section = concat [body | (at, body) <- sections, at == section]
+    (coverageErrors, coverage) =
+        partitionEithers (map coveragePath (filter (not . Text.null) (lines' Coverage)))
+    (findingErrors, written) =
+        partitionEithers
+            (findingsIn (Set.union diffFiles (Set.fromList coverage)) (lines' Findings))
+    findings =
+        renumbered
+            (map (\f -> f {location = onPath (unprefixed diffFiles) f.location}) written)
+    (requirements, requirementErrors) = requirementsIn listed (lines' Requirements)
     coveragePath line =
         maybe
             (Left (MalformedLine Coverage line))
-            (Right . unprefixed diffFiles)
-            (parsePath line)
+            (Right . unprefixed diffFiles . locationPath)
+            (readLocation (unbulleted (Text.stripStart line)))
     onPath f = \case
         InFile file -> InFile (f file)
-        AtLines file lines' -> AtLines (f file) lines'
+        AtLines file lines'' -> AtLines (f file) lines''
+
+{- | The lines above the first section heading, then each heading's section
+with the lines under it, in order.
+-}
+sectioned :: [Text] -> ([Text], [(Section, [Text])])
+sectioned = foldr step ([], [])
+  where
+    step line (below, sections) =
+        case find (`heading` line) [minBound .. maxBound] of
+            Just section -> ([], (section, below) : sections)
+            Nothing -> (line : below, sections)
 
 {- | The path without git's @a/@ or @b/@ diff prefix, unless the path as
 written is a diff file. Two traps: a file under a real top-level @a/@ or
@@ -155,12 +186,6 @@ unprefixed diffFiles written
     | otherwise = fromMaybe written (listToMaybe (mapMaybe stripped ["a/", "b/"]))
   where
     stripped prefix = Text.stripPrefix prefix (pathText written) >>= parsePath
-
--- | The lines after a section's first heading.
-under :: Section -> [Text] -> Either BlockError [Text]
-under section lines' = case break (heading section) lines' of
-    (_, _ : after) -> Right after
-    (_, []) -> Left (MissingSection section)
 
 heading :: Section -> Text -> Bool
 heading section line = Text.toLower line == Text.toLower (headingText section)
@@ -185,62 +210,55 @@ renumbered findings =
     repeats = [at | (at, True) <- zip [0 ..] seenBefore]
     fresh = Map.fromList (zip repeats (findingNosPast nos))
 
-{- | The finding bullets up to the first line that is not one, each read as
-a finding or kept as written, and the lines after them.
+{- | The lines under Findings, each with the blank or indented lines below
+it: a finding bullet read as a finding, or else an error keeping it as
+written.
 -}
-findingsIn ::
-    Set Path ->
-    [Text] ->
-    Either BlockError ([Either Text (Finding FindingNo)], [Text])
+findingsIn :: Set Path -> [Text] -> [Either BlockError (Finding FindingNo)]
 findingsIn known = \case
-    [] -> Right ([], [])
+    [] -> []
     line : rest
-        | Text.null line || isNone line || fence line -> findingsIn known rest
-        | indented line -> Left (MalformedLine Findings line)
-        | Just header <- findingHeader line -> do
+        | Text.null line || isNone line -> findingsIn known rest
+        | otherwise ->
             let (body, after) = span (\l -> Text.null l || indented l) rest
-                bullet =
-                    maybe
-                        (Left (Text.stripEnd (Text.unlines (line : body))))
-                        Right
-                        (findingOf known header (filter (not . Text.null) (map Text.strip body)))
-            (others, left) <- findingsIn known after
-            pure (bullet : others, left)
-        | otherwise -> Right ([], line : rest)
+             in maybe
+                    (Left (MalformedLine Findings (Text.stripEnd (Text.unlines (line : body)))))
+                    Right
+                    ( findingHeader line >>= \header ->
+                        findingOf known header (filter (not . Text.null) (map Text.strip body))
+                    )
+                    : findingsIn known after
 
 {- | The header as @F<k> ...@, from @F1@, a CommonMark bullet (@- F1@,
 @* F1@, @+ F1@) or bold (@**F1**@).
 -}
 findingHeader :: Text -> Maybe Text
 findingHeader line = do
-    let unbulleted =
-            maybe
-                line
-                Text.stripStart
-                (listToMaybe (mapMaybe (`Text.stripPrefix` line) ["- ", "* ", "+ "]))
-        (k, afterK) = word unbulleted
+    let (k, afterK) = word (unbulleted line)
         header =
-            maybe unbulleted (<> afterK) (Text.stripPrefix "**" k >>= Text.stripSuffix "**")
+            maybe
+                (unbulleted line)
+                (<> afterK)
+                (Text.stripPrefix "**" k >>= Text.stripSuffix "**")
     guard (numbered 'F' header)
     pure header
 
-{- | A line a reviewer meant as a finding header: its first word with a
-letter, markup around it trimmed, is @F<k>@ in any case. @1. F1@, @### F1@,
-@`F1`@ and @f1@ all are.
--}
-looksLikeFinding :: Text -> Bool
-looksLikeFinding line = case filter (Text.any isLetter) (Text.words line) of
-    first : _ -> numbered 'F' (Text.toUpper (Text.dropAround (not . isAlphaNum) first))
-    [] -> False
+-- | The line less a CommonMark bullet before it: @- @, @* @ or @+ @.
+unbulleted :: Text -> Text
+unbulleted line =
+    maybe
+        line
+        Text.stripStart
+        (listToMaybe (mapMaybe (`Text.stripPrefix` line) ["- ", "* ", "+ "]))
 
 {- | One finding from its header, @F<k> <place> <Severity> <title>@, and its
 indented lines: the why, then the @Fix:@ line. A further line goes on with
 the one above it. Only a header with no path-like word reads as no
 finding: a part left out takes a neutral stand-in triage corrects, so no
 finding is lost. The place is the first path-like word ('pathLike'). The
-severity is the word after it, else a severity word before it, else Minor;
-the other words make the title, and a missing title is the header as
-written; a missing why or fix says so.
+severity is the word after it, a name or a synonym ('severityAfterPlace'),
+else a severity name before it, else Minor; the other words make the title,
+and a missing title is the header as written; a missing why or fix says so.
 -}
 findingOf :: Set Path -> Text -> [Text] -> Maybe (Finding FindingNo)
 findingOf known header body = do
@@ -248,7 +266,7 @@ findingOf known header body = do
     no <- Text.stripPrefix "F" k >>= parseFindingNo
     (before, location, after) <- splitAtFirst place (Text.words afterK)
     let (severity, titleWords) = case after of
-            rated : rest | Just given <- severityWord rated -> (given, before <> rest)
+            rated : rest | Just given <- severityAfterPlace rated -> (given, before <> rest)
             _ -> case splitAtFirst severityWord before of
                 Just (pre, given, post) -> (given, pre <> post <> after)
                 Nothing -> (Minor, before <> after)
@@ -272,10 +290,30 @@ findingOf known header body = do
         location <- readLocation written
         guard (pathLike known (locationPath location))
         pure location
-    locationPath = \case
-        InFile file -> file
-        AtLines file _ -> file
     severityWord = parseSeverity . Text.dropAround (not . isAlphaNum)
+
+{- | The severity a reviewer wrote right after a finding's place: its name in
+any case, or a synonym from the scales scanners rate by. Only there, so a
+title opening with @None@ or @High@ keeps its word.
+-}
+severityAfterPlace :: Text -> Maybe Severity
+severityAfterPlace written =
+    parseSeverity bare <|> lookup (Text.toLower bare) synonyms
+  where
+    bare = Text.dropAround (not . isAlphaNum) written
+    synonyms =
+        [ ("critical", Blocker)
+        , ("high", Major)
+        , ("medium", Minor)
+        , ("low", Nit)
+        , ("info", Nit)
+        , ("none", Nit)
+        ]
+
+locationPath :: Location -> Path
+locationPath = \case
+    InFile file -> file
+    AtLines file _ -> file
 
 {- | A path a reviewer meant as one: it holds a @/@ or a @.@ before its last
 character, or names a diff or Coverage file, such as @Justfile@. A word
@@ -299,35 +337,30 @@ splitAtFirst readItem = go []
             Just read' -> Just (reverse seen, read', rest)
             Nothing -> go (item : seen) rest
 
--- | The verdicts, checked against the listed ids.
+{- | The first verdict on each listed id under Requirements, and an error
+for each other line: one that is no verdict, a verdict given again or on an
+unlisted id, and the listed ids left unjudged. With none listed, a verdict
+or @none@ there is ignored.
+-}
 requirementsIn ::
     Set RequirementId ->
     [Text] ->
-    Either BlockError (Map RequirementId (Judgement, NonBlank))
-requirementsIn listed lines'
-    | Set.null listed = Right Map.empty
-    | otherwise = do
-        verdicts <- case lines' of
-            first : rest | heading Requirements first -> verdictsIn rest
-            _ -> Right []
-        let byId = Map.fromList verdicts
-            missing = Set.difference listed (Map.keysSet byId)
-        maybe (Right ()) (Left . RepeatedRequirement) (firstRepeated (map fst verdicts))
-        case Set.lookupMin (Set.difference (Map.keysSet byId) listed) of
-            Just unlisted -> Left (UnlistedRequirement unlisted)
-            Nothing
-                | Set.null missing -> Right byId
-                | otherwise -> Left (MissingRequirements missing)
-
--- | The verdicts up to the first line that is not one.
-verdictsIn ::
-    [Text] -> Either BlockError [(RequirementId, (Judgement, NonBlank))]
-verdictsIn = \case
-    [] -> Right []
-    line : rest
-        | Text.null line -> verdictsIn rest
-        | numbered 'R' line -> (:) <$> verdictOf line <*> verdictsIn rest
-        | otherwise -> Right []
+    (Map RequirementId (Judgement, NonBlank), [BlockError])
+requirementsIn listed lines' =
+    ( Map.fromListWith (\_ first -> first) onListed
+    , errors
+        <> [RepeatedRequirement rid | (rid, n) <- Map.toList counts, n > (1 :: Int)]
+        <> map (UnlistedRequirement . fst) others
+        <> [MissingRequirements missing | not (Set.null missing)]
+    )
+  where
+    (errors, verdicts) = partitionEithers (map verdictOf (filter read' lines'))
+    read' line =
+        not (Text.null line)
+            && (not (Set.null listed) || not (numbered 'R' line || isNone line))
+    (onListed, others) = partition ((`Set.member` listed) . fst) verdicts
+    counts = Map.fromListWith (+) [(rid, 1) | (rid, _) <- onListed]
+    missing = Set.difference listed (Map.keysSet counts)
 
 -- | @R<n> Met|Not met|Unverified <why>@, the verdict in any case.
 verdictOf :: Text -> Either BlockError (RequirementId, (Judgement, NonBlank))
@@ -379,53 +412,34 @@ fence line = any (`Text.isPrefixOf` line) ["```", "~~~"]
 isNone :: Text -> Bool
 isNone line = Text.toLower line == "none"
 
-firstRepeated :: (Ord a) => [a] -> Maybe a
-firstRepeated = go Set.empty
-  where
-    go seen = \case
-        [] -> Nothing
-        x : rest
-            | Set.member x seen -> Just x
-            | otherwise -> go (Set.insert x seen) rest
+-- | A part the block left out, as opposed to text it wrote that does not read.
+omission :: BlockError -> Bool
+omission = \case
+    MissingSection _ -> True
+    MissingRequirements _ -> True
+    MalformedLine _ _ -> False
+    StrayLine _ -> False
+    RepeatedRequirement _ -> False
+    UnlistedRequirement _ -> False
 
--- | What a reviewer reads on its retry: what is wrong, then the shape to write.
+-- | One item of a 'Concern': what does not read, with the line as written.
 renderBlockError :: BlockError -> Text
 renderBlockError = \case
-    MissingSection section ->
-        "The block has no " <> code (headingText section) <> " line. " <> shape section
-    MalformedLine section line ->
-        "This line under "
-            <> code (headingText section)
-            <> " does not fit: \""
-            <> line
-            <> "\". "
-            <> shape section
+    MissingSection section -> "No " <> code (headingText section) <> " section."
+    MalformedLine section line -> "Unread under " <> code (headingText section) <> ": " <> line
+    StrayLine line -> "Unread above every section: " <> line
     RepeatedRequirement rid ->
-        requirementIdText rid <> " has two verdicts. Give each listed requirement one."
+        requirementIdText rid <> " has more than one verdict: the first counts."
     UnlistedRequirement rid ->
-        requirementIdText rid
-            <> " is not a requirement your slot lists. Judge only the listed ones."
+        "A verdict on " <> requirementIdText rid <> ", which the slot does not list."
     MissingRequirements missing ->
         "No verdict on "
             <> Text.intercalate ", " (map requirementIdText (Set.toList missing))
-            <> ". "
-            <> shape Requirements
+            <> "."
   where
     code text = "`" <> text <> "`"
-    shape = \case
-        Coverage ->
-            "Under `## Coverage`, write each file you read as its repo path, one per line, with no bullet or backticks."
-        Findings ->
-            "Under `## Findings`, write each finding as `F<k> <path>[:<line>[-<end>]] <Severity> <title>`, Severity one of "
-                <> Text.intercalate ", " (map severityText [minBound .. maxBound])
-                <> ", then its why and its `Fix:` line indented. Write `none` for no finding. Keep every finding in that one list."
-        Requirements ->
-            "Under `## Requirements`, write one line per listed requirement: `R<n> "
-                <> Text.intercalate "|" (map judgementLabel [minBound .. maxBound])
-                <> " <reason>`."
 
-{- | The block as 'parseBlock' reads it back, its dropped bullets left out. A
-clean review writes @none@; the Requirements section is left out when it
+{- | The block as 'parseBlock' reads it back, with no error. A clean review writes @none@; the Requirements section is left out when it
 holds no verdict.
 -}
 renderBlock :: ReviewBlock -> Text
@@ -484,7 +498,6 @@ exampleBlock =
                 , fix = text "Match a blank name in the fallback arm again."
                 }
             ]
-        , dropped = []
         , requirements =
             Map.fromList
                 [ (firstId, (Met, text "The command prints the new block."))

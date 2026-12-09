@@ -994,9 +994,9 @@ reviewerHandback stamp run role reviewer message
     move = ReviewerHandedBack told' (Just message)
 
 {- | What a reviewer's hand-back tells, and the events it adds, which the run
-takes ('Attempt.settleAttempt'): its block's, less the finding bullets it
-could not read, which the told keeps; none when it is malformed or the run
-refuses its events, so rejected. Its @Gap:@ lines log however it settles,
+takes ('Attempt.settleAttempt'): its block's as far as it reads, the told
+keeping what did not read as its concern; none when the run refuses its
+events, so rejected. Its @Gap:@ lines log however it settles,
 met at the step the run is at. A slot the plan lacks is told by its token,
 as any hand-back is: the work graph refuses or ignores its end.
 -}
@@ -1006,8 +1006,8 @@ reviewerTold stamp run role reviewer message =
     case Attempt.attemptCtx run.state.review run.state.reviewers reviewer of
         Nothing -> ([], Event.Told (handbackWord (tokenOf message)))
         Just ctx -> case Attempt.settleAttempt ctx here role refusal message of
-            (gaps, Attempt.Accepted added word dropped) ->
-                (added <> gaps, maybe (Event.Told word) (Event.Trimmed word) (nonEmpty dropped))
+            (gaps, Attempt.Accepted added word concern) ->
+                (added <> gaps, maybe (Event.Told word) (Event.Concerned word) concern)
             (gaps, Attempt.Refused why) -> (gaps, Event.Rejected why)
   where
     here = Handback.stepArea (askedAt run.state)

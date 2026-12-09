@@ -3349,7 +3349,7 @@ spec = describe "the state binary" $ do
                     (Set.fromList exampleBlock.coverage)
                     (Map.keysSet exampleBlock.requirements)
                     (Text.unlines block)
-                    `shouldBe` Right exampleBlock
+                    `shouldBe` (exampleBlock, [])
 
             it "ends an engineer's brief with the line that starts its run under this one" $ \repo -> do
                 run <- tenXAtFanOut bin repo

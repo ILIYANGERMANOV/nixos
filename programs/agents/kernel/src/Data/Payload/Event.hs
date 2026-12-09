@@ -82,6 +82,7 @@ import State.Category.Step (eventText)
 import State.FlowName (ledOf)
 import State.Requirement qualified as Requirement
 import State.Review.Finding qualified as Review
+import State.Review.Handback (Concern (..), concernItems)
 import State.Review.Log (
     Change (..),
     ChangeCase (..),
@@ -1001,16 +1002,20 @@ locationAt obj = do
                     pure (Review.AtLines path (Review.spanning (Review.linesStart lines') end))
             _ -> fail "\"end_line\" is a line past the location's own"
 
-{- | A hand-back as its end event tells it: the token, beside it the finding
-bullets the kernel dropped as @handback_dropped@, not empty, and for a
+{- | A hand-back as its end event tells it: the token, beside it what the
+kernel did not read as @handback_concern@, or in an older log the finding
+bullets it dropped as @handback_dropped@, either not empty, and for a
 rejected one @failed@ with the reason as @handback_error@. An event logged
-before the kernel rejected or dropped any has neither key and reads as
-told. @handback_error@ is refused beside any token but @failed@, so a ready
-hand-back never carries an error, and beside @handback_dropped@.
+before the kernel rejected or dropped any has none of these and reads as
+told. At most one of the three keys: @handback_error@ is refused beside any
+token but @failed@, so a ready hand-back never carries an error.
 -}
 toldData :: Told -> Series
 toldData = \case
     Told word -> "handback_token" .= tokenWordName word
+    Concerned word concern ->
+        "handback_token" .= tokenWordName word
+            <> "handback_concern" .= concernItems concern
     Trimmed word dropped ->
         "handback_token" .= tokenWordName word <> "handback_dropped" .= dropped
     Rejected reason ->
@@ -1021,19 +1026,24 @@ toldOf :: Object -> Parser Told
 toldOf obj = do
     word <-
         obj .: "handback_token" >>= named "handback token" (parseByName tokenWordName)
+    concern <- obj .:? "handback_concern"
     dropped <- obj .:? "handback_dropped"
-    obj .:? "handback_error" >>= \case
-        Nothing -> pure (maybe (Told word) (Trimmed word) dropped)
-        Just _
-            | Just _ <- dropped ->
-                fail "\"handback_error\" has no place beside \"handback_dropped\""
-        Just reason -> case word of
-            FailedWord -> Rejected <$> named "handback error" Artifact.parseNonBlank reason
-            ReadyWord -> besideToken word
-            NeedsDecisionWord -> besideToken word
-            AwaitWord -> besideToken word
-            BlockedWord -> besideToken word
+    error' <- obj .:? "handback_error"
+    case (concern, dropped, error') of
+        (Nothing, Nothing, Nothing) -> pure (Told word)
+        (Just items, Nothing, Nothing) -> pure (Concerned word (Concern items))
+        (Nothing, Just bullets, Nothing) -> pure (Trimmed word bullets)
+        (Nothing, Nothing, Just reason) -> rejected word reason
+        _ ->
+            fail
+                "at most one of \"handback_concern\", \"handback_dropped\" and \"handback_error\""
   where
+    rejected word reason = case word of
+        FailedWord -> Rejected <$> named "handback error" Artifact.parseNonBlank reason
+        ReadyWord -> besideToken word
+        NeedsDecisionWord -> besideToken word
+        AwaitWord -> besideToken word
+        BlockedWord -> besideToken word
     besideToken word =
         fail
             ( "\"handback_error\" has no place beside the handback token "

@@ -22,7 +22,6 @@ import State.Review.Finding (
     atLine,
  )
 import State.Review.Fixtures qualified as Review
-import State.Review.Handback (BlockError (..), Section (..), renderBlockError)
 import State.Review.Log qualified as Log
 import State.Review.Render (Hunk (..))
 import State.Run.Event (
@@ -641,7 +640,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     `shouldBe` (2, [unsettledLine "1.blockers.1"])
 
         it
-            "fails a READY with no block, saying why on its end, and its retry's brief says it too"
+            "takes a READY with no block, its end keeping what did not read as its concern"
             $ \world -> do
                 grouped world
                 spawnReviewer world "a1" "blockers"
@@ -649,13 +648,39 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     succeeded
                         =<< hook world "handback" (handedBackBy "blockers-reviewer" "a1" "READY\nOk.\n")
                 rows <- logRows world
+
+                map
+                    (\row -> (payloadAt "handback_token" row, payloadAt "handback_concern" row))
+                    (ofType "span_ended" rows)
+                    `shouldBe` [
+                                   ( Just (Aeson.String "ready")
+                                   , Just
+                                        ( Aeson.toJSON
+                                            [ "Unread above every section: Ok." :: Text
+                                            , "No `## Coverage` section."
+                                            , "No `## Findings` section."
+                                            ]
+                                        )
+                                   )
+                               ]
+
+        it
+            "fails a block the run refuses, saying why on its end, and its retry's brief says it too"
+            $ \world -> do
+                grouped world
+                spawnReviewer world "a1" "blockers"
+                editLog world (appendEvent (ShardPlanned (plannedShard (shardId "api"))))
+                _ <-
+                    succeeded
+                        =<< hook world "handback" (handedBackBy "blockers-reviewer" "a1" withFinding)
+                rows <- logRows world
                 brief <-
                     succeeded =<< state world ["brief", "reviewer", "--reviewer", "blockers"]
                 advised <- spawnsAdvised world
 
                 map (payloadAt "handback_error") (ofType "span_ended" rows)
-                    `shouldBe` [Just (Aeson.String noCoverage)]
-                brief `shouldContain` ["The last hand-back was rejected: " <> noCoverage]
+                    `shouldBe` [Just (Aeson.String wholeAndShards)]
+                brief `shouldContain` ["The last hand-back was rejected: " <> wholeAndShards]
                 advised
                     `shouldContain` ["SPAWN blockers-reviewer --reviewer blockers background: no"]
 
@@ -678,18 +703,20 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             map (payloadAt "text") (ofType "gap" rows)
                 `shouldBe` replicate 2 (Just (Aeson.String "the diff tool truncates"))
 
-        it "ends a reviewer's span, failed, when its trailers do not parse" $ \world -> do
-            grouped world
-            spawnReviewer world "a1" "blockers"
-            _ <-
-                hook
-                    world
-                    "handback"
-                    (handedBackBy "blockers-reviewer" "a1" (cleanReview "blockers" <> "Run: a:b\n"))
-            rows <- logRows world
+        it
+            "takes a reviewer's hand-back whose trailers do not parse, the trailer its concern"
+            $ \world -> do
+                grouped world
+                spawnReviewer world "a1" "blockers"
+                _ <-
+                    hook
+                        world
+                        "handback"
+                        (handedBackBy "blockers-reviewer" "a1" (cleanReview "blockers" <> "Run: a:b\n"))
+                rows <- logRows world
 
-            map (payloadAt "handback_error") (ofType "span_ended" rows)
-                `shouldBe` [Just (Aeson.String "Run: a:b is no run id")]
+                map (payloadAt "handback_concern") (ofType "span_ended" rows)
+                    `shouldBe` [Just (Aeson.toJSON ["Run: a:b is no run id" :: Text])]
 
         it
             "fails a block whose events the run refuses, saying why, and logs none of them"
@@ -704,11 +731,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 map (payloadAt "handback_token") (ofType "span_ended" rows)
                     `shouldBe` [Just (Aeson.String "failed")]
                 map (payloadAt "handback_error") (ofType "span_ended" rows)
-                    `shouldBe` [ Just
-                                    ( Aeson.String
-                                        "the whole diff - the review reads the diff whole or in planned shards, never both"
-                                    )
-                               ]
+                    `shouldBe` [Just (Aeson.String wholeAndShards)]
                 ofType "finding" rows `shouldBe` []
 
         it
@@ -842,13 +865,15 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
         it "point a repeated rejected hand-back at the retry state next names" $ \world -> do
             grouped world
             spawnReviewer world "a1" "blockers"
+            editLog world (appendEvent (ShardPlanned (plannedShard (shardId "api"))))
             _ <-
                 succeeded
-                    =<< hook world "handback" (handedBackBy "blockers-reviewer" "a1" "READY no block")
-            again <- leadHandsBack world "blockers" "READY no block"
+                    =<< hook world "handback" (handedBackBy "blockers-reviewer" "a1" withFinding)
+            again <- leadHandsBack world "blockers" withFinding
 
             again
-                `shouldBe` [ "reviewer blockers has no worker running, its last hand-back rejected: The block has no `## Coverage` line. Under `## Coverage`, write each file you read as its repo path, one per line, with no bullet or backticks."
+                `shouldBe` [ "reviewer blockers has no worker running, its last hand-back rejected: "
+                                <> wholeAndShards
                            , "spawn the retry state next names, never pipe it again: nothing written"
                            , "next: state next"
                            ]
@@ -867,7 +892,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 ran <-
                     stateIn
                         world
-                        "READY no block"
+                        "BLOCKED no shell"
                         ["handback", reviewerRole "blockers", "--reviewer", "blockers"]
 
                 (ran.code, ran.err)
@@ -1266,9 +1291,12 @@ withFinding =
         , "   Fix: keep the count in the store"
         ]
 
--- | Why a hand-back with no block is rejected.
-noCoverage :: Text
-noCoverage = renderBlockError (MissingSection Coverage)
+{- | Why a hand-back with no block is rejected.
+| Why the run refuses a whole-diff block once a shard is planned.
+-}
+wholeAndShards :: Text
+wholeAndShards =
+    "the whole diff - the review reads the diff whole or in planned shards, never both"
 
 -- | How many lines of this event type the run's log holds.
 count :: Text -> IORef World -> IO Int
