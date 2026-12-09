@@ -575,7 +575,7 @@ data Refusal
     | RequirementRefused Requirement.Refusal
     | ReviewerRefused Reviewer.Refusal
     | ReviewRefused Log.Refusal
-    | -- | A pick or judge, the event named, no verdict of which judges these live requirements at their version now.
+    | -- | A pick or triage, the event named, no verdict of which judges these live requirements at their version now.
       Unjudged EventName (NonEmpty RequirementId)
     | {- | Requirement groups that are no partition of the live requirements,
       or past the cap: the live requirements, then why.
@@ -1685,9 +1685,12 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
         else Right ()
     judgement <- case effect.settling of
         Nothing -> Right state.judgement
-        Just settling ->
-            (\review -> settledJudgement settling review state.judgement)
-                <$> Bifunctor.first ReviewRefused (Log.settled state.review)
+        Just settling -> do
+            review <- Bifunctor.first ReviewRefused (Log.settled state.review)
+            -- A triage derives the judgement afresh; the hand-back keeps it.
+            Right $ case settling of
+                Triages bridge -> Just (picksFrom bridge review)
+                HandingBack -> state.judgement
     case requirementsAt state.start of
         OwnLog -> heldAgainst state.requirements state name effect
         -- The fold reads one log: the shell checks against the parent's ('reviewHolds').
@@ -1846,7 +1849,7 @@ effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
     ReviewRunLayer ->
         none
             { reviewing = reviewingBy o
-            , judged = Map.keysSet . (.verdicts) <$> bridgeOf o
+            , judged = triageJudges =<< settlingBy o
             , settling = settlingBy o
             }
     ShipLayer ->
@@ -1932,15 +1935,6 @@ reviewingBy = \case
     TriageDone _ -> Just StillPartitions
     HandBackDone _ -> Nothing
 
--- | The rows and verdicts a @triage@ records: the bridge 'picksFrom' reads.
-bridgeOf :: Outcome (s :: ReviewRunStep) l -> Maybe Picks
-bridgeOf = \case
-    GatherSourcesDone -> Nothing
-    ReviewPlanDone _ _ -> Nothing
-    ReviewGroupDone -> Nothing
-    TriageDone picks -> Just picks
-    HandBackDone _ -> Nothing
-
 -- | A review run's outcome that needs every finding decided.
 settlingBy :: Outcome (s :: ReviewRunStep) l -> Maybe Settling
 settlingBy = \case
@@ -1950,11 +1944,11 @@ settlingBy = \case
     ReviewPlanDone _ _ -> Nothing
     ReviewGroupDone -> Nothing
 
--- | The judgement after a settling outcome: a triage's derives it afresh, the hand-back keeps it.
-settledJudgement :: Settling -> Log.Settled -> Maybe Picks -> Maybe Picks
-settledJudgement settling review judgement = case settling of
-    Triages bridge -> Just (picksFrom bridge review)
-    HandingBack -> judgement
+-- | What a triage's verdicts judge: the bridge's.
+triageJudges :: Settling -> Maybe (Set VerdictKey)
+triageJudges = \case
+    Triages bridge -> Just (Map.keysSet bridge.verdicts)
+    HandingBack -> Nothing
 
 {- | A review's judgement, derived, never written: the bridge's rows and
 verdicts, plus a row per finding the lead keeps, labelled by its id. The

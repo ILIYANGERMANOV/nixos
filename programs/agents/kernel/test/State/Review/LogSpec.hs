@@ -134,8 +134,7 @@ spec = describe "State.Review.Log" $ do
                         <$> Gen.element (Nothing : map (Just . (.id) . snd) raises)
                         <*> genNewDecision
                     )
-            let decideAll l = foldM (\l' (fid, d) -> triaged fid d l') l decisions
-                once = raiseAll split raises >>= decideAll
+            let once = raiseAll split raises >>= decideAll decisions
                 more = case again of
                     (Just fid, d) -> triaged fid d
                     (Nothing, _) -> Right
@@ -154,10 +153,11 @@ spec = describe "State.Review.Log" $ do
                         ((`notElem` map ((.id) . snd) raises) . (.id))
                         (genFinding genFindingId genLocation)
                     )
-            let logged =
-                    raiseAll split raises
-                        >>= \l -> foldM (\l' (fid, d) -> triaged fid d l') l decisions
-            (logged >>= raised (PostedIn (round' 1)) undecided >>= settled)
+            ( raiseAll split raises
+                    >>= decideAll decisions
+                    >>= raised (PostedIn (round' 1)) undecided
+                    >>= settled
+                )
                 === Left (Unsettled (undecided.id :| []))
 
         it "holds each finding with its latest decision" $
@@ -310,6 +310,10 @@ raiseAll split =
     foldM
         (\log' (raisedIn, finding) -> raised raisedIn finding log')
         (plannedFor split)
+
+-- | The decisions, logged in order.
+decideAll :: [(FindingId, Decision)] -> ReviewLog -> Either Refusal ReviewLog
+decideAll decisions log' = foldM (\l (fid, d) -> triaged fid d l) log' decisions
 
 {- | The raises of a review of the split, distinct by id: the earlier
 rounds' findings it gathered, then this round's, each in a shard of it

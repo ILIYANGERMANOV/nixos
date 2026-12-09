@@ -1177,7 +1177,7 @@ data Act
     | -- | The lead merged this slice's branch: @state slice merged@ at the worktree's HEAD.
       Merged Text
     | {- | A child review run of the run, with no hook: its requirement
-      groups, then its judge's rows and verdicts ('childReview').
+      groups, then its triage's rows and verdicts ('childReview').
       -}
       ChildReview [Text] [Text]
 

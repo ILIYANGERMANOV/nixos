@@ -73,7 +73,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
         it
             "plants the locked set and a reviewer per group, spawns, passes the await by itself, triages, hands back"
             $ \world -> do
-                atGroup world
+                atPlanWithRequirements world
                 _ <- succeeded =<< state world ["record", "review_plan.done", "code", "R1,R2"]
                 planted <- loggedEvents world
                 advised <- succeeded =<< state world ["next"]
@@ -151,7 +151,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                            ]
 
         it "refuses groups that leave a live requirement out, or overlap" $ \world -> do
-            atGroup world
+            atPlanWithRequirements world
             refused <-
                 traverse
                     (state world)
@@ -283,10 +283,6 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             "refuses the triage while a finding has no decision, naming each, then judges the kept ones beside the bridge rows"
             $ \world -> do
                 atTriage world
-                editLog
-                    world
-                    (appendEvent (FindingRaised (Log.PostedIn (Review.round' 1)) earlier))
-                editLog world (appendEvent (FindingRaised (Log.ThisRound Log.WholeDiff) found))
                 undecided <- state world (["record", "triage.done", "--row", "B1"] <> verdicts)
                 _ <-
                     succeeded
@@ -304,10 +300,6 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             "refuses the hand-back while a finding raised since the triage has no decision"
             $ \world -> do
                 atTriage world
-                editLog
-                    world
-                    (appendEvent (FindingRaised (Log.PostedIn (Review.round' 1)) earlier))
-                editLog world (appendEvent (FindingRaised (Log.ThisRound Log.WholeDiff) found))
                 _ <-
                     succeeded =<< state world (["record", "triage.done"] <> decisions <> verdicts)
                 editLog
@@ -318,7 +310,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 (refused.code, take 1 refused.err) `shouldBe` (2, [unsettledLine "2.G1.1"])
 
         it "refuses the triage once a requirement added since sits in no group" $ \world -> do
-            atGroup world
+            atPlanWithRequirements world
             _ <- succeeded =<< state world ["record", "review_plan.done", "code", "R1,R2"]
             spawnReviewer world "a1" "blockers"
             spawnReviewer world "a2" "G1"
@@ -546,19 +538,19 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                            )
 
 -- | A Balanced review of a PR at @review_plan@, with requirements R1 and R2.
-atGroup :: IORef World -> IO ()
-atGroup world = do
+atPlanWithRequirements :: IORef World -> IO ()
+atPlanWithRequirements world = do
     _ <- atPlan world ["--pr", prUrl]
     addRequirements world
 
 -- | At @review_agents@: blockers and G1, of R1 and R2, planted by a code tier, no worker sent.
 grouped :: IORef World -> IO ()
 grouped world = do
-    atGroup world
+    atPlanWithRequirements world
     _ <- succeeded =<< state world ["record", "review_plan.done", "code", "R1,R2"]
     pure ()
 
--- | At @triage@: 'grouped', both reviewers sent and handed back.
+-- | At @triage@: 'grouped', both reviewers sent and handed back, 'earlier' and 'found' raised.
 atTriage :: IORef World -> IO ()
 atTriage world = do
     grouped world
@@ -569,6 +561,10 @@ atTriage world = do
                 world
                 "handback"
                 (handedBackBy (reviewerRole reviewer) agent "READY\nOk.\n")
+    editLog
+        world
+        (appendEvent (FindingRaised (Log.PostedIn (Review.round' 1)) earlier))
+    editLog world (appendEvent (FindingRaised (Log.ThisRound Log.WholeDiff) found))
 
 {- | An earlier round's finding, this round's (round 2) and one raised after
 the triage, logged by hand: no command raises one until k6 parses the
