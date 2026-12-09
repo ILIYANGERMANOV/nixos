@@ -488,7 +488,7 @@ def redact(paths: Sequence[Path], values: Sequence[str], out: Path) -> list[Path
         raise UsageError(f"{out} exists: redact makes it")
     if len(set(names)) != len(names):
         raise UsageError(f"two paths share a name: {', '.join(names)}")
-    out.mkdir(parents=True)
+    out.mkdir()
     for path in paths:
         stage(path, out / path.name)
     for file in files(out):

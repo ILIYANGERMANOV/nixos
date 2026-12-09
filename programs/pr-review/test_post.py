@@ -21,6 +21,7 @@ from post import (
     BODY_LIMIT,
     BOT,
     COUNT_SENTENCE,
+    GhError,
     SUMMARY_MARKER,
     Comment,
     Report,
@@ -54,8 +55,12 @@ def kernel_golden(name: str) -> str:
 
 
 GOLDEN_TEXT = kernel_golden("review-report.json")
-GOLDEN = parse_report(GOLDEN_TEXT)
-HEAD = GOLDEN.head_sha
+HEAD = "0123456789abcdef0123456789abcdef01234567"
+
+
+def golden() -> Report:
+    """Parsed in each test that needs it, so a mutant of the parser meets it."""
+    return parse_report(GOLDEN_TEXT)
 
 
 def golden_json() -> dict[str, object]:
@@ -73,12 +78,12 @@ def test_the_marker_and_count_constants_match_the_kernels_summary() -> None:
 
 
 def test_the_golden_report_parses_to_its_head_summary_and_inline_comment() -> None:
-    assert GOLDEN.head_sha == "0123456789abcdef0123456789abcdef01234567"
-    assert GOLDEN.summary.head + GOLDEN.summary.marker == kernel_golden(
+    assert golden().head_sha == HEAD
+    assert golden().summary.head + golden().summary.marker == kernel_golden(
         "review-summary.md"
     ).rstrip("\n")
-    assert GOLDEN.summary.marker == "<!-- review:summary round:2 -->"
-    assert [(c.path, c.line) for c in GOLDEN.inline] == [("src/Api.hs", 12)]
+    assert golden().summary.marker == "<!-- review:summary round:2 -->"
+    assert [(c.path, c.line) for c in golden().inline] == [("src/Api.hs", 12)]
 
 
 # The review it posts
@@ -87,18 +92,18 @@ def test_the_golden_report_parses_to_its_head_summary_and_inline_comment() -> No
 def test_the_payload_comments_on_the_head_with_the_summary_and_right_side_comments() -> (
     None
 ):
-    payload = review_payload(GOLDEN)
+    payload = review_payload(golden())
 
     assert payload == {
         "commit_id": HEAD,
         "event": "COMMENT",
-        "body": GOLDEN.summary.head + GOLDEN.summary.marker,
+        "body": golden().summary.head + golden().summary.marker,
         "comments": [
             {
                 "path": "src/Api.hs",
                 "line": 12,
                 "side": "RIGHT",
-                "body": GOLDEN.inline[0].body,
+                "body": golden().inline[0].body,
             }
         ],
     }
@@ -107,21 +112,68 @@ def test_the_payload_comments_on_the_head_with_the_summary_and_right_side_commen
 def test_the_422_fallback_moves_the_inline_bodies_before_the_marker_and_counts_0() -> (
     None
 ):
-    payload = fallback_payload(GOLDEN)
+    payload = fallback_payload(golden())
     body = str(payload["body"])
 
     assert payload["comments"] == []
     assert payload["commit_id"] == HEAD
     assert payload["event"] == "COMMENT"
-    assert body.endswith(GOLDEN.summary.marker)
-    assert GOLDEN.inline[0].body in body
-    assert body.index(GOLDEN.inline[0].body) < body.index(GOLDEN.summary.marker)
+    assert body.endswith(golden().summary.marker)
+    assert golden().inline[0].body in body
+    assert body.index(golden().inline[0].body) < body.index(golden().summary.marker)
     assert "I left 0 comments on the diff." in body
     assert "I left 1 comment on the diff." not in body
     assert (
         "<details><summary>1 comment GitHub could not place on the diff</summary>"
         in body
     )
+
+
+def test_the_422_fallback_lists_each_comment_under_its_path_and_line() -> None:
+    marker = "<!-- review:summary round:1 -->"
+    report = Report(
+        HEAD,
+        Summary("## Verdict\n\nI left 2 comments on the diff.\n\n", marker),
+        (Comment("a.py", 3, "first\n"), Comment("b.py", 9, "second\n")),
+    )
+
+    body = fallback_payload(report)["body"]
+
+    assert body == (
+        "## Verdict\n\nI left 0 comments on the diff.\n\n"
+        "<details><summary>2 comments GitHub could not place on the diff</summary>\n\n"
+        "**`a.py` line 3**\n\nfirst\n\n\n"
+        "**`b.py` line 9**\n\nsecond\n\n\n"
+        "</details>\n\n"
+        "<!-- review:summary round:1 -->"
+    )
+
+
+def test_the_422_fallback_of_a_review_with_no_inline_comment_is_its_summary() -> None:
+    summary = Summary(
+        "## Verdict\n\nI found nothing to change.\n\n",
+        "<!-- review:summary round:1 -->",
+    )
+
+    body = fallback_payload(Report(HEAD, summary, ()))["body"]
+
+    assert body == summary.head + summary.marker
+
+
+def test_a_summary_ending_in_a_newline_keeps_it_after_its_marker() -> None:
+    report = json.dumps(
+        {
+            **golden_json(),
+            "rendered": {
+                "summary": "text\n<!-- review:summary round:1 -->\n",
+                "inline": [],
+            },
+        }
+    )
+
+    parsed = parse_report(report)
+
+    assert parsed.summary == Summary("text\n", "<!-- review:summary round:1 -->\n")
 
 
 def test_a_summary_past_the_limit_is_cut_with_a_note_and_keeps_its_marker() -> None:
@@ -268,12 +320,12 @@ def rest_review(login: str, commit: str, body: str) -> dict[str, object]:
 @pytest.mark.parametrize(
     ("review", "expected"),
     [
-        (rest_review(BOT, HEAD, GOLDEN.summary.marker), True),
-        (rest_review("someone", HEAD, GOLDEN.summary.marker), False),
-        (rest_review(BOT, "f" * 40, GOLDEN.summary.marker), False),
+        (rest_review(BOT, HEAD, golden().summary.marker), True),
+        (rest_review("someone", HEAD, golden().summary.marker), False),
+        (rest_review(BOT, "f" * 40, golden().summary.marker), False),
         (rest_review(BOT, HEAD, "a comment of another workflow"), False),
         (
-            {"id": 1, "user": None, "body": GOLDEN.summary.marker, "commit_id": HEAD},
+            {"id": 1, "user": None, "body": golden().summary.marker, "commit_id": HEAD},
             False,
         ),
     ],
@@ -287,10 +339,15 @@ def test_posted_holds_only_for_the_bots_summary_on_the_sha(
     assert already_posted(listed, HEAD) is expected
 
 
+def test_reviews_refuse_an_answer_that_is_no_list() -> None:
+    with pytest.raises(GhError):
+        _ = reviews('{"message": "Bad credentials"}')
+
+
 def test_reviews_reads_every_page_gh_paginate_prints() -> None:
     first, second = (
         rest_review("a", HEAD, ""),
-        rest_review(BOT, HEAD, GOLDEN.summary.marker),
+        rest_review(BOT, HEAD, golden().summary.marker),
     )
 
     listed = reviews(json.dumps([first]) + "\n" + json.dumps([second]) + "\n")
@@ -406,6 +463,24 @@ def test_a_copy_still_holding_a_value_is_deleted_and_fails_the_run(
     assert code == 1
     assert sorted(path.name for path in out.iterdir()) == ["review.md"]
     assert KEY not in capsys.readouterr().err
+
+
+def test_redact_reaches_tables_and_columns_whose_names_hold_a_quote(
+    tmp_path: Path,
+) -> None:
+    store = tmp_path / "odd.db"
+    with closing(sqlite3.connect(store)) as db:
+        _ = db.execute('CREATE TABLE "say ""hi""" ("the ""key""" TEXT)')
+        _ = db.execute('INSERT INTO "say ""hi""" VALUES (?)', (KEY,))
+        db.commit()
+
+    leaked = redact([store], [KEY], tmp_path / "out")
+
+    assert leaked == []
+    with closing(sqlite3.connect(tmp_path / "out" / "odd.db")) as db:
+        assert db.execute('SELECT * FROM "say ""hi"""').fetchall() == [
+            ("*" * len(KEY),)
+        ]
 
 
 def test_redact_refuses_an_existing_out_dir(tmp_path: Path) -> None:
@@ -668,7 +743,7 @@ def test_a_post_creates_one_review_with_the_summary_and_inline_comment(
     ] == [
         (
             {"login": BOT},
-            GOLDEN.summary.head + GOLDEN.summary.marker,
+            golden().summary.head + golden().summary.marker,
             {"oid": head_of(github)},
             "COMMENTED",
         )
@@ -731,7 +806,9 @@ def test_after_a_422_one_retry_posts_every_inline_body_in_the_summary(
 
     assert result.returncode == 0, result.stderr
     pr = stored_pr(github)
-    assert [r["body"] for r in pr["reviews"]] == [str(fallback_payload(GOLDEN)["body"])]
-    assert GOLDEN.inline[0].body in str(pr["reviews"][0]["body"])
+    assert [r["body"] for r in pr["reviews"]] == [
+        str(fallback_payload(golden())["body"])
+    ]
+    assert golden().inline[0].body in str(pr["reviews"][0]["body"])
     assert pr.get("reviewThreads", []) == []
     assert create_calls(github) == 2
