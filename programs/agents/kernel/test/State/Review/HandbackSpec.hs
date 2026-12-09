@@ -212,7 +212,7 @@ spec = describe "State.Review.Handback" $ do
                            , [MalformedLine Requirements "R1 Partly met", MissingRequirements (ids ["R1"])]
                            )
 
-        it "strips a dash or a colon a reviewer puts before a verdict's reason" $
+        it "strips the punctuation a reviewer puts after a verdict word" $
             map
                 ( parseBlock diff (ids ["R1"])
                     . handback
@@ -223,10 +223,27 @@ spec = describe "State.Review.Handback" $ do
                 , "R1 Met - The command prints the block."
                 , "R1 Met – The command prints the block."
                 , "R1 Met: The command prints the block."
+                , "R1 Met:The command prints the block."
+                , "R1 Met. The command prints the block."
+                , "R1 Met, The command prints the block."
+                , "R1 Met; The command prints the block."
+                , "R1 Met—The command prints the block."
                 ]
                 `shouldBe` replicate
-                    4
+                    9
                     (ok (clean [blankName]) {requirements = Map.fromList [metR1]})
+
+        it "reads no verdict in a word the verdict word only begins" $
+            parseBlock
+                diff
+                (ids ["R1"])
+                (handback (coverage <> finding <> ["## Requirements", "R1 Metric holds."]))
+                `shouldBe` ( clean [blankName]
+                           ,
+                               [ MalformedLine Requirements "R1 Metric holds."
+                               , MissingRequirements (ids ["R1"])
+                               ]
+                           )
 
         it "keeps a finding in a file outside its coverage" $
             parseBlock

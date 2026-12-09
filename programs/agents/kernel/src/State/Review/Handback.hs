@@ -120,7 +120,8 @@ block or kept, as written, in an error. It tolerates what reviewers write:
   place is an error, kept as written.
 * A finding in a file @## Coverage@ does not list is kept, and a number
   given again is taken anew past the highest ('renumbered').
-* A verdict's reason loses a dash or a colon before it: @R1 Met - why@.
+* A verdict's reason loses a dash, colon, period, comma or semicolon before
+  it: @R1 Met - why@, @R1 Met: why@.
 * A path loses git's @a/@ or @b/@ diff prefix, unless the path as written
   is a diff file.
 * @none@, or no line at all, under Findings is a clean review.
@@ -396,15 +397,15 @@ verdictOf line = maybe (Left (MalformedLine Requirements line)) Right $ do
     pure (requirement, (judgement, reason))
   where
     (rid, afterId) = word line
-    -- What reviewers put between the label and the reason: @Met - why@, @Met: why@.
-    separators = ['-', '–', '—', ':'] :: [Char]
-    -- The label in any case, then a space or a colon: @Met@ never reads as @Metric@.
+    -- What reviewers put between the label and the reason: @Met - why@, @Met: why@, @Met. why@.
+    separators = ['-', '–', '—', ':', '.', ',', ';'] :: [Char]
+    -- The label in any case, then a space or a separator: @Met@ never reads as @Metric@.
     afterLabel label = case Text.splitAt (Text.length label) (Text.stripStart afterId) of
         (front, rest)
             | Text.toLower front == Text.toLower label
-            , Just (next, why) <- Text.uncons rest
-            , next == ' ' || next == ':' ->
-                Just why
+            , Just (next, _) <- Text.uncons rest
+            , next == ' ' || next `elem` separators ->
+                Just rest
         _ -> Nothing
 
 -- | The first word, and the rest from the space after it.
