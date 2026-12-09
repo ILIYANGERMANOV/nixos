@@ -853,7 +853,8 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                            , "next"
                            ]
 
-        it "refuse a hand-back of another word once the worker ended, with no spawn to record" $ \world -> do
+        it
+            "refuse a hand-back of another word once the worker ended, with no spawn to record" $ \world -> do
             grouped world
             spawnReviewer world "a1" "blockers"
             _ <-

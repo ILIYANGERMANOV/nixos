@@ -3452,7 +3452,8 @@ one's word may differ from this one's, so it names neither. When the
 recorded one was rejected, its reason is given (the slot's latest, from
 'ReviewLog.rejected'), and the lead's way on is the retry @state next@ names.
 -}
-reviewerAlready :: Map Review.Slot NonBlank -> Review.Slot -> ReviewerMove -> Plan
+reviewerAlready ::
+    Map Review.Slot NonBlank -> Review.Slot -> ReviewerMove -> Plan
 reviewerAlready rejected reviewer move = case (move, Map.lookup reviewer rejected) of
     (ReviewerSent, _) -> heldAlready (named "spawned")
     (ReviewerHandedBack _ _, Nothing) -> heldAlready (named "has no worker running, its hand-back recorded")
