@@ -46,14 +46,24 @@ data Upcaster
 its name while #649 was built, whose probe runs logged it; @await_reviewers.done@
 retired, as the reviewers' await now goes on by itself and its row carried
 nothing; @focused@, @suspended@ and @target@ retired with the chief flow, the
-only one that wrote them; the picks' upcaster.
+only one that wrote them; @tier.done@, @group.done@ and @judge.done@ retired
+with the review run's steps that wrote them, which @review_plan@ and
+@triage@ replace; the picks' upcaster.
 -}
 shipped :: Upcasts
 shipped =
     Upcasts
         { aliases = Map.singleton "context_warned" "hard_stop_crossed"
         , retired =
-            Set.fromList ["await_reviewers.done", "focused", "suspended", "target"]
+            Set.fromList
+                [ "await_reviewers.done"
+                , "focused"
+                , "suspended"
+                , "target"
+                , "tier.done"
+                , "group.done"
+                , "judge.done"
+                ]
         , upcasters =
             Map.fromList
                 [ ("pick.final", [PickVerdictsByText])

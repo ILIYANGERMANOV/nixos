@@ -24,10 +24,21 @@ import Test.Hspec.Hedgehog (hedgehog)
 spec :: Spec
 spec = describe "State.Run.Ask" $ do
     it "authority_table_is_total" $
-        [ (kind, map (`authority` kind) [Worker, Lead, Orchestrator, User])
+        [ (kind, map (`authority` kind) [minBound .. maxBound])
         | kind <- [minBound .. maxBound]
         ]
             `shouldBe` table
+
+    -- P17: a review, headless or not, never asks the user. Its lead keeps
+    -- every question, however read, and forwards none of them.
+    it "review_lead_answers_every_kind_itself" . hedgehog $ do
+        (stage, above) <- forAll ((,) <$> Gen.enumBounded <*> genAbove)
+        reading <- forAll Gen.enumBounded
+        question <- forAll genQuestion
+        ask (sendUp stage above) ReviewLead question.kind === AnswerSelf
+        passOn ReviewLead reading question
+            === Left
+                (MustAnswer question.qid ReviewLead (raise question.kind reading))
 
     it "forward_all_handler_changes_nothing" . hedgehog $ do
         handler <- forAll genRung
@@ -349,16 +360,24 @@ spec = describe "State.Run.Ask" $ do
             Routine
     based = proposal {basis = Just (Obvious (oneLine "the user named the key"))}
 
--- | #360's table, a row per kind, a column per rung: Worker, Lead, Orchestrator, User.
+{- | #360's table, a row per kind, a column per rung: Worker, Lead, ReviewLead,
+Orchestrator, User. The review-lead's column is P17's.
+-}
 table :: [(Kind, [Rule])]
 table =
-    [ (Fact, [Forwards, Answers, Answers, NeverAsked])
-    , (Pick, [Forwards, Answers, Answers, Answers])
-    , (Design, [Forwards, Forwards, AnswersIf RuleTest, Answers])
-    , (Scope, [Forwards, Forwards, AnswersIf RuleTest, Answers])
-    , (Confirm, [Forwards, Forwards, AnswersIf FitsBreakdown, Answers])
-    , (Security, [Forwards, Forwards, AnswersIf ObviousOrAnswered, Answers])
-    , (Stuck, [Forwards, Forwards, AnswersIf OneRetry, Answers])
+    [ (Fact, [Forwards, Answers, Answers, Answers, NeverAsked])
+    , (Pick, [Forwards, Answers, Answers, Answers, Answers])
+    , (Design, [Forwards, Forwards, Answers, AnswersIf RuleTest, Answers])
+    , (Scope, [Forwards, Forwards, Answers, AnswersIf RuleTest, Answers])
+    ,
+        ( Confirm
+        , [Forwards, Forwards, Answers, AnswersIf FitsBreakdown, Answers]
+        )
+    ,
+        ( Security
+        , [Forwards, Forwards, Answers, AnswersIf ObviousOrAnswered, Answers]
+        )
+    , (Stuck, [Forwards, Forwards, Answers, AnswersIf OneRetry, Answers])
     ]
 
 genSecurity :: Gen Question

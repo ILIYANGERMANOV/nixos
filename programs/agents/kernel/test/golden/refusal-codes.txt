@@ -71,6 +71,9 @@ unknown_shard
 mixed_shards
 gathered_twice
 gather_incomplete
+not_this_round
+not_new
+findings_unsettled
 requirement_unjudged
 grouped_not_live
 groups_overlap

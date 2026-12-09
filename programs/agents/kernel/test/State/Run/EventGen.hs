@@ -1068,11 +1068,10 @@ templates =
     , outcome (FixDone (Commit (Sha "") Set.empty))
     , outcome (ReReviewClean (Sha ""))
     , outcome (ReReviewRows (Sha ""))
-    , outcome (TierDone (Tiered (Code NotTrivial) noFacts))
-    , outcome (GroupDone [])
+    , outcome (ReviewPlanDone (Tiered (Code NotTrivial) noFacts) [])
     , outcome ReviewGroupDone
-    , outcome (JudgeDone (Picks Set.empty Map.empty))
-    , outcome HandBackDone
+    , outcome (TriageDone (Picks Set.empty Map.empty))
+    , outcome (HandBackDone Nothing)
     , outcome (DescribeDone (Sha ""))
     , outcome (VisualDone (Sha ""))
     , outcome (SimplifyPrDone (Sha ""))
@@ -1168,15 +1167,13 @@ likeIn = \case
         ReReviewRows _ -> ReReviewRows <$> genSha
     ReviewRunLayer -> \case
         GatherSourcesDone -> pure GatherSourcesDone
-        TierDone _ ->
-            fmap TierDone $
-                Tiered <$> genTier <*> genFacts
-        GroupDone _ ->
-            GroupDone
-                <$> Gen.list (Range.linear 0 3) (Gen.nonEmpty (Range.linear 1 3) genRequirementId)
+        ReviewPlanDone _ _ ->
+            ReviewPlanDone
+                <$> (Tiered <$> genTier <*> genFacts)
+                <*> Gen.list (Range.linear 0 3) (Gen.nonEmpty (Range.linear 1 3) genRequirementId)
         ReviewGroupDone -> pure ReviewGroupDone
-        JudgeDone _ -> JudgeDone <$> genPicks
-        HandBackDone -> pure HandBackDone
+        TriageDone _ -> TriageDone <$> genPicks
+        HandBackDone _ -> HandBackDone <$> Gen.maybe genNonBlank
     ShipLayer -> \case
         DescribeDone _ -> DescribeDone <$> genSha
         VisualDone _ -> VisualDone <$> genSha

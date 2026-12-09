@@ -52,9 +52,10 @@ before they spawn is a file one of them reads again.
 Prompt: a `state init` line for PR #88, `Fuel: Balanced`, two requirements.
 The stat shows `migrations/0042_orders.sql` and `api/orders.ts`: tier
 sensitive, routed to `common-attacks.md` and `database.md`, facts
-`--changes-model`. You group both requirements in one agent and spawn the
-reviewers `state next` names, the blockers one at DEEP with the two
-reference paths. You judge their returns, record `judge.done` and hand back
+`--changes-model`. You group both requirements in one agent, record
+`review_plan.done` and spawn the reviewers `state next` names, the blockers
+one at DEEP with the two reference paths. You judge their returns, record
+`triage.done` and hand back
 the table, the verdicts, `Security: sensitive (DEEP) - ...` and the verdict.
 </example>
 <example>
@@ -80,25 +81,38 @@ Loop `state next`, do what it says and record the outcome, until `DONE` or
 
 | State | Run by | Arrows out |
 |---|---|---|
-| fuel | you | set: tier |
-| tier | you | done: group |
-| group | you | done: review_group |
+| fuel | you | set: gather |
+| gather | you | done: context |
+| context | you | enough: context/researchers; research: context/research |
+| context/researchers | await | done: context/notes; handed_back: context/researchers |
+| context/notes | you | done: risk |
+| context/research | researcher | spawned: context |
+| risk | you | enough: risk/researchers; research: risk/derisk_research |
+| risk/researchers | await | done: risk/notes; handed_back: risk/researchers |
+| risk/notes | you | done: review_plan |
+| risk/derisk_research | researcher | spawned: risk |
+| review_plan | you | done: review_group |
 | review_group | reviewer | each_done: review_agents; spawned: review_group |
-| review_agents | await | done: judge; handed_back: review_agents |
-| judge | you | done: handback |
+| review_agents | await | done: triage; handed_back: review_agents |
+| triage | you | done: handback |
 | handback | you | done: end |
 
-- `tier`, `group` and `judge` record Phase 1's tier and facts, Phase 2's
-  groups and Phase 4's rows and verdicts. `group.done` lands at the await
-  `review_agents`.
-- `group` adds the requirements first, each restated as a check in your
-  words. Under `--parent` the parent's are already the run's (`state
+- `gather` logs the PR, its diff and the repo's rules. The `context` and
+  `risk` loops research what a decision still needs, within your
+  Researchers and Derisk researchers rows: `enough` when nothing is open.
+- `review_plan` records Phase 1's tier and facts and Phase 2's groups.
+  `triage` records Phase 4's decisions, rows and verdicts.
+  `review_plan.done` lands at the await `review_agents`.
+- `review_plan` adds the requirements first, each restated as a check in
+  your words. Under `--parent` the parent's are already the run's (`state
   requirements` lists them), so add none. Write the output of `state
   requirements` to the notes directory's `requirements.md`; under
   `--parent`, then append the assumptions your prompt names.
-- `judge.done` takes a `--row <label>` per surviving row, a short slug of
-  its finding, and `--verdict R<n>=met|not-met|unverified` per live
-  requirement.
+- `triage.done` takes a `--decide <finding-id>=kept:<severity>` or
+  `=dropped:<reason>` per finding the run logged, a `--row <label>` per
+  surviving row, a short slug of its finding, and
+  `--verdict R<n>=met|not-met|unverified` per live requirement. It is
+  refused while a logged finding has no decision, and names those ids.
 - Then record `handback.done`, run `state next` once more and return. Under
   `--parent` the return opens `READY <summary>`, then `Run: <run id>` from
   `state init`.
@@ -210,7 +224,7 @@ A diff does not qualify when any of these holds:
 **Not qualifying.** Say in one line under the assumptions which limit or
 row it hit, then run Phases 2-4.
 
-**Qualifying.** Sweep before you record the tier: you are the one agent.
+**Qualifying.** Sweep before you record `review_plan.done`: you are the one agent.
 Over `$D/diff`:
 
 1. The Blockers step 1 sweep, then any security hole or irreversible
@@ -221,7 +235,7 @@ Over `$D/diff`:
 
 An unrefuted blocker, or a requirement you cannot settle that way, ends the
 sweep, as in Not qualifying. Otherwise the diff is `--trivial`: a review run
-records `group.done` with no group and spawns no reviewer. Write the
+records `review_plan.done --trivial` with no group and spawns no reviewer. Write the
 report: a row for each always-check hit, the verdicts, the line
 `Security: Low - sweep clean, <tier>` and the verdict.
 
@@ -386,8 +400,8 @@ its budgets included; a sensitive re-review runs on the DEEP budget.
      routing table matches for it or a `security-sensitive` requirement
      names, `common-attacks.md` always. Keep what you checked for the
      Security line. Its `<tier>` is the fix diff's, classified as in Phase
-     1; if your prompt names a higher tier, such as the first review's,
-     keep that one.
+     1; if your prompt's `Tier:` line, the tier the first review recorded
+     at `review_plan`, names a higher one, keep that one.
    - **The data-model gate**: when the fix diff adds or changes a table,
      column, field or piece of state, run the Data model steps over it.
    - **Obvious mistakes and negligence**: the bar's always-check list, and
@@ -400,11 +414,14 @@ its budgets included; a sensitive re-review runs on the DEEP budget.
 
 Your Fuel rows: how many review agents you spawn, by the Fuel in your
 prompt. Your caller applies the Full review row: it sends no `--fixes`.
+The two researcher rows cap a review run's `context` and `risk` loops.
 The three per-plan and per-reviewer rows cap the `state reviewers` agents of one review: how many, and how
 often each one is respawned.
 
 | Step | Low | Balanced | Max |
 |---|---|---|---|
+| Researchers | 1 for all | up to 5 | one per group |
+| Derisk researchers | the skeptic alone | up to 5 | half the open groups |
 | Reviewers per plan | up to 7 | up to 10 | up to 100 |
 | Retries per reviewer | up to 1 | up to 1 | up to 2 |
 | Successors per reviewer | up to 1 | up to 2 | up to 3 |

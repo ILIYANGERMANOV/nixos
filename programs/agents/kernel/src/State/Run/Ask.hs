@@ -152,6 +152,8 @@ authority = \case
         Confirm -> Forwards
         Security -> Forwards
         Stuck -> Forwards
+    -- P17: a review never asks the user; each question is its lead's call.
+    ReviewLead -> const Answers
     Orchestrator -> \case
         Fact -> Answers
         Pick -> Answers
@@ -339,20 +341,23 @@ passOn role reading question = case authority role raised.kind of
     raised = raiseTo reading question
 
 {- | A forward from a row that answers. The user is the top of the chain, so
-it forwards nothing. Below it only a 'Fact' is refused: the user's 'Fact' cell
-is 'NeverAsked', so one forwarded could climb to no one (law Total). Every
-other kind reaches a user cell that answers it, so a question needing the
-user's attention may climb (#351's user "may" cell for 'Pick').
+it forwards nothing, nor does a review's lead (P17). Below them only a 'Fact'
+is refused: the user's 'Fact' cell is 'NeverAsked', so one forwarded could
+climb to no one (law Total). Every other kind reaches a user cell that answers
+it, so a question needing the user's attention may climb (#351's user "may"
+cell for 'Pick').
 -}
 forwardAnswered :: Rung -> Question -> Either Refusal Question
 forwardAnswered role question = case role of
-    User -> Left (MustAnswer question.qid User question.kind)
+    User -> mustAnswer
+    ReviewLead -> mustAnswer
     Worker -> belowUser
     Lead -> belowUser
     Orchestrator -> belowUser
   where
+    mustAnswer = Left (MustAnswer question.qid role question.kind)
     belowUser = case question.kind of
-        Fact -> Left (MustAnswer question.qid role Fact)
+        Fact -> mustAnswer
         Pick -> Right question
         Design -> Right question
         Scope -> Right question

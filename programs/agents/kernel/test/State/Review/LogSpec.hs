@@ -1,6 +1,6 @@
 module State.Review.LogSpec (spec) where
 
-import Control.Monad (foldM)
+import Control.Monad (foldM, void)
 import Data.List (nubBy)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
@@ -16,9 +16,11 @@ import State.Review.Finding (
     Decision (..),
     DropReason (..),
     Finding (..),
-    FindingId,
+    FindingId (..),
     Location (..),
+    NewReason (..),
     Path,
+    Round,
     Severity (..),
     roundNumber,
  )
@@ -44,6 +46,7 @@ import State.Review.Log (
     SourceOrigin (..),
     Triage (..),
     currentRound,
+    decided,
     empty,
     gatherComplete,
     gathered,
@@ -51,6 +54,7 @@ import State.Review.Log (
     raised,
     reviewView,
     reviewed,
+    settled,
     triaged,
  )
 import State.Review.Render (ReviewView (..))
@@ -78,26 +82,90 @@ spec = describe "State.Review.Log" $ do
                 ((.coverage) <$> readAll split reordered)
                     === ((.coverage) <$> readAll split reads')
 
-        it "folds findings of distinct ids the same in any order" . hedgehog $ do
-            split <- forAll Gen.enumBounded
-            findings <-
-                nubBy (\(_, a) (_, b) -> a.id == b.id)
-                    <$> forAll
-                        ( Gen.list
-                            (Range.linear 0 8)
-                            ((,) <$> genRaisedIn split <*> genFinding genFindingId genLocation)
-                        )
-            reordered <- forAll (Gen.shuffle findings)
-            raiseAll split reordered === raiseAll split findings
+        it
+            "folds findings of distinct ids the same in any order, the earlier rounds' gathered first"
+            . hedgehog
+            $ do
+                split <- forAll Gen.enumBounded
+                (earlier, ours) <- forAll (genRaises split)
+                earlier' <- forAll (Gen.shuffle earlier)
+                ours' <- forAll (Gen.shuffle ours)
+                raiseAll split (earlier' <> ours') === raiseAll split (earlier <> ours)
 
-        it "keeps the last of any decisions on one finding" . hedgehog $ do
+        it "keeps the last of any decisions on an earlier round's finding" . hedgehog $ do
             finding <- forAll (genFinding genFindingId genLocation)
             decisions <- forAll (Gen.nonEmpty (Range.linear 1 6) genDecision)
-            let decided =
-                    raised (ThisRound WholeDiff) finding empty
+            let decided' =
+                    raised (PostedIn (round' 1)) finding empty
                         >>= \start -> foldM (flip (triaged finding.id)) start decisions
-            (fmap (.triage) . Map.lookup finding.id . (.found) <$> decided)
+            (fmap (.triage) . Map.lookup finding.id . (.found) <$> decided')
                 === Right (Just (Triaged (NonEmpty.last decisions)))
+
+        it "refuses a finding raised this round under another round's id" $
+            raised (ThisRound WholeDiff) (findingAt "2.G1.1" (InFile api) Minor) empty
+                `shouldBe` Left (NotThisRound (findingAt "2.G1.1" (InFile api) Minor).id)
+
+        it
+            "keeps or rejects a finding raised this round, and refuses it fixed or refuted"
+            . hedgehog
+            $ do
+                finding <- forAll (thisRound (round' 1) <$> genFinding genFindingId genLocation)
+                decision <- forAll genDecision
+                let new = case decision of
+                        Kept _ -> True
+                        Dropped (Rejected _) -> True
+                        Dropped Fixed -> False
+                        Dropped Refuted -> False
+                cover 10 "fixed or refuted" (not new)
+                ( fmap (.triage) . Map.lookup finding.id . (.found)
+                        <$> (raised (ThisRound WholeDiff) finding empty >>= triaged finding.id decision)
+                    )
+                    === if new then Right (Just (Triaged decision)) else Left (NotNew finding.id)
+
+    describe "settled" $ do
+        it "stays settled after any decision added" . hedgehog $ do
+            split <- forAll Gen.enumBounded
+            (earlier, ours) <- forAll (genRaises split)
+            let raises = earlier <> ours
+            decisions <- forAll (traverse (\(_, f) -> (f.id,) <$> genNewDecision) raises)
+            again <-
+                forAll
+                    ( (,)
+                        <$> Gen.element (Nothing : map (Just . (.id) . snd) raises)
+                        <*> genNewDecision
+                    )
+            let once = raiseAll split raises >>= decideAll decisions
+                more = case again of
+                    (Just fid, d) -> triaged fid d
+                    (Nothing, _) -> Right
+            cover 10 "some finding" (not (null decisions))
+            void (once >>= settled) === Right ()
+            void (once >>= more >>= settled) === Right ()
+
+        it "refuses a finding raised undecided, naming it" . hedgehog $ do
+            split <- forAll Gen.enumBounded
+            (earlier, ours) <- forAll (genRaises split)
+            let raises = earlier <> ours
+            decisions <- forAll (traverse (\(_, f) -> (f.id,) <$> genNewDecision) raises)
+            undecided <-
+                forAll
+                    ( Gen.filter
+                        ((`notElem` map ((.id) . snd) raises) . (.id))
+                        (genFinding genFindingId genLocation)
+                    )
+            ( raiseAll split raises
+                    >>= decideAll decisions
+                    >>= raised (PostedIn (round' 1)) undecided
+                    >>= settled
+                )
+                === Left (Unsettled (undecided.id :| []))
+
+        it "holds each finding with its latest decision" $
+            ( decided
+                <$> settled
+                    (decide resets (Kept Nit) (decide resets (Kept Minor) (raise resets empty)))
+            )
+                `shouldBe` Right [(resets, Kept Nit)]
 
     describe "the round" $ do
         let postedIn n fid = raised (PostedIn (round' n)) (findingAt fid (InFile api) Minor)
@@ -111,14 +179,9 @@ spec = describe "State.Review.Log" $ do
                 `shouldBe` Right (round' 4)
         it "is one past the latest posted round, whatever this round raised" . hedgehog $ do
             split <- forAll Gen.enumBounded
-            findings <-
-                nubBy (\(_, a) (_, b) -> a.id == b.id)
-                    <$> forAll
-                        ( Gen.list
-                            (Range.linear 0 8)
-                            ((,) <$> genRaisedIn split <*> genFinding genFindingId genLocation)
-                        )
-            let rounds = [roundNumber r | (PostedIn r, _) <- findings]
+            (earlier, ours) <- forAll (genRaises split)
+            let findings = earlier <> ours
+                rounds = [roundNumber r | (PostedIn r, _) <- findings]
             cover 10 "an earlier round posted one" (not (null rounds))
             (roundNumber . currentRound <$> raiseAll split findings)
                 === Right (if null rounds then 1 else 1 + maximum rounds)
@@ -134,7 +197,7 @@ spec = describe "State.Review.Log" $ do
                     (distinct <$> Gen.list (Range.linear 1 4) (genFinding genFindingId genLocation))
             ours <-
                 forAll
-                    ( traverse (\f -> (,f) <$> genSplitRef split)
+                    ( traverse (\f -> (,thisRound (round' 2) f) <$> genSplitRef split)
                         . filter (\f -> f.id `notElem` map (.id) earlier)
                         . distinct
                         =<< Gen.list (Range.linear 0 4) (genFinding genFindingId genLocation)
@@ -203,14 +266,23 @@ spec = describe "State.Review.Log" $ do
                 `shouldBe` Right (round' 3)
 
         it "shows each finding with the lead's decision" $
-            fmap (.findings) (view (decide resets (Dropped Fixed) (raise resets empty)))
-                `shouldBe` Right [(resets, Dropped Fixed)]
+            fmap
+                (.findings)
+                (view (decide resets (Dropped (Rejected OutOfScope)) (raise resets empty)))
+                `shouldBe` Right [(resets, Dropped (Rejected OutOfScope))]
+
+        it
+            "shows a finding demoted at triage with the reviewer's severity beside the triage's"
+            $ fmap
+                (map (\(finding, decision) -> (finding.severity, decision)) . (.findings))
+                (view (decide resets (Kept Minor) (raise resets empty)))
+                `shouldBe` Right [(Major, Kept Minor)]
 
         it "is refused, naming them, while findings are untriaged" $
             fmap
                 (.findings)
                 (view (raise leaks (decide resets (Kept Major) (raise resets empty))))
-                `shouldBe` Left (leaks.id :| [])
+                `shouldBe` Left (Unsettled (leaks.id :| []))
   where
     view =
         reviewView
@@ -222,8 +294,8 @@ spec = describe "State.Review.Log" $ do
     raise finding = either (error . show) id . raised (ThisRound WholeDiff) finding
     posted finding = either (error . show) id . raised (PostedIn (round' 2)) finding
     decide finding decision = either (error . show) id . triaged finding.id decision
-    resets = findingAt "2.blockers.1" (AtLine limiter (line 42)) Major
-    leaks = findingAt "2.G1.1" (InFile (path "src/Pool.hs")) Major
+    resets = findingAt "1.blockers.1" (AtLine limiter (line 42)) Major
+    leaks = findingAt "1.G1.1" (InFile (path "src/Pool.hs")) Major
 
 -- | The reads, logged after the split's plan.
 readAll :: Split -> [(ReviewerId, ShardRef, Path)] -> Either Refusal ReviewLog
@@ -239,9 +311,43 @@ raiseAll split =
         (\log' (raisedIn, finding) -> raised raisedIn finding log')
         (plannedFor split)
 
--- | Where a review of the split raises a finding: a shard of it this round, or an earlier round.
-genRaisedIn :: Split -> Gen RaisedIn
-genRaisedIn split = Gen.choice [ThisRound <$> genSplitRef split, PostedIn <$> genRound]
+-- | The decisions, logged in order.
+decideAll :: [(FindingId, Decision)] -> ReviewLog -> Either Refusal ReviewLog
+decideAll decisions log' = foldM (\l (fid, d) -> triaged fid d l) log' decisions
+
+{- | The raises of a review of the split, distinct by id: the earlier
+rounds' findings it gathered, then this round's, each in a shard of it
+and under an id of the round past the latest earlier one.
+-}
+genRaises ::
+    Split -> Gen ([(RaisedIn, Finding FindingId)], [(RaisedIn, Finding FindingId)])
+genRaises split = do
+    findings <-
+        distinct <$> Gen.list (Range.linear 0 8) (genFinding genFindingId genLocation)
+    raisedIns <-
+        traverse
+            (const (Gen.choice [Left <$> genSplitRef split, Right <$> genRound]))
+            findings
+    let earlier = [(PostedIn r, f) | (Right r, f) <- zip raisedIns findings]
+        current = currentRound (either (error . show) id (raiseAll Whole earlier))
+        ours =
+            [ (ThisRound shard, thisRound current f)
+            | (Left shard, f) <- zip raisedIns findings
+            ]
+    pure (earlier, distinctRaises (map snd earlier) ours)
+  where
+    -- Findings moved to this round may take one id: the first, or an earlier round's, keeps it.
+    distinctRaises earlier =
+        filter (\(_, f) -> f.id `notElem` map (.id) earlier)
+            . nubBy (\(_, a) (_, b) -> a.id == b.id)
+
+-- | The finding under its id in this round.
+thisRound :: Round -> Finding FindingId -> Finding FindingId
+thisRound r f = f {id = FindingId r f.id.reviewer f.id.n}
+
+-- | A decision the lead may take on any finding, of this round or an earlier one.
+genNewDecision :: Gen Decision
+genNewDecision = Gen.choice [Kept <$> Gen.enumBounded, Dropped . Rejected <$> Gen.enumBounded]
 
 -- | The findings, the first of each id.
 distinct :: [Finding FindingId] -> [Finding FindingId]

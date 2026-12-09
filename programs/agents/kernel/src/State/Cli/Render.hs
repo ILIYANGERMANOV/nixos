@@ -73,7 +73,7 @@ import State.Review.Seed (reviewAgents)
 import State.Role (
     FlowName (..),
     RoleDef (..),
-    Rung (Orchestrator, User, Worker),
+    Rung (Orchestrator, ReviewLead, User, Worker),
     SomeFlow (..),
     graphOf,
     role,
@@ -330,10 +330,11 @@ kinds =
         AnswersIf cond -> "answers if " <> condText cond
         Forwards -> "forwards"
         NeverAsked -> "never asked"
-    -- A lead's and the orchestrator's column is headed by the role on that rung.
+    -- A lead's, the review-lead's and the orchestrator's column is headed by the role on that rung.
     rungText = \case
         Worker -> "worker"
         Role.Lead -> roleText (role EngineerFlow).name
+        ReviewLead -> roleText (role ReviewFlow).name
         Orchestrator -> roleText (role TenXFlow).name
         User -> "user"
     condText = \case

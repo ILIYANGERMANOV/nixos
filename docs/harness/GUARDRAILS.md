@@ -75,7 +75,7 @@ The caps by Fuel:
 | Reviewers per plan | 7 | 10 | 100 | one more add is refused |
 | Retries per reviewer | 1 | 1 | 2 | as for a slice |
 | Successors per reviewer | 1 | 2 | 3 | as for a slice |
-| Requirement groups | 1 | 4 | all | a `group.done` with more groups is refused |
+| Requirement groups | 1 | 4 | all | a `review_plan.done` with more groups is refused |
 
 They sit in each kind of work, under
 [`Run/Work/`](../../programs/agents/kernel/src/State/Run/Work), and the

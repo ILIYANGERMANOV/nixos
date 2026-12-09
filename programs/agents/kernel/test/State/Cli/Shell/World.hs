@@ -547,7 +547,7 @@ childRun world parent dir task = do
     startedIn world ["--notes", Text.pack dir, "--parent", parent, "--task", task]
 
 {- | A child review run of this run, at its review fork, of the PR, with
-no hook, judged with these @judge.done@ arguments ('childJudged'), then
+no hook, triaged with these @triage.done@ arguments ('childJudged'), then
 handed back by the child's lead, which settles the parent's await. Later calls run in the
 parent's worktree again. The child's id.
 -}
@@ -561,9 +561,9 @@ childReview world parent groups judgement = do
 
 {- | A child review run of this run, of the PR, with no hook: started in
 the parent's worktree, it works in one of its own, where later calls run,
-at Low on a code tier, these requirement groups recorded, each reviewer it
-plants sent and handed back by the lead's records, then judged with these
-@judge.done@ arguments. The child's id.
+moved past its gather, at Low on a code tier, these requirement groups
+recorded, each reviewer it plants sent and handed back by the lead's
+records, then triaged with these @triage.done@ arguments. The child's id.
 -}
 childJudged :: IORef World -> Text -> [Text] -> [Text] -> IO Text
 childJudged world parent groups judgement = do
@@ -591,8 +591,8 @@ childJudged world parent groups judgement = do
     mapM_
         (succeeded <=< state world)
         [ ["record", "fuel.set", "low"]
-        , ["record", "tier.done", "code"]
-        , ["record", "group.done"] <> groups
+        , ["override", "review_plan", "the sources are gathered"]
+        , ["record", "review_plan.done", "code"] <> groups
         ]
     reviewers <- plantedReviewers <$> (succeeded =<< state world ["tasks"])
     mapM_
@@ -607,7 +607,7 @@ childJudged world parent groups judgement = do
                     ["handback", reviewerRole reviewer, "--reviewer", reviewer]
         )
         reviewers
-    _ <- succeeded =<< state world (["record", "judge.done"] <> judgement)
+    _ <- succeeded =<< state world (["record", "triage.done"] <> judgement)
     pure child
 
 -- | The ids of @state tasks@' @reviewer <id> (...): planned@ lines.
@@ -1177,7 +1177,7 @@ data Act
     | -- | The lead merged this slice's branch: @state slice merged@ at the worktree's HEAD.
       Merged Text
     | {- | A child review run of the run, with no hook: its requirement
-      groups, then its judge's rows and verdicts ('childReview').
+      groups, then its triage's rows and verdicts ('childReview').
       -}
       ChildReview [Text] [Text]
 
