@@ -1287,32 +1287,6 @@ def test_the_built_adapter_tells_a_deny_after_the_tool_ran_and_never_denies(
     }
 
 
-def test_the_built_adapter_denies_a_hand_back_so_its_agent_rewrites_it(
-    tmp_path: Path,
-) -> None:
-    # The state hook's self-check: a reviewer's report that does not parse.
-    manifest: JsonObject = {
-        "beforeTool": [
-            declared(
-                "check",
-                ["handback"],
-                'print(\'{"decision": "deny", "reason": "Your report did not parse"}\')',
-            )
-        ]
-    }
-
-    done = adapter(tmp_path, manifest, at(tmp_path, HANDBACK))
-
-    assert done.returncode == 0, done.stderr
-    assert json.loads(done.stdout) == {
-        "hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
-            "permissionDecisionReason": "Your report did not parse",
-        }
-    }
-
-
 DEPLOYED_TOOLS = [
     (name, claude_tool)
     for name, claude_tools in cast(

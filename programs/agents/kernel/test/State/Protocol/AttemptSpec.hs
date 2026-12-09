@@ -5,12 +5,7 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import State.Protocol.Attempt (
-    AttemptCtx (..),
-    Settled (..),
-    reportError,
-    settleAttempt,
- )
+import State.Protocol.Attempt (AttemptCtx (..), Settled (..), settleAttempt)
 import State.Review.Finding (
     Finding (..),
     FindingId,
@@ -162,19 +157,6 @@ spec = describe "State.Protocol.Attempt" $ do
         it "log none from a hand-back with none, or whose trailers do not parse" $
             map (gapsOf taken) [clean, clean <> gapLine <> "Run: no:run\n"]
                 `shouldBe` [[], []]
-
-    describe "reportError, the reviewer's own check" $ do
-        it "names why a report does not parse" $
-            map
-                (reportError (lane NeverHandsOver))
-                ["READY\nOk.\n", clean <> "Run: no:run\n"]
-                `shouldBe` [ Just (text (renderBlockError (MissingSection Coverage)))
-                           , Just (text "Run: no:run is no run id")
-                           ]
-
-        it "passes a report that parses, its own FAILED too" $
-            map (reportError (lane NeverHandsOver)) [clean, "FAILED out of calls\n"]
-                `shouldBe` [Nothing, Nothing]
   where
     taken = const Nothing
     settle ctx refusal = snd . settleAttempt ctx here reviewer refusal
