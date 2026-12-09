@@ -511,6 +511,24 @@ goingOn =
             fixedAfter world code ["answer", qid, "no"]
         )
     ,
+        ( "shard_outside_plan"
+        , \code world -> do
+            _ <- startedRun world
+            fixedAfter
+                world
+                code
+                [ "shard"
+                , "add"
+                , "api"
+                , "--title"
+                , "the API"
+                , "--why"
+                , "it changes"
+                , "--assign"
+                , "src/Api.hs"
+                ]
+        )
+    ,
         ( "unknown_finding"
         , \code world -> do
             judging world

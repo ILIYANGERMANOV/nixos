@@ -105,6 +105,9 @@ RUN state record review_plan.done <docs-only|code|sensitive> [R<number>,... ...]
   next: do the task below, run the option that fits its result, then state next
   it reviews the diff from main to HEAD
   the tier and facts you record seed the locked reviewers, never dropped: state reviewers with the same --tier and switches names them first
+  shard the diff by context: state shard add <id> --title "<title>" --why "<why>" --assign <path>... [--context <path>]... [--after <id>,...]
+  no shard reviews it whole; every picked lane reviews every shard; every changed file but a generated one is in a shard
+  two or more shards end with shard seams, after every other; state shard drop <id> takes one back
   options:
     state record review_plan.done <docs-only|code|sensitive> [R<number>,... ...] [--changes-model] [--changes-tests] [--sweep-hit] [--trivial] - on to review_agents
   fuel: balanced

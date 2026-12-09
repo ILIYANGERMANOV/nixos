@@ -11,6 +11,7 @@ module State.Category.Graph (
     Place (..),
     placeName,
     Node (..),
+    atStepOf,
     Edge (..),
     Arrow (..),
     LoopAt (..),
@@ -119,6 +120,13 @@ placeName place = qualify place.scope place.name
 -- | Where an edge of a whole flow's graph goes: a state, its end, or its exit.
 data Node = At Place | Out | Exit
     deriving stock (Eq, Ord, Show)
+
+-- | Whether the run is at the step that records this outcome, in the place's scopes.
+atStepOf :: EventName -> Node -> Bool
+atStepOf done = \case
+    At place -> placeName place == (qualifyEvent place.scope done).step
+    Out -> False
+    Exit -> False
 
 -- | What @ty@ sends an edge to.
 data Arrow

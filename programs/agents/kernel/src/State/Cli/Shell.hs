@@ -104,7 +104,7 @@ import State.Artifact (
  )
 import State.Category.Flow (ScopePath)
 import State.Category.Fuel (Fuel, unrecorded)
-import State.Category.Graph (Node (..), OpenGraph (..), Place (..))
+import State.Category.Graph (Node (..), OpenGraph (..), Place (..), atStepOf)
 import State.Category.Step (StateName, stateNameText, stepName)
 import State.Cli.Command (
     Block (..),
@@ -303,6 +303,7 @@ import State.Protocol.Record (
     commented,
     failedHandback,
     recordGone,
+    reviewPlanDone,
  )
 import State.Protocol.Relay (ContextLimits)
 import State.Protocol.Relay qualified as Relay
@@ -400,7 +401,13 @@ import State.Run.Fold (
 import State.Run.Fold qualified as Fold
 import State.Run.Gap (Evidence (..), GapArea (..))
 import State.Run.Gap qualified as Gap
-import State.Run.Id (EventRef (..), digestOf, eventRefText, numberedText)
+import State.Run.Id (
+    EventRef (..),
+    digestOf,
+    eventRefText,
+    numberedText,
+    shardIdText,
+ )
 import State.Run.Job (Found (..))
 import State.Run.Job qualified as Job
 import State.Run.Lifecycle (statusName)
@@ -3373,6 +3380,17 @@ reviewerAlready reviewer move =
         ReviewerSent -> "spawned"
         ReviewerHandedBack word _ -> "handed back " <> Codec.tokenWordName word
 
+{- | Why a @review_plan.done@ planting these reviewers is refused: its plan
+of shards breaks a law ('ReviewLog.planHolds'), or its plants leave more
+live reviewers than the cap at the run's Fuel.
+-}
+planRefusal :: RunState -> [Event] -> Maybe CommandRefusal
+planRefusal state planted = case ReviewLog.planHolds state.review of
+    Left broken -> Just (FoldRefused (Fold.ReviewRefused broken))
+    Right () ->
+        ReviewersPastCap
+            <$> Reviewer.pastCap (Fold.fuelOf state) planted state.reviewers
+
 -- | A slice's move as @state slice@ spells it, its version after a spawn.
 sliceMoveText :: SliceMove -> Text
 sliceMoveText = \case
@@ -3410,6 +3428,14 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
         | ParentLog _ <- reviewing -> Left (Told parentsRequirements)
     Record (Plain (RequirementDropped _))
         | ParentLog _ <- reviewing -> Left (Told parentsRequirements)
+    -- A review's shards are planned at its plan step, before their reviewers are planted.
+    Record (Plain (ShardPlanned _))
+        | not (atStepOf reviewPlanDone state.at) -> Left (Refusing ShardOutsidePlan)
+    Record (Plain (ShardDropped _))
+        | not (atStepOf reviewPlanDone state.at) -> Left (Refusing ShardOutsidePlan)
+    Record (Plain (ShardDropped shard))
+        | Map.notMember shard state.review.plan ->
+            Right (heldAlready ("shard " <> shardIdText shard <> " dropped"))
     -- The same merge again: its goal holds, so nothing is logged and voiding the merge undoes it.
     Record (MovesTask task moved)
         | Fold.holdsAlready state task moved ->
@@ -3473,12 +3499,10 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
             (Right (), rid : more) -> Left (Refusing (ReReviewLeft (rid :| more)))
             (Right (), []) -> Right ()
             (Left _, _) -> Right ()
-        let planted = Fold.plantedBy g state n event
-        -- The cap is the command's: the fold takes any plants, so a log planted past it replays.
-        maybe
-            (Right ())
-            (Left . Refusing . ReviewersPastCap)
-            (Reviewer.pastCap (Fold.fuelOf state) planted state.reviewers)
+        let plants = Fold.plantedBy g state n event
+            planted = fromMaybe [] plants
+        -- The plan's laws and cap are the command's: the fold takes any plan, so every log replays.
+        maybe (Right ()) (Left . Refusing) (planRefusal state =<< plants)
         {- The file registered first, then the reviewers the outcome plants,
         then the outcome that names the file: the reviewers' await it leads
         to finds them, or it would pass at once. Only @review_plan.done@

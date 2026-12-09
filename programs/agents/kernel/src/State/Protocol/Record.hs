@@ -30,6 +30,8 @@ module State.Protocol.Record (
     reviewPlanDone,
     triageDone,
     sliceAddUsage,
+    shardAddUsage,
+    shardDropUsage,
     requirementAddUsage,
     gapSourceUsage,
     Slot (..),
@@ -472,6 +474,14 @@ slot s = "\"" <> slotName s <> "\""
 -- | @state slice add@ as the advice and a fix name it.
 sliceAddUsage :: Text
 sliceAddUsage = "state slice add <id> [--after <id>,...] \"<brief>\""
+
+-- | @state shard add@ as the advice and a fix name it.
+shardAddUsage :: Text
+shardAddUsage =
+    "state shard add <id> --title \"<title>\" --why \"<why>\" --assign <path>... [--context <path>]... [--after <id>,...]"
+
+shardDropUsage :: Text
+shardDropUsage = "state shard drop <id>"
 
 requirementAddUsage :: Text
 requirementAddUsage =

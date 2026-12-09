@@ -362,6 +362,7 @@ genEvent =
                 ]
         , ReviewGathered <$> Gen.enumBounded <*> genSource
         , ShardPlanned <$> genShard
+        , ShardDropped <$> genShardId
         , FileReviewed <$> Review.genReviewerId <*> genShardRef <*> Review.genPath
         , FindingRaised
             <$> genRaisedIn

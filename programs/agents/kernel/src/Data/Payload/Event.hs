@@ -576,6 +576,7 @@ eventData = \case
             <> "assigned" .= fmap Review.pathText shard.assigned
             <> "context" .= map Review.pathText shard.context
             <> "after" .= map shardIdText shard.after
+    ShardDropped shard -> "shard" .= shardIdText shard
     FileReviewed reviewer shard path ->
         reviewerIdData reviewer <> shardRefData shard <> "path" .= Review.pathText path
     FindingRaised raisedIn finding ->
@@ -809,6 +810,7 @@ eventOf kind obj = case kind of
                     <*> (obj .: "context" >>= traverse pathNamed)
                     <*> (obj .: "after" >>= traverse shardIdNamed)
                 )
+    "shard_dropped" -> ShardDropped <$> (obj .: "shard" >>= shardIdNamed)
     "file_reviewed" ->
         FileReviewed
             <$> reviewerIdAt obj

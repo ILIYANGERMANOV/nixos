@@ -171,6 +171,27 @@ spec = describe "State.Run.Work.Reviewer" $ do
                     (zip [1 ..] [api, ui])
                 `shouldBe` Right [Slot tests api, Slot tests ui]
 
+        it
+            "plants every lane on every shard, groups on the last, each after its shard's after shards' slots"
+            $ let shards = (api, []) :| [(ui, []), (seams, [api, ui])]
+                  lanes = [Slot tests api, Slot tests ui]
+               in Reviewer.planting shards [Tests] [r 1 :| []] Work.empty
+                    `shouldBe` [ ReviewerPlanted (Placed (Locked Tests) api [])
+                               , ReviewerPlanted (Placed (Locked Tests) ui [])
+                               , ReviewerPlanted (Placed (Locked Tests) seams lanes)
+                               , ReviewerPlanted (Placed (group 1 [1]) seams lanes)
+                               ]
+
+        it "regroups on the last shard, after the slots planted before" $
+            let shards = (api, []) :| [(seams, [api])]
+                held =
+                    planting
+                        [Placed (Locked Tests) api [], Placed (group 1 [1]) seams [Slot tests api]]
+             in Reviewer.planting shards [] [r 2 :| []] held
+                    `shouldBe` [ ReviewerDropped (Slot (GroupId 1) seams)
+                               , ReviewerPlanted (Placed (group 2 [2]) seams [Slot tests api])
+                               ]
+
         it "refuses a slot waiting on a slot the plan lacks" $
             Reviewer.planted 1 (Placed (Locked Tests) ui [Slot tests api]) Work.empty
                 `shouldBe` Left (SpanRefused (SpanGraph (Unknown (Slot tests api))))
@@ -197,7 +218,7 @@ spec = describe "State.Run.Work.Reviewer" $ do
         it "counts the plan's live slots and a regroup's drops toward the cap" $
             let held = planted (groupsTo 8)
              in ( Reviewer.pastCap Low (plants 1) held
-                , Reviewer.pastCap Low (Reviewer.regrouped [r 1 :| []] held) held
+                , Reviewer.pastCap Low (Reviewer.planting wholeOnly [] [r 1 :| []] held) held
                 )
                     `shouldBe` (Just (PastCap 9 8), Nothing)
 
@@ -262,8 +283,10 @@ spec = describe "State.Run.Work.Reviewer" $ do
             assert (inFlight <= max 16 (length sentTo))
 
         it "seeds only the lanes the plan lacks" $
-            Reviewer.seeding
+            Reviewer.planting
+                wholeOnly
                 [Blockers Deep, Regressions, Tests]
+                []
                 (planted [Locked Regressions])
                 `shouldBe` map
                     (ReviewerPlanted . wholeDiff . Locked)
@@ -271,7 +294,9 @@ spec = describe "State.Run.Work.Reviewer" $ do
 
         it
             "regroups: drops each live group, then numbers the new ones past every group the plan had"
-            $ Reviewer.regrouped
+            $ Reviewer.planting
+                wholeOnly
+                []
                 [r 1 :| [], r 2 :| [r 3]]
                 ( fromRight'
                     (Reviewer.dropped (gid 2) (planted [Locked Tests, group 1 [1], group 2 [2]]))
@@ -473,7 +498,7 @@ operated ::
 operated fuel n op work = case op of
     Plant placed -> Reviewer.planted n placed work
     Drop reviewer -> Reviewer.dropped reviewer work
-    Regroup groups -> foldM eventOf work (Reviewer.regrouped groups work)
+    Regroup groups -> foldM eventOf work (Reviewer.planting wholeOnly [] groups work)
     Send reviewer ->
         spanned
             (Work.sent Reviewer.kind fuel reviewer (Work.versionOf work reviewer) work)
@@ -554,7 +579,12 @@ genSlot =
                 <$> Gen.text (Range.linear 1 8) (Gen.element ['a', 'z', '@', '-', '.', '0'])
             ]
 
--- | The slot of a lane's reviewer on the whole diff.
+{- | The slot of a lane's reviewer on the whole diff.
+| A review's shards when it plans none: the whole diff alone.
+-}
+wholeOnly :: NonEmpty (ShardRef, [ShardRef])
+wholeOnly = (WholeDiff, []) :| []
+
 whole :: Lane -> Slot
 whole lane = Slot (LaneId lane) WholeDiff
 

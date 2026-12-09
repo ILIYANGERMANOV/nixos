@@ -8,8 +8,9 @@ status is recorded. Its workers move by their spans, or by the lead's
 record when a hook missed one ('moved'); a move recorded twice holds.
 Done once a worker completed its live version, it is then settled.
 
-The kernel's rule plants the locked reviewers, one per lane, and the
-lead's requirement groups one reviewer each. A locked reviewer is never
+The kernel's rule plants the locked reviewers, one per lane on each shard,
+and the lead's requirement groups one reviewer each, on the last shard. A
+locked reviewer is never
 dropped. A regroup drops the live group reviewers and plants one per new
 group, numbered past every group the plan ever had, so no id comes back.
 -}
@@ -23,8 +24,7 @@ module State.Run.Work.Reviewer (
     pastCap,
     unplanned,
     dropped,
-    seeding,
-    regrouped,
+    planting,
     briefPrefix,
     briefSlot,
     sent,
@@ -39,6 +39,7 @@ module State.Run.Work.Reviewer (
 ) where
 
 import Data.Bifunctor (first)
+import Data.Foldable (toList)
 import Data.List (genericLength)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Maybe (isNothing)
@@ -61,11 +62,11 @@ import State.Review.Reviewer (
  )
 import State.Review.Slot (
     Placed (..),
+    ShardRef,
     Slot (..),
     parseSlot,
     placedSlot,
     slotText,
-    wholeDiff,
  )
 import State.Run.Event (
     ChildTask (..),
@@ -182,39 +183,45 @@ dropped slot work = case slot.reviewer of
     LaneId _ -> Left (KeptLocked slot)
     GroupId _ -> first SpanRefused (Work.dropSpan kind slot work)
 
-{- | The events that plant the locked set: a reviewer for each lane the plan
-lacks, a lane planted already kept as it is.
+{- | The events that plant a review's plan, its shards in dependency order
+each with those it waits on ("State.Review.Log.shardOrder"): each live
+group reviewer dropped, then on each shard in order a reviewer for each
+locked lane it lacks there, and, on each shard no other waits on, one per
+group, numbered past every group the plan ever had, so no id comes back.
+Each slot waits on every slot of its shard's @after@ shards. The locked
+slots planted stay.
 -}
-seeding :: [LockedReviewer] -> ReviewerWork -> [Event]
-seeding locked work =
-    [ ReviewerPlanted (wholeDiff (Locked reviewer))
-    | reviewer <- locked
-    , Set.notMember (LaneId (laneOf reviewer)) held
-    ]
+planting ::
+    NonEmpty (ShardRef, [ShardRef]) ->
+    [LockedReviewer] ->
+    [NonEmpty RequirementId] ->
+    ReviewerWork ->
+    [Event]
+planting shards locked groups work =
+    [ReviewerDropped slot | slot@Slot {reviewer = GroupId _} <- live]
+        <> [ ReviewerPlanted (Placed reviewer shard (concatMap slotsOn after))
+           | (shard, after) <- toList shards
+           , reviewer <- newOn shard
+           ]
   where
-    held = Set.fromList (map (reviewerId . (.reviewer)) (Work.nodesOf kind work))
-
-{- | The events that regroup the plan: each live group reviewer dropped,
-then one planted per group, numbered past every group the plan ever had.
-The locked reviewers stay.
--}
-regrouped :: [NonEmpty RequirementId] -> ReviewerWork -> [Event]
-regrouped groups work =
-    [ ReviewerDropped (placedSlot placed)
-    | placed@Placed {reviewer = Grouped _ _} <- Work.nodesOf kind work
-    ]
-        <> zipWith
-            (\n group -> ReviewerPlanted (wholeDiff (Grouped n group)))
-            [next ..]
-            groups
-  where
+    live = map placedSlot (Work.nodesOf kind work)
+    kept = [slot | slot@Slot {reviewer = LaneId _} <- live]
+    newOn shard =
+        [ Locked reviewer
+        | reviewer <- locked
+        , Slot (LaneId (laneOf reviewer)) shard `notElem` kept
+        ]
+            <> [ Grouped n group
+               | shard `notElem` concatMap snd shards
+               , (n, group) <- zip [next ..] groups
+               ]
+    slotsOn shard =
+        [slot | slot <- kept, slot.shard == shard]
+            <> map (\reviewer -> Slot (reviewerId reviewer) shard) (newOn shard)
     next =
         1
             + maximum
-                ( 0
-                    : [n | Slot {reviewer = GroupId n} <- Set.toList (Set.union live work.dropped)]
-                )
-    live = Set.fromList (map placedSlot (Work.nodesOf kind work))
+                (0 : [n | Slot {reviewer = GroupId n} <- live <> Set.toList work.dropped])
 
 -- | The line in a reviewer's brief, @Reviewer: <slot>@, names the slot it works.
 briefPrefix :: Text

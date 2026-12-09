@@ -159,6 +159,7 @@ import State.Run.Id (
     Digest (..),
     EventId (..),
     RunId,
+    ShardId,
     SliceId,
     SpanId (..),
     TaskId (..),
@@ -419,6 +420,10 @@ data Event
       ReviewGathered Log.SourceOrigin Log.Source
     | -- | A shard joins the review's plan: the same shard again is a no-op.
       ShardPlanned Log.Shard
+    | {- | A shard leaves the review's plan before its reviewers are planted
+      (@state shard drop@): dropping one the plan lacks is a no-op.
+      -}
+      ShardDropped ShardId
     | -- | A reviewer read a file of the diff, in its shard.
       FileReviewed ReviewerId Log.ShardRef Review.Path
     | {- | A finding raised by a reviewer in its shard, or posted by an
@@ -800,6 +805,7 @@ labelsOf = \case
     ReviewerMoved {} -> mempty
     ReviewGathered {} -> mempty
     ShardPlanned {} -> mempty
+    ShardDropped {} -> mempty
     FileReviewed {} -> mempty
     FindingRaised {} -> mempty
     FindingTriaged {} -> mempty
@@ -870,6 +876,7 @@ isObservation = \case
     ReviewerMoved {} -> False
     ReviewGathered {} -> False
     ShardPlanned {} -> False
+    ShardDropped {} -> False
     FileReviewed {} -> False
     FindingRaised {} -> False
     FindingTriaged {} -> False

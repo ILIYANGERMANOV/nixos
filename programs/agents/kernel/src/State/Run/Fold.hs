@@ -879,6 +879,7 @@ runStart = \case
     ReviewerMoved _ _ -> Nothing
     ReviewGathered _ _ -> Nothing
     ShardPlanned _ -> Nothing
+    ShardDropped _ -> Nothing
     FileReviewed {} -> Nothing
     FindingRaised _ _ -> Nothing
     FindingTriaged _ _ -> Nothing
@@ -948,6 +949,7 @@ outcomeOf = \case
     ReviewerMoved _ _ -> Nothing
     ReviewGathered _ _ -> Nothing
     ShardPlanned _ -> Nothing
+    ShardDropped _ -> Nothing
     FileReviewed {} -> Nothing
     FindingRaised _ _ -> Nothing
     FindingTriaged _ _ -> Nothing
@@ -1249,6 +1251,7 @@ applyArm g state n = \case
     -- A review's event is taken at any step: its steps log what their workers did.
     ReviewGathered origin source -> going (inReview (Log.gathered origin source))
     ShardPlanned shard -> going (inReview (Log.planned shard))
+    ShardDropped shard -> going (inReview (Log.shardDropped shard))
     FileReviewed reviewer shard path -> going (inReview (Log.reviewed reviewer shard path))
     FindingRaised raisedIn finding -> going (inReview (Log.raised raisedIn finding))
     FindingTriaged fid decision -> going (inReview (Log.triaged fid decision))
@@ -2107,20 +2110,22 @@ sliced slices = \case
 {- | The reviewers a @review_plan.done@ plants in its own write, before it,
 so the reviewers' await it leads to waits on them: at the run's first
 grouping, the locked set by the one seed rule ("State.Review.Seed") at the
-tier it records, then a reviewer per group in place of the groups before. A
-regroup (the run moved back to @review_plan@) replaces the group reviewers
-alone: the locked set stays as planted, so a regroup from no group to some
-keeps a Balanced regressions reviewer the first group would carry (a known
-gap). None for any other event, or one the fold refuses.
+tier it records on each shard, then a reviewer per group in place of the
+groups before. A regroup (the run moved back to @review_plan@) replaces the
+group reviewers alone: the locked set stays as planted, so a regroup from no
+group to some keeps a Balanced regressions reviewer the first group would
+carry, and a shard planned since gets no locked reviewer (known gaps).
+Nothing for any other event, or one the fold refuses: a @review_plan.done@'s
+plants are 'Just', none too.
 -}
-plantedBy :: OpenGraph -> RunState -> Natural -> Event -> [Event]
+plantedBy :: OpenGraph -> RunState -> Natural -> Event -> Maybe [Event]
 plantedBy g state n event = case (outcomeOf event, applyEvent g state n event) of
     (Just (scope, outcome), Right _) -> case (effects n scope outcome).reviewing of
-        Just (Partitions tiered groups) -> planting tiered state groups
-        Just StillPartitions -> []
-        Nothing -> []
-    (Just _, Left _) -> []
-    (Nothing, _) -> []
+        Just (Partitions tiered groups) -> Just (planting tiered state groups)
+        Just StillPartitions -> Nothing
+        Nothing -> Nothing
+    (Just _, Left _) -> Nothing
+    (Nothing, _) -> Nothing
 
 {- | The source a review's research loop gathers ('loopSource'),
 logged in the write of the loop's @notes.done@, before it: the hand-back of
@@ -2183,20 +2188,20 @@ notesDone = \case
     DeriskInterviewAsked -> Nothing
     DiscussAsked -> Nothing
 
--- | The events that plant the reviewers of these groups at this tier, as 'plantedBy' says.
+{- | The events that plant the reviewers of these groups at this tier on the
+review's shards, as 'plantedBy' says.
+-}
 planting :: Tiered -> RunState -> [NonEmpty RequirementId] -> [Event]
-planting tiered state groups = seeded <> Reviewer.regrouped groups state.reviewers
+planting tiered state groups =
+    Reviewer.planting (Log.shardOrder state.review) seeded groups state.reviewers
   where
     seeded
         | firstGrouping =
-            Reviewer.seeding
-                ( lockedReviewers
-                    (fuelOf state)
-                    tiered.tier
-                    tiered.facts
-                    (GroupCount (genericLength groups))
-                )
-                state.reviewers
+            lockedReviewers
+                (fuelOf state)
+                tiered.tier
+                tiered.facts
+                (GroupCount (genericLength groups))
         | otherwise = []
     -- No reviewer planted before, live or dropped.
     firstGrouping =

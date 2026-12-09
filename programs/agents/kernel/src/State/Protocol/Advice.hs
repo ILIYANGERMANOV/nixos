@@ -147,6 +147,8 @@ import State.Protocol.Record (
     goneCommand,
     recordCommand,
     recordOption,
+    shardAddUsage,
+    shardDropUsage,
     sliceAddUsage,
     slotName,
     spawnChildOption,
@@ -263,7 +265,7 @@ import State.Run.Fold (
     upward,
     usedUp,
  )
-import State.Run.Id (sliceIdText)
+import State.Run.Id (seamsShard, shardIdText, sliceIdText)
 import State.Run.Work (ChildRun (..), Work (..))
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer (ReviewerWork)
@@ -2343,7 +2345,9 @@ atLine steps g state action more = case state.at of
                        ]
     At place
         | place.name == stepName ReviewPlanS ->
-            stepLines place (reviewsLines state.start.flow <> seededLines (fuelOf state))
+            stepLines
+                place
+                (reviewsLines state.start.flow <> seededLines (fuelOf state) <> shardsLines)
         | place.name == reviewersAwait ->
             atPlace
                 place
@@ -2467,6 +2471,20 @@ seededLines fuel =
         : [ "a trivial diff at Low is swept alone: record no group; no reviewer runs and you judge every requirement"
           | sweptAlone fuel (Code Trivial)
           ]
+
+{- | How a review splits its diff, at @review_plan@, and the laws its plan
+keeps ("State.Review.Log.planHolds").
+-}
+shardsLines :: [Text]
+shardsLines =
+    [ "shard the diff by context: " <> shardAddUsage
+    , "no shard reviews it whole; every picked lane reviews every shard; every changed file but a generated one is in a shard"
+    , "two or more shards end with shard "
+        <> shardIdText seamsShard
+        <> ", after every other; "
+        <> shardDropUsage
+        <> " takes one back"
+    ]
 
 {- | The one line that says how to record by hand what a hook missed: the
 worker's spawn when the step names the command that records it, then its

@@ -2,11 +2,13 @@ module State.Review.LogSpec (spec) where
 
 import Control.Monad (foldM, void)
 import Data.List (nubBy)
-import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust)
 import Data.Set qualified as Set
+import Data.Text (Text)
+import Data.Text qualified as Text
 import Hedgehog (Gen, cover, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
@@ -21,6 +23,7 @@ import State.Review.Finding (
     Path,
     Round,
     Severity (..),
+    pathText,
     roundNumber,
  )
 import State.Review.FindingGen (
@@ -42,28 +45,34 @@ import State.Review.Log (
     RaisedIn (..),
     Refusal (..),
     ReviewLog (..),
+    Shard (Shard),
     ShardRef (..),
     Source (..),
     SourceKind (..),
     SourceOrigin (..),
     Triage (..),
+    covers,
     currentRound,
     decided,
     empty,
     gatherComplete,
     gathered,
     hunks,
+    planHolds,
     planned,
     raised,
     reviewView,
     reviewed,
     settled,
+    shardDropped,
+    shardPath,
     triaged,
+    unassigned,
  )
 import State.Review.Render (Hunk (..), ReviewView (..))
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
-import State.Run.EventGen (Split (..), genSplitRef, shardId, splitPlan)
-import State.Step.Artifact (Judgement (..))
+import State.Run.EventGen (Split (..), genSplitRef, shardId, splitPlan, titled)
+import State.Step.Artifact (Judgement (..), NonBlank)
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
 
@@ -233,6 +242,108 @@ spec = describe "State.Review.Log" $ do
             (Map.keysSet . (.found) <$> logged)
                 === Right (Set.fromList (map (.id) earlier <> map ((.id) . snd) ours))
 
+    describe "a plan's shards" $ do
+        it "plans a shard only after shards planned already" $
+            (planned (planShard "api" ["src/Api.hs"] ["ui"]) empty)
+                `shouldBe` Left (UnknownShard (shardId "ui"))
+
+        it "drops a shard once no shard waits on it, and one it lacks as a no-op" $
+            let two = plannedAll [planShard "api" ["src"] [], planShard "seams" ["src"] ["api"]]
+             in ( shardDropped (shardId "api") two
+                , Map.keys . (.plan)
+                    <$> (shardDropped (shardId "seams") two >>= shardDropped (shardId "api"))
+                , shardDropped (shardId "ui") two
+                )
+                    `shouldBe` ( Left (ShardNeeded (shardId "api") (shardId "seams" :| []))
+                               , Right []
+                               , Right two
+                               )
+
+        it "law Partition: refused exactly when a file is in no shard, naming each one"
+            . hedgehog
+            $ do
+                areas <- forAll genAreas
+                overlap <- forAll Gen.bool
+                let files = concatMap (.files) areas
+                    entries = NonEmpty.fromList (concatMap assignedIn areas)
+                    -- The files the generator left in no shard, in the index's order.
+                    left =
+                        [ file.path
+                        | area <- areas
+                        , file <- area.files
+                        , not file.generated
+                        , not (isAssigned area.assignment file.path)
+                        ]
+                    shards = shardsOf overlap entries
+                cover 10 "a file left out" (not (null left))
+                cover 10 "every file in a shard" (null left)
+                cover 5 "a left area's name extends an assigned one" (prefixTrap areas)
+                unassigned files shards === left
+                planHolds (plannedAll shards `withIndex` files)
+                    === maybe (Right ()) (Left . Unassigned) (nonEmpty left)
+
+        it "refuses an assigned path that covers no file of the diff" $
+            planHolds
+                ( plannedAll [planShard "api" ["src/Api.hs", "src/Gone.hs"] []]
+                    `withIndex` [changed "src/Api.hs"]
+                )
+                `shouldBe` Left (Unmatched (path "src/Gone.hs" :| []))
+
+        it "holds with no shard, or with no diff index to cover" $
+            ( planHolds (empty `withIndex` [changed "src/Api.hs"])
+            , planHolds (plannedAll [planShard "api" ["src/Gone.hs"] []])
+            )
+                `shouldBe` (Right (), Right ())
+
+        it
+            "law Seams: two or more shards end with seams after every other, naming the edges it lacks"
+            $ let index = [changed "src/Api.hs", changed "ui/App.tsx"]
+                  holds = planHolds . (`withIndex` index) . plannedAll
+                  api' = planShard "api" ["src"] []
+                  ui = planShard "ui" ["ui"] []
+                  others = shardId "api" :| [shardId "ui"]
+               in map
+                    holds
+                    [ [planShard "api" ["src", "ui"] []]
+                    , [api', ui]
+                    , [api', ui, planShard "seams" ["src"] ["api"]]
+                    , [api', ui, planShard "seams" ["src"] ["api", "ui"]]
+                    ]
+                    `shouldBe` [ Right ()
+                               , Left (SeamsLacks others others)
+                               , Left (SeamsLacks (shardId "ui" :| []) others)
+                               , Right ()
+                               ]
+
+        it
+            "law: a path normalises a trailing slash and refuses an empty, . or .. segment"
+            . hedgehog
+            $ do
+                segments <- forAll (Gen.list (Range.linear 1 4) genSegment)
+                trailing <- forAll Gen.bool
+                bad <- forAll (Gen.element ["", ".", ".."])
+                at <- forAll (Gen.int (Range.linear 0 (length segments - 1)))
+                let joined = Text.intercalate "/" segments
+                    (before, after) = splitAt at segments
+                cover 10 "a trailing slash" trailing
+                (pathText <$> shardPath (joined <> if trailing then "/" else ""))
+                    === Just joined
+                shardPath (Text.intercalate "/" (before <> [bad] <> after)) === Nothing
+
+        it "law: a path covers itself and what is under it, at a / boundary only"
+            . hedgehog
+            $ do
+                dir <- forAll (Gen.list (Range.linear 1 3) genSegment)
+                under <- forAll (Gen.list (Range.linear 1 3) genSegment)
+                let joined = path . Text.intercalate "/"
+                    sibling = init dir <> [last dir <> "x"]
+                ( covers (joined dir) (joined dir)
+                    , covers (joined dir) (joined (dir <> under))
+                    , covers (joined dir) (joined (sibling <> under))
+                    , covers (joined (dir <> under)) (joined dir)
+                    )
+                    === (True, True, False, False)
+
     describe "the gather" $ do
         let index = diffPosted Nothing
             pr = Body PrBody "adds a limiter"
@@ -395,6 +506,118 @@ genNewDecision = Gen.choice [Kept <$> Gen.enumBounded, Dropped . Rejected <$> Ge
 -- | The findings, the first of each id.
 distinct :: [Finding FindingId] -> [Finding FindingId]
 distinct = nubBy (\a b -> a.id == b.id)
+
+-- | A shard planned under this id, assigning these paths, after these shards.
+planShard :: Text -> [Text] -> [Text] -> Shard
+planShard id' assigned = shardOver id' (path <$> NonEmpty.fromList assigned)
+
+shardOver :: Text -> NonEmpty Path -> [Text] -> Shard
+shardOver id' assigned after =
+    Shard
+        (shardId id')
+        (titled "a part of the diff")
+        (titled "its files change together")
+        assigned
+        []
+        (map shardId after)
+
+plannedAll :: [Shard] -> ReviewLog
+plannedAll = either (error . show) id . foldM (flip planned) empty
+
+-- | The log with the diff index of these files gathered.
+withIndex :: ReviewLog -> [DiffFile] -> ReviewLog
+withIndex log' files =
+    either (error . show) id (gathered Gathered (DiffIndex Diff {headSha = Nothing, lastPosted = Nothing, files}) log')
+
+changed :: Text -> DiffFile
+changed file = DiffFile (path file) Modified False []
+
+{- | A directory of the diff and what the plan assigns of it: the directory,
+some of its files, or nothing.
+-}
+data Area = Area {name :: Text, files :: [DiffFile], assignment :: Assignment}
+    deriving stock (Show)
+
+data Assignment = WholeDir | SomeFiles [Path] | Left'
+    deriving stock (Show)
+
+{- | One to four areas under distinct names, some a prefix of another
+(@src@, @src2@), each of one to three files, some generated: the first area
+is always assigned whole, so every plan has a shard.
+-}
+genAreas :: Gen [Area]
+genAreas = do
+    names <- Gen.subsequence ["srcx", "src2", "lib", "lib-old"]
+    traverse area (zip (True : map (const False) names) ("src" : names))
+  where
+    area (first', name) = do
+        count <- Gen.int (Range.linear 1 3)
+        files <-
+            traverse
+                ( \n ->
+                    DiffFile (path (name <> "/f" <> Text.pack (show n) <> ".hs")) Modified
+                        <$> Gen.bool
+                        <*> pure []
+                )
+                [1 .. count]
+        assignment <-
+            if first'
+                then pure WholeDir
+                else
+                    Gen.choice
+                        [ pure WholeDir
+                        , SomeFiles . map (.path) <$> Gen.filter (not . null) (Gen.subsequence files)
+                        , pure Left'
+                        ]
+        pure (Area name files assignment)
+
+-- | The paths the plan assigns of the area.
+assignedIn :: Area -> [Path]
+assignedIn area = case area.assignment of
+    WholeDir -> [path area.name]
+    SomeFiles paths -> paths
+    Left' -> []
+
+-- | Whether the generator put the file in a shard, by what it drew: no cover rule recomputed.
+isAssigned :: Assignment -> Path -> Bool
+isAssigned assignment file = case assignment of
+    WholeDir -> True
+    SomeFiles paths -> file `elem` paths
+    Left' -> False
+
+{- | The entries split over one to three shards, the first entry in two when
+they overlap; two or more end with seams, after every other.
+-}
+shardsOf :: Bool -> NonEmpty Path -> [Shard]
+shardsOf overlap entries = case [part | Just part <- map nonEmpty parts] of
+    [one] -> [shardOver "s0" one []]
+    several ->
+        zipWith (\one part -> shardOver one part []) ids several
+            <> [shardOver "seams" (NonEmpty.head entries :| []) (take (length several) ids)]
+  where
+    ids = ["s" <> Text.pack (show n) | n <- [0 :: Int ..]]
+    parts =
+        [ [ entry
+          | (i, entry) <- zip [0 :: Int ..] (NonEmpty.toList entries)
+          , i `mod` 3 == k
+          ]
+            <> [NonEmpty.head entries | overlap, k == 1]
+        | k <- [0 .. 2]
+        ]
+
+-- | Whether a left area's name has an assigned directory's name as its prefix.
+prefixTrap :: [Area] -> Bool
+prefixTrap areas =
+    or
+        [ dir.name `Text.isPrefixOf` left.name
+        | dir@Area {assignment = WholeDir} <- areas
+        , left@Area {assignment = Left'} <- areas
+        , dir.name /= left.name
+        ]
+
+-- | A path's segment: never empty, @.@ or @..@.
+genSegment :: Gen Text
+genSegment = Gen.text (Range.linear 1 6) Gen.alphaNum
 
 plannedFor :: Split -> ReviewLog
 plannedFor split =

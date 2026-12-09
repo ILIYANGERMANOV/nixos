@@ -1434,6 +1434,7 @@ eventGoldens =
             [shardId "db"]
         )
         :| []
+    , ShardDropped (shardId "api") :| []
     , FileReviewed (LaneId BlockersLane) Log.WholeDiff (Review.path "src/Main.hs")
         :| [ FileReviewed
                 (GroupId 2)

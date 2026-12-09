@@ -14,6 +14,12 @@ module State.Review.Log (
     gathered,
     gatherComplete,
     planned,
+    shardDropped,
+    planHolds,
+    unassigned,
+    covers,
+    shardPath,
+    shardOrder,
     reviewed,
     raised,
     triaged,
@@ -43,12 +49,16 @@ module State.Review.Log (
 ) where
 
 import Data.Either (partitionEithers)
+import Data.Foldable (toList, traverse_)
+import Data.Graph (flattenSCC, stronglyConnComp)
 import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as Text
 import State.Category.Fuel (Fuel)
 import State.Requirement.Id (RequirementId)
 import State.Review.BodyKind (BodyKind (..), bodyKindText)
@@ -62,11 +72,13 @@ import State.Review.Finding (
     newDecision,
     nextRound,
     parseNewDecision,
+    parsePath,
+    pathText,
  )
 import State.Review.Render (Hunk, Hunks, ReviewView (..))
 import State.Review.Reviewer (ReviewerId)
 import State.Review.Slot (ShardRef (..), Slot (..), shardRefText)
-import State.Run.Id (ShardId)
+import State.Run.Id (ShardId, seamsShard)
 import State.Step.Artifact (Judgement, NonBlank, Sha)
 
 -- | A review run's log of its review: empty before its first review event.
@@ -111,8 +123,20 @@ data Refusal
       FindingTaken FindingId
     | -- | Another shard under an id a shard holds already: an id is planned once.
       ShardTaken ShardId
-    | -- | A file read or a finding raised in a shard the lead never planned.
+    | {- | A file read or a finding raised in a shard the lead never planned,
+      or a shard planned after one it has not.
+      -}
       UnknownShard ShardId
+    | -- | A shard dropped while these shards wait on it: they are dropped first.
+      ShardNeeded ShardId (NonEmpty ShardId)
+    | -- | A plan that leaves these files of the diff, none generated, in no shard.
+      Unassigned (NonEmpty Path)
+    | -- | A plan assigning these paths, which cover no file of the diff.
+      Unmatched (NonEmpty Path)
+    | {- | A plan of two or more shards whose 'seamsShard' waits on none of
+      @lacking@, or that has none: it waits on every other shard, @others@.
+      -}
+      SeamsLacks {lacking :: NonEmpty ShardId, others :: NonEmpty ShardId}
     | {- | A review that reads the diff whole and in planned shards: a
       whole-diff read or finding once a shard is planned, or a shard planned
       after one.
@@ -151,8 +175,10 @@ gatherComplete log' =
         Nothing -> Right ()
         Just missing -> Left (GatherIncomplete missing)
 
-{- | A shard joins the plan, unless a file was read or a finding raised in
-the whole diff. The same shard again is a no-op.
+{- | A shard joins the plan, after shards the plan holds, unless a file was
+read or a finding raised in the whole diff. The same shard again is a
+no-op. As each waits only on shards planned before it, the plan has no
+cycle.
 -}
 planned :: Shard -> ReviewLog -> Either Refusal ReviewLog
 planned shard log'
@@ -160,10 +186,113 @@ planned shard log'
     | otherwise =
         (\plan -> log' {plan})
             <$> loggedOnce (ShardTaken shard.id) id shard.id shard log'.plan
+            <* traverse_ (\after -> inPlan (Planned after) log'.plan) shard.after
   where
     readWhole =
         any ((== WholeDiff) . (.shard)) (Map.keys log'.coverage)
             || any ((== ThisRound WholeDiff) . (.raisedIn)) log'.found
+
+{- | The shard leaves the plan, refused while another waits on it. Dropping
+one the plan lacks holds already.
+-}
+shardDropped :: ShardId -> ReviewLog -> Either Refusal ReviewLog
+shardDropped shard log' =
+    case nonEmpty [other.id | other <- Map.elems log'.plan, shard `elem` other.after] of
+        Just waiting -> Left (ShardNeeded shard waiting)
+        Nothing -> Right log' {plan = Map.delete shard log'.plan}
+
+{- | The laws a plan of shards keeps as its reviewers are planted: every
+file of the diff in some shard, every path assigned covering a file of it,
+and a plan of two or more ending with 'seamsShard'. A plan of no shard
+reviews the whole diff, and a review that gathered no diff index has no
+file to cover: each holds. Checked as @review_plan.done@ is recorded, never
+in the fold, so every log replays.
+-}
+planHolds :: ReviewLog -> Either Refusal ()
+planHolds log' = case Map.elems log'.plan of
+    [] -> Right ()
+    shards@(_ : _) -> diffCovered shards *> seamsLast
+  where
+    diffCovered shards = case diffOf log' of
+        Just diff ->
+            refusedFor Unmatched (unmatched diff.files shards)
+                *> refusedFor Unassigned (unassigned diff.files shards)
+        Nothing -> Right ()
+    seamsLast = case (seamsLacks log'.plan, nonEmpty (Map.keys (Map.delete seamsShard log'.plan))) of
+        (lacking : more, Just others) -> Left (SeamsLacks (lacking :| more) others)
+        ([], _) -> Right ()
+        (_ : _, Nothing) -> Right ()
+    refusedFor refusal = maybe (Right ()) (Left . refusal) . nonEmpty
+
+{- | The files of the diff, none generated, that no shard's assigned path
+covers ('covers'). Shards may overlap.
+-}
+unassigned :: [DiffFile] -> [Shard] -> [Path]
+unassigned files shards =
+    [ file.path
+    | file <- files
+    , not file.generated
+    , not (any (`covers` file.path) (concatMap (toList . (.assigned)) shards))
+    ]
+
+-- | The paths assigned that cover no file of the diff, generated or not.
+unmatched :: [DiffFile] -> [Shard] -> [Path]
+unmatched files shards =
+    [ assigned
+    | shard <- shards
+    , assigned <- toList shard.assigned
+    , not (any (covers assigned . (.path)) files)
+    ]
+
+{- | The shards 'seamsShard' does not wait on, in a plan of two or more:
+every other shard when the plan has none.
+-}
+seamsLacks :: Map ShardId Shard -> [ShardId]
+seamsLacks plan
+    | Map.size plan < 2 = []
+    | otherwise =
+        [ shard
+        | shard <- Map.keys plan
+        , shard /= seamsShard
+        , shard `notElem` maybe [] (.after) (Map.lookup seamsShard plan)
+        ]
+
+{- | An assigned path covers a file: the file itself, or a directory
+holding it, at a @/@ boundary as a git pathspec does, so @api@ covers
+@api/x.hs@ and never @apix.hs@.
+-}
+covers :: Path -> Path -> Bool
+covers assigned file =
+    pathText assigned == pathText file
+        || (pathText assigned <> "/") `Text.isPrefixOf` pathText file
+
+{- | A path a shard assigns or reads, as the lead writes it: relative to the
+repository's root, a trailing @/@ dropped. Refused with an empty segment
+(a leading @/@ or @//@), a @.@ or a @..@ one, or what 'parsePath' refuses.
+-}
+shardPath :: Text -> Maybe Path
+shardPath raw
+    | any (`elem` ["", ".", ".."]) (Text.splitOn "/" trimmed) = Nothing
+    | otherwise = parsePath trimmed
+  where
+    trimmed = fromMaybe raw (Text.stripSuffix "/" raw)
+
+{- | The review's shards in dependency order, each after the shards it
+waits on and with them: the whole diff alone while the plan has none.
+-}
+shardOrder :: ReviewLog -> NonEmpty (ShardRef, [ShardRef])
+shardOrder log' =
+    case nonEmpty
+        ( concatMap
+            flattenSCC
+            ( stronglyConnComp
+                [ ((Planned shard.id, map Planned shard.after), shard.id, shard.after)
+                | shard <- Map.elems log'.plan
+                ]
+            )
+        ) of
+        Nothing -> (WholeDiff, []) :| []
+        Just ordered -> ordered
 
 {- | The round this review is: one past the latest round that posted on the
 PR, its summary or an earlier finding, else the first. An older kernel's log

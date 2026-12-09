@@ -248,6 +248,7 @@ continues =
     , "shard_id_taken"
     , "unknown_shard"
     , "mixed_shards"
+    , "shard_outside_plan"
     , "gathered_twice"
     , "gather_incomplete"
     , "not_this_round"
@@ -394,6 +395,7 @@ constructorSamples given =
            , SqlRefused (SqlError "no such table: nope")
            , ReReviewLeft (requirementId 2 :| [])
            , ReviewersPastCap (Reviewer.PastCap 9 8)
+           , ShardOutsidePlan
            ]
   where
     task = given.task
@@ -476,6 +478,11 @@ constructorSamples given =
         , ReviewRefused (Log.ShardTaken (shardId "api"))
         , ReviewRefused (Log.UnknownShard (shardId "api"))
         , ReviewRefused Log.MixedShards
+        , ReviewRefused (Log.ShardNeeded (shardId "api") (shardId "seams" :| []))
+        , ReviewRefused (Log.Unassigned (Review.path "src/Api.hs" :| []))
+        , ReviewRefused (Log.Unmatched (Review.path "src/Gone.hs" :| []))
+        , ReviewRefused
+            (Log.SeamsLacks (shardId "ui" :| []) (shardId "api" :| [shardId "ui"]))
         , ReviewRefused (Log.GatheredTwice (Log.BodyOf Log.Risk))
         , ReviewRefused (Log.GatherIncomplete (Log.DiffIndexKind :| []))
         , ReviewRefused (Log.NotThisRound (Review.findingId "2.blockers.1"))
