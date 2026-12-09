@@ -98,8 +98,8 @@ the reviewer's slot lists. It tolerates what reviewers write around it:
 * A finding's place reads leniently ('readLocation'): a line range, a
   GitHub anchor, backticks, or a path whose lines do not read.
 * A finding bullet with no severity, title, why or @Fix:@ line is kept
-  with a neutral stand-in for each ('findingOf'). One whose place holds no
-  path reads as no finding: it is dropped and kept as written, so the
+  with a neutral stand-in for each ('findingOf'). One with no path-like
+  place reads as no finding: it is dropped and kept as written, so the
   others stand.
 * A finding in a file @## Coverage@ does not list is kept, and a number
   given again is taken anew past the highest ('renumbered').
@@ -121,7 +121,8 @@ parseBlock diffFiles listed raw = do
     let (coverageLines, atFindings) = break (heading Findings) afterCoverage
     afterFindings <- under Findings atFindings
     coverage <- traverse coveragePath (filter (not . Text.null) coverageLines)
-    (bullets, afterList) <- findingsIn afterFindings
+    (bullets, afterList) <-
+        findingsIn (Set.union diffFiles (Set.fromList coverage)) afterFindings
     maybe
         (Right ())
         (Left . MalformedLine Findings)
@@ -188,11 +189,11 @@ renumbered findings =
 a finding or kept as written, and the lines after them.
 -}
 findingsIn ::
-    [Text] -> Either BlockError ([Either Text (Finding FindingNo)], [Text])
-findingsIn = \case
+    Set Path -> [Text] -> Either BlockError ([Either Text (Finding FindingNo)], [Text])
+findingsIn known = \case
     [] -> Right ([], [])
     line : rest
-        | Text.null line || isNone line || fence line -> findingsIn rest
+        | Text.null line || isNone line || fence line -> findingsIn known rest
         | indented line -> Left (MalformedLine Findings line)
         | Just header <- findingHeader line -> do
             let (body, after) = span (\l -> Text.null l || indented l) rest
@@ -200,8 +201,8 @@ findingsIn = \case
                     maybe
                         (Left (Text.stripEnd (Text.unlines (line : body))))
                         Right
-                        (findingOf header (filter (not . Text.null) (map Text.strip body)))
-            (others, left) <- findingsIn after
+                        (findingOf known header (filter (not . Text.null) (map Text.strip body)))
+            (others, left) <- findingsIn known after
             pure (bullet : others, left)
         | otherwise -> Right ([], line : rest)
 
@@ -232,22 +233,24 @@ looksLikeFinding line = case filter (Text.any isLetter) (Text.words line) of
 
 {- | One finding from its header, @F<k> <place> <Severity> <title>@, and its
 indented lines: the why, then the @Fix:@ line. A further line goes on with
-the one above it. Only a place with no path reads as no finding: a part
-left out takes a neutral stand-in triage corrects, so no finding is lost.
-A missing severity is Minor, the word in its place starting the title; a
-missing title is the header as written; a missing why or fix says so.
+the one above it. Only a header with no path-like word reads as no
+finding: a part left out takes a neutral stand-in triage corrects, so no
+finding is lost. The place is the first path-like word ('pathLike'). The
+severity is the word after it, else a severity word before it, else Minor;
+the other words make the title, and a missing title is the header as
+written; a missing why or fix says so.
 -}
-findingOf :: Text -> [Text] -> Maybe (Finding FindingNo)
-findingOf header body = do
+findingOf :: Set Path -> Text -> [Text] -> Maybe (Finding FindingNo)
+findingOf known header body = do
     let (k, afterK) = word header
-        (place, afterPlace) = word afterK
-        (rated, afterRated) = word afterPlace
-        (severity, written) = case parseSeverity rated of
-            Just given -> (given, afterRated)
-            Nothing -> (Minor, afterPlace)
     no <- Text.stripPrefix "F" k >>= parseFindingNo
-    location <- readLocation place
-    title <- parseNonBlank (Text.strip written) <|> parseNonBlank header
+    (before, location, after) <- splitAtFirst place (Text.words afterK)
+    let (severity, titleWords) = case after of
+            rated : rest | Just given <- severityWord rated -> (given, before <> rest)
+            _ -> case splitAtFirst severityWord before of
+                Just (pre, given, post) -> (given, pre <> post <> after)
+                Nothing -> (Minor, before <> after)
+    title <- parseNonBlank (Text.unwords titleWords) <|> parseNonBlank header
     pure
         Finding
             { id = no
@@ -263,6 +266,36 @@ findingOf header body = do
   where
     (whyLines, fixLines) = break (Text.isPrefixOf "fix:" . Text.toLower) body
     joined = parseNonBlank . Text.strip . Text.unwords
+    place written = do
+        location <- readLocation written
+        guard (pathLike known (locationPath location))
+        pure location
+    locationPath = \case
+        InFile file -> file
+        AtLines file _ -> file
+    severityWord = parseSeverity . Text.dropAround (not . isAlphaNum)
+
+{- | A path a reviewer meant as one: it holds a @/@ or a @.@ before its last
+character, or names a diff or Coverage file, such as @Justfile@. A word
+such as @Major@ or @Typo@ is none, and nor is a sentence's last word.
+-}
+pathLike :: Set Path -> Path -> Bool
+pathLike known file =
+    Set.member file known
+        || Text.any (== '/') written
+        || Text.any (== '.') (Text.dropEnd 1 written)
+  where
+    written = pathText file
+
+-- | The items before the first that reads, what it reads as, and the items after it.
+splitAtFirst :: (a -> Maybe b) -> [a] -> Maybe ([a], b, [a])
+splitAtFirst readItem = go []
+  where
+    go seen = \case
+        [] -> Nothing
+        item : rest -> case readItem item of
+            Just read' -> Just (reverse seen, read', rest)
+            Nothing -> go (item : seen) rest
 
 -- | The verdicts, checked against the listed ids.
 requirementsIn ::

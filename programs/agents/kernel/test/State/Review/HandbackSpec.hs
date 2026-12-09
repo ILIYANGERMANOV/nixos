@@ -240,6 +240,38 @@ spec = describe "State.Review.Handback" $ do
                 `shouldBe` Right
                     (clean [blankName {severity = Minor, title = text "Critical Bad"}])
 
+        it "reads a severity word written before the place" $
+            map
+                (parseBlock diff none . handback . (coverage <>) . withHeader)
+                [ "F1 Major src/a.ts:42 A blank name no longer falls back"
+                , "F1 **Major** src/a.ts:42 A blank name no longer falls back"
+                ]
+                `shouldBe` replicate 2 (Right (clean [blankName]))
+
+        it "drops a bullet whose place is no path-like word, as written" $
+            parseBlock
+                diff
+                none
+                (handback (coverage <> ["## Findings", "F1 Typo in name", "   Why.", "   Fix: Fix."]))
+                `shouldBe` Right ((clean []) {dropped = ["F1 Typo in name\n   Why.\n   Fix: Fix."]})
+
+        it "takes a place with no dot or slash when it names a diff or Coverage file" $
+            map
+                ( \(diffFiles, files) ->
+                    parseBlock
+                        diffFiles
+                        none
+                        (handback (files <> ["## Findings", "F1 Justfile Nit Typo", "   Why.", "   Fix: Fix."]))
+                )
+                [(Set.insert (path "Justfile") diff, coverage), (diff, coverage <> ["Justfile"])]
+                `shouldBe` [ Right (clean [typo {location = InFile (path "Justfile")}])
+                           , Right
+                                ( (clean [typo {location = InFile (path "Justfile")}])
+                                    { coverage = [path "src/a.ts", path "src/b.ts", path "Justfile"]
+                                    }
+                                )
+                           ]
+
         it "keeps a bullet with no title under its header as written" $
             parseBlock diff none (handback (coverage <> withHeader "F1 src/a.ts:42 Major"))
                 `shouldBe` Right (clean [blankName {title = text "F1 src/a.ts:42 Major"}])
@@ -284,7 +316,7 @@ spec = describe "State.Review.Handback" $ do
                 `shouldBe` Right (clean [blankName {location = InFile (path "src/a.ts")}])
 
         it
-            "keeps every bullet: one with a readable path as a finding, the rest dropped as written"
+            "keeps every bullet: one with a path-like place as a finding, the rest dropped as written"
             . hedgehog
             $ do
                 block <- forAll genBlock
@@ -579,17 +611,18 @@ genBlock = do
         Gen.choice
             [InFile <$> Gen.element covered, AtLines <$> Gen.element covered <*> genLines]
 
--- | A finding bullet that reads as none: its place holds no path.
+-- | A finding bullet that reads as none: its header holds no path-like word.
 genJunk :: Gen [Text]
 genJunk = do
     header <- genHeader
     Gen.element
         [ [header <> " :3 Major No path", "   Why.", "   Fix: Fix."]
         , [header <> " #L3 Major No path", "   Why.", "   Fix: Fix."]
+        , [header <> " Typo in name", "   Why.", "   Fix: Fix."]
         ]
 
-{- | A finding bullet with a readable path that lacks the rest: a severity
-word, a title, a why or a @Fix:@ line.
+{- | A finding bullet with a path-like place that lacks the rest, or has its
+severity before the place: a severity word, a title, a why or a @Fix:@ line.
 -}
 genIncomplete :: Gen [Text]
 genIncomplete = do
@@ -599,6 +632,7 @@ genIncomplete = do
         , [header <> " src/a.ts:3 Major", "   Why.", "   Fix: Fix."]
         , [header <> " src/a.ts:3 Major No why", "   Fix: Fix."]
         , [header <> " src/a.ts:3 Major No fix", "   Why."]
+        , [header <> " Major src/a.ts:3 Severity first", "   Why.", "   Fix: Fix."]
         ]
 
 genHeader :: Gen Text
