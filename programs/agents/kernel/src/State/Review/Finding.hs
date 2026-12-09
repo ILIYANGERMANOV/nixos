@@ -1,7 +1,7 @@
 {-# LANGUAGE DerivingVia #-}
 
 {- | A review's findings: where each sits, how bad it is, what the lead
-decided, and the merge verdict the kept ones give. Also the marker a posted
+decided, and the merge verdict the kept ones give, or why the review gives none. Also the marker a posted
 comment carries, so a later round reads its own threads back.
 -}
 module State.Review.Finding (
@@ -64,6 +64,12 @@ module State.Review.Finding (
     MergeVerdict (..),
     severityVerdict,
     mergeVerdict,
+    Verdict (..),
+    verdictFrom,
+    Shortfall (..),
+    Coverage (..),
+    enoughCoverage,
+    coveragePercent,
     Marker (..),
     markerRound,
     renderMarker,
@@ -74,6 +80,7 @@ module State.Review.Finding (
 ) where
 
 import Data.Char (isSpace)
+import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Semigroup qualified as Semigroup
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -418,6 +425,45 @@ judgementVerdict = \case
 mergeVerdict ::
     (Foldable t, Foldable u) => t Severity -> u Judgement -> MergeVerdict
 mergeVerdict kept judged = foldMap severityVerdict kept <> foldMap judgementVerdict judged
+
+{- | What the review says about merging: a verdict its data supports, or
+none, with each way the review fell short of the data one needs. No data
+never reads as clean.
+-}
+data Verdict = Judged MergeVerdict | Incomplete (NonEmpty Shortfall)
+    deriving stock (Eq, Show)
+
+-- | Judged from the kept severities and the requirement verdicts while the review falls short in no way.
+verdictFrom :: [Shortfall] -> MergeVerdict -> Verdict
+verdictFrom shortfalls judged = maybe (Judged judged) Incomplete (nonEmpty shortfalls)
+
+-- | A way a review falls short of the data a verdict needs.
+data Shortfall
+    = -- | No plan step ran: an override went past it.
+      NoPlan
+    | -- | A reviewer's slot whose retries or successors are spent: its files stay unread.
+      SlotFailed ReviewerId
+    | -- | A reviewer's slot no worker settled.
+      SlotUnsettled ReviewerId
+    | -- | The reviewers read too few of the files to review.
+      LowCoverage Coverage
+    deriving stock (Eq, Ord, Show)
+
+{- | How many of the diff's files to review the reviewers read: neither
+generated nor deleted, which no reviewer reads.
+-}
+data Coverage = Coverage {read :: Natural, total :: Natural}
+    deriving stock (Eq, Ord, Show)
+
+{- | The reviewers read at least 'coveragePercent' of the files to review.
+A diff with none to review is read whole.
+-}
+enoughCoverage :: Coverage -> Bool
+enoughCoverage coverage = 100 * coverage.read >= coveragePercent * coverage.total
+
+-- | The share of the files to review, in percent, a verdict needs read.
+coveragePercent :: Natural
+coveragePercent = 90
 
 {- | The tag that closes what a round posted, so a later round reads it back:
 a finding, by its id, or the round's summary. Each names the round that

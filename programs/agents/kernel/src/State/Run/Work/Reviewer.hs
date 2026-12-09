@@ -37,6 +37,7 @@ module State.Run.Work.Reviewer (
     holds,
     sendable,
     unsettled,
+    failed,
     Lifecycle (..),
     lifecycle,
     reviewerLine,
@@ -347,13 +348,19 @@ so it settles as dropped, with no event: its files stay uncovered. A spent
 slice does not settle so: it waits on the lead.
 -}
 unsettled :: Fuel -> ReviewerWork -> [Slot]
-unsettled fuel work = filter (not . spent) (Work.unsettled kind work)
-  where
-    spent slot = case closedAt fuel work slot of
-        Just RetriesSpent -> True
-        Just SuccessorsSpent -> True
-        Just VersionCompleted -> False
-        Nothing -> False
+unsettled fuel work = filter (not . spent fuel work) (Work.unsettled kind work)
+
+-- | The live slots whose retries or successors are spent at this Fuel, in the plan's order.
+failed :: Fuel -> ReviewerWork -> [Slot]
+failed fuel work = filter (spent fuel work) (liveSlots work)
+
+-- | No worker takes the slot again, and none completed its live version.
+spent :: Fuel -> ReviewerWork -> Slot -> Bool
+spent fuel work slot = case closedAt fuel work slot of
+    Just RetriesSpent -> True
+    Just SuccessorsSpent -> True
+    Just VersionCompleted -> False
+    Nothing -> False
 
 -- | Why the slot's live version takes no worker again at this Fuel, if it is closed.
 closedAt :: Fuel -> ReviewerWork -> Slot -> Maybe Closed

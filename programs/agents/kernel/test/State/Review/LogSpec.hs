@@ -16,6 +16,7 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Fuel (Fuel (..))
 import State.Review.Finding (
+    Coverage (..),
     Decision (..),
     DropReason (..),
     Finding (..),
@@ -25,6 +26,7 @@ import State.Review.Finding (
     Path,
     Round,
     Severity (..),
+    Shortfall (..),
     atLine,
     pathText,
     roundNumber,
@@ -54,6 +56,7 @@ import State.Review.Log (
     Source (..),
     SourceKind (..),
     SourceOrigin (..),
+    Staffing (..),
     Triage (..),
     covers,
     currentRound,
@@ -76,12 +79,19 @@ import State.Review.Log (
     shardDropped,
     shardOrder,
     shardPath,
+    shortfalls,
     triaged,
     unassigned,
     uncovered,
  )
 import State.Review.Render (Hunk (..), ReviewView (..))
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
+import State.Review.Seed (
+    DiffFacts (..),
+    Tier (..),
+    Tiered (..),
+    Triviality (..),
+ )
 import State.Review.Slot (Slot (..))
 import State.Run.EventGen (Split (..), genSplitRef, shardId, splitPlan, titled)
 import State.Step.Artifact (Judgement (..))
@@ -607,6 +617,8 @@ spec = describe "State.Review.Log" $ do
                                 ]
                         , uncovered = Map.empty
                         , skipped = [lockfile]
+                        , filesRead = Coverage {read = 1, total = 1}
+                        , shortfalls = []
                         }
 
         it "shows a file read for context, outside the diff, as no file checked" $
@@ -652,7 +664,7 @@ spec = describe "State.Review.Log" $ do
                     "r7f2"
                     Nothing
                     (Map.fromList [(rid "R1", Met), (rid "R2", NotMet)])
-                    []
+                    (staffed [])
                     ( either (error . show) id $
                         judged
                             (Slot (GroupId 1) WholeDiff)
@@ -687,11 +699,13 @@ spec = describe "State.Review.Log" $ do
                     "r7f2"
                     Nothing
                     Map.empty
-                    [ Slot (LaneId TestsLane) (Planned (shardId "api"))
-                    , Slot (LaneId TestsLane) (Planned (shardId "ui"))
-                    , Slot (LaneId BlockersLane) (Planned (shardId "api"))
-                    , Slot (GroupId 1) (Planned (shardId "api"))
-                    ]
+                    ( staffed
+                        [ Slot (LaneId TestsLane) (Planned (shardId "api"))
+                        , Slot (LaneId TestsLane) (Planned (shardId "ui"))
+                        , Slot (LaneId BlockersLane) (Planned (shardId "api"))
+                        , Slot (GroupId 1) (Planned (shardId "api"))
+                        ]
+                    )
                     ( either (error . show) id $
                         reviewed
                             (LaneId BlockersLane)
@@ -741,6 +755,75 @@ spec = describe "State.Review.Log" $ do
                 (.findings)
                 (view (raise leaks (decide resets (Kept Major) (raise resets empty))))
                 `shouldBe` Left (Unsettled (leaks.id :| []))
+
+        it
+            "counts the files to review read, none generated or deleted, and falls short under 90%"
+            $ fmap
+                (\v -> (v.filesRead, v.shortfalls))
+                ( view
+                    ( either (error . show) id $
+                        gathered
+                            Gathered
+                            ( DiffIndex
+                                Diff
+                                    { headSha = Nothing
+                                    , lastPosted = Nothing
+                                    , files =
+                                        limiterDiff.files
+                                            <> [ DiffFile (path "src/Old.hs") Deleted False []
+                                               , DiffFile (path "src/Pool.hs") Added False [Hunk 1 9]
+                                               ]
+                                    }
+                            )
+                            empty
+                            >>= reviewed (LaneId BlockersLane) WholeDiff limiter
+                            >>= reviewed (LaneId BlockersLane) WholeDiff api
+                            >>= reviewed (LaneId BlockersLane) WholeDiff (path "src/Old.hs")
+                    )
+                )
+                `shouldBe` Right
+                    ( Coverage {read = 1, total = 2}
+                    , [LowCoverage (Coverage {read = 1, total = 2})]
+                    )
+
+    describe "the shortfalls" $ do
+        it "names no plan when an override went past the plan step" $
+            shortfalls (staffed []) {tiered = Nothing} (Coverage 3 3) `shouldBe` [NoPlan]
+
+        it "names each failed and each unsettled reviewer once, failed first" $
+            shortfalls
+                (staffed [])
+                    { failed =
+                        [ Slot (LaneId BlockersLane) (Planned (shardId "api"))
+                        , Slot (LaneId BlockersLane) (Planned (shardId "ui"))
+                        ]
+                    , unsettled = [Slot (GroupId 1) WholeDiff]
+                    }
+                (Coverage 3 3)
+                `shouldBe` [SlotFailed (LaneId BlockersLane), SlotUnsettled (GroupId 1)]
+
+        it
+            "falls short under 90% of the files to review read, never at it, nor with none to read"
+            $ map
+                (shortfalls (staffed []))
+                [Coverage 8 9, Coverage 9 10, Coverage 0 0, Coverage 0 1]
+                `shouldBe` [ [LowCoverage (Coverage 8 9)]
+                           , []
+                           , []
+                           , [LowCoverage (Coverage 0 1)]
+                           ]
+
+        it
+            "law: a planned review that read every file falls short in no way, and more read never adds one"
+            . hedgehog
+            $ do
+                total <- forAll (Gen.integral (Range.linear 0 200))
+                fewer <- forAll (Gen.integral (Range.linear 0 total))
+                more <- forAll (Gen.integral (Range.linear fewer total))
+                let short read' = shortfalls (staffed []) (Coverage read' total)
+                cover 10 "the fewer fall short" (not (null (short fewer)))
+                short total === []
+                assert (length (short more) <= length (short fewer))
   where
     view =
         reviewView
@@ -748,7 +831,7 @@ spec = describe "State.Review.Log" $ do
             "r7f2"
             (Just (text "the limiter is sound"))
             Map.empty
-            []
+            (staffed [])
     raise finding = either (error . show) id . raised (ThisRound WholeDiff) finding
     posted finding = either (error . show) id . raised (PostedIn (round' 2)) finding
     decide finding decision = either (error . show) id . triaged finding.id decision
@@ -759,6 +842,16 @@ spec = describe "State.Review.Log" $ do
         plannedAll [planShard "api" ["src"] [], planShard "ui" ["src/Ui.hs", "docs"] []]
             `withIndex` twoShardFiles
     twoShardFiles = map changed ["src/Api.hs", "src/Ui.hs", "docs/Guide.md"]
+
+-- | A planned review of these live slots, none failed or unsettled.
+staffed :: [Slot] -> Staffing
+staffed live =
+    Staffing
+        { tiered = Just (Tiered (Code NotTrivial) (DiffFacts False False))
+        , live
+        , failed = []
+        , unsettled = []
+        }
 
 -- | The reads, logged after the split's plan.
 readAll :: Split -> [(ReviewerId, ShardRef, Path)] -> Either Refusal ReviewLog

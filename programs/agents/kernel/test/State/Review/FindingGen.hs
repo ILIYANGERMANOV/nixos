@@ -14,6 +14,7 @@ module State.Review.FindingGen (
     genDecision,
     genMarker,
     genMergeVerdict,
+    genShortfall,
 ) where
 
 import Data.Maybe (fromMaybe)
@@ -24,6 +25,7 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Numeric.Natural (Natural)
 import State.Review.Finding (
+    Coverage (..),
     Decision (..),
     DropReason (..),
     Finding (..),
@@ -37,6 +39,7 @@ import State.Review.Finding (
     Path,
     Round,
     Severity,
+    Shortfall (..),
     findingNoFrom,
     lineFrom,
     oneLine,
@@ -52,6 +55,18 @@ genSeverity = Gen.enumBounded
 
 genMergeVerdict :: Gen MergeVerdict
 genMergeVerdict = Gen.enumBounded
+
+genShortfall :: Gen Shortfall
+genShortfall =
+    Gen.choice
+        [ pure NoPlan
+        , SlotFailed <$> genReviewerId
+        , SlotUnsettled <$> genReviewerId
+        , do
+            total <- Gen.integral (Range.linear 1 50)
+            read' <- Gen.integral (Range.linear 0 total)
+            pure (LowCoverage (Coverage {read = read', total}))
+        ]
 
 genRound :: Gen Round
 genRound = positiveOf roundFrom 1 9

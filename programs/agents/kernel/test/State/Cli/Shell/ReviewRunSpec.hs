@@ -980,7 +980,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             Aeson.decodeStrict @Aeson.Value ran.stdout
                 `shouldBe` Just
                     ( Aeson.object
-                        [ "version" Aeson..= (1 :: Int)
+                        [ "version" Aeson..= (2 :: Int)
                         , "run"
                             Aeson..= Aeson.object ["id" Aeson..= run, "status" Aeson..= ("active" :: Text)]
                         , "pr" Aeson..= prUrl
@@ -1121,14 +1121,14 @@ way the report states one ('reportedDecisions'), logged by hand.
 atReportedTriage :: IORef World -> IO ()
 atReportedTriage world = do
     grouped world
-    -- They read no file, so the report's coverage stays empty.
+    -- Each reads the diff's one file, so the review is judged.
     for_ groupedReviewers $ \(agent, reviewer) -> do
         spawnReviewer world agent reviewer
         succeeded
             =<< hook
                 world
                 "handback"
-                (handedBackBy (reviewerRole reviewer) agent (reviewOf [] reviewer))
+                (handedBackBy (reviewerRole reviewer) agent (reviewOf ["src/Api.hs"] reviewer))
     editLog
         world
         ( appendEvent

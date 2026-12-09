@@ -447,7 +447,7 @@ def read_report(path: Path) -> Report:
 
 def parse_report(text: str) -> Report:
     """The fields a review needs from `state report review --json`
-    (programs/agents/kernel/schema/review-report.v1.schema.json)."""
+    (programs/agents/kernel/schema/review-report.v2.schema.json)."""
     try:
         data = cast("Json", json.loads(text))
     except json.JSONDecodeError as error:

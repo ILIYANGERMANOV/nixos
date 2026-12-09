@@ -258,23 +258,29 @@ case $kind in
     # Each condition true or false, tab separated; nothing when the report is
     # no JSON, which fails them all.
     # shellcheck disable=SC2016 # a jq filter, $url and $head are jq's
+    # An incomplete verdict names its shortfalls, uncovered files among them.
     facts=$(jq -r --arg url "$url" --arg head "$head" '[.pr == $url, .headSha == $head,
-      (.verdict | IN("mergeable", "changes_needed", "dont_merge")), .uncovered == {},
-      (.findings | type == "array")] | @tsv' <<<"$json" 2>/dev/null) || true
-    IFS=$'\t' read -r right_pr right_head known_verdict covered listed <<<"$facts"
+      ((.verdict | IN("mergeable", "changes_needed", "dont_merge"))
+        or (.verdict == "incomplete" and (.shortfalls | length) > 0)),
+      (.verdict == "incomplete" or .uncovered == {}),
+      (.findings | type == "array"),
+      ([.shortfalls[]?.kind] | join(",") | if . == "" then "none" else . end)] | @tsv' \
+      <<<"$json" 2>/dev/null) || true
+    IFS=$'\t' read -r right_pr right_head known_verdict covered listed shortfalls <<<"$facts"
     writes=$(gh_writes)
     sessions=$(session_count)
     shards=$(shards_planned)
     check "state report review --pr $url exits 0" "$reported" -eq 0
     check "the report's pr is the PR's URL" "$right_pr" = true
     check "the report's headSha is the PR's head $head" "$right_head" = true
-    check "the report's verdict is mergeable, changes_needed or dont_merge" "$known_verdict" = true
-    check "the report leaves no file uncovered" "$covered" = true
+    check "the report's verdict is mergeable, changes_needed or dont_merge, or incomplete with its shortfalls" "$known_verdict" = true
+    check "a judged report leaves no file uncovered" "$covered" = true
     check "the report's findings are a list" "$listed" = true
     check "the markdown report starts with a ## heading" "${markdown:0:3}" = "## "
     check "gh wrote nothing to GitHub and served every call${writes:+: $writes}" -z "$writes"
     check "the run took at most 3 sessions: $sessions" "$sessions" -le 3
     echo "INFO shards planned, seams included: $shards"
+    echo "INFO the report's shortfalls: ${shortfalls:-none}"
     ;;
   engineer)
     self_resumed
