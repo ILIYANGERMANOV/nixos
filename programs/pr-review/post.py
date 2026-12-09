@@ -29,7 +29,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import NewType, cast
 
 type Json = None | bool | int | float | str | list[Json] | dict[str, Json]
 
@@ -49,7 +49,7 @@ TRUNCATED = "\n\n_This review is cut short here: GitHub refuses a longer one._\n
 
 # The author of every review GITHUB_TOKEN posts.
 BOT = "github-actions[bot]"
-HEAD_SHA = re.compile(r"[0-9a-f]{40}")
+SHA = re.compile(r"[0-9a-f]{40}")
 
 # The env var each provider's key lives in, as OpenCode reads it.
 PROVIDER_KEYS = {
@@ -60,6 +60,9 @@ PROVIDER_KEYS = {
 }
 
 SQLITE_HEADER = b"SQLite format 3\x00"
+
+# A commit's full id, as `sha` parses it: 40 lowercase hex digits.
+Sha = NewType("Sha", str)
 
 
 class UsageError(Exception):
@@ -79,7 +82,7 @@ class ProviderEnv:
 @dataclass(frozen=True)
 class Posted:
     pr: int
-    sha: str
+    sha: Sha
 
 
 @dataclass(frozen=True)
@@ -119,7 +122,7 @@ class Summary:
 
 @dataclass(frozen=True)
 class Report:
-    head_sha: str
+    head_sha: Sha
     summary: Summary
     inline: tuple[Comment, ...]
 
@@ -142,8 +145,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         match parse_command(argv):
             case ProviderEnv(lead, worker):
                 print(provider_key(lead, worker))
-            case Posted(pr, sha):
-                print("true" if posted(gh_repo(), pr, sha) else "false")
+            case Posted(pr, head):
+                print("true" if posted(gh_repo(), pr, head) else "false")
             case Redact(names, out, paths):
                 return redact_command(names, out, paths)
             case Post(pr, report_path):
@@ -162,7 +165,7 @@ class Args(argparse.Namespace):
     lead: str = ""
     worker: str = ""
     pr: int = 0
-    sha: str = ""
+    sha: Sha = Sha("")
     env: list[str] | None = None
     out: Path = Path()
     paths: list[Path] | None = None
@@ -181,7 +184,7 @@ def parse_command(argv: Sequence[str] | None) -> Command:
     _ = provider.add_argument("--worker", required=True)
     posted_ = commands.add_parser("posted")
     _ = posted_.add_argument("--pr", type=pr_number, required=True)
-    _ = posted_.add_argument("--sha", required=True)
+    _ = posted_.add_argument("--sha", type=sha, required=True)
     redact_ = commands.add_parser("redact")
     _ = redact_.add_argument("--env", action="append", required=True)
     _ = redact_.add_argument("--out", type=Path, required=True)
@@ -207,6 +210,14 @@ def pr_number(text: str) -> int:
     if not re.fullmatch(r"[1-9][0-9]*", text):
         raise argparse.ArgumentTypeError(f"not a pull request number: {text!r}")
     return int(text)
+
+
+def sha(text: str) -> Sha:
+    """A UsageError, not argparse's error, so a bad `--sha` exits 2 the way a
+    bad report's headSha does."""
+    if not SHA.fullmatch(text):
+        raise UsageError(f"not a 40-hex commit sha: {text!r}")
+    return Sha(text)
 
 
 def gh_repo() -> str:
@@ -270,26 +281,26 @@ def post(repo: str, pr: int, report: Report) -> None:
             raise GhError(message)
 
 
-def posted(repo: str, pr: int, sha: str) -> bool:
+def posted(repo: str, pr: int, head: Sha) -> bool:
     result = gh(["api", "--paginate", f"repos/{repo}/pulls/{pr}/reviews"])
     if result.returncode != 0:
         raise GhError(result.stderr.strip())
-    return already_posted(reviews(result.stdout), sha)
+    return already_posted(reviews(result.stdout), head)
 
 
-def already_posted(reviews: Iterable[Json], sha: str) -> bool:
-    """Whether one of `reviews`, in GitHub's REST shape, is ours on `sha`."""
-    return any(is_ours(review, sha) for review in reviews)
+def already_posted(reviews: Iterable[Json], head: Sha) -> bool:
+    """Whether one of `reviews`, in GitHub's REST shape, is ours on `head`."""
+    return any(is_ours(review, head) for review in reviews)
 
 
-def is_ours(review: Json, sha: str) -> bool:
+def is_ours(review: Json, head: Sha) -> bool:
     match review:
         case {
             "user": {"login": str() as login},
             "commit_id": str() as commit,
             "body": str() as body,
         }:
-            return login == BOT and commit == sha and SUMMARY_MARKER in body
+            return login == BOT and commit == head and SUMMARY_MARKER in body
         case _:
             return False
 
@@ -350,7 +361,7 @@ def fallback_payload(report: Report) -> dict[str, Json]:
     return payload(report.head_sha, fit(fallback_summary(report)), ())
 
 
-def payload(head_sha: str, body: str, comments: Iterable[Comment]) -> dict[str, Json]:
+def payload(head_sha: Sha, body: str, comments: Iterable[Comment]) -> dict[str, Json]:
     return {
         "commit_id": head_sha,
         "event": "COMMENT",
@@ -416,13 +427,13 @@ def parse_report(text: str) -> Report:
         case {
             "headSha": str() as head_sha,
             "rendered": {"summary": str() as summary, "inline": list() as inline},
-        } if HEAD_SHA.fullmatch(head_sha):
+        }:
             return Report(
-                head_sha, parse_summary(summary), tuple(map(parse_comment, inline))
+                sha(head_sha), parse_summary(summary), tuple(map(parse_comment, inline))
             )
         case _:
             raise UsageError(
-                "malformed report: it needs a 40-hex headSha and rendered.summary and .inline"
+                "malformed report: it needs headSha and rendered.summary and .inline"
             )
 
 
@@ -486,7 +497,7 @@ def redact(paths: Sequence[Path], values: Sequence[str], out: Path) -> list[Path
         scrub(file, values)
     # After every connection closed: a -wal or -shm still beside a database
     # is scanned too.
-    leaked = [file for file in files(out) if holds_any(file.read_bytes(), values)]
+    leaked = [file for file in files(out) if holds(file, values)]
     for file in leaked:
         file.unlink()
     return leaked
@@ -545,7 +556,7 @@ def scrub_sqlite(file: Path, values: Sequence[str]) -> None:
     WAL database stays WAL, so the copy leaves it first: its pages then reach
     the file itself, and VACUUM rewrites the freed ones. The triggers are
     dropped meanwhile, since the kernel's append-only tables abort an UPDATE.
-    A value in a blob, a number or the schema is left for the byte scan."""
+    A value in a blob, a number or the schema is left for `holds`."""
     with closing(sqlite3.connect(file, isolation_level=None)) as db:
         _ = db.execute("PRAGMA journal_mode=DELETE")
         triggers: list[tuple[str, str]] = db.execute(
@@ -579,8 +590,38 @@ def quoted(identifier: str) -> str:
     return '"' + identifier.replace('"', '""') + '"'
 
 
+def holds(file: Path, values: Sequence[str]) -> bool:
+    """Whether the file still holds a value. SQLite splits a long cell
+    across overflow pages, so a value cut at a page edge is in no run of the
+    file's bytes: a database is queried cell by cell as well."""
+    return holds_any(file.read_bytes(), values) or (
+        is_sqlite(file) and cells_hold_any(file, values)
+    )
+
+
 def holds_any(data: bytes, values: Iterable[str]) -> bool:
     return any(value.encode() in data for value in values)
+
+
+def cells_hold_any(file: Path, values: Sequence[str]) -> bool:
+    """Whether a cell of any type, in any table or the schema, holds a value."""
+    uri = f"{file.absolute().as_uri()}?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        tables: list[tuple[str]] = db.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' UNION ALL SELECT 'sqlite_master'"
+        ).fetchall()
+        for (table,) in tables:
+            columns: list[tuple[int, str, str, int, object, int]] = db.execute(
+                f"PRAGMA table_info({quoted(table)})"
+            ).fetchall()
+            for _cid, column, *_ in columns:
+                cell = quoted(column)
+                for value in values:
+                    # Identifiers from the file's own schema, quoted; the value is bound.
+                    query = f"SELECT 1 FROM {quoted(table)} WHERE instr(CAST({cell} AS BLOB), CAST(?1 AS BLOB)) > 0 LIMIT 1"  # noqa: S608
+                    if db.execute(query, (value,)).fetchone() is not None:
+                        return True
+    return False
 
 
 if __name__ == "__main__":

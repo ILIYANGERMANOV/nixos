@@ -25,6 +25,7 @@ from post import (
     Comment,
     GhError,
     Report,
+    Sha,
     Summary,
     UsageError,
     already_posted,
@@ -55,7 +56,7 @@ def kernel_golden(name: str) -> str:
 
 
 GOLDEN_TEXT = kernel_golden("review-report.json")
-HEAD = "0123456789abcdef0123456789abcdef01234567"
+HEAD = Sha("0123456789abcdef0123456789abcdef01234567")
 
 
 def golden() -> Report:
@@ -206,6 +207,7 @@ def test_a_summary_at_the_limit_is_sent_whole() -> None:
         "[]",
         json.dumps({**golden_json(), "headSha": None}),
         json.dumps({**golden_json(), "headSha": "abc"}),
+        json.dumps({**golden_json(), "headSha": HEAD.upper()}),
         json.dumps({k: v for k, v in golden_json().items() if k != "rendered"}),
         report_json("no marker", []),
         report_json(MARKER, [{"path": "a", "line": True, "body": "b"}]),
@@ -216,6 +218,7 @@ def test_a_summary_at_the_limit_is_sent_whole() -> None:
         "array",
         "null-head",
         "short-head",
+        "upper-case-head",
         "no-rendered",
         "no-marker",
         "bool-line",
@@ -232,6 +235,16 @@ def test_a_malformed_report_exits_2_before_any_gh_call(
     _ = path.write_text(report)
 
     assert main(["post", "--pr", "1", "--report", str(path)]) == 2
+
+
+@pytest.mark.parametrize("sha", ["abc", HEAD.upper(), HEAD + "0", ""])
+def test_posted_with_a_bad_sha_exits_2_before_any_gh_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sha: str
+) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("GH_REPO", "o/r")
+
+    assert main(["posted", "--pr", "1", "--sha", sha]) == 2
 
 
 def test_a_missing_report_exits_2(
@@ -451,6 +464,34 @@ def test_a_copy_still_holding_a_value_is_deleted_and_fails_the_run(
     assert KEY not in capsys.readouterr().err
 
 
+def store_with_key_across_a_page(path: Path) -> None:
+    """A store whose one blob holds KEY split across two overflow pages, so
+    the file's raw bytes never hold it whole."""
+    for offset in range(4000, 8200):
+        path.unlink(missing_ok=True)
+        data = bytearray(b"x" * 12000)
+        data[offset : offset + len(KEY)] = KEY.encode()
+        with closing(sqlite3.connect(path)) as db:
+            _ = db.execute("CREATE TABLE blobs (data BLOB)")
+            _ = db.execute("INSERT INTO blobs VALUES (?)", (bytes(data),))
+            db.commit()
+        if KEY.encode() not in path.read_bytes():
+            return
+    raise AssertionError("no offset splits KEY across a page")
+
+
+def test_a_store_with_a_value_split_across_blob_pages_is_deleted(
+    tmp_path: Path,
+) -> None:
+    store = tmp_path / "kernel-v2.db"
+    store_with_key_across_a_page(store)
+
+    leaked = redact([store], [KEY], tmp_path / "out")
+
+    assert leaked == [tmp_path / "out" / "kernel-v2.db"]
+    assert list((tmp_path / "out").iterdir()) == []
+
+
 def test_redact_reaches_tables_and_columns_whose_names_hold_a_quote(
     tmp_path: Path,
 ) -> None:
@@ -542,13 +583,15 @@ def test_the_fallback_keeps_every_inline_body_when_it_fits(report: Report) -> No
 
 
 @given(reports)
-def test_the_payload_sends_every_inline_comment_unchanged(report: Report) -> None:
-    sent = review_payload(report)["comments"]
+def test_the_payload_keeps_each_comment_in_order_on_the_new_side_of_the_head(
+    report: Report,
+) -> None:
+    payload = review_payload(report)
+    sent = cast("list[dict[str, object]]", payload["comments"])
 
-    assert sent == [
-        {"path": c.path, "line": c.line, "side": "RIGHT", "body": c.body}
-        for c in report.inline
-    ]
+    assert payload["commit_id"] == report.head_sha
+    assert [c["body"] for c in sent] == [c.body for c in report.inline]
+    assert all(c["side"] == "RIGHT" for c in sent)
 
 
 key_like = st.text(

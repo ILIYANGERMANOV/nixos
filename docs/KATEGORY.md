@@ -240,6 +240,10 @@ jobs:
 > - Anyone who can push or comment can inject instructions, and an agent's
 >   shell can read the key from its process. Use a low-limit key made for
 >   reviews only.
+> - The artifact upload runs later in the same `review` job, with the
+>   runner's artifact and cache token. An injected agent could rewrite that
+>   step through `$GITHUB_ENV` or the action's files, and poison the
+>   repository's Actions cache.
 
 ### Models
 
