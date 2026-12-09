@@ -3187,7 +3187,7 @@ explain g fuel at = \case
         concerns = [cid | OnConcern cid <- toList undecided]
     decideFlag = \case
         OnFinding fid -> "--decide " <> findingIdText fid <> "=" <> slot DecisionSlot
-        OnConcern cid -> "--decide " <> concernIdText cid <> "=dropped:<reason>"
+        OnConcern cid -> "--decide " <> concernIdText cid <> "=dropped:" <> slot DropReasonSlot
     reviewers = ("reviewers " <>) . Text.unwords . map slotText . toList
     -- A reviewer's plan is the kernel's: its fix waits on the review, but a group's reviewer is dropped.
     reviewerRefused = \case

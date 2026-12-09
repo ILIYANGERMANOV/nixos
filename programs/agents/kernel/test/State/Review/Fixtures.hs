@@ -5,6 +5,7 @@ module State.Review.Fixtures (
     no,
     round',
     findingId,
+    concernId,
     rid,
     text,
     findingAt,
@@ -16,6 +17,7 @@ import Data.Text (Text)
 import Numeric.Natural (Natural)
 import State.Requirement.Id (RequirementId, parseRequirementId)
 import State.Review.Finding (
+    ConcernId,
     Finding (..),
     FindingId,
     FindingNo,
@@ -26,6 +28,7 @@ import State.Review.Finding (
     Severity,
     findingNoFrom,
     lineFrom,
+    parseConcernId,
     parseFindingId,
     parsePath,
     roundFrom,
@@ -46,6 +49,9 @@ round' = known . roundFrom
 
 findingId :: Text -> FindingId
 findingId = known . parseFindingId
+
+concernId :: Text -> ConcernId
+concernId = known . parseConcernId
 
 rid :: Text -> RequirementId
 rid = known . parseRequirementId

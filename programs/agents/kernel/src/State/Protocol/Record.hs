@@ -398,6 +398,8 @@ data Slot
     | TierSlot
     | -- | A decision on a finding, as @--decide@ takes it after the @=@.
       DecisionSlot
+    | -- | Why a concern is dropped, as @--decide@ takes it after @dropped:@.
+      DropReasonSlot
     | -- | A failing CI check's name.
       CheckSlot
     | -- | A URL that is no PR's: a ticket's.
@@ -433,6 +435,7 @@ slotName = \case
     FuelSlot -> "<fuel>"
     TierSlot -> "<tier>"
     DecisionSlot -> "<decision>"
+    DropReasonSlot -> "<drop-reason>"
     CheckSlot -> "<check>"
     UrlSlot -> "<url>"
     VerdictSlot -> "<verdict>"

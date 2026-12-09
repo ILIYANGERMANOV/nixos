@@ -671,6 +671,55 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             (undecided.code, take 1 undecided.err)
                 `shouldBe` (2, [unsettledLine "1.blockers.c1"])
 
+        it "settles a concern by the findings raised from it, each naming it, then their triage" $ \world -> do
+            atConcern world
+            raised <- stateIn world raisedBlock ["concern", "raise", "1.blockers.c1"]
+            undecided <- state world (["record", "triage.done"] <> verdicts)
+            _ <-
+                succeeded
+                    =<< state world (["record", "triage.done", "--decide", "1.blockers.1=kept:major"] <> verdicts)
+            rows <- logRows world
+
+            raised.code `shouldBe` 0
+            (undecided.code, take 1 undecided.err) `shouldBe` (2, [unsettledLine "1.blockers.1"])
+            map
+                (\row -> (payloadAt "finding" row, payloadAt "from_concern" row))
+                (ofType "finding" rows)
+                `shouldBe` [(Just (Aeson.String "1.blockers.1"), Just (Aeson.String "1.blockers.c1"))]
+
+        it "settles a concern the triage drops, for its reason" $ \world -> do
+            atConcern world
+            _ <-
+                succeeded
+                    =<< state
+                        world
+                        (["record", "triage.done", "--decide", "1.blockers.c1=dropped:out_of_scope"] <> verdicts)
+            rows <- logRows world
+
+            map
+                (\row -> (payloadAt "concern" row, payloadAt "reason" row))
+                (ofType "concern_dropped" rows)
+                `shouldBe` [(Just (Aeson.String "1.blockers.c1"), Just (Aeson.String "out_of_scope"))]
+
+        it "refuses a second raise from a settled concern, logging only its refusal" $ \world -> do
+            atConcern world
+            _ <- succeeded =<< stateIn world raisedBlock ["concern", "raise", "1.blockers.c1"]
+            before' <- logRows world
+            again <- stateIn world raisedBlock ["concern", "raise", "1.blockers.c1"]
+            after' <- logRows world
+
+            again.code `shouldBe` 2
+            map (.eventType) (drop (length before') after') `shouldBe` ["refused"]
+
+        it "refuses a raise with no finding block, or from a concern no hand-back left" $ \world -> do
+            atConcern world
+            empty' <- stateIn world "" ["concern", "raise", "1.blockers.c1"]
+            unknown <- stateIn world raisedBlock ["concern", "raise", "1.blockers.c9"]
+            rows <- logRows world
+
+            map (.code) [empty', unknown] `shouldBe` [2, 2]
+            ofType "finding" rows `shouldBe` []
+
         it
             "fails a block the run refuses, saying why on its end, and its retry's brief says it too"
             $ \world -> do
@@ -784,12 +833,16 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 running <- reviewerLines world
                 _ <- leadHandsBack world "house-rules" (cleanReview "house-rules")
                 _ <- leadHandsBack world "blockers" (cleanReview "blockers")
-                -- A reviewer's block with no token reads as READY.
+                -- A reviewer's block with no token reads as READY, its missing token G1's concern.
                 _ <-
                     leadHandsBack world "G1" (Text.unlines (drop 1 (Text.lines (cleanReview "G1"))))
                 done <- reviewerLines world
                 awaited <- succeeded =<< state world ["next"]
-                _ <- succeeded =<< state world (["record", "triage.done"] <> verdicts)
+                _ <-
+                    succeeded
+                        =<< state
+                            world
+                            (["record", "triage.done", "--decide", "1.G1.c1=dropped:no_rule"] <> verdicts)
                 _ <- succeeded =<< state world ["record", "handback.done"]
                 ended <- succeeded =<< state world ["next"]
                 events <- loggedEvents world
@@ -1263,10 +1316,10 @@ decisions =
     ["--decide", "1.tests.1=dropped:fixed", "--decide", "2.blockers.1=kept:minor"]
 verdicts = ["--verdict", "R1=met", "--verdict", "R2=not-met"]
 
--- | The refusal's line naming the findings with no decision.
+-- | The refusal's line naming the findings and concerns with no decision.
 unsettledLine :: Text -> Text
 unsettledLine ids =
-    "state record: the findings decided - the review decides every finding, and these have no decision: "
+    "state record: the findings decided - the review decides every finding and concern, and these have no decision: "
         <> ids
 
 -- | The advice's first line at @triage@.
@@ -1307,6 +1360,17 @@ payloadAt key row = Aeson.decodeStrictText @Aeson.Object row.payload >>= KeyMap.
 -- | The rows of this event type, in order.
 ofType :: Text -> [EventRow] -> [EventRow]
 ofType kind = filter ((== kind) . (.eventType))
+
+-- | A finding block the lead raises from blockers' concern, as a reviewer writes it under @## Findings@.
+raisedBlock :: BS.ByteString
+raisedBlock =
+    encodeUtf8
+        ( Text.unlines
+            [ "F1 src/Api.hs:3 Major the limiter resets on restart"
+            , "   its count lives in memory"
+            , "   Fix: keep the count in the store"
+            ]
+        )
 
 -- | Blockers' review of src/Api.hs with one finding, F1.
 withFinding :: Text

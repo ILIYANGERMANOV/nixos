@@ -377,6 +377,7 @@ known facts state = \case
     UrlSlot -> Nothing
     VerdictSlot -> Nothing
     StateSlot -> Nothing
+    DropReasonSlot -> Nothing
   where
     draft = (.draft) <$> facts.pr <|> state.drafted
 

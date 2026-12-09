@@ -1,0 +1,6 @@
+[
+{"concern":"1.blockers.c1","reason":"not_reproduced"},
+{"concern":"1.blockers.c1","reason":"duplicate"},
+{"concern":"1.blockers.c1","reason":"out_of_scope"},
+{"concern":"1.blockers.c1","reason":"no_rule"}
+]

@@ -56,9 +56,11 @@ spec = describe "State.Protocol.Attempt" $ do
                 , FindingRaised
                     (ThisRound (Planned api))
                     (raised "1.blockers.4" (atLine (path "src/Api.hs") (line 3)) Major "the first")
+                    Nothing
                 , FindingRaised
                     (ThisRound (Planned api))
                     (raised "1.blockers.5" (InFile (path "src/Types.hs")) Minor "the second")
+                    Nothing
                 ]
                 ReadyWord
                 Nothing
@@ -82,6 +84,7 @@ spec = describe "State.Protocol.Attempt" $ do
                         Major
                         "the first"
                     )
+                    Nothing
                 ]
                 ReadyWord
                 Nothing
@@ -310,9 +313,11 @@ twoRaised =
     , FindingRaised
         (ThisRound (Planned api))
         (raised "1.blockers.4" (atLine (path "src/Api.hs") (line 3)) Major "the first")
+        Nothing
     , FindingRaised
         (ThisRound (Planned api))
         (raised "1.blockers.5" (InFile (path "src/Types.hs")) Minor "the second")
+        Nothing
     ]
 
 raised :: Text -> Location -> Severity -> Text -> Finding FindingId

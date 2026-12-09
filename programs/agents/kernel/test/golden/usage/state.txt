@@ -36,6 +36,7 @@ Available commands:
                            merge
   shard                    Add or drop a shard of the review's plan, at
                            review_plan
+  concern                  Raise findings from a reviewer's concern, at triage
   requirement              Add, change or drop a requirement, by its id
                            R<number>
   requirements             Print the run's requirements (a review child: its

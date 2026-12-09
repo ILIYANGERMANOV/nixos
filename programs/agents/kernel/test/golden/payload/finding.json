@@ -2,5 +2,6 @@
 {"finding":"1.blockers.1","location":"src/Main.hs:42","severity":"blocker","title":"the limiter resets on restart","why":"its count lives in memory","fix":"keep the count in the store"},
 {"finding":"1.blockers.2","location":"src/Main.hs:64","end_line":72,"severity":"blocker","title":"the limiter resets on restart","why":"its count lives in memory","fix":"keep the count in the store"},
 {"finding":"2.G1.3","shard":"api","location":"src/Api.hs","severity":"blocker","title":"the limiter resets on restart","why":"its count lives in memory","fix":"keep the count in the store"},
-{"finding":"1.tests.1","posted":2,"location":"src/Api.hs","severity":"blocker","title":"the limiter resets on restart","why":"its count lives in memory","fix":"keep the count in the store"}
+{"finding":"1.tests.1","posted":2,"location":"src/Api.hs","severity":"blocker","title":"the limiter resets on restart","why":"its count lives in memory","fix":"keep the count in the store"},
+{"finding":"1.blockers.3","location":"src/Main.hs","severity":"blocker","title":"the limiter resets on restart","why":"its count lives in memory","fix":"keep the count in the store","from_concern":"1.blockers.c1"}
 ]

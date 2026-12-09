@@ -194,7 +194,12 @@ spec = describe "State.Cli.Command" $ do
             Left why -> Left why
         -- A triage's decisions and outcome, no verdict to key.
         triagedBy argv = case parse ("record" : "triage.done" : argv) of
-            Right (OnRun (Record (Triaging decisions [] event))) -> Right (decisions, event Map.empty)
+            Right (OnRun (Record (Triaging decisions [] [] event))) -> Right (decisions, event Map.empty)
+            Right _ -> Left "not a triage"
+            Left why -> Left why
+        -- The concerns a triage drops, and why.
+        droppedBy argv = case parse ("record" : "triage.done" : argv) of
+            Right (OnRun (Record (Triaging _ concerns [] _))) -> Right concerns
             Right _ -> Left "not a triage"
             Left why -> Left why
         -- The gap @record gap@ drafts, before the run fills in its area and reporter.
@@ -439,6 +444,20 @@ spec = describe "State.Cli.Command" $ do
                 (fmap fst . triagedBy . ("--decide" :) . pure)
                 ["1.G1.1=gone", "1.G1.1=dropped:stale", "1.G1.1=kept:huge", "F1=kept:minor"]
                 `shouldBe` replicate 4 (Left "record triage.done")
+
+        it "drops a concern for each reason a new finding may be rejected for" . hedgehog $ do
+            reason <- forAll Gen.enumBounded
+            droppedBy
+                [ "--decide"
+                , "1.blockers.c1=dropped:" <> Review.dropReasonText (Review.Rejected reason)
+                ]
+                === Right [(Review.concernId "1.blockers.c1", reason)]
+
+        it "refuses a concern kept, fixed or refuted: findings are raised from it instead" $
+            map
+                (droppedBy . ("--decide" :) . pure)
+                ["1.blockers.c1=kept:minor", "1.blockers.c1=dropped:fixed", "1.blockers.c1=dropped:refuted"]
+                `shouldBe` replicate 3 (Left "record triage.done")
 
         it "refuses an option the event does not take" $
             recorded ["refactor.done", "--row", "R1"]

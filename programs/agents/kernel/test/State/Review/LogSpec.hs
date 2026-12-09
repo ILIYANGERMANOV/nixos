@@ -1,6 +1,6 @@
 module State.Review.LogSpec (spec) where
 
-import Control.Monad (foldM, void)
+import Control.Monad (foldM, unless, void, (>=>))
 import Data.Foldable (for_)
 import Data.Functor ((<&>))
 import Data.List (nubBy)
@@ -16,6 +16,7 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Fuel (Fuel (..))
 import State.Review.Finding (
+    ConcernId (..),
     Coverage (..),
     Decision (..),
     DropReason (..),
@@ -27,6 +28,7 @@ import State.Review.Finding (
     Round,
     Severity (..),
     Shortfall (..),
+    Undecided (..),
     atLine,
     pathText,
     roundNumber,
@@ -40,7 +42,8 @@ import State.Review.FindingGen (
     genReviewerId,
     genRound,
  )
-import State.Review.Fixtures (findingAt, line, path, rid, round', text)
+import State.Review.Fixtures (findingAt, line, no, path, rid, round', text)
+import State.Review.Handback (Concern (..))
 import State.Review.Log (
     BodyKind (..),
     Change (..),
@@ -58,6 +61,8 @@ import State.Review.Log (
     SourceOrigin (..),
     Staffing (..),
     Triage (..),
+    concernDropped,
+    concerned,
     covers,
     currentRound,
     decided,
@@ -136,13 +141,13 @@ spec = describe "State.Review.Log" $ do
             finding <- forAll (genFinding genFindingId genLocation)
             decisions <- forAll (Gen.nonEmpty (Range.linear 1 6) genDecision)
             let decided' =
-                    raised (PostedIn (round' 1)) finding empty
+                    raised (PostedIn (round' 1)) finding Nothing empty
                         >>= \start -> foldM (flip (triaged finding.id)) start decisions
             (fmap (.triage) . Map.lookup finding.id . (.found) <$> decided')
                 === Right (Just (Triaged (NonEmpty.last decisions)))
 
         it "refuses a finding raised this round under another round's id" $
-            raised (ThisRound WholeDiff) (findingAt "2.G1.1" (InFile api) Minor) empty
+            raised (ThisRound WholeDiff) (findingAt "2.G1.1" (InFile api) Minor) Nothing empty
                 `shouldBe` Left (NotThisRound (findingAt "2.G1.1" (InFile api) Minor).id)
 
         it
@@ -158,7 +163,7 @@ spec = describe "State.Review.Log" $ do
                         Dropped Refuted -> False
                 cover 10 "fixed or refuted" (not new)
                 ( fmap (.triage) . Map.lookup finding.id . (.found)
-                        <$> (raised (ThisRound WholeDiff) finding empty >>= triaged finding.id decision)
+                        <$> (raised (ThisRound WholeDiff) finding Nothing empty >>= triaged finding.id decision)
                     )
                     === if new then Right (Just (Triaged decision)) else Left (NotNew finding.id)
 
@@ -240,7 +245,7 @@ spec = describe "State.Review.Log" $ do
                         )
                 let attempted log' (reviewer, shard, findings) =
                         foldM
-                            (\now (fid, finding) -> raised (ThisRound shard) finding {id = fid} now)
+                            (\now (fid, finding) -> raised (ThisRound shard) finding {id = fid} Nothing now)
                             log'
                             (zip (freshFindingIds reviewer log') findings)
                     raisedBy reviewer = sum [length findings | (who, _, findings) <- attempts, who == reviewer]
@@ -257,7 +262,7 @@ spec = describe "State.Review.Log" $ do
 
         it "starts past the highest number the reviewer holds this round" $
             take 1 . freshFindingIds (GroupId 1)
-                <$> raised (ThisRound WholeDiff) (findingAt "1.G1.4" (InFile api) Minor) empty
+                <$> raised (ThisRound WholeDiff) (findingAt "1.G1.4" (InFile api) Minor) Nothing empty
                 `shouldBe` Right [(findingAt "1.G1.5" (InFile api) Minor).id]
 
     describe "a requirement's judgement" $ do
@@ -321,10 +326,10 @@ spec = describe "State.Review.Log" $ do
                     )
             ( raiseAll split raises
                     >>= decideAll decisions
-                    >>= raised (PostedIn (round' 1)) undecided
+                    >>= raised (PostedIn (round' 1)) undecided Nothing
                     >>= settled
                 )
-                === Left (Unsettled (undecided.id :| []))
+                === Left (Unsettled (OnFinding undecided.id :| []))
 
         it "holds each finding with its latest decision" $
             ( decided
@@ -333,11 +338,49 @@ spec = describe "State.Review.Log" $ do
             )
                 `shouldBe` Right [(resets, Kept Nit)]
 
+    describe "a reviewer's concern" $ do
+        let concernOf = Concern ("the limiter resets on restart" :| [])
+            cid reviewer k = ConcernId (round' 1) reviewer (no k)
+        it "numbers a reviewer's concerns of the round c1, c2, ..., and the review settles none open" $
+            let log' = concerned (Slot (GroupId 1) WholeDiff) concernOf (concerned (Slot (GroupId 1) WholeDiff) concernOf empty)
+             in settled log'
+                    `shouldBe` Left (Unsettled (OnConcern (cid (GroupId 1) 1) :| [OnConcern (cid (GroupId 1) 2)]))
+
+        it
+            "law: a concern raised from or dropped is settled, and refuses another drop, a dropped one a raise too"
+            . hedgehog
+            $ do
+                reviewer <- forAll genReviewerId
+                finding <- forAll (thisRound (round' 1) <$> genFinding genFindingId genLocation)
+                reason <- forAll Gen.enumBounded
+                again <- forAll Gen.enumBounded
+                byRaise <- forAll Gen.bool
+                let open = concerned (Slot reviewer WholeDiff) concernOf empty
+                    raiseFrom = raised (ThisRound WholeDiff) finding (Just (cid reviewer 1))
+                    settle
+                        | byRaise = raiseFrom >=> triaged finding.id (Kept Minor)
+                        | otherwise = concernDropped (cid reviewer 1) reason
+                cover 10 "raised from" byRaise
+                cover 10 "dropped" (not byRaise)
+                case settle open of
+                    Left refusal -> annotateShow refusal >> failure
+                    Right once -> do
+                        void (settled once) === Right ()
+                        concernDropped (cid reviewer 1) again once === Left (ConcernSettled (cid reviewer 1))
+                        unless byRaise $
+                            raiseFrom once === Left (ConcernSettled (cid reviewer 1))
+
+        it "refuses a raise from or a drop of a concern no hand-back left" $
+            ( concernDropped (cid (GroupId 1) 1) NoRule empty
+            , raised (ThisRound WholeDiff) resets (Just (cid (GroupId 1) 1)) empty
+            )
+                `shouldBe` (Left (UnknownConcern (cid (GroupId 1) 1)), Left (UnknownConcern (cid (GroupId 1) 1)))
+
     describe "the round" $ do
-        let postedIn n fid = raised (PostedIn (round' n)) (findingAt fid (InFile api) Minor)
+        let postedIn n fid = raised (PostedIn (round' n)) (findingAt fid (InFile api) Minor) Nothing
         it "is the first while no earlier round posted a finding" $
             ( currentRound
-                <$> raised (ThisRound WholeDiff) (findingAt "1.G1.1" (InFile api) Minor) empty
+                <$> raised (ThisRound WholeDiff) (findingAt "1.G1.1" (InFile api) Minor) Nothing empty
             )
                 `shouldBe` Right (round' 1)
         it "is one past the latest round that posted a finding" $
@@ -362,7 +405,7 @@ spec = describe "State.Review.Log" $ do
             rounds <- forAll (traverse (const genRound) earlier)
             let logged =
                     gathered Gathered (diffPosted summary) empty
-                        >>= \log' -> foldM (\l (r, f) -> raised (PostedIn r) f l) log' (zip rounds earlier)
+                        >>= \log' -> foldM (\l (r, f) -> raised (PostedIn r) f Nothing l) log' (zip rounds earlier)
                 named = map roundNumber (maybe rounds (: rounds) summary)
             cover 10 "a summary posted" (isJust summary)
             (roundNumber . currentRound <$> logged)
@@ -389,10 +432,10 @@ spec = describe "State.Review.Log" $ do
                     ( Gen.shuffle
                         (map Left (splitPlan split) <> map Right earlier)
                     )
-            let step log' = either (`planned` log') (\f -> raised (PostedIn (round' 1)) f log')
+            let step log' = either (`planned` log') (\f -> raised (PostedIn (round' 1)) f Nothing log')
                 logged =
                     foldM step empty steps
-                        >>= \log' -> foldM (\l (shard, f) -> raised (ThisRound shard) f l) log' ours
+                        >>= \log' -> foldM (\l (shard, f) -> raised (ThisRound shard) f Nothing l) log' ours
             (Map.keysSet . (.found) <$> logged)
                 === Right (Set.fromList (map (.id) earlier <> map ((.id) . snd) ours))
 
@@ -754,7 +797,7 @@ spec = describe "State.Review.Log" $ do
             fmap
                 (.findings)
                 (view (raise leaks (decide resets (Kept Major) (raise resets empty))))
-                `shouldBe` Left (Unsettled (leaks.id :| []))
+                `shouldBe` Left (Unsettled (OnFinding leaks.id :| []))
 
         it
             "counts the files to review read, none generated or deleted, and falls short under 90%"
@@ -832,8 +875,8 @@ spec = describe "State.Review.Log" $ do
             (Just (text "the limiter is sound"))
             Map.empty
             (staffed [])
-    raise finding = either (error . show) id . raised (ThisRound WholeDiff) finding
-    posted finding = either (error . show) id . raised (PostedIn (round' 2)) finding
+    raise finding = either (error . show) id . raised (ThisRound WholeDiff) finding Nothing
+    posted finding = either (error . show) id . raised (PostedIn (round' 2)) finding Nothing
     decide finding decision = either (error . show) id . triaged finding.id decision
     resets = findingAt "1.blockers.1" (atLine limiter (line 42)) Major
     leaks = findingAt "1.G1.1" (InFile (path "src/Pool.hs")) Major
@@ -864,7 +907,7 @@ readAll split =
 raiseAll :: Split -> [(RaisedIn, Finding FindingId)] -> Either Refusal ReviewLog
 raiseAll split =
     foldM
-        (\log' (raisedIn, finding) -> raised raisedIn finding log')
+        (\log' (raisedIn, finding) -> raised raisedIn finding Nothing log')
         (plannedFor split)
 
 -- | The decisions, logged in order.
