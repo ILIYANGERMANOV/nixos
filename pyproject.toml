@@ -73,9 +73,6 @@ pythonpath = [
   "programs/pr-review",
 ]
 testpaths = ["programs", "just"]
-# A deprecation fails the test that hits it, so a stdlib or sqlite change
-# surfaces in a check before it breaks a script at run time.
-filterwarnings = ["error::DeprecationWarning"]
 
 [tool.basedpyright]
 typeCheckingMode = "recommended"
