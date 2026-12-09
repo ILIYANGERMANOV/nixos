@@ -7,8 +7,8 @@ name: PR review
 # Two jobs split the privileges. `review` holds the LLM key and reads the
 # untrusted pull request, but its token is read-only. `post` holds the only
 # write token, but no key and no checkout of the pull request: it parses the
-# review artifact as data. The tool itself, `#review`, `#review-state` and post.py,
-# comes from this workflow's own commit, never from the pull request.
+# review artifact as data. The tool itself, `#review`, `#review-state` and
+# post.py, comes from this workflow's own commit, never from the pull request.
 on:
   workflow_call:
     inputs:

@@ -250,8 +250,8 @@ jobs:
 - One review of a pull request runs at a time. A second dispatch waits.
 - `budget-minutes` is the review job's timeout, at least 11. The build and
   the review step time out first, the review 5 minutes before the job, so
-  a stuck review fails the job and posts nothing. The review step sets `REVIEW_DEADLINE`, its end in seconds
-  since the epoch.
+  a stuck review fails the job and posts nothing. The review step sets
+  `REVIEW_DEADLINE`, its end in seconds since the epoch.
 - Reviewers can `git fetch` a private repository: the review job's
   read-only token serves git.
 - It posts one review on the reviewed commit: a summary with the verdict,
