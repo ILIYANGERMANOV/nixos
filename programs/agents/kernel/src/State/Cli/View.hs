@@ -80,8 +80,9 @@ import State.Protocol.Hook (
     hookName,
     opensChild,
  )
+import State.Review.Packet (packet)
 import State.Review.Reviewer (originText)
-import State.Review.Slot (Placed (..), Slot, slotText)
+import State.Review.Slot (Placed (..), Slot (..), slotText)
 import State.Role (leads, ledBy, runnerRole)
 import State.Run.Ask (
     ChildTask (..),
@@ -516,8 +517,8 @@ sliceBrief steps g state agent slice =
     version = Slice.liveVersion state.slices slice
 
 {- | A reviewer's brief for a reviewer of the plan: the @Reviewer:@ line its
-spawn and hand-back hooks read, what it reviews, then the step's where the
-run is. Refused for a reviewer the plan lacks.
+spawn and hand-back hooks read, what it reviews, its slot's packet, then the
+step's where the run is. Refused for a reviewer the plan lacks.
 -}
 reviewerBrief ::
     Steps ->
@@ -526,18 +527,22 @@ reviewerBrief ::
     AgentRole ->
     Slot ->
     Either BriefRefusal Text
-reviewerBrief steps g state agent slot =
-    ( \found ->
-        Text.unlines
+reviewerBrief steps g state agent slot = do
+    found <-
+        Bifunctor.first
+            (NoNode . Fold.ReviewerRefused . Reviewer.SpanRefused . Work.SpanGraph)
+            (Work.known Reviewer.kind slot state.reviewers)
+    packed <-
+        Bifunctor.first (NoNode . Fold.ReviewRefused) (packet state.review slot.shard)
+    pure
+        ( Text.unlines
             [ Reviewer.briefPrefix <> " " <> slotText slot
             , "Reviews: " <> originText found.reviewer
             , ""
             ]
+            <> packed
             <> fold (stepBrief steps g state agent)
-    )
-        <$> Bifunctor.first
-            (NoNode . Fold.ReviewerRefused . Reviewer.SpanRefused . Work.SpanGraph)
-            (Work.known Reviewer.kind slot state.reviewers)
+        )
 
 {- | A brief for a child that takes no task, to fill in: the fields a task
 would give it, the request in the user's words, the plan it carries out and

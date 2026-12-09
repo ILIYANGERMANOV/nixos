@@ -368,13 +368,32 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 Text.unlines
                     <$> (succeeded =<< state world ["brief", "reviewer", "--reviewer", reviewer])
 
-        it "prints a reviewer's id line, what it reviews, then review_group's task" $ \world -> do
-            grouped world
+        it
+            "prints a reviewer's id line, what it reviews, its packet, then review_group's task"
+            $ \world -> do
+                grouped world
+                editLog
+                    world
+                    ( appendEvent
+                        (ReviewGathered Log.Gathered (Log.Body Log.RepoRules "Log each request."))
+                    )
 
-            brief <- succeeded =<< state world ["brief", "reviewer", "--reviewer", "G1"]
+                brief <- succeeded =<< state world ["brief", "reviewer", "--reviewer", "G1"]
 
-            (take 3 brief, filter ("## " `Text.isPrefixOf`) brief)
-                `shouldBe` (["Reviewer: G1", "Reviews: group of R1 R2", ""], ["## review_group"])
+                (take 9 brief, filter ("## " `Text.isPrefixOf`) brief)
+                    `shouldBe` (
+                                   [ "Reviewer: G1"
+                                   , "Reviews: group of R1 R2"
+                                   , ""
+                                   , "## Gathered sources"
+                                   , ""
+                                   , "### repo_rules"
+                                   , ""
+                                   , "Log each request."
+                                   , ""
+                                   ]
+                               , ["## Gathered sources", "## review_group"]
+                               )
 
         it "refuses a reviewer the plan lacks" $ \world -> do
             grouped world

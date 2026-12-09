@@ -8,6 +8,7 @@ module State.Review.Handback (
     Section (..),
     parseBlock,
     renderBlock,
+    renderFinding,
     exampleBlock,
 ) where
 
@@ -266,7 +267,7 @@ renderBlock block =
   where
     findingLines = case block.findings of
         [] -> ["none"]
-        findings -> concatMap renderFinding findings
+        findings -> concatMap (renderFinding (("F" <>) . findingNoText)) findings
     requirementLines
         | Map.null block.requirements = []
         | otherwise =
@@ -274,11 +275,13 @@ renderBlock block =
     renderVerdict (rid, (judgement, why)) =
         Text.unwords [requirementIdText rid, judgementLabel judgement, nonBlankText why]
 
--- | The header, then the why and the fix indented three spaces.
-renderFinding :: Finding FindingNo -> [Text]
-renderFinding finding =
+{- | The header, its id as the given renderer spells it, then the why and
+the fix indented three spaces.
+-}
+renderFinding :: (i -> Text) -> Finding i -> [Text]
+renderFinding idText finding =
     [ Text.unwords
-        [ "F" <> findingNoText finding.id
+        [ idText finding.id
         , locationText finding.location
         , severityText finding.severity
         , nonBlankText finding.title
