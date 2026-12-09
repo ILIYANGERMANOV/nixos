@@ -477,8 +477,7 @@ architect_finished() {
 # A review world as harness-dry-run.sh seeds it: PR #7 of o/r, open on the
 # fake gh, its head branch feat one file ahead of main, refs/pull/7/head on
 # it; and a root review run of it, alone in a fresh store, started as the
-# workflow's prompt starts it and past the gather of the PR's diff. Sets url
-# and head.
+# workflow's prompt starts it and past the gather of the PR's diff. Sets url.
 pr_review_started() {
   rm -rf "$dir/state"
   script_on_path gh "$BATS_TEST_DIRNAME/gh.sh"
@@ -489,7 +488,6 @@ pr_review_started() {
   echo a >a.txt
   git add a.txt
   git commit -q -m a
-  head=$(git rev-parse HEAD)
   git push -q origin feat feat:refs/pull/7/head
   mkdir -p "$dir/gh/prs"
   printf '{"number": 7, "url": "%s", "baseRefName": "main", "headRefName": "feat", "isDraft": false, "state": "OPEN",

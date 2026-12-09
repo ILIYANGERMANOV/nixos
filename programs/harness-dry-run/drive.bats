@@ -107,7 +107,7 @@ results() {
 @test "the agent the run starts as reaches its first session and every resume" {
   run="$BATS_TEST_TMPDIR" harness="$BATS_TEST_TMPDIR/harness" max_turns=1 api_ms=0 denials=0 sessions=0
   in_world() { "$@"; }
-  stub_harness
+  stub_harness "$harness"
   mkdir -p "$run/sessions"
   agent=(--agent review-lead)
 
@@ -118,14 +118,16 @@ results() {
   [ "$(sed -n 3,6p "$BATS_TEST_TMPDIR/argv.2")" = $'--agent\nreview-lead\n--resume\nsid-1' ]
 }
 
-# A claude-kategory that records its argv as argv.<n> and prints a result.
+# A claude-kategory in harness dir $1 that records its argv as argv.<n> and
+# prints a result.
 stub_harness() {
-  mkdir -p "$harness/bin"
+  mkdir -p "$1/bin"
+  # shellcheck disable=SC2016 # the stub's body expands when it runs
   printf '#!%s
 n=$(($(cat %q/count 2>/dev/null || echo 0) + 1))
 echo "$n" >%q/count
 printf "%%s\\n" "$@" >%q/argv.$n
 printf "{\\"session_id\\":\\"sid-%%s\\",\\"duration_ms\\":1,\\"num_turns\\":1,\\"subtype\\":\\"success\\",\\"permission_denials\\":[]}\\n" "$n"
-' "$BASH" "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" >"$harness/bin/claude-kategory"
-  chmod +x "$harness/bin/claude-kategory"
+' "$BASH" "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" >"$1/bin/claude-kategory"
+  chmod +x "$1/bin/claude-kategory"
 }

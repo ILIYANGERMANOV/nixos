@@ -100,7 +100,7 @@ agent=()
 # past max_continues.
 drive() {
   local cwd=$1 decision facts record status awaiting step pr_url unapproved urls watcher wakes=0
-  local continued=0 continued_on="" stuck=false results cost
+  local continued=0 continued_on="" stuck=false results=() n cost
   sessions=0 api_ms=0 denials=0
   mkdir -p "$run/sessions" "$run/relay/ended"
   if [[ $3 == true ]]; then
@@ -142,7 +142,7 @@ drive() {
     esac
   done
   [[ -z ${watcher-} ]] || stop_watcher "$watcher"
-  mapfile -t results < <(seq -f "$run/sessions/%g.json" "$sessions")
+  for ((n = 1; n <= sessions; n++)); do results+=("$run/sessions/$n.json"); done
   cost=$(run_cost "${results[@]}")
   printf 'harness-dry-run: %s sessions, %s wakes, %ss in sessions, %ss in total, %s auto-mode denials, %.2f USD\n' \
     "$sessions" "$wakes" "$((api_ms / 1000))" "$SECONDS" "$denials" "$cost" >&2

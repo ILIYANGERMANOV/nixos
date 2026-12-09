@@ -642,7 +642,9 @@ case $flow in
     ;;
   review | review-large)
     agent=(--agent review-lead)
-    drive "$run/repo" "$(review_prompt "$(jq -r .url "$fixture")" "$fuel")" false
+    review_url=$(jq -r .url "$fixture")
+    goal=$(review_prompt "$review_url" "$fuel")
+    drive "$run/repo" "$goal" false
     in_world harness-dry-run-verify --review "$run"
     ;;
   first)

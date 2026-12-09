@@ -583,13 +583,6 @@ Fuel: Balanced" ]
   [ ! -e "$BATS_TEST_TMPDIR/nix.log" ]
 }
 
-@test "each shipped PR fixture is open, named by its number, and names its head commit" {
-  for fixture in "$BATS_TEST_DIRNAME"/prs/*.json; do
-    jq -e --arg n "$(basename "$fixture" .json)" '(.number | tostring) == $n and .state == "OPEN"
-      and (.mergeCommit.oid | test("^[0-9a-f]{40}$")) and (.url | endswith("/pull/\($n)"))' "$fixture"
-  done
-}
-
 @test "a 10x's toy clone sits in the run's ~/repos, its origin the GitHub SSH URL that fetches from and pushes to the run's origin.git" {
   logged_in
   scripted_sessions

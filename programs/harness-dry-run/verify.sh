@@ -171,19 +171,6 @@ doc_path() {
   esac
 }
 
-# `state report review` of PR $1 on the run's store, in format $2.
-review_report() {
-  XDG_STATE_HOME="$dir/state" state report review --pr "$1" "$2"
-}
-
-# true when the jq condition $2, with the jq arguments after it, holds on the
-# JSON $1, else false: a report that is no JSON fails every condition.
-holds() {
-  local json=$1
-  shift
-  if jq -e "$@" <<<"$json" >/dev/null 2>&1; then echo true; else echo false; fi
-}
-
 # The fake gh's writes and unserved calls, joined by "; ". No log is none.
 gh_writes() {
   if [[ -f $dir/gh/writes.log ]]; then
@@ -266,21 +253,28 @@ case $kind in
     number=$(jq -r .number "${seeded[0]}")
     head=$(git -C "$dir/origin.git" rev-parse "refs/pull/$number/head")
     reported=0
-    json=$(review_report "$url" --json) || reported=$?
-    markdown=$(review_report "$url" --markdown) || true
+    json=$(XDG_STATE_HOME="$dir/state" state report review --pr "$url" --json) || reported=$?
+    markdown=$(XDG_STATE_HOME="$dir/state" state report review --pr "$url" --markdown) || true
+    # Each condition true or false, tab separated; nothing when the report is
+    # no JSON, which fails them all.
+    # shellcheck disable=SC2016 # a jq filter, $url and $head are jq's
+    facts=$(jq -r --arg url "$url" --arg head "$head" '[.pr == $url, .headSha == $head,
+      (.verdict | IN("mergeable", "changes_needed", "dont_merge")), .uncovered == {},
+      (.findings | type == "array")] | @tsv' <<<"$json" 2>/dev/null) || true
+    IFS=$'\t' read -r right_pr right_head known_verdict covered listed <<<"$facts"
     writes=$(gh_writes)
     sessions=$(session_count)
+    shards=$(shards_planned)
     check "state report review --pr $url exits 0" "$reported" -eq 0
-    check "the report's pr is the PR's URL" "$(holds "$json" '.pr == $url' --arg url "$url")" = true
-    check "the report's headSha is the PR's head $head" "$(holds "$json" '.headSha == $head' --arg head "$head")" = true
-    check "the report's verdict is mergeable, changes_needed or dont_merge" \
-      "$(holds "$json" '.verdict | IN("mergeable", "changes_needed", "dont_merge")')" = true
-    check "the report leaves no file uncovered" "$(holds "$json" '.uncovered == {}')" = true
-    check "the report's findings are a list" "$(holds "$json" '.findings | type == "array"')" = true
+    check "the report's pr is the PR's URL" "$right_pr" = true
+    check "the report's headSha is the PR's head $head" "$right_head" = true
+    check "the report's verdict is mergeable, changes_needed or dont_merge" "$known_verdict" = true
+    check "the report leaves no file uncovered" "$covered" = true
+    check "the report's findings are a list" "$listed" = true
     check "the markdown report starts with a ## heading" "${markdown:0:3}" = "## "
     check "gh wrote nothing to GitHub and served every call${writes:+: $writes}" -z "$writes"
     check "the run took at most 3 sessions: $sessions" "$sessions" -le 3
-    echo "INFO shards planned, seams included: $(shards_planned)"
+    echo "INFO shards planned, seams included: $shards"
     ;;
   engineer)
     self_resumed
