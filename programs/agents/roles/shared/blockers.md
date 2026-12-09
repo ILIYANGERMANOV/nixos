@@ -4,19 +4,19 @@ Two classes of blocker: security holes and irreversible damage. The bar
 applies, except where this text overrides its reluctant default.
 
 **Your default is inverted.** For everything else in this review the rule when
-unsure is to drop it. For a blocker the rule when unsure is to **report it** and
-mark the confidence honestly. Being wrong costs the author two minutes; being
-silent costs a breach or a restore from backup. A blocker never has to clear the
-unanimity test - it clears it by construction, because no senior engineer
-defends an exploitable hole or an unbounded `DELETE` - and it is never held back
-for being inconvenient, small, one-line, or "probably fine in practice".
+unsure is to drop it. For a blocker the rule when unsure is to **report it**.
+Being wrong costs the author two minutes; being silent costs a breach or a
+restore from backup. A blocker never has to clear the unanimity test. It
+clears it by construction: no senior engineer defends an exploitable hole or
+an unbounded `DELETE`. It is never held back for being inconvenient, small,
+one-line, or "probably fine in practice".
 
 The line is reversibility. A bug that ships and gets fixed next week is a bug. A
 bug that deletes rows, leaks a secret or emails every customer cannot be fixed
 next week, because by then it has already happened.
 
-Every blocker is **major**. Blockers are the one place outside the
-requirement agents where the review is careful rather than fast: run the sweep
+File each one as the bar's **Blocker**. Outside the requirement agents, this
+is the one place where the review is careful rather than fast. Run the sweep
 in full, and verify every hit and every destructive statement against the real
 code, inside the bar's budget. The bar's always-check list still applies on
 top.
@@ -129,7 +129,7 @@ dropped only when you can show it is **wrong**: the input is parameterised after
 all, the route is unreachable, the guard lives upstream, the `WHERE` clause
 provably matches only the intended rows, the file is gitignored. Never drop one
 for being merely uncertain, and never for being minor. If you cannot refute it,
-report it at whatever confidence you actually have.
+report it.
 
-Pre-existing holes in code the diff did not touch are still worth naming - mark
-them `pre-existing` so they are reported without blocking the merge.
+Pre-existing holes in code the diff did not touch are still worth naming, as
+the bar's `pre-existing` findings: reported without blocking the merge.

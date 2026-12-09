@@ -498,7 +498,7 @@ constructorSamples given =
         , Ungroupable live (Requirement.Overlapping (requirement :| []))
         , Ungroupable live (Requirement.Ungrouped (requirement :| []))
         , Ungroupable live (Requirement.TooManyGroups 2 1)
-        , SweptAlone
+        , GroupsOnTrivial
         , NotAtFan
         , NotVoidable 4
         , VoidBreaks 4 (BreaksAt 5 StartedTwice)

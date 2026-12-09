@@ -1,9 +1,11 @@
 module State.Review.PacketSpec (spec) where
 
+import Control.Monad ((>=>))
 import Data.Char (isSpace, toUpper)
 import Data.Either (isRight)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
+import Data.Maybe (mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Hedgehog (Gen, cover, forAll, (===))
@@ -84,6 +86,11 @@ spec = describe "State.Review.Packet" $ do
                 , ""
                 , "The last hand-back was rejected: No `## Coverage` line."
                 ]
+
+    it
+        "fences every gathered source that holds text, the repo's rules and the researchers' too"
+        $ fencedSources <$> packet (logged gathers) (blockersOn WholeDiff)
+            `shouldBe` Right ["diff_index", "pr_body", "repo_rules", "code_context", "risk"]
 
     it "fences any text with exactly one closing tag" . hedgehog $ do
         pieces <- forAll (Gen.list (Range.linear 0 12) genPiece)
@@ -199,6 +206,13 @@ genPiece =
             traverse (\part -> (part <>) <$> spaces) ["<", "/", Text.pack name, ">"]
         pure (Text.concat parts)
     spaces = Gen.text (Range.linear 0 2) (Gen.element @[] " \t\n")
+
+-- | The source each fence in this text opens on, in order.
+fencedSources :: Text -> [Text]
+fencedSources =
+    mapMaybe
+        (Text.stripPrefix "<untrusted-data source=\"" >=> Text.stripSuffix "\">")
+        . Text.lines
 
 -- | Closing tags, in any case and with any whitespace in them.
 closingTags :: Text -> Int

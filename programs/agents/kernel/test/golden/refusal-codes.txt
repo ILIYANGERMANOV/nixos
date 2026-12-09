@@ -84,7 +84,7 @@ grouped_not_live
 groups_overlap
 requirement_ungrouped
 too_many_groups
-swept_alone
+groups_on_trivial
 not_at_fan
 not_voidable
 void_breaks

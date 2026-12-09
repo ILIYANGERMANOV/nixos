@@ -162,6 +162,9 @@ agentSupplied =
         , "met|not-met|unverified"
         , "finding-id"
         , "decision"
+        , -- A decision's parts, as `kept:<severity>` and `dropped:<reason>`.
+          "severity"
+        , "reason"
         , "Design|Scope"
         ]
 

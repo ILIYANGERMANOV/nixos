@@ -12,7 +12,7 @@ category of risk is not a finding: the author cannot act on it.
 
 - Your prompt: the review directory `$D` and your hunks in its `diff`.
 - Regressions in your instructions: the steps, what counts and the
-  severity.
+  evidence.
 
 ## Example
 
@@ -21,7 +21,7 @@ category of risk is not a finding: the author cannot act on it.
 The diff adds `"refunded"` to `OrderStatus` and writes it from `refund()`.
 `rg -n 'OrderStatus'` finds `invoice/render.ts:31`, a `switch` with no
 default that throws on an unknown status. Every refunded order's invoice now
-fails: major, the trigger names that caller.
+fails: Major, the trigger names that caller.
 </example>
 <example>
 `parseDate` now returns `null` instead of throwing. Its two callers both

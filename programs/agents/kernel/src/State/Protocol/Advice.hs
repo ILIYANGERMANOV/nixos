@@ -163,7 +163,7 @@ import State.Review.Log qualified as Log
 import State.Review.Seed (
     Tier (Code),
     Triviality (Trivial),
-    sweptAlone,
+    takesNoGroup,
  )
 import State.Review.Slot (placedSlot, slotText)
 import State.Review.Slot qualified as Slot
@@ -2463,13 +2463,13 @@ reviewsLines = \case
 
 {- | The locked reviewers the kernel seeds at @review_plan@, by its one rule
 ("State.Review.Seed"), from the tier and facts the lead records there: @state
-reviewers@ names them first. A diff swept alone takes no group at all.
+reviewers@ names them first. A trivial diff at Low takes no group at all.
 -}
 seededLines :: Fuel -> [Text]
 seededLines fuel =
     "the tier and facts you record seed the locked reviewers, never dropped: state reviewers with the same --tier and switches names them first"
-        : [ "a trivial diff at Low is swept alone: record no group; no reviewer runs and you judge every requirement"
-          | sweptAlone fuel (Code Trivial)
+        : [ "a trivial diff at Low takes no group: record none; house-rules reviews it alone and you judge every requirement"
+          | takesNoGroup fuel (Code Trivial)
           ]
 
 {- | The findings the triage still decides, each by the id its @--decide@

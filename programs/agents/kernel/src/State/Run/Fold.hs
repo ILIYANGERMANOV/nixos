@@ -190,7 +190,7 @@ import State.Review.Seed (
     GroupCount (..),
     Tiered (..),
     lockedReviewers,
-    sweptAlone,
+    takesNoGroup,
  )
 import State.Review.Slot (Placed (..), Slot)
 import State.Role qualified as Role
@@ -595,8 +595,8 @@ data Refusal
       or past the cap: the live requirements, then why.
       -}
       Ungroupable [RequirementId] Requirement.GroupingRefusal
-    | -- | Requirement groups where a trivial diff at Low is swept alone ('sweptAlone'): the lead judges each requirement itself.
-      SweptAlone
+    | -- | Requirement groups on a trivial diff at Low, which takes none ('takesNoGroup'): the lead judges each requirement itself.
+      GroupsOnTrivial
     | -- | A child's event no fan-out holds, or a task added, where the run is at no fan-out's state and has none.
       NotAtFan
     | -- | A void naming no line the run replays: no such seq, a line voided already, or a void.
@@ -2023,8 +2023,8 @@ picksFrom verdicts review =
 
 {- | The review run holds what its outcome needs ('Reviewing'): its groups,
 drawn or held by its reviewers, partition the live requirements within the
-cap at the run's Fuel. A diff swept alone
-('sweptAlone') takes no group: the lead judges each requirement itself, as
+cap at the run's Fuel. A trivial diff at Low
+('takesNoGroup') takes no group: the lead judges each requirement itself, as
 the triage's totality still asks.
 -}
 reviewed :: Requirements -> RunState -> Reviewing -> Either Refusal ()
@@ -2038,9 +2038,9 @@ reviewed requirements state = \case
                 Work.nodesOf Reviewer.kind state.reviewers
             ]
   where
-    partitioned tiered groups = case (any (sweptAlone (fuelOf state) . (.tier)) tiered, groups) of
+    partitioned tiered groups = case (any (takesNoGroup (fuelOf state) . (.tier)) tiered, groups) of
         (True, []) -> Right ()
-        (True, _ : _) -> Left SweptAlone
+        (True, _ : _) -> Left GroupsOnTrivial
         (False, _) ->
             Bifunctor.first
                 (Ungroupable (map fst (Requirement.live requirements)))
@@ -2240,11 +2240,13 @@ planting tiered state groups =
   where
     seeded
         | firstGrouping =
-            lockedReviewers
-                (fuelOf state)
-                tiered.tier
-                tiered.facts
-                (GroupCount (genericLength groups))
+            toList
+                ( lockedReviewers
+                    (fuelOf state)
+                    tiered.tier
+                    tiered.facts
+                    (GroupCount (genericLength groups))
+                )
         | otherwise = []
     -- No reviewer planted before, live or dropped.
     firstGrouping =

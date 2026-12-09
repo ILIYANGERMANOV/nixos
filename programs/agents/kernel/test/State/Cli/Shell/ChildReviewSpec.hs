@@ -12,6 +12,7 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
 import Doubles.FileSystem (Disk (..))
 import State.Cli.Shell qualified as Shell
 import State.Cli.Shell.World
@@ -61,7 +62,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
 
     it "refuses a triage lacking a verdict on a parent's requirement" $ \world -> do
         engineer <- engineerWithRequirements world
-        sweptAlone world engineer
+        houseRulesAlone world engineer
         partial <- state world ["record", "triage.done", "--verdict", "R1=met"]
         (partial.code, any ("R2" `Text.isInfixOf`) partial.err) `shouldBe` (2, True)
 
@@ -78,7 +79,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
     describe "the parent reads the child's judgement" $ do
         it "as the child's triage derived it" $ \world -> do
             engineer <- engineerWithRequirements world
-            sweptAlone world engineer
+            houseRulesAlone world engineer
             _ <-
                 succeeded
                     =<< state
@@ -106,7 +107,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
 
         it "as none before the child triaged" $ \world -> do
             engineer <- engineerWithRequirements world
-            sweptAlone world engineer
+            houseRulesAlone world engineer
             judged <- inWorld world (Shell.childJudgement engineer)
             judged `shouldBe` Right Nothing
 
@@ -666,10 +667,21 @@ reviewUnder world parent fuel = do
             =<< state world ["override", "review_plan", "the sources are gathered"]
     pure ()
 
--- | A review run under this run at its triage: a trivial diff at Low is swept alone, so no reviewer is planted.
-sweptAlone :: IORef World -> RunId -> IO ()
-sweptAlone world parent = do
+{- | A review run under this run at its triage: a trivial diff at Low takes
+no group, so house-rules reviews it alone, cleanly.
+-}
+houseRulesAlone :: IORef World -> RunId -> IO ()
+houseRulesAlone world parent = do
     reviewUnder world parent "low"
+    mapM_
+        (succeeded <=< state world)
+        [ ["record", "review_plan.done", "code", "--trivial"]
+        , ["reviewer", "spawned", "house-rules"]
+        ]
     _ <-
-        succeeded =<< state world ["record", "review_plan.done", "code", "--trivial"]
+        succeeded
+            =<< stateIn
+                world
+                (encodeUtf8 (cleanHandback [] "house-rules"))
+                ["handback", reviewerRole "house-rules", "--reviewer", "house-rules"]
     pure ()
