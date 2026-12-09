@@ -102,6 +102,7 @@ COMMON: dict[str, Json] = {
     "harness": "claude-code",
     "transcript_path": None,
     "launch_dir": None,
+    "lead_role": None,
 }
 
 texts = st.text(min_size=1)
@@ -155,7 +156,25 @@ def spawned(event: BeforeTool, model: Model | None) -> BeforeTool:
             )
 
 
-events: st.SearchStrategy[Event] = st.one_of(
+def led(event: Event, role: Role | None) -> Event:
+    """The event, its lead started as `role`: only the lead's events name one."""
+    match event:
+        case AgentStart() | SessionEnded():
+            return event
+        case (
+            SessionStart()
+            | BeforeTool()
+            | AfterTool()
+            | PromptExpansion()
+            | AgentStop()
+            | AgentError()
+        ) if event.agent is None:
+            return replace(event, lead_role=role)
+        case _:
+            return event
+
+
+unled_events: st.SearchStrategy[Event] = st.one_of(
     st.builds(
         SessionStart,
         sessions,
@@ -254,6 +273,7 @@ events: st.SearchStrategy[Event] = st.one_of(
         context_peak=st.none() | counts,
     ),
 )
+events = st.builds(led, unled_events, st.none() | st.text().map(Role))
 contexts = st.none() | texts
 verdicts: st.SearchStrategy[Verdict] = st.one_of(
     st.builds(Allow, contexts, st.none() | json_objects),
@@ -302,6 +322,7 @@ ANY: dict[str, Json] = {
     "harness": "claude-code",
     "transcript_path": None,
     "launch_dir": None,
+    "lead_role": None,
 }
 BEFORE_SHELL: dict[str, Json] = ANY | {
     "event": "beforeTool",
@@ -384,6 +405,26 @@ def without(wire: dict[str, Json], key: str) -> Json:
             without(AGENT_STOP, "launch_dir"), id="agent stop with no launch dir key"
         ),
         pytest.param(BEFORE_SHELL | {"agent": {"id": "a"}}, id="agent without a role"),
+        pytest.param(without(BEFORE_SHELL, "lead_role"), id="no lead role key"),
+        pytest.param(BEFORE_SHELL | {"lead_role": 7}, id="lead role not a string"),
+        pytest.param(
+            BEFORE_SHELL
+            | {"agent": {"id": "a", "role": "fixer"}, "lead_role": "review-lead"},
+            id="a subagent's event naming a lead role",
+        ),
+        pytest.param(
+            ANY
+            | {
+                "event": "agentStart",
+                "agent": {"id": "a", "role": "fixer"},
+                "lead_role": "review-lead",
+            },
+            id="a subagent start naming a lead role",
+        ),
+        pytest.param(
+            SESSION_ENDED | {"lead_role": "review-lead"},
+            id="a session end naming a lead role",
+        ),
         pytest.param(ANY | {"event": "agentStart"}, id="agent start with no agent"),
         pytest.param(
             ANY | {"event": "promptExpansion"}, id="prompt expansion with no skill"
@@ -711,6 +752,15 @@ def test_a_session_end_reads_as_the_wire_names_it_with_no_agent() -> None:
     assert parse_event(json.dumps(wire)) == SessionEnded(
         SESSION, CWD, EndReason.CLEARED, harness=CLAUDE, context_peak=180_000
     )
+
+
+def test_a_lead_started_as_a_role_is_still_the_lead_and_names_it() -> None:
+    wire = BEFORE_SHELL | {"lead_role": "review-lead"}
+
+    event = parse_event(json.dumps(wire))
+
+    assert isinstance(event, BeforeTool)
+    assert (event.agent, event.lead_role) == (None, Role("review-lead"))
 
 
 def test_a_subagent_its_agent_names_no_role_reads_as_one_with_no_role() -> None:

@@ -58,7 +58,10 @@ go on.
 | `SessionEnd` (no matcher, `timeout` 5 s) | `sessionEnded`, no agent; `reason` mapped to a neutral one, an unseen one `other` | nothing: Claude ignores it |
 
 Every event names the session's `transcript_path`, and its `launch_dir`:
-`CLAUDE_PROJECT_DIR` from the hook's env, which a `cd` leaves put. A `PreToolUse` or
+`CLAUDE_PROJECT_DIR` from the hook's env, which a `cd` leaves put. Every
+event of the lead names its `lead_role`: under `--agent <role>` (or settings'
+`agent`) Claude sends that role as `agent_type` with no `agent_id` on each of
+the lead's hooks; with none, `lead_role` is null. The lead stays no `agent`. A `PreToolUse` or
 `PostToolUse` names its `tool_use_id` as `call`. A `SubagentHandback` call
 and a `SubagentStop` carry the subagent's `usage`: the sum over its whole
 transcript (`subagents/agent-<id>.jsonl`), each request once by message id,
@@ -129,14 +132,17 @@ The kernel's (`kernel/hooks.nix`, ADR 0016); what Claude gives them:
   `was taken over by session <s> at seq <n>` and a `fix:` line that says to
   stop, no `cd`.
 - **Guard.** Part of `route`, which also runs `PreToolUse` on `Edit`,
-  `Write` and `Agent`. A lead bound to no run (a role that leads a flow, or
-  an agent that began a lead skill, marked by **Begin** in its slot's
-  `lead-<agent_id>`) is denied `Edit`, `Write`, `Agent` and a `Bash`
+  `Write` and `Agent`. A lead bound to no run (a role that leads a flow,
+  spawned or the root session's `lead_role` as `claude --agent review-lead`
+  starts it, or an agent that began a lead skill, marked by **Begin** in its
+  slot's `lead-<agent_id>`) is denied `Edit`, `Write`, `Agent` and a `Bash`
   `git commit`, `git push`, `gh pr create` or `gh pr merge` (any command of a
   compound, `git -C <dir>` too), with its lead skill's `state init` line as
   the fix (`initFixes`); in a worktree whose live run binds no session, a
   `fix: state init --resume <run>` line comes first and the new-run line
-  second. A spawned lead's fix is its prompt's `state init` line. Reads, research, `state` and a
+  second. A spawned lead's fix is its prompt's `state init` line; a root
+  one's is its flow's own `state init` line. An interactive root, started
+  as no role, is never gated by role. Reads, research, `state` and a
   command the reader cannot follow pass; other agents are never guarded.
   `NotebookEdit` is not guarded: naming it would grant it to every editing
   role.

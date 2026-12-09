@@ -164,6 +164,7 @@ RAN: JsonObject = {
     },
     "tool_use_id": "toolu_03",
 }
+LEAD_RAN: JsonObject = {k: v for k, v in RAN.items() if k not in WORKER}
 
 
 # ---- Transcripts, as Claude Code writes them: one line per content block ----------
@@ -680,13 +681,35 @@ def test_a_subagent_with_no_id_carries_no_context() -> None:
     assert event.context is None
 
 
-def test_a_lead_started_as_an_agent_type_is_still_the_lead() -> None:
-    event = parse_claude(
-        SESSION_START | {"agent_type": "engineer"}, TOOLS, NO_TRANSCRIPT
-    )
+@pytest.mark.parametrize(
+    "payload",
+    [
+        pytest.param(SESSION_START, id="session start"),
+        pytest.param(SPAWN, id="tool call"),
+        pytest.param(LEAD_RAN, id="tool result"),
+        pytest.param(TYPED_SKILL, id="typed skill"),
+        pytest.param(LEAD_STOP, id="stop"),
+    ],
+)
+def test_a_lead_started_as_an_agent_type_is_still_the_lead_of_that_role(
+    payload: JsonObject,
+) -> None:
+    event = parse_claude(payload | {"agent_type": "review-lead"}, TOOLS, NO_TRANSCRIPT)
 
-    assert isinstance(event, SessionStart)
-    assert event.agent is None
+    assert caller(event) is None
+    assert json.loads(emit_event(event))["lead_role"] == "review-lead"
+
+
+def test_a_lead_started_as_no_agent_type_names_no_role() -> None:
+    event = parse_claude(SPAWN, TOOLS, NO_TRANSCRIPT)
+
+    assert json.loads(emit_event(event))["lead_role"] is None
+
+
+def test_a_subagents_type_is_its_own_role_not_a_lead_role() -> None:
+    event = parse_claude(HANDBACK, TOOLS, NO_TRANSCRIPT)
+
+    assert json.loads(emit_event(event))["lead_role"] is None
 
 
 @pytest.mark.parametrize(
@@ -712,6 +735,11 @@ def test_a_lead_started_as_an_agent_type_is_still_the_lead() -> None:
             SPAWN | {"agent_id": "a1", "agent_type": 7},
             "agent_type 7 is not a string",
             id="agent type not a string",
+        ),
+        pytest.param(
+            SPAWN | {"agent_type": 7},
+            "agent_type 7 is not a string",
+            id="lead's agent type not a string",
         ),
         pytest.param(
             SPAWN | {"agent_id": 7, "agent_type": "implementer"},
@@ -1453,6 +1481,7 @@ def test_the_built_adapter_runs_an_agent_stops_hook_and_lets_the_agent_stop(
         "session": "abc123",
         "cwd": "/work/repo",
         "agent": None,
+        "lead_role": None,
         "harness": "claude-code",
         "transcript_path": "/home/u/.claude/projects/p/abc123.jsonl",
         "launch_dir": None,
@@ -1631,6 +1660,7 @@ def test_each_session_end_reason_is_its_neutral_reason(
             {
                 "event": "agentError",
                 "agent": {"id": "a7574cbf10c57090f", "role": "bad-child"},
+                "lead_role": None,
                 "error_type": "invalid_request",
                 "detail": SUBAGENT_FAILED["last_assistant_message"],
             },
@@ -1642,6 +1672,7 @@ def test_each_session_end_reason_is_its_neutral_reason(
             {
                 "event": "sessionEnded",
                 "agent": None,
+                "lead_role": None,
                 "reason": "other",
                 "context_peak_tokens": None,
             },

@@ -95,7 +95,12 @@ let
   };
 
   renderRoles = import ./codegen/role.nix {
-    inherit pkgs lib shared;
+    inherit
+      pkgs
+      lib
+      shared
+      leadRoles
+      ;
     inherit (agents) renderRole;
     skillSources = agents.skills.all;
     models = removeAttrs models [ "lead" ];
@@ -179,7 +184,7 @@ assert lib.assertMsg (
 assert lib.assertMsg (lib.intersectAttrs shared permission == { })
   "${name}: permission rules set twice: ${toString (lib.attrNames (lib.intersectAttrs shared permission))}";
 {
-  inherit profile renderRoles;
+  inherit profile renderRoles leadRoles;
   kategory = shellCheck.writeShellApplication {
     inherit name;
     runtimeInputs = profile.runtime ++ [

@@ -297,6 +297,8 @@ review pipeline must treat it as code under review. OpenCode can skip it with
   - No hook runs when a request fails for good or a session ends: OpenCode
     sends neither `agentError` nor `sessionEnded`.
   - A stop sends no retry waits: its `waits` is always empty.
+  - The lead keeps the agent its first message ran as. Switching agents
+    later in the TUI does not change its `lead_role`.
 - **`~/.opencode` is always read.** OpenCode has no switch to turn it off.
 - **A writable `.opencode/` costs an npm install.** OpenCode runs
   `npm install @opencode-ai/plugin` in every config dir it can write: a

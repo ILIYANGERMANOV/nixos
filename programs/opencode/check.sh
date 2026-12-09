@@ -3,8 +3,9 @@
 # and asserts on what OpenCode itself reports - `debug config`, `debug skill`,
 # `debug agent`, a tool run as one agent, and the commands `serve` lists:
 #
-# - every role ($tiers) is a subagent, on its tier's model or its spawner's,
-#   and a project's opencode.json sets the lead's;
+# - every role ($tiers) is a subagent, one that leads a flow ($lead_roles)
+#   mode `all`, on its tier's model or its spawner's, and a project's
+#   opencode.json sets the lead's;
 # - every skill ($skills) is there and is a command, and none of the user's
 #   ~/.claude, ~/.agents or ~/.config/opencode is read;
 # - subagent_depth is set, and every instructions path in the store exists;
@@ -81,7 +82,8 @@ model_of_tier() {
 }
 for role in $(jq -r 'keys[]' <<<"$tiers"); do
   "$kategory" debug agent "$role" >role.json
-  jq -e '.mode == "subagent"' role.json >/dev/null || fail "$role is not a subagent"
+  mode=$(jq -r --arg role "$role" 'if index($role) then "all" else "subagent" end' <<<"$lead_roles")
+  jq -e --arg mode "$mode" '.mode == $mode' role.json >/dev/null || fail "$role is not mode $mode"
   want=$(model_of_tier "$(jq -r --arg role "$role" '.[$role]' <<<"$tiers")")
   got=$(jq -r '.model // empty | "\(.providerID)/\(.modelID)"' role.json)
   [ "${got:-inherited}" = "$want" ] || fail "$role runs on ${got:-inherited}, not $want"

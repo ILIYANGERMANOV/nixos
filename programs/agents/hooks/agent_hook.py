@@ -3,9 +3,9 @@
 A hook is a program. It reads one event as JSON on stdin and prints one result
 as JSON on stdout, or nothing, which allows:
 
-    stdin:  {event, session, cwd, agent: {id, role} | null, harness, transcript_path,
-             launch_dir, tool, call, input, output, source, request_model, provider_name,
-             history, context,
+    stdin:  {event, session, cwd, agent: {id, role} | null, lead_role, harness,
+             transcript_path, launch_dir, tool, call, input, output, source,
+             request_model, provider_name, history, context,
              skill, running, usage, final_message, error_type, detail, reason,
              context_peak_tokens, waits}
     stdout: beforeTool: {decision: allow | deny, reason, context, updatedInput}
@@ -13,7 +13,11 @@ as JSON on stdout, or nothing, which allows:
             agentStop, agentError, sessionEnded: dropped
 
 `agent` is null for the lead; a subagent's `id` is null when its agent gives
-none, and its `role` null when its agent names none. `tool` is `other` for a tool the vocabulary has no name for, which
+none, and its `role` null when its agent names none. `lead_role` is the role
+the lead's session was started as (Claude Code's `--agent`, OpenCode's
+`run --agent`), OpenTelemetry's `gen_ai.agent.name`: null when it was started
+as none, and on every event `agent` names, an agentStart and a sessionEnded.
+It is no `agent`: the lead stays the lead. `tool` is `other` for a tool the vocabulary has no name for, which
 only a hook declared with no tools sees. A backend fills two facts from what
 the agent has done so far, so a hook needs no state of its own:
 
@@ -244,7 +248,9 @@ class Model:
 class SessionStart:
     """A session starts. `transcript` and `launch_dir` are absolute; they and
     `model` are None when the harness gives none. Every other event names
-    `harness`, `transcript` and `launch_dir` too."""
+    `harness`, `transcript` and `launch_dir` too. `lead_role` is the role the
+    lead was started as, None when none or when `agent` is set: every event
+    whose `agent` may be the lead has one."""
 
     session: SessionId
     cwd: Path
@@ -254,6 +260,7 @@ class SessionStart:
     transcript: Path | None
     model: Model | None
     launch_dir: Path | None = field(default=None, kw_only=True)
+    lead_role: Role | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -273,6 +280,7 @@ class BeforeTool:
     harness: Harness = field(kw_only=True)
     transcript: Path | None = field(default=None, kw_only=True)
     launch_dir: Path | None = field(default=None, kw_only=True)
+    lead_role: Role | None = field(default=None, kw_only=True)
     call: CallId | None = field(default=None, kw_only=True)
     usage: Usage | None = field(default=None, kw_only=True)
     provider: ProviderName | None = field(default=None, kw_only=True)
@@ -293,6 +301,7 @@ class AfterTool:
     harness: Harness = field(kw_only=True)
     transcript: Path | None = field(default=None, kw_only=True)
     launch_dir: Path | None = field(default=None, kw_only=True)
+    lead_role: Role | None = field(default=None, kw_only=True)
     call: CallId | None = field(default=None, kw_only=True)
 
 
@@ -322,6 +331,7 @@ class PromptExpansion:
     harness: Harness = field(kw_only=True)
     transcript: Path | None = field(default=None, kw_only=True)
     launch_dir: Path | None = field(default=None, kw_only=True)
+    lead_role: Role | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -340,6 +350,7 @@ class AgentStop:
     harness: Harness = field(kw_only=True)
     transcript: Path | None = field(default=None, kw_only=True)
     launch_dir: Path | None = field(default=None, kw_only=True)
+    lead_role: Role | None = field(default=None, kw_only=True)
     usage: Usage | None = field(default=None, kw_only=True)
     final_message: str | None = field(default=None, kw_only=True)
     waits: tuple[WatchdogWait, ...] = field(default=(), kw_only=True)
@@ -359,6 +370,7 @@ class AgentError:
     harness: Harness = field(kw_only=True)
     transcript: Path | None = field(default=None, kw_only=True)
     launch_dir: Path | None = field(default=None, kw_only=True)
+    lead_role: Role | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -646,6 +658,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "harness": str(harness),
             "transcript_path": transcript,
             "launch_dir": launch_dir,
+            "lead_role": lead_role,
             "source": str(source),
             "request_model": model,
         } as wire:
@@ -658,6 +671,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
                 parse_transcript(transcript),
                 parse_model(model, wire.get("provider_name")),
                 launch_dir=parse_launch_dir(launch_dir),
+                lead_role=parse_lead_role(agent, lead_role),
             )
         case {
             "event": "beforeTool",
@@ -667,6 +681,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "harness": str(harness),
             "transcript_path": transcript,
             "launch_dir": launch_dir,
+            "lead_role": lead_role,
             "tool": str(tool),
             "call": None | str() as call,
             "input": dict() as tool_input,
@@ -683,6 +698,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
                 harness=Harness(harness),
                 transcript=parse_transcript(transcript),
                 launch_dir=parse_launch_dir(launch_dir),
+                lead_role=parse_lead_role(agent, lead_role),
                 call=None if call is None else CallId(call),
                 usage=parse_usage(usage),
                 provider=parse_spawn_provider(
@@ -697,6 +713,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "harness": str(harness),
             "transcript_path": transcript,
             "launch_dir": launch_dir,
+            "lead_role": lead_role,
             "tool": str(tool),
             "call": None | str() as call,
             "input": dict() as tool_input,
@@ -714,6 +731,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
                 harness=Harness(harness),
                 transcript=parse_transcript(transcript),
                 launch_dir=parse_launch_dir(launch_dir),
+                lead_role=parse_lead_role(agent, lead_role),
                 call=None if call is None else CallId(call),
             )
         case {
@@ -724,6 +742,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "harness": str(harness),
             "transcript_path": transcript,
             "launch_dir": launch_dir,
+            "lead_role": None,
         }:
             return AgentStart(
                 SessionId(session),
@@ -741,6 +760,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "harness": str(harness),
             "transcript_path": transcript,
             "launch_dir": launch_dir,
+            "lead_role": lead_role,
             "skill": str(skill),
             "args": str() | None as args,
         }:
@@ -753,6 +773,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
                 harness=Harness(harness),
                 transcript=parse_transcript(transcript),
                 launch_dir=parse_launch_dir(launch_dir),
+                lead_role=parse_lead_role(agent, lead_role),
             )
         case {
             "event": "agentStop",
@@ -762,6 +783,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "harness": str(harness),
             "transcript_path": transcript,
             "launch_dir": launch_dir,
+            "lead_role": lead_role,
             "running": list() as running,
             "usage": usage,
             "final_message": None | str() as final_message,
@@ -775,6 +797,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
                 harness=Harness(harness),
                 transcript=parse_transcript(transcript),
                 launch_dir=parse_launch_dir(launch_dir),
+                lead_role=parse_lead_role(agent, lead_role),
                 usage=parse_usage(usage),
                 final_message=final_message,
                 waits=tuple(parse_wait(wait) for wait in waits),
@@ -787,6 +810,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "harness": str(harness),
             "transcript_path": transcript,
             "launch_dir": launch_dir,
+            "lead_role": lead_role,
             "error_type": str(kind),
             "detail": str(detail),
         }:
@@ -799,6 +823,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
                 harness=Harness(harness),
                 transcript=parse_transcript(transcript),
                 launch_dir=parse_launch_dir(launch_dir),
+                lead_role=parse_lead_role(agent, lead_role),
             )
         case {
             "event": "sessionEnded",
@@ -808,6 +833,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "harness": str(harness),
             "transcript_path": transcript,
             "launch_dir": launch_dir,
+            "lead_role": None,
             "reason": str(reason),
             "context_peak_tokens": peak,
         }:
@@ -843,6 +869,17 @@ def parse_subagent(agent: Json) -> Agent:
             )
         case _:
             raise ValueError(f"not an agent: {agent!r}")
+
+
+def parse_lead_role(agent: Json, lead_role: Json) -> Role | None:
+    """The role the lead was started as: a subagent's event names none."""
+    match agent, lead_role:
+        case _, None:
+            return None
+        case None, str(role):
+            return Role(role)
+        case _:
+            raise ValueError(f"lead_role {lead_role!r} is no lead's role")
 
 
 def parse_transcript(transcript: Json) -> Path | None:
@@ -996,6 +1033,7 @@ def emit_event(event: Event) -> str:  # noqa: PLR0911 - one return per event
         "session": event.session,
         "cwd": str(event.cwd),
         "agent": emit_agent(caller(event)),
+        "lead_role": lead_role(event),
         "harness": event.harness,
         "transcript_path": None if event.transcript is None else str(event.transcript),
         "launch_dir": None if event.launch_dir is None else str(event.launch_dir),
@@ -1074,6 +1112,23 @@ def caller(event: Event) -> Agent | None:
             | AgentError()
         ):
             return event.agent
+
+
+def lead_role(event: Event) -> Role | None:
+    """The role the lead was started as: a subagent's start and a session's
+    end name none."""
+    match event:
+        case AgentStart() | SessionEnded():
+            return None
+        case (
+            SessionStart()
+            | BeforeTool()
+            | AfterTool()
+            | PromptExpansion()
+            | AgentStop()
+            | AgentError()
+        ):
+            return event.lead_role
 
 
 def emit_model(model: Model | None) -> JsonObject:

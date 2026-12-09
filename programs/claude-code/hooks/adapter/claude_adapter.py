@@ -22,7 +22,9 @@ A StopFailure is the neutral `agentError`, Claude's `error` mapped to a
 neutral kind, and a SessionEnd `sessionEnded`: Claude ignores what either
 prints.
 
-Every event names the session's launch dir, Claude's CLAUDE_PROJECT_DIR.
+Every event names the session's launch dir, Claude's CLAUDE_PROJECT_DIR. Each
+of the lead's names the role it was started as, its `agent_type` under
+`--agent`, as `lead_role`.
 
 A session's start appends `export STATE_SESSION=<session id>` to the file
 Claude names in CLAUDE_ENV_FILE, which Claude sources before each shell
@@ -212,6 +214,7 @@ def parse_claude(  # noqa: C901, PLR0911, PLR0912 - one case per Claude event
                 HARNESS,
                 session_transcript,
                 parse_model(payload.get("model")),
+                lead_role=started_as(payload),
             )
         case {
             "hook_event_name": "PreToolUse",
@@ -237,6 +240,7 @@ def parse_claude(  # noqa: C901, PLR0911, PLR0912 - one case per Claude event
                 else (),
                 harness=HARNESS,
                 transcript=session_transcript,
+                lead_role=started_as(payload),
                 call=parse_call(payload.get("tool_use_id")),
                 usage=subagent_usage(payload.get("transcript_path"), agent, read.whole)
                 if tool == Tool.HANDBACK
@@ -263,6 +267,7 @@ def parse_claude(  # noqa: C901, PLR0911, PLR0912 - one case per Claude event
                 ),
                 harness=HARNESS,
                 transcript=session_transcript,
+                lead_role=started_as(payload),
                 call=parse_call(payload.get("tool_use_id")),
             )
         case {
@@ -295,6 +300,7 @@ def parse_claude(  # noqa: C901, PLR0911, PLR0912 - one case per Claude event
                 typed_args(payload),
                 harness=HARNESS,
                 transcript=session_transcript,
+                lead_role=started_as(payload),
             )
         case {
             "hook_event_name": "SubagentStop" | "Stop",
@@ -309,6 +315,7 @@ def parse_claude(  # noqa: C901, PLR0911, PLR0912 - one case per Claude event
                 running_agents(payload.get("background_tasks")),
                 harness=HARNESS,
                 transcript=session_transcript,
+                lead_role=started_as(payload),
                 usage=subagent_usage(payload.get("transcript_path"), agent, read.whole),
                 final_message=closing_message(payload, agent, read.tail),
                 waits=lead_waits(payload.get("transcript_path"), agent, read.backwards),
@@ -326,6 +333,7 @@ def parse_claude(  # noqa: C901, PLR0911, PLR0912 - one case per Claude event
                 error_detail(payload),
                 harness=HARNESS,
                 transcript=session_transcript,
+                lead_role=started_as(payload),
             )
         case {
             "hook_event_name": "SessionEnd",
@@ -436,7 +444,8 @@ def typed_args(payload: JsonObject) -> str | None:
 
 def parse_agent(payload: JsonObject) -> Agent | None:
     """Claude names a subagent by `agent_id` and its type; the lead has neither.
-    A lead started with --agent has a type but no id: it is still the lead. A
+    A lead started with --agent has a type but no id: it is still the lead,
+    its type its `lead_role` (started_as). A
     subagent whose type is null or missing is one with no role, and one whose
     id is null has neither id nor role."""
     match payload:
@@ -452,6 +461,23 @@ def parse_agent(payload: JsonObject) -> Agent | None:
             return Agent(None, None)
         case {"agent_id": agent_id}:
             raise ValueError(f"agent_id {agent_id!r} is not a string")
+        case _:
+            return None
+
+
+def started_as(payload: JsonObject) -> Role | None:
+    """The role the lead was started as: under `--agent` (or settings'
+    `agent`) Claude names it as `agent_type` on every one of the lead's hooks,
+    with no `agent_id`. A subagent's `agent_type` is its own role."""
+    match payload:
+        case {"agent_id": _}:
+            return None
+        case {"agent_type": str(role)}:
+            return Role(role)
+        case {"agent_type": None}:
+            return None
+        case {"agent_type": role}:
+            raise ValueError(f"agent_type {role!r} is not a string")
         case _:
             return None
 

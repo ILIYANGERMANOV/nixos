@@ -16,6 +16,8 @@
   skillSources,
   # tier -> provider/model.
   models,
+  # The roles that lead a flow.
+  leadRoles,
   # The rules every agent ends with: where it may go outside the project, and
   # which skills only their command may run. See default.nix.
   shared,
@@ -70,12 +72,18 @@ let
       )
     );
 
+  # A role that leads a flow is `all`: a spawn still finds it, and `opencode
+  # run --agent <role>` starts it as the session's lead, where a `subagent`
+  # falls back to the default agent. It then also joins the TUI's agent cycle.
+  # Never `hidden`: newer OpenCode drops a hidden agent from the task tool.
+  mode = name: if lib.elem name leadRoles then "all" else "subagent";
+
   render =
     instructions: agent:
     let
       header = [
         "description: ${builtins.toJSON agent.description}"
-        "mode: subagent"
+        "mode: ${mode agent.name}"
       ]
       ++ lib.optional (agent.tier != null) "model: ${models.${agent.tier}}"
       ++ [ "permission: ${builtins.toJSON (permission agent.capabilities)}" ];
