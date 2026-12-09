@@ -459,7 +459,7 @@ spec = describe "State.Run.Fold" $ do
                         Nothing
                         Nothing
                     )
-                , SpanEnded (SpanId n) (WithHandback ReadyWord text) unreported
+                , SpanEnded (SpanId n) (WithHandback (Told ReadyWord) text) unreported
                 ]
             -- The span's seq: after the sources logged first.
             -- The block is in no flow yet, so no flow draws its picks: the block's own.
@@ -809,7 +809,7 @@ spec = describe "State.Run.Fold" $ do
                 ]
             reviewed reviewer =
                 [ ReviewerMoved reviewer ReviewerSent
-                , ReviewerMoved reviewer (ReviewerHandedBack ReadyWord Nothing)
+                , ReviewerMoved reviewer (ReviewerHandedBack (Told ReadyWord) Nothing)
                 ]
         it "stays at the implementers' await while a slice is unsettled" $
             after implementers (sliced <> [SliceMoved s1 (SliceMerged mergeSha)])
@@ -825,6 +825,21 @@ spec = describe "State.Run.Fold" $ do
         it "leaves the review agents' await once every reviewer settles" $
             after reviewAgents (planted <> reviewed g1 <> reviewed g2)
                 `shouldBe` Right (Just (StateName "refactor"))
+        it
+            "leaves the review agents' await once a reviewer's retries are spent, settled as dropped"
+            $ let rejected times =
+                    concat
+                        ( replicate
+                            times
+                            [ ReviewerMoved g2 ReviewerSent
+                            , ReviewerMoved
+                                g2
+                                (ReviewerHandedBack (Rejected (titled "no ## Coverage")) Nothing)
+                            ]
+                        )
+               in -- Max, the Fuel of a run that recorded none, retries a reviewer twice.
+                  map (after reviewAgents . ((planted <> reviewed g1) <>) . rejected) [2, 3]
+                    `shouldBe` [Right (Just (StateName "review_agents")), Right (Just (StateName "refactor"))]
         it
             "leaves the review agents' await at a real hand-back that replaces a closing message"
             $ let reviewer = AgentRole "reviewer"
@@ -847,7 +862,8 @@ spec = describe "State.Run.Fold" $ do
                in ( reviewing closed
                   , reviewing
                         ( closed
-                            <> [SpanEnded (SpanId 5) (WithHandback ReadyWord "READY reviewed") unreported]
+                            <> [ SpanEnded (SpanId 5) (WithHandback (Told ReadyWord) "READY reviewed") unreported
+                               ]
                         )
                   )
                     `shouldBe` (Right (Just (StateName "review_agents")), Right (Just (StateName "refactor")))
@@ -865,7 +881,7 @@ spec = describe "State.Run.Fold" $ do
                 endedStopped =
                     [ briefed
                     , Stopped (Stop Blocked "why")
-                    , SpanEnded (SpanId 1) (WithHandback ReadyWord "READY fixed") unreported
+                    , SpanEnded (SpanId 1) (WithHandback (Told ReadyWord) "READY fixed") unreported
                     ]
              in ( after "others" endedStopped
                 , after "others" (endedStopped <> [Reopened "fixed"])
@@ -907,7 +923,7 @@ spec = describe "State.Run.Fold" $ do
             started' role =
                 SpanStarted
                     (SpanStart role role (Harness "claude-code") "fix it" Nothing Nothing)
-            ended n = SpanEnded (SpanId n) (WithHandback ReadyWord "READY fixed") unreported
+            ended n = SpanEnded (SpanId n) (WithHandback (Told ReadyWord) "READY fixed") unreported
             closed n = SpanEnded (SpanId n) (FinalMessage "Done, all green.") unreported
             afterLog events = replay g (logOf (Started (startOf Engineer (ByUser OwnPr)) :| events))
             open events =
@@ -991,7 +1007,11 @@ spec = describe "State.Run.Fold" $ do
         it
             "ends a span on a closing message for a real hand-back alone, never for no hand-back"
             $ ( \state ->
-                    ( endSpan state (SpanId 1) (WithHandback ReadyWord "READY fixed") unreported
+                    ( endSpan
+                        state
+                        (SpanId 1)
+                        (WithHandback (Told ReadyWord) "READY fixed")
+                        unreported
                     , endSpan state (SpanId 1) NoHandback unreported
                     , endSpan state (SpanId 1) (FinalMessage "again") unreported
                     )

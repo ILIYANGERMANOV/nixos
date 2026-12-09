@@ -1382,29 +1382,23 @@ reviewersAwait = namedState reviewAgents
 
 {- | At @review_agents@, the reviewers' await: send a worker to each
 reviewer that takes one, all at once ('reviewersAtOnce'); else end the turn
-while one runs. A reviewer spent and not done leaves only by a drop, which
-a locked one refuses: the lead stops the run then. With none left, a
+while one runs. A spent reviewer settles as dropped
+('Reviewer.unsettled'), and frees the reviewers waiting on it, so every
+other unsettled one takes a worker. With none to send and none running, a
 reviewer briefed for no reviewer of the plan still runs: the await is left
 by itself once it hands back.
 -}
 atReviewers :: Category.Fuel -> ReviewerWork -> Action
 atReviewers fuel work = case reviewersAtOnce fuel work of
     first : _ -> first
-    [] -> case (Work.busy Reviewer.kind work, Work.unsettled Reviewer.kind work) of
-        (_ : _, _) ->
+    [] -> case Work.busy Reviewer.kind work of
+        _ : _ ->
             Run
                 ( one
                     "wait for each reviewer"
                     "you spawned them in the foreground: each hand-back is recorded as it returns, then state next"
                 )
-        ([], _ : _) ->
-            Run
-                ( commandOption
-                    "state reviewer drop <id>"
-                    "a spent group's reviewer leaves the plan; a locked one never does, so stop the run"
-                    :| []
-                )
-        ([], []) ->
+        [] ->
             Run
                 ( one
                     "wait for the running reviewer"
@@ -2351,7 +2345,8 @@ atLine steps g state action more = case state.at of
         | place.name == reviewersAwait ->
             atPlace
                 place
-                ( tshow (length reviewers - length (Work.unsettled Reviewer.kind state.reviewers))
+                ( tshow
+                    (length reviewers - length (Reviewer.unsettled (fuelOf state) state.reviewers))
                     <> " of "
                     <> tshow (length reviewers)
                     <> " reviewers done"

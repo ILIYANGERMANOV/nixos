@@ -1,6 +1,8 @@
 module State.Review.LogSpec (spec) where
 
 import Control.Monad (foldM, void)
+import Data.Foldable (for_)
+import Data.Functor ((<&>))
 import Data.List (nubBy)
 import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
@@ -9,7 +11,7 @@ import Data.Maybe (isJust, mapMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Hedgehog (Gen, cover, forAll, (===))
+import Hedgehog (Gen, annotateShow, assert, cover, failure, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Fuel (Fuel (..))
@@ -41,6 +43,7 @@ import State.Review.Log (
     Change (..),
     Diff (..),
     DiffFile (..),
+    Handover (..),
     Logged (..),
     RaisedIn (..),
     Refusal (..),
@@ -55,12 +58,15 @@ import State.Review.Log (
     currentRound,
     decided,
     empty,
+    freshFindingIds,
     gatherComplete,
     gathered,
     hunks,
+    judged,
     planHolds,
     planned,
     raised,
+    remaining,
     reviewView,
     reviewed,
     settled,
@@ -80,7 +86,8 @@ import Test.Hspec.Hedgehog (hedgehog)
 spec :: Spec
 spec = describe "State.Review.Log" $ do
     describe "the fold" $ do
-        it "gives the same coverage for any order or repeat of the same reads"
+        it
+            "law Coverage: a slot covers the union of the files its attempts read, whatever their order or repeats"
             . hedgehog
             $ do
                 split <- forAll Gen.enumBounded
@@ -92,8 +99,13 @@ spec = describe "State.Review.Log" $ do
                         )
                 repeats <- forAll (Gen.subsequence reads')
                 reordered <- forAll (Gen.shuffle (reads' <> repeats))
+                cover 10 "a file read twice" (not (null repeats))
                 ((.coverage) <$> readAll split reordered)
-                    === ((.coverage) <$> readAll split reads')
+                    === Right
+                        ( Map.fromListWith
+                            Set.union
+                            [(Slot reviewer shard, Set.singleton file) | (reviewer, shard, file) <- reads']
+                        )
 
         it
             "folds findings of distinct ids the same in any order, the earlier rounds' gathered first"
@@ -134,6 +146,132 @@ spec = describe "State.Review.Log" $ do
                         <$> (raised (ThisRound WholeDiff) finding empty >>= triaged finding.id decision)
                     )
                     === if new then Right (Just (Triaged decision)) else Left (NotNew finding.id)
+
+    describe "the files a slot has left" $ do
+        let onApi = Slot (LaneId TestsLane) (Planned (shardId "api"))
+            apiPlan = plannedAll [planShard "api" ["src"] []]
+        it
+            "leaves each file its shard assigns, none generated nor deleted, less those an attempt read"
+            $ let log' =
+                    apiPlan
+                        `withIndex` [ changed "src/Api.hs"
+                                    , changed "src/Db.hs"
+                                    , changed "docs/Guide.md"
+                                    , DiffFile (path "src/Gen.hs") Modified True []
+                                    , DiffFile (path "src/Old.hs") Deleted False []
+                                    ]
+               in remaining onApi <$> reviewed onApi.reviewer onApi.shard (path "src/Api.hs") log'
+                    `shouldBe` Right (Remaining (Set.fromList [path "src/Db.hs"]))
+
+        it
+            "never hands over a group's slot, a lane reading the whole diff, or a shard the plan lacks"
+            $ let log' = apiPlan `withIndex` [changed "src/Api.hs"]
+               in map
+                    (`remaining` log')
+                    [ Slot (GroupId 1) (Planned (shardId "api"))
+                    , Slot (LaneId TestsLane) WholeDiff
+                    , Slot (LaneId TestsLane) (Planned (shardId "ui"))
+                    ]
+                    `shouldBe` replicate 3 NeverHandsOver
+
+        it "law: a read never grows the files a slot has left, and none left was read"
+            . hedgehog
+            $ do
+                names <- forAll (Gen.set (Range.linear 1 8) genSegment)
+                files <-
+                    forAll
+                        ( traverse
+                            ( \name ->
+                                DiffFile (path ("src/" <> name))
+                                    <$> Gen.element [Added, Modified, Deleted]
+                                    <*> Gen.bool
+                                    <*> pure []
+                            )
+                            (Set.toList names)
+                        )
+                reads' <- forAll (Gen.list (Range.linear 0 8) (Gen.element (map (.path) files)))
+                let logs =
+                        scanl
+                            ( \log' file -> either (error . show) id (reviewed onApi.reviewer onApi.shard file log')
+                            )
+                            (apiPlan `withIndex` files)
+                            reads'
+                    left log' = case remaining onApi log' of
+                        Remaining files' -> files'
+                        NeverHandsOver -> error "a lane's slot on a planned shard hands over"
+                    read' log' = Map.findWithDefault Set.empty onApi log'.coverage
+                cover
+                    10
+                    "a read narrowed what is left"
+                    (or (zipWith (/=) (map left logs) (drop 1 (map left logs))))
+                assert (and (zipWith Set.isSubsetOf (drop 1 (map left logs)) (map left logs)))
+                assert (all (\log' -> Set.disjoint (left log') (read' log')) logs)
+
+    describe "the ids a reviewer's findings take" $ do
+        it
+            "law: numbers a reviewer's findings of the round 1, 2, ... across its attempts and shards"
+            . hedgehog
+            $ do
+                split <- forAll Gen.enumBounded
+                attempts <-
+                    forAll
+                        ( Gen.list
+                            (Range.linear 0 6)
+                            ( (,,)
+                                <$> Gen.element [LaneId TestsLane, GroupId 1]
+                                <*> genSplitRef split
+                                <*> Gen.list (Range.linear 0 4) (genFinding genFindingId genLocation)
+                            )
+                        )
+                let attempted log' (reviewer, shard, findings) =
+                        foldM
+                            (\now (fid, finding) -> raised (ThisRound shard) finding {id = fid} now)
+                            log'
+                            (zip (freshFindingIds reviewer log') findings)
+                    raisedBy reviewer = sum [length findings | (who, _, findings) <- attempts, who == reviewer]
+                    numbered log' reviewer =
+                        Set.fromList [fid | fid <- Map.keys log'.found, fid.reviewer == reviewer]
+                cover 10 "a reviewer raised in two attempts" (length attempts > 2)
+                case foldM attempted (plannedFor split) attempts of
+                    Left refusal -> annotateShow refusal >> failure
+                    Right log' ->
+                        for_ [LaneId TestsLane, GroupId 1] $ \reviewer ->
+                            numbered log' reviewer
+                                === Set.fromList
+                                    (take (raisedBy reviewer) (freshFindingIds reviewer (plannedFor split)))
+
+        it "starts past the highest number the reviewer holds this round" $
+            take 1 . freshFindingIds (GroupId 1)
+                <$> raised (ThisRound WholeDiff) (findingAt "1.G1.4" (InFile api) Minor) empty
+                `shouldBe` Right [(findingAt "1.G1.5" (InFile api) Minor).id]
+
+    describe "a requirement's judgement" $ do
+        it "keeps the latest judgement of each requirement, and its reason" $
+            ( foldM
+                ( \log' (rid', judgement, reason) -> judged (Slot (GroupId 1) WholeDiff) (rid rid') judgement (text reason) log'
+                )
+                empty
+                [ ("R1", Met, "the guard checks it")
+                , ("R2", Unverified, "no test runs it")
+                , ("R1", NotMet, "the retry skips it")
+                ]
+                <&> (.judged)
+            )
+                `shouldBe` Right
+                    ( Map.fromList
+                        [ (rid "R1", (NotMet, text "the retry skips it"))
+                        , (rid "R2", (Unverified, text "no test runs it"))
+                        ]
+                    )
+
+        it "is refused in a shard the plan lacks" $
+            judged
+                (Slot (GroupId 1) (Planned (shardId "ui")))
+                (rid "R1")
+                Met
+                (text "ok")
+                empty
+                `shouldBe` Left (UnknownShard (shardId "ui"))
 
     describe "settled" $ do
         it "stays settled after any decision added" . hedgehog $ do

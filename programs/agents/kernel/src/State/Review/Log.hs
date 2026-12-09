@@ -18,6 +18,10 @@ module State.Review.Log (
     planHolds,
     unassigned,
     covers,
+    Handover (..),
+    remaining,
+    freshFindingIds,
+    judged,
     shardPath,
     shardOrder,
     reviewed,
@@ -68,6 +72,7 @@ import State.Review.Finding (
     FindingId (..),
     Path,
     Round,
+    findingNosPast,
     firstRound,
     newDecision,
     nextRound,
@@ -76,7 +81,7 @@ import State.Review.Finding (
     pathText,
  )
 import State.Review.Render (Hunk, Hunks, ReviewView (..))
-import State.Review.Reviewer (ReviewerId)
+import State.Review.Reviewer (ReviewerId (..))
 import State.Review.Slot (ShardRef (..), Slot (..), shardRefText)
 import State.Run.Id (ShardId, seamsShard)
 import State.Step.Artifact (Judgement, NonBlank, Sha)
@@ -90,6 +95,8 @@ data ReviewLog = ReviewLog
     , coverage :: Map Slot (Set Path)
     -- ^ The files each reviewer read in each shard it reviewed.
     , found :: Map FindingId Logged
+    , judged :: Map RequirementId (Judgement, NonBlank)
+    -- ^ The latest reviewer's judgement of each requirement, and its reason.
     }
     deriving stock (Eq, Show)
 
@@ -100,6 +107,7 @@ empty =
         , plan = Map.empty
         , coverage = Map.empty
         , found = Map.empty
+        , judged = Map.empty
         }
 
 -- | A finding as raised, where it was raised, and the lead's call on it.
@@ -342,6 +350,70 @@ reviewed reviewer shard path log' =
                 log'.coverage
         }
         <$ inPlan shard log'.plan
+
+{- | Whether a slot's next attempt is told the files left to read: a locked
+lane's slot on a planned shard reads every file assigned it, so a successor
+takes what its attempts left ('remaining'). A requirement group's slot and a
+lane reading the whole diff never hand over: they read what their calls
+allow, and their coverage is taken as they claim it.
+-}
+data Handover = NeverHandsOver | Remaining (Set Path)
+    deriving stock (Eq, Show)
+
+{- | The files the slot's attempts have left to read, if it hands over
+('Handover'): each file of the diff its shard assigns ('covers'), none
+generated nor deleted, less every file an attempt of the slot read. A slot
+on a shard the plan lacks never hands over.
+-}
+remaining :: Slot -> ReviewLog -> Handover
+remaining slot log' = case (slot.reviewer, slot.shard) of
+    (LaneId _, Planned shard) -> case Map.lookup shard log'.plan of
+        Just planned' ->
+            Remaining
+                ( Set.fromList
+                    [ file.path
+                    | file <- diffFiles log'
+                    , not file.generated
+                    , file.change /= Deleted
+                    , any (`covers` file.path) planned'.assigned
+                    ]
+                    `Set.difference` Map.findWithDefault Set.empty slot log'.coverage
+                )
+        Nothing -> NeverHandsOver
+    (LaneId _, WholeDiff) -> NeverHandsOver
+    (GroupId _, _) -> NeverHandsOver
+
+{- | The ids this round's findings of the reviewer take next, ascending from
+one past the highest it holds in any shard or attempt: numbered in order,
+an attempt's findings keep the reviewer's numbers unique and dense.
+-}
+freshFindingIds :: ReviewerId -> ReviewLog -> [FindingId]
+freshFindingIds reviewer log' =
+    map
+        (FindingId round' reviewer)
+        ( findingNosPast
+            [ fid.n
+            | fid <- Map.keys log'.found
+            , fid.round == round'
+            , fid.reviewer == reviewer
+            ]
+        )
+  where
+    round' = currentRound log'
+
+{- | A reviewer's judgement of a requirement in its slot, and why, from here
+on: the latest wins. Refused, as a read is, in a shard the plan lacks.
+-}
+judged ::
+    Slot ->
+    RequirementId ->
+    Judgement ->
+    NonBlank ->
+    ReviewLog ->
+    Either Refusal ReviewLog
+judged slot rid judgement reason log' =
+    log' {judged = Map.insert rid (judgement, reason) log'.judged}
+        <$ inPlan slot.shard log'.plan
 
 {- | The finding joins the log untriaged: raised by a reviewer in a shard
 this round, the whole diff while none is planned or a planned one, or

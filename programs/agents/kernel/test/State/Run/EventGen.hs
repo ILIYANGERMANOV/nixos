@@ -358,7 +358,7 @@ genEvent =
             <$> genSlot
             <*> Gen.choice
                 [ pure ReviewerSent
-                , ReviewerHandedBack <$> Gen.enumBounded <*> Gen.maybe genText
+                , ReviewerHandedBack <$> genTold <*> Gen.maybe genText
                 ]
         , ReviewGathered <$> Gen.enumBounded <*> genSource
         , ShardPlanned <$> genShard
@@ -368,6 +368,11 @@ genEvent =
             <$> genRaisedIn
             <*> Review.genFinding Review.genFindingId Review.genLocation
         , FindingTriaged <$> Review.genFindingId <*> Review.genDecision
+        , RequirementJudged
+            <$> genSlot
+            <*> genRequirementId
+            <*> Gen.enumBounded
+            <*> genNonBlank
         , Observed <$> genObservation
         , SelfResumed <$> genSelfResume
         ]
@@ -583,10 +588,14 @@ genGapMove =
 genSpanEnding :: Gen SpanEnding
 genSpanEnding =
     Gen.choice
-        [ WithHandback <$> Gen.enumBounded <*> genText
+        [ WithHandback <$> genTold <*> genText
         , pure NoHandback
         , FinalMessage <$> genText
         ]
+
+-- | A hand-back as told: by any token, or rejected with a reason.
+genTold :: Gen Told
+genTold = Gen.choice [Told <$> Gen.enumBounded, Rejected <$> genNonBlank]
 
 -- | Token counts, each reported or not, independently.
 genUsage :: Gen Usage

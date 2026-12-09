@@ -42,6 +42,7 @@ import State.Run.Event (
     SpanEnding (..),
     SpanStart (..),
     Usage (..),
+    toldWord,
  )
 import State.Run.Fold (RunState)
 import State.Run.Id (SpanId (..))
@@ -151,7 +152,7 @@ spanInsert row =
     count field = nullable integer (field . (.usage) =<< row.end)
     (status, token, errorType, handback) = case (.ending) <$> row.end of
         Nothing -> (Nothing, Nothing, Nothing, Nothing)
-        Just (WithHandback word text) -> (Just Ok, Just word, Nothing, Just text)
+        Just (WithHandback told text) -> (Just Ok, Just (toldWord told), Nothing, Just text)
         -- The payload's own error type for a span with no hand-back.
         Just NoHandback -> (Just Error, Nothing, Just "no_handback", Nothing)
         -- Still none, but its closing message is what the lead pipes in.

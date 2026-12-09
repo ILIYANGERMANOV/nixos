@@ -35,6 +35,8 @@ module State.Run.Event (
     SpanId (..),
     SpanStart (..),
     SpanEnding (..),
+    Told (..),
+    toldWord,
     TokenWord (..),
     Usage (..),
     unreported,
@@ -433,6 +435,10 @@ data Event
       FindingRaised Log.RaisedIn (Review.Finding Review.FindingId)
     | -- | The lead's call on a raised finding from here on: the latest wins.
       FindingTriaged Review.FindingId Review.Decision
+    | {- | A reviewer's judgement of a requirement in its slot, and its
+      reason: the latest per requirement wins.
+      -}
+      RequirementJudged Slot Requirement.RequirementId Judgement NonBlank
     | -- | What the harness saw, logged only: the fold takes it as a no-op ("State.Run.Observation").
       Observed Observation
     | -- | A step of a self-resume, logged only: the fold takes it as a no-op ("State.Run.SelfResume").
@@ -563,8 +569,22 @@ agent that stopped with no hand-back but with a closing message ends on
 that message: no hand-back still, so no step moves on it, but a real
 hand-back that follows replaces it ('State.Run.Fold.endSpan').
 -}
-data SpanEnding = WithHandback TokenWord Text | NoHandback | FinalMessage Text
+data SpanEnding = WithHandback Told Text | NoHandback | FinalMessage Text
     deriving stock (Eq, Show)
+
+{- | What a hand-back's end event tells of it: the token its line 1 opened
+with, or the kernel's rejection of a reviewer's hand-back it could not take
+(a malformed block, or events the log refused), with the reason. A rejection
+counts as @FAILED@, so a retry may follow.
+-}
+data Told = Told TokenWord | Rejected NonBlank
+    deriving stock (Eq, Show)
+
+-- | The token the hand-back counts as: a rejected one failed.
+toldWord :: Told -> TokenWord
+toldWord = \case
+    Told word -> word
+    Rejected _ -> FailedWord
 
 -- | The word a hand-back's line 1 opens with, one per hand-back token.
 data TokenWord = ReadyWord | NeedsDecisionWord | AwaitWord | BlockedWord | FailedWord
@@ -679,11 +699,11 @@ brief never changes.
 data ReviewerMove
     = -- | A worker was sent to the reviewer.
       ReviewerSent
-    | {- | The reviewer's worker handed back, its line 1 opening with this
-      token, and the whole text as given. The text is absent only on events
-      logged before the kernel kept it.
+    | {- | The reviewer's worker handed back, as its line 1 told or as the
+      kernel rejected it, and the whole text as given. The text is absent
+      only on events logged before the kernel kept it.
       -}
-      ReviewerHandedBack TokenWord (Maybe Text)
+      ReviewerHandedBack Told (Maybe Text)
     deriving stock (Eq, Show)
 
 -- | How a slice's worker handed back its brief's version.
@@ -809,6 +829,7 @@ labelsOf = \case
     FileReviewed {} -> mempty
     FindingRaised {} -> mempty
     FindingTriaged {} -> mempty
+    RequirementJudged {} -> mempty
     Observed _ -> mempty
     SelfResumed _ -> mempty
 
@@ -880,6 +901,7 @@ isObservation = \case
     FileReviewed {} -> False
     FindingRaised {} -> False
     FindingTriaged {} -> False
+    RequirementJudged {} -> False
     SelfResumed {} -> False
 
 -- | What an instruction sets: the run's goal, its scope, a rule to keep, or a permission.

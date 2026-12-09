@@ -190,6 +190,8 @@ import State.Run.Event (
     TaskId (..),
     TaskRef (..),
     TaskState (..),
+    TokenWord (..),
+    Told (..),
     Url (..),
     parseHarness,
     parseRunId,
@@ -558,8 +560,7 @@ eventData = \case
     ReviewerMoved slot move ->
         slotData slot <> case move of
             ReviewerSent -> mempty
-            ReviewerHandedBack word handback ->
-                "handback_token" .= tokenWordName word <> foldMap ("handback" .=) handback
+            ReviewerHandedBack told handback -> toldData told <> foldMap ("handback" .=) handback
     ReviewGathered origin source ->
         "source" .= sourceKindText (sourceKind source)
             <> "origin" .= sourceOriginText origin
@@ -593,6 +594,11 @@ eventData = \case
             <> case decision of
                 Review.Kept severity -> "severity" .= Review.severityName severity
                 Review.Dropped reason -> "reason" .= Review.dropReasonText reason
+    RequirementJudged slot rid judgement reason ->
+        slotData slot
+            <> requirementIdData rid
+            <> "judgement" .= Artifact.judgementName judgement
+            <> "reason" .= Artifact.nonBlankText reason
     Observed observation -> observationData observation
     SelfResumed step -> selfResumeData step
   where
@@ -783,10 +789,7 @@ eventOf kind obj = case kind of
     "reviewer_handed_back" ->
         ReviewerMoved
             <$> slotAt obj
-            <*> ( ReviewerHandedBack
-                    <$> (obj .: "handback_token" >>= named "handback token" (parseByName tokenWordName))
-                    <*> obj .:? "handback"
-                )
+            <*> (ReviewerHandedBack <$> toldOf obj <*> obj .:? "handback")
     "gathered" ->
         ReviewGathered
             <$> (obj .: "origin" >>= named "source origin" (parseByName sourceOriginText))
@@ -836,6 +839,12 @@ eventOf kind obj = case kind of
                         Review.Dropped
                             <$> (obj .: "reason" >>= named "drop reason" Review.parseDropReason)
                 )
+    "requirement_judged" ->
+        RequirementJudged
+            <$> slotAt obj
+            <*> requirementIdAt obj
+            <*> (obj .: "judgement" >>= named "judgement" (parseByName Artifact.judgementName))
+            <*> nonBlankAt "reason"
     "agent_error" ->
         fmap Observed $
             AgentErrored . maybe Main (AgentKey . AgentId)
@@ -927,16 +936,17 @@ spanIdOf :: Natural -> Parser SpanId
 spanIdOf n = SpanId <$> ijsonNatural n
 
 {- | How a span ended, as OpenTelemetry's status and the kernel's token: only
-@ok@ with a token and the hand-back, or @error@ with its type and neither.
+@ok@ with a token ('toldData') and the hand-back, or @error@ with its type
+and neither.
 Any other pair is refused, so a wrong row reads as 'Unknown'. A closing
 message is an optional @final_message@ beside the @error@: a reader that
 knows no such key still reads no hand-back (Must-Ignore, RFC 7493).
 -}
 endingData :: SpanEnding -> Series
 endingData = \case
-    WithHandback word handback ->
+    WithHandback told handback ->
         "status_code" .= ("ok" :: Text)
-            <> "handback_token" .= tokenWordName word
+            <> toldData told
             <> "handback" .= handback
     NoHandback -> noHandback
     FinalMessage message -> noHandback <> "final_message" .= message
@@ -949,12 +959,10 @@ endingOf obj =
         "ok" ->
             absent "error_type"
                 *> absent "final_message"
-                *> ( WithHandback
-                        <$> (obj .: "handback_token" >>= named "handback token" (parseByName tokenWordName))
-                        <*> obj .: "handback"
-                   )
+                *> (WithHandback <$> toldOf obj <*> obj .: "handback")
         "error" ->
             absent "handback_token"
+                *> absent "handback_error"
                 *> absent "handback"
                 *> ( obj .: "error_type" >>= \case
                         "no_handback" -> maybe NoHandback FinalMessage <$> obj .:? "final_message"
@@ -967,6 +975,37 @@ endingOf obj =
         (obj .:? key :: Parser (Maybe Value)) >>= \case
             Nothing -> pure ()
             Just _ -> fail (show key <> " has no place beside this status_code")
+
+{- | A hand-back as its end event tells it: the token, and for a rejected
+one @failed@ with the reason as @handback_error@. An event logged before
+the kernel rejected any has no @handback_error@ and reads as told. Refused
+beside any token but @failed@, so a ready hand-back never carries an error.
+-}
+toldData :: Told -> Series
+toldData = \case
+    Told word -> "handback_token" .= tokenWordName word
+    Rejected reason ->
+        "handback_token" .= tokenWordName FailedWord
+            <> "handback_error" .= Artifact.nonBlankText reason
+
+toldOf :: Object -> Parser Told
+toldOf obj = do
+    word <-
+        obj .: "handback_token" >>= named "handback token" (parseByName tokenWordName)
+    obj .:? "handback_error" >>= \case
+        Nothing -> pure (Told word)
+        Just reason -> case word of
+            FailedWord -> Rejected <$> named "handback error" Artifact.parseNonBlank reason
+            ReadyWord -> besideToken word
+            NeedsDecisionWord -> besideToken word
+            AwaitWord -> besideToken word
+            BlockedWord -> besideToken word
+  where
+    besideToken word =
+        fail
+            ( "\"handback_error\" has no place beside the handback token "
+                <> show (tokenWordName word)
+            )
 
 {- | An observation's payload: the main agent is the one with no @agent@
 key, as a hook names no id for it.

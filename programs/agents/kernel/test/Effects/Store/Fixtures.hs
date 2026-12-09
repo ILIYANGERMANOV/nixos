@@ -90,6 +90,7 @@ import State.Run.Event (
     TaskId (..),
     TaskRef (..),
     TokenWord (ReadyWord),
+    Told (..),
     runIdText,
     unreported,
  )
@@ -316,7 +317,10 @@ contextRun =
                         mempty
                         Useful
                    )
-               , (Nothing, SpanEnded (SpanId 3) (WithHandback ReadyWord "READY") unreported)
+               ,
+                   ( Nothing
+                   , SpanEnded (SpanId 3) (WithHandback (Told ReadyWord) "READY") unreported
+                   )
                , (Nothing, SpanEnded (SpanId 4) NoHandback unreported)
                ,
                    ( s1

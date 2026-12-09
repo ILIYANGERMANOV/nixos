@@ -966,7 +966,8 @@ reviewerHandback state reviewer message
     | otherwise =
         Plan [ReviewerMoved reviewer move] (\_ new -> printed (recordedLines new))
   where
-    move = ReviewerHandedBack (handbackWord (tokenOf message)) (Just message)
+    move =
+        ReviewerHandedBack (Event.Told (handbackWord (tokenOf message))) (Just message)
 
 -- | The span ended with a hand-back in this log.
 endedWithHandback :: [Envelope] -> SpanId -> Bool
@@ -3378,7 +3379,7 @@ reviewerAlready reviewer move =
   where
     moveText = case move of
         ReviewerSent -> "spawned"
-        ReviewerHandedBack word _ -> "handed back " <> Codec.tokenWordName word
+        ReviewerHandedBack told _ -> "handed back " <> Codec.tokenWordName (Event.toldWord told)
 
 {- | Why a @review_plan.done@ planting these reviewers is refused: its plan
 of shards breaks a law ('ReviewLog.planHolds'), or its plants leave more

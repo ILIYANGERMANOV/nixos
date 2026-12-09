@@ -883,6 +883,7 @@ runStart = \case
     FileReviewed {} -> Nothing
     FindingRaised _ _ -> Nothing
     FindingTriaged _ _ -> Nothing
+    RequirementJudged {} -> Nothing
     Observed _ -> Nothing
     SelfResumed _ -> Nothing
 
@@ -953,6 +954,7 @@ outcomeOf = \case
     FileReviewed {} -> Nothing
     FindingRaised _ _ -> Nothing
     FindingTriaged _ _ -> Nothing
+    RequirementJudged {} -> Nothing
     Observed _ -> Nothing
     SelfResumed _ -> Nothing
 
@@ -1185,13 +1187,13 @@ applyArm g state n = \case
             {- A real hand-back replaces the closing message the span ended on.
             Its step moves by the hand-back's own events, never by this end;
             a reviewer, which the message failed, ends as the hand-back says. -}
-            (WithHandback word _, (before, worker : after)) ->
+            (WithHandback told _, (before, worker : after)) ->
                 Right
                     state
                         { messageEnded = before <> after
                         , endedUnreported = maybe id Map.delete (workerSlice worker) state.endedUnreported
                         , reviewers = case worker.node of
-                            OnReviewer reviewer -> Reviewer.replaced reviewer word state.reviewers
+                            OnReviewer reviewer -> Reviewer.replaced reviewer told state.reviewers
                             OnSlice _ -> state.reviewers
                             OnNoNode -> state.reviewers
                         }
@@ -1256,6 +1258,8 @@ applyArm g state n = \case
     FileReviewed reviewer shard path -> going (inReview (Log.reviewed reviewer shard path))
     FindingRaised raisedIn finding -> going (inReview (Log.raised raisedIn finding))
     FindingTriaged fid decision -> going (inReview (Log.triaged fid decision))
+    RequirementJudged slot rid judgement reason ->
+        going (inReview (Log.judged slot rid judgement reason))
     -- A replay drops every void, so only an 'append' that is no 'appendTo' meets one.
     Voided target _ -> Left (NotVoidable target)
   where
@@ -2539,7 +2543,8 @@ childRunsAwaited g state family = case state.at of
 
 {- | The awaited work's live nodes not settled with no worker at work on
 them, as the 'ledger' counts those: a fan-out's tasks with no child
-running, or slices or reviewers with no open span. Reviewers count too
+running, or slices or reviewers with no open span, a spent reviewer
+settled ('Reviewer.unsettled'). Reviewers count too
 while the last grouping's are not all planted ('unplanted'), whatever the
 order its rows were written in. A run holds one plan of slices and one of
 reviewers, whatever the await's scope.
@@ -2558,7 +2563,7 @@ unworked state scope = \case
     Reviewers ->
         idle
             [reviewer | OnReviewer reviewer <- spanNodes]
-            (Work.unsettled Reviewer.kind state.reviewers)
+            (Reviewer.unsettled (fuelOf state) state.reviewers)
             + unplanted state
   where
     spanNodes = map (.node) state.workers
