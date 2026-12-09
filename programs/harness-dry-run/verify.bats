@@ -179,7 +179,7 @@ a_10x_root() {
 # fields the jq object $2.
 fired() {
   jq -nc --arg cwd "$PWD" --arg transcript "$dir/transcript" \
-    '{session: "s1", cwd: $cwd, agent: null, harness: "claude-code",
+    '{session: "s1", cwd: $cwd, agent: null, lead_role: null, harness: "claude-code",
       transcript_path: $transcript, launch_dir: $cwd} + '"$2" | state-hook "$1" >/dev/null
 }
 

@@ -27,7 +27,7 @@ printed=$(state init --notes "$PWD/../notes")
 run=$(sed -n 's/^run \([^ ]*\).*/\1/p' <<<"$printed" | head -1)
 [ -n "$run" ] || fail "state init named no run"
 jq -n --arg main "$main" --arg work "$work" --arg printed "$printed" --arg transcript "$PWD/../s1.jsonl" \
-  '{session: "s1", cwd: $main, agent: null, harness: "claude-code", transcript_path: $transcript,
+  '{session: "s1", cwd: $main, agent: null, lead_role: null, harness: "claude-code", transcript_path: $transcript,
     launch_dir: $main, event: "afterTool", tool: "shell", call: null,
     input: {command: "cd \($work) && state init", description: "start the run"},
     output: {stdout: "\($printed)\n", stderr: "", interrupted: false}, context: null}' |

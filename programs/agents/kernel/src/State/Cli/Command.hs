@@ -36,8 +36,7 @@ module State.Cli.Command (
     resumeInit,
     reopenInit,
     rerunWith,
-    tenXInitFix,
-    architectInitFix,
+    initLineOf,
     reviewInitFix,
     untargetedReview,
     CommandRefusal (..),
@@ -594,6 +593,14 @@ from a base with @--base <ref>@.
 -}
 reviewInitFix :: Text
 reviewInitFix = notesInit "review" <> " --flow review --pr " <> slot PrSlot
+
+-- | The @state init@ line that starts a new run of this flow, as its lead names it.
+initLineOf :: FlowName -> Text
+initLineOf = \case
+    EngineerFlow -> initFix
+    TenXFlow -> tenXInitFix
+    ArchitectFlow -> architectInitFix
+    ReviewFlow -> reviewInitFix
 
 -- | A review run's @state init@ that names nothing to review.
 untargetedReview :: Failure

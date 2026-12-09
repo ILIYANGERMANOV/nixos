@@ -126,13 +126,13 @@ import State.Cli.Command (
     Worked (..),
     answeredQid,
     anyEvent,
-    architectInitFix,
     argvText,
     explain,
     explainRefusal,
     failureText,
     help,
     initFix,
+    initLineOf,
     notOpenYet,
     notStarted,
     noteLines,
@@ -152,7 +152,6 @@ import State.Cli.Command (
     reviewInitFix,
     roleFamilies,
     sqlRefused,
-    tenXInitFix,
     unknownEvent,
     untargetedReview,
  )
@@ -697,10 +696,11 @@ none for an agent that leads nothing.
 unboundGate :: (Shell es) => Call -> Maybe Slot -> Gate -> Eff es (Maybe Text)
 unboundGate call slot gate = do
     began <- skillBegun slot
-    let lead = leadOf ((.role) =<< call.agent) began
+    let lead = leadOf call.caller began
     resumable <- case lead of
         SkillLead _ -> liveHere call.cwd
         RoleLead -> pure Nothing
+        RootLead _ -> pure Nothing
         NotLead -> pure Nothing
     pure (Route.gate lead resumable gate)
 
@@ -5682,11 +5682,7 @@ rendered steps block flow = case block of
     HooksRule -> Render.hooksRule
     Gaps -> Render.gaps
     ReviewHandback -> renderBlock exampleBlock
-    InitLine -> case flow of
-        EngineerFlow -> initFix <> "\n"
-        TenXFlow -> tenXInitFix <> "\n"
-        ArchitectFlow -> architectInitFix <> "\n"
-        ReviewFlow -> reviewInitFix <> "\n"
+    InitLine -> initLineOf flow <> "\n"
   where
     g = graphOf flow
 

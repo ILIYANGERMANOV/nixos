@@ -164,6 +164,20 @@ spec = describe "the hooks" $ do
                 `shouldBe` Right
                     (SessionStart (called Nothing) (claudeOpened Startup))
 
+        it "reads the role the lead was started as, its lead_role" $
+            (.caller) . callOf
+                <$> parseHookEvent (withField "lead_role" "review-lead" (sessionStart "startup"))
+                `shouldBe` Right (Root (Just (AgentRole "review-lead")))
+
+        it
+            "refuses a subagent's event naming a lead_role, and one with no lead_role key"
+            $ map
+                parseHookEvent
+                [ withField "lead_role" "review-lead" (beforeTool "handback" fixer (object []))
+                , without "lead_role" (sessionStart "startup")
+                ]
+                `shouldSatisfy` all isLeft
+
         it "reads an empty session as none" $
             parseHookEvent (withField "session" "" (sessionStart "startup"))
                 `shouldBe` Right
@@ -171,7 +185,7 @@ spec = describe "the hooks" $ do
                         ( Call
                             Nothing
                             "/w"
-                            Nothing
+                            (Root Nothing)
                             (Harness "claude-code")
                             (absPath transcriptFile)
                             (absPath "/w")
@@ -190,7 +204,14 @@ spec = describe "the hooks" $ do
                 )
                 `shouldBe` Right
                     ( SessionStart
-                        (Call (Just (SessionId "s")) "/w" Nothing (Harness "opencode") Nothing Nothing)
+                        ( Call
+                            (Just (SessionId "s"))
+                            "/w"
+                            (Root Nothing)
+                            (Harness "opencode")
+                            Nothing
+                            Nothing
+                        )
                         (Opened Resumed Nothing)
                     )
 
@@ -1102,13 +1123,13 @@ fanOf steps role =
     opened = runAt openedAt
     closed = runAt (openedAt <> [SpanEnded (SpanId 4) NoHandback unreported])
 
--- | A call of session @s@ at @/w@ by this agent, the lead none, in Claude Code.
+-- | A call of session @s@ at @/w@ by this agent, the lead (started as no role) none, in Claude Code.
 called :: Maybe Agent -> Call
 called agent =
     Call
         { session = Just (SessionId "s")
         , cwd = "/w"
-        , agent = agent
+        , caller = maybe (Root Nothing) SpawnedAgent agent
         , harness = Harness "claude-code"
         , transcript = absPath transcriptFile
         , launchDir = absPath "/w"
@@ -1297,6 +1318,7 @@ common agent =
         [ ("session", "s")
         , ("cwd", "/w")
         , ("agent", agent)
+        , ("lead_role", Null)
         , ("harness", "claude-code")
         , ("transcript_path", String (Text.pack transcriptFile))
         , ("launch_dir", "/w")

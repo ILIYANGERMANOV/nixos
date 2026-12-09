@@ -48,18 +48,23 @@ import State.Cli.Command (
     InitArgs (..),
     Origin (..),
     RunCommand (..),
-    architectInitFix,
     failureText,
-    initFix,
+    initLineOf,
     parseCommand,
     pathWord,
     resumeInit,
-    tenXInitFix,
  )
-import State.Protocol.Hook (Claim (..), Gate (..), LeadSkill (..))
+import State.FlowName (FlowName (..))
+import State.Protocol.Hook (
+    Agent (..),
+    Caller (..),
+    Claim (..),
+    Gate (..),
+    LeadSkill (..),
+ )
 import State.Protocol.Record (Recording (NeedDone), commented)
-import State.Role (leads)
-import State.Run.Event (AgentRole, RunId, SessionId (..), runIdText)
+import State.Role (leads, ledBy)
+import State.Run.Event (RunId, SessionId (..), runIdText)
 import State.Table (Steps)
 import System.FilePath ((</>))
 
@@ -290,16 +295,23 @@ data Lead
       SkillLead LeadSkill
     | -- | A role that leads a flow, spawned: its prompt holds its init line.
       RoleLead
+    | -- | The root session, started as the role that leads this flow: its init is the flow's own.
+      RootLead FlowName
     deriving stock (Eq, Show)
 
-{- | An agent by its role and the lead skill it began, if any. A role leads
-by 'leads', whatever skill it began; any other agent leads only by a skill.
+{- | A caller by its role and the lead skill it began, if any. A spawned role
+leads by 'leads', a root one by 'ledBy' (a review-lead too), whatever skill
+it began; any other caller leads only by a skill.
 -}
-leadOf :: Maybe AgentRole -> Maybe LeadSkill -> Lead
-leadOf role began = case (leads =<< role, began) of
-    (Just _, _) -> RoleLead
+leadOf :: Caller -> Maybe LeadSkill -> Lead
+leadOf caller began = case (byRole, began) of
+    (Just lead, _) -> lead
     (Nothing, Just skill) -> SkillLead skill
     (Nothing, Nothing) -> NotLead
+  where
+    byRole = case caller of
+        SpawnedAgent agent -> RoleLead <$ (leads =<< agent.role)
+        Root role -> RootLead <$> (ledBy =<< role)
 
 {- | Why an unbound agent's call is denied: a lead edits, writes, commits,
 pushes, opens or merges a PR and spawns only once its run exists. Reads,
@@ -310,7 +322,7 @@ sandbox.
 A skill lead in a worktree whose live run binds no session, as a session
 taking a run over, is told the init that takes that run over and binds it
 first, then its skill's init for a new run. A spawned lead's prompt names
-its init, which resumes its run too.
+its init, which resumes its run too. A root lead is told its flow's init.
 -}
 gate :: Lead -> Maybe RunId -> Gate -> Maybe Text
 gate lead resumable call = case lead of
@@ -321,6 +333,7 @@ gate lead resumable call = case lead of
     RoleLead ->
         denial (pure "run the `state init` line in your prompt, as written")
             <$> writeOf call
+    RootLead flow -> denial (pure (initLineOf flow)) <$> writeOf call
   where
     denial fixes act =
         failureText
@@ -373,10 +386,15 @@ skillInit conditions skill = case conditions <> place of
     [] -> line
     said -> line `commented` Text.intercalate ", " said
   where
-    (line, place) = case skill of
-        EngineerSkill -> (initFix, [])
-        TenXSkill -> (tenXInitFix, ["in the run directory Intake or Resume names"])
-        ArchitectSkill -> (architectInitFix, [])
+    line = initLineOf (flowOf skill)
+    place = case skill of
+        EngineerSkill -> []
+        TenXSkill -> ["in the run directory Intake or Resume names"]
+        ArchitectSkill -> []
+    flowOf = \case
+        EngineerSkill -> EngineerFlow
+        TenXSkill -> TenXFlow
+        ArchitectSkill -> ArchitectFlow
 
 -- | A write a run must see, as a denial names it; 'Nothing' for any other call.
 writeOf :: Gate -> Maybe Text

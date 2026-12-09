@@ -7,7 +7,8 @@ import Hedgehog (Gen, assert, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Cli.Route
-import State.Protocol.Hook (Gate (..), LeadSkill (..))
+import State.FlowName (FlowName (..))
+import State.Protocol.Hook (Agent (..), Caller (..), Gate (..), LeadSkill (..))
 import State.Run.Event (AgentRole (..))
 import State.Run.EventGen (genRunId, runId)
 import State.Run.RunGen (loadSteps)
@@ -358,6 +359,16 @@ gateSpec = describe "the gate of an agent bound to no run" $ do
                     ("fix: run the `state init` line in your prompt, as written\n" `Text.isSuffixOf`)
                 )
 
+    it "points a root session started as review-lead at the review flow's init" $
+        denied (RootLead ReviewFlow) writes
+            `shouldSatisfy` all
+                ( maybe
+                    False
+                    ( "fix: state init --notes \"/tmp/review-<owner>-<repo>-<slug>/\" --flow review --pr \"<pr-url>\"\n"
+                        `Text.isSuffixOf`
+                    )
+                )
+
     it "names the command it denies, found among a compound's simple commands" $
         gate engineer Nothing (RunsShell "git add . && git commit -m x")
             `shouldSatisfy` maybe
@@ -382,15 +393,31 @@ gateSpec = describe "the gate of an agent bound to no run" $ do
         gate NotLead Nothing call === Nothing
 
     it "leads by a role that leads a flow, else by a lead skill begun" $
-        [ leadOf (Just (AgentRole "engineer")) (Just TenXSkill)
-        , leadOf (Just (AgentRole "10x")) Nothing
-        , leadOf (Just (AgentRole "implementer")) Nothing
-        , leadOf Nothing Nothing
-        , leadOf Nothing (Just TenXSkill)
+        [ leadOf (spawned "engineer") (Just TenXSkill)
+        , leadOf (spawned "10x") Nothing
+        , leadOf (spawned "implementer") Nothing
+        , leadOf (Root Nothing) Nothing
+        , leadOf (Root Nothing) (Just TenXSkill)
         ]
             `shouldBe` [RoleLead, RoleLead, NotLead, NotLead, SkillLead TenXSkill]
+
+    it "leads a root session by the flow its role leads, a review-lead's too" $
+        [ leadOf (root "review-lead") Nothing
+        , leadOf (root "engineer") (Just TenXSkill)
+        , leadOf (root "build") Nothing
+        , leadOf (root "build") (Just ArchitectSkill)
+        , leadOf (spawned "review-lead") Nothing
+        ]
+            `shouldBe` [ RootLead ReviewFlow
+                       , RootLead EngineerFlow
+                       , NotLead
+                       , SkillLead ArchitectSkill
+                       , NotLead
+                       ]
   where
     engineer = SkillLead EngineerSkill
+    spawned role = SpawnedAgent (Agent Nothing (Just (AgentRole role)))
+    root = Root . Just . AgentRole
     recordedCommands =
         [ "git commit -m x"
         , "git push"

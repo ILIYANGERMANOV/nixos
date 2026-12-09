@@ -41,6 +41,7 @@ module State.Protocol.Hook (
     hookPurpose,
     HookEvent (..),
     Call (..),
+    Caller (..),
     callOf,
     ToolCallId (..),
     Spawn (..),
@@ -123,6 +124,7 @@ import Data.List.NonEmpty (NonEmpty, nonEmpty, toList)
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import GHC.Records (HasField (..))
 import Numeric.Natural (Natural)
 import State.Artifact (AbsPath, absPath)
 import State.Category.Flow (ScopePath, namedState)
@@ -289,12 +291,25 @@ launched in, each when the harness names one.
 data Call = Call
     { session :: Maybe SessionId
     , cwd :: FilePath
-    , agent :: Maybe Agent
+    , caller :: Caller
     , harness :: Harness
     , transcript :: Maybe AbsPath
     , launchDir :: Maybe AbsPath
     }
     deriving stock (Eq, Show)
+
+{- | Who makes a hook's call: the lead's root session, by the role it was
+started as (@claude --agent review-lead@, the wire's @lead_role@) if any, or
+a spawned subagent. One field, so no subagent names a lead's role.
+-}
+data Caller = Root (Maybe AgentRole) | SpawnedAgent Agent
+    deriving stock (Eq, Show)
+
+-- | The subagent making the call; the lead is none.
+instance HasField "agent" Call (Maybe Agent) where
+    getField call = case call.caller of
+        Root _ -> Nothing
+        SpawnedAgent agent -> Just agent
 
 callOf :: HookEvent -> Call
 callOf = \case
@@ -416,7 +431,7 @@ parseHookEvent input = either (Left . Text.pack) Right $ do
             Call . parseSessionId
                 <$> o .: "session"
                 <*> o .: "cwd"
-                <*> (o .: "agent" >>= agentOf)
+                <*> (callerOf =<< ((,) <$> o .: "agent" <*> o .: "lead_role"))
                 <*> (o .: "harness" >>= harnessOf)
                 <*> (o .: "transcript_path" >>= traverse (absolute "transcript_path"))
                 <*> (o .: "launch_dir" >>= traverse (absolute "launch_dir"))
@@ -472,16 +487,18 @@ parseHookEvent input = either (Left . Text.pack) Right $ do
     toolCall o = fmap ToolCallId <$> o .: "call"
     -- A usage left out, or a count left out of it, is not reported, never 0.
     usage o = o .: "usage" >>= maybe (pure unreported) (withObject "usage" usageOf)
-    agentOf = \case
-        Null -> pure Nothing
-        value ->
+    -- Both keys are required, as @agent_hook.py@ sends them; null is none.
+    callerOf = \case
+        (Null, role) -> pure (Root (AgentRole <$> role))
+        (value, Nothing) ->
             withObject
                 "agent"
                 ( \a ->
-                    Just
+                    SpawnedAgent
                         <$> (Agent . fmap AgentId <$> a .: "id" <*> (fmap AgentRole <$> a .: "role"))
                 )
                 value
+        (_, Just _) -> fail "lead_role names the lead's role: a subagent's event names none"
     harnessOf raw = maybe (fail "no harness: empty") pure (parseHarness raw)
     -- Not absolute is no path the contract allows: refused, as an unknown source is.
     absolute key raw =
