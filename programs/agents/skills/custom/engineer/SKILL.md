@@ -79,7 +79,7 @@ who owns each decision.
   its path and never inlines it; the PR body is the reader's copy.
 - **Register a file once.** `state artifact <path> --kind <kind> --tier core|useful|archive` logs a file
   the run relies on: the notes file is `--kind notes`, a researcher's file
-  `--kind research`, a report its own kind. A `plan.done` path registers itself. At the context budget, run `state note --topic <t> --tier core|useful|archive "<text>"` for
+  `--kind research`, a report its own kind. A `plan.done` path registers itself. At the handover limit, run `state note --topic <t> --tier core|useful|archive "<text>"` for
   what matters, then `state handover --reason context --summary "<s>" --next
   "<step>"`; refused, run each `fix:` line whose `#` comment applies, then rerun it if no fix line did. Then run the whole
   `RUN` line the handover ends with in Bash, as written: it launches the
