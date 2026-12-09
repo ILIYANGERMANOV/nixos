@@ -347,7 +347,8 @@ One review of a PR, or of the diff from a base, led by the review-lead:
    it while a finding is undecided, and derives from it the judgement a
    parent engineer picks from.
 6. **Hand back** once: `state record handback.done --assessment "<text>"`.
-   The kernel renders the report and derives the verdict.
+   The kernel renders the report and derives the verdict from the kept
+   findings and the requirement verdicts.
 
 Source: `reviewRun` in [`Block.hs`](../../programs/agents/kernel/src/State/Flow/Block.hs),
 the seed rule in [`Seed.hs`](../../programs/agents/kernel/src/State/Review/Seed.hs),
