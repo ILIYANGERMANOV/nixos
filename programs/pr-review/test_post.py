@@ -1014,9 +1014,8 @@ def review_run(
     step("risk/notes.done")
     _ = state("requirement", "add", "--source", "pr_body", "a is 2")
     for shard, path in SHARDS.items():
-        last = ["--after", "sa,sb"] if shard == "seams" else []
         add = ["shard", "add", shard, "--title", shard, "--why", shard]
-        _ = state(*add, "--assign", path, *last)
+        _ = state(*add, "--assign", path)
     step("review_plan.done", "code", "R1")
     batches: list[dict[str, str]] = []
     for _ in range(2):
