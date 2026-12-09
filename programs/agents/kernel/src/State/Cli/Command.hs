@@ -2732,17 +2732,50 @@ explain g fuel at = \case
                 ( shardDropCommand (slot IdSlot)
                     `commented` "the shard assigning one, then add it again with paths the diff index lists"
                 )
-        Log.SeamsLacks lacking others ->
+        Log.SeamsMissing others ->
             refused
                 "review_plan.done"
-                ( "a plan of two or more shards ends with shard "
+                ( "a plan of two or more shards holds shard "
                     <> shardIdText seamsShard
-                    <> ", after every other one, and it does not wait on: "
-                    <> shardIds lacking
+                    <> ", which waits on every other one, and it has none beside: "
+                    <> shardIds (fmap (.id) others)
                 )
-                ( shardDropCommand (shardIdText seamsShard)
-                    `commented` ( "a drop of none writes nothing; then add it again, assigning the files where shards meet, with --after "
-                                    <> Text.intercalate "," (map shardIdText (toList others))
+                ( shardAddAs
+                    (shardIdText seamsShard)
+                    (NonEmpty.head (NonEmpty.head others).assigned :| [])
+                    `commented` "an --assign per file where the shards meet, this one a path the plan assigns; it waits on every other shard with no --after"
+                )
+        Log.SeamsAfter shard ->
+            refused
+                (shardIdText shard.id)
+                "it waits on every other shard already, so it names no --after"
+                (shardAddOf shard {Log.after = []} `commented` "without --after")
+        Log.AfterSeams shard ->
+            refused
+                (shardIdText shard.id)
+                ( "shard "
+                    <> shardIdText seamsShard
+                    <> " waits on every other shard, so none waits on it"
+                )
+                ( shardAddOf shard {Log.after = filter (/= seamsShard) shard.after}
+                    `commented` ("without " <> shardIdText seamsShard <> " in --after")
+                )
+        Log.ShardTooLarge shard files ->
+            refused
+                (shardIdText shard.id)
+                ( "it covers "
+                    <> tshow (length files)
+                    <> " files of the diff, past the "
+                    <> tshow Log.maxShardFiles
+                    <> " a reviewer reads whole: "
+                    <> pathList files
+                )
+                ( shardAddOf shard {Log.assigned = firstFiles files}
+                    `commented` ( "its first "
+                                    <> tshow Log.maxShardFiles
+                                    <> "; then another shard for the rest, "
+                                    <> tshow Log.maxShardFiles
+                                    <> " files at most each"
                                 )
                 )
         Log.GatheredTwice kind ->
@@ -3038,10 +3071,11 @@ explain g fuel at = \case
     shardIds = Text.intercalate ", " . map shardIdText . toList
     pathList = Text.unwords . map pathText . toList
     -- A new shard's add assigning these paths.
-    shardAdd paths =
+    shardAdd = shardAddAs (slot IdSlot)
+    shardAddAs id' paths =
         Text.unwords
             ( [ "state shard add"
-              , slot IdSlot
+              , id'
               , "--title"
               , slot TitleSlot
               , "--why"
@@ -3049,6 +3083,25 @@ explain g fuel at = \case
               ]
                 <> ["--assign " <> Artifact.shellWord (pathText path) | path <- toList paths]
             )
+    -- The shard's own add, as the lead wrote it.
+    shardAddOf (shard :: Log.Shard) =
+        Text.unwords
+            ( [ "state shard add"
+              , shardIdText shard.id
+              , "--title"
+              , Artifact.shellWord (Artifact.nonBlankText shard.title)
+              , "--why"
+              , Artifact.shellWord (Artifact.nonBlankText shard.why)
+              ]
+                <> [ "--assign " <> Artifact.shellWord (pathText path)
+                   | path <- toList shard.assigned
+                   ]
+                <> ["--context " <> Artifact.shellWord (pathText path) | path <- shard.context]
+                <> [ "--after " <> Text.intercalate "," (map shardIdText shard.after)
+                   | not (null shard.after)
+                   ]
+            )
+    firstFiles (file :| rest) = file :| take (Log.maxShardFiles - 1) rest
     requirementIds = Text.unwords . map Requirement.requirementIdText . toList
     {- One group of every live requirement is a partition within any cap: the
     plan step records it, so a run elsewhere is moved there first. -}
@@ -3388,7 +3441,10 @@ refusalCode =
                 Log.ShardReviewed {} -> "shard_reviewed"
                 Log.Unassigned {} -> "unassigned_files"
                 Log.Unmatched {} -> "unmatched_paths"
-                Log.SeamsLacks {} -> "seams_lacks"
+                Log.SeamsMissing {} -> "seams_missing"
+                Log.SeamsAfter {} -> "seams_after"
+                Log.AfterSeams {} -> "after_seams"
+                Log.ShardTooLarge {} -> "shard_too_large"
                 Log.GatheredTwice {} -> "gathered_twice"
                 Log.GatherIncomplete {} -> "gather_incomplete"
                 Log.NotThisRound {} -> "not_this_round"

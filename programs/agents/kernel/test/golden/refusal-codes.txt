@@ -73,7 +73,10 @@ shard_needed
 shard_reviewed
 unassigned_files
 unmatched_paths
-seams_lacks
+seams_missing
+seams_after
+after_seams
+shard_too_large
 gathered_twice
 gather_incomplete
 not_this_round

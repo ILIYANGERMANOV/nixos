@@ -8,7 +8,7 @@ adds one plain shard, `seams`, that reads the others' findings. It also
 gives the review its own rung: a review never asks the user. Design: #774.
 
 ```text
-review_plan:   shard api    shard ui    shard seams --after api,ui
+review_plan:   shard api    shard ui    shard seams (waits on every other)
                    |            |             |
 review_group:  lane@api     lane@ui     (waits)       <- in parallel
                    |            |             |
@@ -26,19 +26,27 @@ review_group:  lane@api     lane@ui     (waits)       <- in parallel
 - **Shards ride the reviewer `Kind`, no third kind.** The reviewer kind of
   ADR 0024 keys its nodes by slot
   ([`Run/Work/Reviewer.hs`](../../programs/agents/kernel/src/State/Run/Work/Reviewer.hs)).
-  A shard's `--after` becomes each of its slots' `after`. An edge A -> B
+  A shard's waits become each of its slots' `after`: its `--after`, or
+  every other shard for `seams`
+  ([`waitsOn`](../../programs/agents/kernel/src/State/Review/Log.hs)). An edge A -> B
   means "B reads A's findings". Slots with no edge run in parallel, as the
   work graph's antichain.
 - **The lead plans shards by context.** At `review_plan` it runs
   `state shard add <id> --title --why --assign <path>... [--context <path>]...
-  [--after <id>,...]`, or `state shard drop <id>`. The kernel checks the
-  plan as `review_plan.done` is recorded, never in the fold, so every log
-  replays
+  [--after <id>,...]`, or `state shard drop <id>`. `state shard add`
+  refuses a shard covering more than 12 files of the diff
+  (`maxShardFiles`), any `--after` on `seams` and `seams` in another
+  shard's `--after`
+  ([`plannable`](../../programs/agents/kernel/src/State/Review/Log.hs)).
+  The kernel checks the plan as `review_plan.done` is recorded. Neither
+  check runs in the fold, so every log replays
   ([`planHolds`](../../programs/agents/kernel/src/State/Review/Log.hs)):
   - every file of the diff sits in some shard, and every assigned path
     covers a file (Partition);
-  - with two or more shards, shard `seams` waits on every other one, else
-    `SeamsLacks` names the edges it lacks.
+  - with two or more shards, shard `seams` is planned, else
+    `SeamsMissing` names the shards. Its waits are derived, never stored:
+    it waits on every other shard, planned before or after it, so no
+    shard's drop is held back by `seams`.
 - **`seams` is a plain shard with a reserved id**
   ([`Run/Id.hs`](../../programs/agents/kernel/src/State/Run/Id.hs)).
   Every locked lane reviews every shard. Requirement groups go on `seams`,
@@ -82,7 +90,8 @@ review_group:  lane@api     lane@ui     (waits)       <- in parallel
 | Law | Rule | Test |
 |---|---|---|
 | Partition | a plan is refused exactly when a file is in no shard, naming each one | `test/State/Review/LogSpec.hs` |
-| Seams | two or more shards end with `seams` after every other one, naming the edges it lacks | `LogSpec.hs`, `test/State/Cli/Shell/ReviewRunSpec.hs` |
+| Seams | two or more shards hold `seams`, which waits on every other one and comes last however the plan is built; dropping any other shard keeps a plan that holds | `LogSpec.hs`, `test/State/Cli/Shell/ReviewRunSpec.hs` |
+| Shard size | `state shard add` refuses a shard covering more than 12 files of the diff, generated ones aside | `LogSpec.hs`, `ReviewRunSpec.hs` |
 | Bounded | a plan past the cap at a Fuel is past it at every lower Fuel | `test/State/Run/Work/ReviewerSpec.hs` |
 | In flight | never more workers in flight than the in-flight cap | `ReviewerSpec.hs` |
 | Locked | no sequence of operations drops a locked reviewer once planted | `ReviewerSpec.hs` |
@@ -141,3 +150,6 @@ Test paths are under `programs/agents/kernel/` unless named in full.
 
 - #774: review shards on the work graph, the seams shard, the risk block
   and the `ReviewLead` rung.
+- `seams` waits on every other shard by derivation, not a stored
+  `--after`: a lead that planned it first met a refusal whose fix line did
+  nothing. Shards are capped at 12 files of the diff.

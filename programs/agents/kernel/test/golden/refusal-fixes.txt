@@ -160,8 +160,14 @@ unassigned_files
   fix: state shard add "<id>" --title "<title>" --why "<why>" --assign 'src/Api.hs'  # a shard assigning them, or drop a shard and add it again with them too
 unmatched_paths
   fix: state shard drop "<id>"  # the shard assigning one, then add it again with paths the diff index lists
-seams_lacks
-  fix: state shard drop seams  # a drop of none writes nothing; then add it again, assigning the files where shards meet, with --after api,ui
+seams_missing
+  fix: state shard add seams --title "<title>" --why "<why>" --assign 'src/Api.hs'  # an --assign per file where the shards meet, this one a path the plan assigns; it waits on every other shard with no --after
+seams_after
+  fix: state shard add seams --title 'the seams' --why 'its files change together' --assign 'src/Wire.hs'  # without --after
+after_seams
+  fix: state shard add ui --title 'the ui' --why 'its files change together' --assign 'src/Ui.hs' --after api  # without seams in --after
+shard_too_large
+  fix: state shard add api --title 'the api' --why 'its files change together' --assign 'src/F1.hs' --assign 'src/F2.hs' --assign 'src/F3.hs' --assign 'src/F4.hs' --assign 'src/F5.hs' --assign 'src/F6.hs' --assign 'src/F7.hs' --assign 'src/F8.hs' --assign 'src/F9.hs' --assign 'src/F10.hs' --assign 'src/F11.hs' --assign 'src/F12.hs'  # its first 12; then another shard for the rest, 12 files at most each
 gathered_twice
   fix: state next
 gather_incomplete

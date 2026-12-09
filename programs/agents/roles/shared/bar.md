@@ -74,8 +74,8 @@ outcome. A refuted finding is dropped silently.
 - Batch: put every independent command of a step in one turn - several tool
   calls in one message, or one chained Bash. Read ranges (`rg -n`, then
   Read with offset and limit), never whole large files.
-- Budget, hard: your 8th tool call is your hand-back; at DEEP depth, your
-  15th. Out of budget, return what you have and name what you did not check.
+- Budget, hard: your 14th tool call is your hand-back; at DEEP depth, your
+  25th. Out of budget, return what you have and name what you did not check.
 - Read each file once: what you read stays in your context, and a second
   read spends the budget.
 - Mechanical checks first: an `rg`, the `stat` file, a byte-identical

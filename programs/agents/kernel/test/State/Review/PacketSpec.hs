@@ -109,8 +109,8 @@ earlierOf = fmap (take 3 . Text.lines)
 logged :: [Event] -> ReviewLog
 logged events = either (error . show) (.review) (replay g (logOf (started :| events)))
 
-{- | Shards api and ui, and seams after both, with a finding raised on each
-of the two.
+{- | Shards api and ui, and seams, which waits on both with no @after@, with
+a finding raised on each of the two.
 -}
 sharded :: [Event]
 sharded =
@@ -140,7 +140,7 @@ sharded =
                     "the API and the UI meet here"
                     ["src/Api.hs", "src/Ui.hs"]
                     []
-                    [api, ui]
+                    []
                 )
            , FindingRaised
                 (ThisRound (Planned api))

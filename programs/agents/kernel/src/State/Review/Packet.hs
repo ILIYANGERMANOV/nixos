@@ -33,6 +33,7 @@ import State.Review.Log (
     changeCaseText,
     remaining,
     sourceKindText,
+    waitsOn,
  )
 import State.Review.Render (Hunk (..))
 import State.Review.Slot (Slot (..))
@@ -56,7 +57,7 @@ packet log' slot = case slot.shard of
                     [ earlier
                     , yourShard shard
                     , shardMap (filter ((/= shardId) . (.id)) (Map.elems log'.plan))
-                    , findingsBefore log' shard.after
+                    , findingsBefore log' (waitsOn log'.plan shard)
                     , gathered
                     ]
                 )

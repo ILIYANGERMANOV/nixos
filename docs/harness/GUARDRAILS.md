@@ -72,10 +72,11 @@ The caps by Fuel:
 | Slices per plan | 8 | 20 | 100 | one more add is refused |
 | Retries per slice | 1 | 2 | 5 | a new spawn after a failed or stopped worker is refused |
 | Successors per slice | 3 | 6 | 20 | a new spawn after an unfinished hand-back is refused |
-| Reviewers per plan | 8 | 24 | 60 | a `review_plan.done` planting more slots (reviewer x shard) is refused; replay never refuses an old log |
+| Reviewers per plan | 8 | 24 | 80 | a `review_plan.done` planting more slots (reviewer x shard) is refused; replay never refuses an old log |
 | Retries per reviewer | 1 | 1 | 2 | as for a slice |
 | Successors per reviewer | 1 | 2 | 3 | as for a slice |
-| Reviewers in flight | 16 | 16 | 16 | the advice spawns no more; a spawn by hand is still recorded |
+| Reviewers in flight | 24 | 24 | 24 | the advice spawns no more; a spawn by hand is still recorded |
+| Files per shard | 12 | 12 | 12 | a `state shard add` covering more files of the diff, generated ones aside, is refused; replay never refuses an old log |
 | Requirement groups | 1 | 4 | all | a `review_plan.done` with more groups is refused |
 
 They sit in each kind of work, under
