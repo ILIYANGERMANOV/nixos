@@ -303,14 +303,14 @@ pr view --json url' ]
   gh api repos/o/r/pulls/1/reviews --input request.json >/dev/null
   gh api repos/o/r/issues/1/comments -f body=b || true
   gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: "t"}) { clientMutationId } }' || true
-  gh pr diff 1 || true
+  gh issue view 1 || true
 
   [ "$(cat "$HARNESS_DRY_RUN_GH_STATE/writes.log")" = 'pr create --title t --body b
 pr edit 1 --body c
 api repos/o/r/pulls/1/reviews --input request.json
 api repos/o/r/issues/1/comments -f body=b
 api graphql -f query=mutation { resolveReviewThread(input: {threadId: "t"}) { clientMutationId } }
-pr diff 1' ]
+issue view 1' ]
 }
 
 @test "auth token answers as a logged-out gh, a read" {
@@ -335,6 +335,22 @@ pr diff 1' ]
   [ "$status" -eq 1 ]
   [[ $stderr == 'gh: Not Found (HTTP 404)' ]]
   [ ! -e "$HARNESS_DRY_RUN_GH_STATE/writes.log" ]
+}
+
+@test "pr diff is the PR's changes from its base, a read" {
+  git checkout -q -b main
+  git push -q origin main
+  git checkout -q feat
+  echo hi >a.txt
+  git add a.txt
+  git commit -q -m a
+  git push -q origin feat
+  gh pr create --title t --body b --base main >/dev/null
+  : >"$HARNESS_DRY_RUN_GH_STATE/writes.log"
+
+  [ "$(gh pr diff 1 --name-only)" = a.txt ]
+  [[ "$(gh pr diff 1)" == *'+hi'* ]]
+  [ ! -s "$HARNESS_DRY_RUN_GH_STATE/writes.log" ]
 }
 
 @test "a write to another repo is a write" {

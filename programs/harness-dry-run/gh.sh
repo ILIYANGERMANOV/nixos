@@ -66,6 +66,11 @@ main() {
       resolve_pr
       view
       ;;
+    "pr diff")
+      parse_flags "$@"
+      resolve_pr
+      diff_pr
+      ;;
     "pr create")
       parse_flags "$@"
       wrote "$@"
@@ -196,7 +201,7 @@ wrote() {
 }
 
 # Sets target, fields, jq_filter, title, body, base, head, draft, log, squash,
-# match, approve, on_branch, on_commit, limit, method and input from the flags
+# match, approve, name_only, on_branch, on_commit, limit, method and input from the flags
 # the faked calls share, after the words naming the call. A flag none of
 # them knows, or an api-only flag on another call, is no fake.
 parse_flags() {
@@ -206,7 +211,7 @@ parse_flags() {
   if [[ $1 == api ]]; then shift; else shift 2; fi
   target="" fields="" jq_filter="" title="" body="" base="" head="" match=""
   on_branch="" on_commit="" limit=20 method="" input=""
-  draft=false log=false squash=false approve=false paginate=false
+  draft=false log=false squash=false approve=false paginate=false name_only=false
   while (($# > 0)); do
     # A flag with a value takes two words, the rest one.
     case "$1" in
@@ -236,6 +241,7 @@ parse_flags() {
       --squash | -s) squash=true && shift && continue ;;
       --approve | -a) approve=true && shift && continue ;;
       --watch | --failed) shift && continue ;;
+      --name-only) name_only=true && shift && continue ;;
       -*) unknown_flag "${call[@]}" ;;
       *) target=$1 && shift && continue ;;
     esac
@@ -393,6 +399,15 @@ create() {
     pull_ref "$n" "$head"
   } 9>"$dir/lock"
   echo "$url"
+}
+
+# PR $n's changes as gh prints them: from the merge base of its base branch
+# and its pushed head, whole or, with --name-only, the paths alone.
+diff_pr() {
+  local base flags=()
+  base=$(jq -r .baseRefName "$pr")
+  [[ $name_only == false ]] || flags=(--name-only)
+  git --git-dir="$origin" diff "${flags[@]}" "refs/heads/$base...refs/pull/$n/head"
 }
 
 # GitHub makes refs/pull/<n>/head when the PR opens, at its head's commit;
