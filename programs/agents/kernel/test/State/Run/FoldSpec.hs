@@ -88,6 +88,7 @@ import State.Review.FindingGen (
 import State.Review.Fixtures qualified as Review
 import State.Review.Log qualified as Log
 import State.Review.Reviewer (Reviewer (Grouped), ReviewerId (GroupId))
+import State.Review.Slot (ShardRef (WholeDiff), Slot (..), wholeDiff)
 import State.Role (drawnOutcomes, fuelTakes)
 import State.Role qualified as Role
 import State.Run.Ask (
@@ -799,12 +800,12 @@ spec = describe "State.Run.Fold" $ do
             after name events = atName <$> replay (awaiting name) (logOf (started :| events))
             s1 = sliceId "s1"
             s2 = sliceId "s2"
-            g1 = GroupId 1
-            g2 = GroupId 2
+            g1 = Slot (GroupId 1) WholeDiff
+            g2 = Slot (GroupId 2) WholeDiff
             sliced = [SliceAdded (sliceOf "s1" []), SliceAdded (sliceOf "s2" [])]
             planted =
-                [ ReviewerPlanted (Grouped 1 (requirementId 1 :| []))
-                , ReviewerPlanted (Grouped 2 (requirementId 2 :| []))
+                [ ReviewerPlanted (wholeDiff (Grouped 1 (requirementId 1 :| [])))
+                , ReviewerPlanted (wholeDiff (Grouped 2 (requirementId 2 :| [])))
                 ]
             reviewed reviewer =
                 [ ReviewerMoved reviewer ReviewerSent

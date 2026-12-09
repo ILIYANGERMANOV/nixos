@@ -241,12 +241,11 @@ spawnRows = \case
             , Set.member area areas
             ]
 
--- | A work kind's caps that vary by level, each a row.
+-- | A work kind's caps, each a row: one alike at every level too, such as its nodes in flight.
 capRows :: [(Text, PerFuel Natural)] -> [FuelRow]
 capRows caps =
     [ FuelRow name (fmap (("up to " <>) . tshow) limit)
     | (name, limit) <- caps
-    , varies limit
     ]
 
 -- | The optional blocks of the flow, with the levels that skip each.

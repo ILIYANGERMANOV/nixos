@@ -184,13 +184,14 @@ import State.Requirement (RequirementId, Requirements)
 import State.Requirement qualified as Requirement
 import State.Review.Finding qualified as Finding
 import State.Review.Log qualified as Log
-import State.Review.Reviewer (Lane, Reviewer (..), ReviewerId, laneOf)
+import State.Review.Reviewer (Lane, Reviewer (..), laneOf)
 import State.Review.Seed (
     GroupCount (..),
     Tiered (..),
     lockedReviewers,
     sweptAlone,
  )
+import State.Review.Slot (Placed (..), Slot)
 import State.Role qualified as Role
 import State.Run.Ask (
     Above,
@@ -453,15 +454,15 @@ data Worker = Worker
     deriving stock (Eq, Show)
 
 {- | The plan node a worker's brief names: a slice, an implementer's
-('Slice.briefSlice'), a reviewer, a reviewer's ('Reviewer.briefReviewer'),
+('Slice.briefSlice'), a reviewer, a reviewer's ('Reviewer.briefSlot'),
 or none, any other worker's or a brief naming no node of the plan.
 -}
-data WorkerNode = OnSlice SliceId | OnReviewer ReviewerId | OnNoNode
+data WorkerNode = OnSlice SliceId | OnReviewer Slot | OnNoNode
     deriving stock (Eq, Show)
 
 -- | The node a span's brief names: each kind's worker family reads only its own prefix.
 briefedNode :: AgentRole -> Text -> WorkerNode
-briefedNode family brief = case (Slice.briefSlice family brief, Reviewer.briefReviewer family brief) of
+briefedNode family brief = case (Slice.briefSlice family brief, Reviewer.briefSlot family brief) of
     (Just slice, _) -> OnSlice slice
     (Nothing, Just reviewer) -> OnReviewer reviewer
     (Nothing, Nothing) -> OnNoNode
@@ -878,6 +879,7 @@ runStart = \case
     ReviewerMoved _ _ -> Nothing
     ReviewGathered _ _ -> Nothing
     ShardPlanned _ -> Nothing
+    ShardDropped _ -> Nothing
     FileReviewed {} -> Nothing
     FindingRaised _ _ -> Nothing
     FindingTriaged _ _ -> Nothing
@@ -947,6 +949,7 @@ outcomeOf = \case
     ReviewerMoved _ _ -> Nothing
     ReviewGathered _ _ -> Nothing
     ShardPlanned _ -> Nothing
+    ShardDropped _ -> Nothing
     FileReviewed {} -> Nothing
     FindingRaised _ _ -> Nothing
     FindingTriaged _ _ -> Nothing
@@ -1242,12 +1245,14 @@ applyArm g state n = \case
     RequirementChanged rid text -> going (inRequirements (Requirement.changed rid text))
     RequirementDropped rid -> going (inRequirements (Requirement.dropped rid))
     -- A reviewer's event is taken at any step: the review flow plants them.
-    ReviewerPlanted reviewer -> going (inReviewers (Reviewer.planted (fuelOf state) n reviewer))
+    ReviewerPlanted placed -> going (inReviewers (Reviewer.planted n placed))
     ReviewerDropped reviewer -> going (inReviewers (Reviewer.dropped reviewer))
     ReviewerMoved reviewer move -> going (inReviewers (Reviewer.moved (fuelOf state) reviewer move))
     -- A review's event is taken at any step: its steps log what their workers did.
     ReviewGathered origin source -> going (inReview (Log.gathered origin source))
     ShardPlanned shard -> going (inReview (Log.planned shard))
+    ShardDropped shard ->
+        going (inReview (Log.shardDropped (Reviewer.liveSlots state.reviewers) shard))
     FileReviewed reviewer shard path -> going (inReview (Log.reviewed reviewer shard path))
     FindingRaised raisedIn finding -> going (inReview (Log.raised raisedIn finding))
     FindingTriaged fid decision -> going (inReview (Log.triaged fid decision))
@@ -1724,7 +1729,8 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
                     Nothing -> state.tiered
                 , grouping = case effect.reviewing of
                     Just (Partitions tiered groups) ->
-                        [seatOf reviewer | ReviewerPlanted reviewer <- planting tiered state groups]
+                        [ seatOf placed.reviewer | ReviewerPlanted placed <- planting tiered state groups
+                        ]
                     Just StillPartitions -> state.grouping
                     Nothing -> state.grouping
                 , judgement
@@ -1985,7 +1991,10 @@ reviewed requirements state = \case
     StillPartitions ->
         partitioned
             state.tiered
-            [group | Grouped _ group <- Work.nodesOf Reviewer.kind state.reviewers]
+            [ group
+            | Placed {reviewer = Grouped _ group} <-
+                Work.nodesOf Reviewer.kind state.reviewers
+            ]
   where
     partitioned tiered groups = case (any (sweptAlone (fuelOf state) . (.tier)) tiered, groups) of
         (True, []) -> Right ()
@@ -2102,20 +2111,22 @@ sliced slices = \case
 {- | The reviewers a @review_plan.done@ plants in its own write, before it,
 so the reviewers' await it leads to waits on them: at the run's first
 grouping, the locked set by the one seed rule ("State.Review.Seed") at the
-tier it records, then a reviewer per group in place of the groups before. A
-regroup (the run moved back to @review_plan@) replaces the group reviewers
-alone: the locked set stays as planted, so a regroup from no group to some
-keeps a Balanced regressions reviewer the first group would carry (a known
-gap). None for any other event, or one the fold refuses.
+tier it records on each shard, then a reviewer per group in place of the
+groups before. A regroup (the run moved back to @review_plan@) replaces the
+group reviewers alone: the locked set stays as planted, so a regroup from no
+group to some keeps a Balanced regressions reviewer the first group would
+carry, and a shard planned since gets no locked reviewer (known gaps).
+Nothing for any other event, or one the fold refuses: a @review_plan.done@'s
+plants are 'Just', none too.
 -}
-plantedBy :: OpenGraph -> RunState -> Natural -> Event -> [Event]
+plantedBy :: OpenGraph -> RunState -> Natural -> Event -> Maybe [Event]
 plantedBy g state n event = case (outcomeOf event, applyEvent g state n event) of
     (Just (scope, outcome), Right _) -> case (effects n scope outcome).reviewing of
-        Just (Partitions tiered groups) -> planting tiered state groups
-        Just StillPartitions -> []
-        Nothing -> []
-    (Just _, Left _) -> []
-    (Nothing, _) -> []
+        Just (Partitions tiered groups) -> Just (planting tiered state groups)
+        Just StillPartitions -> Nothing
+        Nothing -> Nothing
+    (Just _, Left _) -> Nothing
+    (Nothing, _) -> Nothing
 
 {- | The source a review's research loop gathers ('loopSource'),
 logged in the write of the loop's @notes.done@, before it: the hand-back of
@@ -2178,20 +2189,20 @@ notesDone = \case
     DeriskInterviewAsked -> Nothing
     DiscussAsked -> Nothing
 
--- | The events that plant the reviewers of these groups at this tier, as 'plantedBy' says.
+{- | The events that plant the reviewers of these groups at this tier on the
+review's shards, as 'plantedBy' says.
+-}
 planting :: Tiered -> RunState -> [NonEmpty RequirementId] -> [Event]
-planting tiered state groups = seeded <> Reviewer.regrouped groups state.reviewers
+planting tiered state groups =
+    Reviewer.planting (Log.shardOrder state.review) seeded groups state.reviewers
   where
     seeded
         | firstGrouping =
-            Reviewer.seeding
-                ( lockedReviewers
-                    (fuelOf state)
-                    tiered.tier
-                    tiered.facts
-                    (GroupCount (genericLength groups))
-                )
-                state.reviewers
+            lockedReviewers
+                (fuelOf state)
+                tiered.tier
+                tiered.facts
+                (GroupCount (genericLength groups))
         | otherwise = []
     -- No reviewer planted before, live or dropped.
     firstGrouping =
@@ -2565,9 +2576,9 @@ unplanted state =
     genericLength (filter (`notElem` standing) state.grouping)
   where
     standing =
-        [ seatOf reviewer
+        [ seatOf placed.reviewer
         | listed <- toList state.reviewers.breakdown
-        , reviewer <- toList listed.nodes
+        , placed <- toList listed.nodes
         ]
 
 -- | What a reviewer stands for, whatever its number: its lane, or its group's requirements.

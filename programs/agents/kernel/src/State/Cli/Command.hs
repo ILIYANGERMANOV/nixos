@@ -76,6 +76,7 @@ import Numeric.Natural (Natural)
 import Options.Applicative (ParserInfo)
 import Options.Applicative qualified as Optparse
 import Options.Applicative.Help.Pretty (fillSep, hang, pretty, vsep)
+import Options.Applicative.NonEmpty (some1)
 import Paths_state (version)
 import State.Artifact (
     AbsPath,
@@ -111,6 +112,7 @@ import State.Category.Graph (
     Node (..),
     OpenGraph (..),
     Place (..),
+    atStepOf,
     placeName,
     places,
  )
@@ -152,6 +154,7 @@ import State.Protocol.Record (
     recordGone,
     recordables,
     reviewPlanDone,
+    shardDropCommand,
     slot,
     slotName,
     spawnChildOption,
@@ -159,10 +162,9 @@ import State.Protocol.Record (
     usageOf,
  )
 import State.Requirement qualified as Requirement
-import State.Review.Finding (findingIdText)
+import State.Review.Finding (findingIdText, pathText)
 import State.Review.Log qualified as Log
 import State.Review.Report qualified as Review
-import State.Review.Reviewer (ReviewerId, parseReviewerId, reviewerIdText)
 import State.Review.Seed (
     GroupCount (..),
     TierRefusal (..),
@@ -171,6 +173,8 @@ import State.Review.Seed (
     tierChoices,
     tieredBy,
  )
+import State.Review.Slot (parseSlot, slotText)
+import State.Review.Slot qualified as Review
 import State.Role (RoleDef (..), defaultFlow, fuelTakes)
 import State.Role qualified as Role
 import State.Run.Ask (
@@ -216,6 +220,8 @@ import State.Run.Event (
         Retiered,
         ReviewerDropped,
         ReviewerMoved,
+        ShardDropped,
+        ShardPlanned,
         SliceAdded,
         SliceDropped,
         TaskDropped
@@ -259,11 +265,14 @@ import State.Run.Gap (GapChange, GapMove)
 import State.Run.Gap qualified as Gap
 import State.Run.Id (
     EventRef (..),
+    ShardId,
     eventIdText,
     eventRefText,
+    newShardId,
     newSliceId,
     parseEventId,
     parseEventRef,
+    seamsShard,
     shardIdText,
     sliceIdText,
  )
@@ -437,7 +446,7 @@ data Review
     deriving stock (Eq, Show)
 
 -- | The plan's node a worker's hand-back ends: an implementer's slice, or a reviewer's reviewer.
-data Worked = WorkedSlice SliceId | WorkedReviewer ReviewerId
+data Worked = WorkedSlice SliceId | WorkedReviewer Review.Slot
     deriving stock (Eq, Show)
 
 {- | A child's flow, when not named, is its parent's fan-out's; a top run's
@@ -794,7 +803,7 @@ commandInfo steps scope argv =
                                 <$> textOption "section" "<step>" "only the section of this step"
                                 <|> fmap OfSlice . sliceIdOf
                                     <$> textOption "slice" "<id>" "the slice an implementer works"
-                                <|> fmap OfReviewer . reviewerIdOf
+                                <|> fmap OfReviewer . slotOf
                                     <$> textOption "reviewer" "<id>" "the reviewer a reviewer works"
                                 <|> Right . Whole . fmap TaskId
                                     <$> optional (textOption "task" "<id>" "the task of the breakdown")
@@ -958,6 +967,10 @@ commandInfo steps scope argv =
                             (const WorkerStopped)
                     )
                 )
+            , sub
+                "shard"
+                "Add or drop a shard of the review's plan, at review_plan"
+                (Optparse.hsubparser (shardAdd <> shardDrop))
             , sub
                 "requirement"
                 "Add, change or drop a requirement, by its id R<number>"
@@ -1330,6 +1343,53 @@ commandInfo steps scope argv =
         sub name about $
             fmap (\slice -> OnRun (Record (MovesSlice slice move))) . sliceIdOf
                 <$> textArgument "<id>"
+    shardAdd =
+        sub
+            "add"
+            "Add a shard at review_plan: its reviewers wait on those of its --after shards"
+            $ ( \raw title why assigned context after ->
+                    OnRun . Record . Plain . ShardPlanned
+                        <$> ( Log.Shard
+                                <$> shardIdOf raw
+                                <*> titleOf title
+                                <*> whyOf why
+                                <*> traverse shardPathOf assigned
+                                <*> traverse shardPathOf context
+                                <*> maybe (Right []) (afterOf newShardId) after
+                            )
+              )
+                <$> textArgument "<id>"
+                <*> textOption "title" "<title>" "what the shard is, in a few words"
+                <*> textOption "why" "<why>" "why its files belong together"
+                <*> some1
+                    ( textOption
+                        "assign"
+                        "<path>"
+                        "a file or directory its reviewers review, one per flag; repeatable"
+                    )
+                <*> many
+                    ( textOption
+                        "context"
+                        "<path>"
+                        "a file or directory its reviewers read for context, one per flag; repeatable"
+                    )
+                <*> optional
+                    ( textOption
+                        "after"
+                        "<id>,...|none"
+                        "the shards added already whose findings its reviewers read first"
+                    )
+    shardDrop =
+        sub "drop" "Drop a shard at review_plan, while no shard waits on it" $
+            fmap (OnRun . Record . Plain . ShardDropped) . shardIdOf
+                <$> textArgument "<id>"
+    shardPathOf raw =
+        parsedOr
+            ("path " <> raw)
+            "a path is relative to the repository's root, with no empty, . or .. segment and no space, colon, backtick or <"
+            (Log.shardPath raw)
+    whyOf raw =
+        parsedOr ("why " <> raw) "a why is one line, not blank" (parseNonBlank raw)
     requirementAdd =
         freeText
             "add"
@@ -1404,20 +1464,20 @@ commandInfo steps scope argv =
             <$> textOption flag meta about
     reviewerDrop =
         sub "drop" "Drop a group's reviewer, G<n>: its id is never used again" $
-            fmap (OnRun . Record . Plain . ReviewerDropped) . reviewerIdOf
+            fmap (OnRun . Record . Plain . ReviewerDropped) . slotOf
                 <$> textArgument "<id>"
     reviewerSpawned =
         sub
             "spawned"
             "A worker was sent to the reviewer: when the spawn hook missed it"
             $ fmap (\reviewer -> OnRun (Record (Plain (ReviewerMoved reviewer ReviewerSent))))
-                . reviewerIdOf
+                . slotOf
                 <$> textArgument "<id>"
     -- Only the role a reviewer runs as works it; an implementer works a slice.
     workedBy role = \case
         Left raw -> WorkedSlice <$> sliceIdOf raw
         Right raw ->
-            reviewerIdOf raw >>= \reviewer -> case Reviewer.roleOf reviewer of
+            slotOf raw >>= \reviewer -> case Reviewer.roleOf reviewer.reviewer of
                 worker
                     | worker == role -> Right (WorkedReviewer reviewer)
                     | otherwise ->
@@ -1430,11 +1490,11 @@ commandInfo steps scope argv =
                                     <> raw
                                 )
                             )
-    reviewerIdOf raw =
+    slotOf raw =
         parsedOr
             ("reviewer " <> raw)
-            "a reviewer's id is a lane's name or G<n>, as state show lists it"
-            (parseReviewerId raw)
+            "a reviewer's id is a lane's name or G<n>, then @<shard> on a planned shard, as state show lists it"
+            (parseSlot raw)
     requirementIdOf raw =
         parsedOr
             ("requirement " <> raw)
@@ -1446,8 +1506,10 @@ commandInfo steps scope argv =
             "a requirement is one line, not blank"
             (parseNonBlank raw)
     sliceAfter = textOption "after" "<id>,...|none" "the slices it waits on to merge"
-    sliceDeps raw =
-        first (usage ("--after " <> raw)) (toList <$> parseNamesOrNone newSliceId raw)
+    sliceDeps = afterOf newSliceId
+    -- The ids an @--after@ lists, by the id's own rule.
+    afterOf newId raw =
+        first (usage ("--after " <> raw)) (toList <$> parseNamesOrNone newId raw)
     briefOf raw =
         parsedOr ("brief " <> raw) "a brief is one line, not blank" (parseNonBlank raw)
     baseOption =
@@ -2038,6 +2100,9 @@ runId = named "run id" parseRunId
 sliceIdOf :: Text -> Either Failure SliceId
 sliceIdOf raw = first (usage raw) (newSliceId raw)
 
+shardIdOf :: Text -> Either Failure ShardId
+shardIdOf raw = first (usage raw) (newShardId raw)
+
 -- | A line's seq, as @recorded <seq>@ and the log print it.
 seqOf :: Text -> Either Failure Natural
 seqOf raw =
@@ -2135,6 +2200,15 @@ data CommandRefusal
       is left. The fold takes it, so a log that holds one still replays.
       -}
       ReReviewLeft (NonEmpty Requirement.RequirementId)
+    | {- | A @review_plan.done@ whose plants leave more live reviewers than
+      the cap at the run's Fuel. The fold takes them, so a log planted past
+      today's cap still replays.
+      -}
+      ReviewersPastCap Reviewer.PastCap
+    | {- | A shard added or dropped away from @review_plan@: its reviewers
+      are planted as that step ends, so a shard changed later has none.
+      -}
+      ShardOutsidePlan
     deriving stock (Eq, Show)
 
 -- | A refusal as the log keeps it, for @next@ and @show@ to warn of.
@@ -2212,6 +2286,29 @@ explainRefusal g fuel at = \case
                         `commented` "with the same --row flags: a fixer fixes them, then a re_review checks the fix"
                     )
                 )
+    ReviewersPastCap past ->
+        Failure
+            BadInput
+            "review_plan.done"
+            ( "its plants leave "
+                <> tshow past.slots
+                <> " live reviewers, past the cap of "
+                <> tshow past.cap
+                <> " at the run's Fuel"
+            )
+            ( ( atStep at reviewPlanDone (recordPlan [])
+                    `commented` "with fewer requirement groups after it, and the switches it had"
+              )
+                :| [ shardDropCommand (slot IdSlot)
+                        `commented` "fewer shards, as each takes every lane; then record review_plan.done again"
+                   ]
+            )
+    ShardOutsidePlan ->
+        Failure
+            BadInput
+            "a shard"
+            "a review adds and drops its shards at review_plan, before review_plan.done plants their reviewers"
+            (pure (goOn `commented` "a shard planned later gets no reviewer"))
 
 {- | A need's close naming a line outside the caller's run tree, told with
 its code, as no run logs it.
@@ -2599,6 +2696,55 @@ explain g fuel at = \case
                 "the whole diff"
                 "the review reads the diff whole or in planned shards, never both"
                 goOn
+        Log.ShardNeeded shard waiting ->
+            refused
+                (shardIdText shard)
+                ( "these shards wait on it: "
+                    <> shardIds waiting
+                    <> ". A shard is dropped once none waits on it"
+                )
+                ( shardDropCommand (shardIdText (NonEmpty.head waiting))
+                    `commented` "each shard that waits on it first, then this one"
+                )
+        Log.ShardReviewed shard sitting ->
+            refused
+                (shardIdText shard)
+                ( "reviewers sit on it: "
+                    <> Text.intercalate ", " (map slotText (toList sitting))
+                    <> ". A shard its reviewers were planted on stays"
+                )
+                ( goOn
+                    `commented` "keep it: a locked reviewer is never dropped, so its shard stays"
+                )
+        Log.Unassigned paths ->
+            refused
+                "review_plan.done"
+                ( "every file of the diff but a generated one is in some shard, and these are in none: "
+                    <> pathList paths
+                )
+                ( shardAdd paths
+                    `commented` "a shard assigning them, or drop a shard and add it again with them too"
+                )
+        Log.Unmatched paths ->
+            refused
+                "review_plan.done"
+                ("these assigned paths cover no file of the diff: " <> pathList paths)
+                ( shardDropCommand (slot IdSlot)
+                    `commented` "the shard assigning one, then add it again with paths the diff index lists"
+                )
+        Log.SeamsLacks lacking others ->
+            refused
+                "review_plan.done"
+                ( "a plan of two or more shards ends with shard "
+                    <> shardIdText seamsShard
+                    <> ", after every other one, and it does not wait on: "
+                    <> shardIds lacking
+                )
+                ( shardDropCommand (shardIdText seamsShard)
+                    `commented` ( "a drop of none writes nothing; then add it again, assigning the files where shards meet, with --after "
+                                    <> Text.intercalate "," (map shardIdText (toList others))
+                                )
+                )
         Log.GatheredTwice kind ->
             refused
                 (Log.sourceKindText kind)
@@ -2669,7 +2815,7 @@ explain g fuel at = \case
         refused
             "the requirement groups"
             "a trivial diff at Low is swept alone: no group, no reviewer, you judge every requirement"
-            ( atStep reviewPlanDone (recordPlan [])
+            ( atStep at reviewPlanDone (recordPlan [])
                 `commented` "with the switches it had"
             )
     NotAtFan ->
@@ -2824,7 +2970,6 @@ explain g fuel at = \case
     -- A state's own name, or its name in a scope.
     namesState name state = state == name || ("/" <> name) `Text.isSuffixOf` state
     fanState scoped = stateNameText (qualify scoped.scope (namedState scoped.fan))
-    override state = "state override " <> state <> " " <> slot WhySlot
     -- Likeliest first: its child hands back, its agent ended without one, its child's run cannot go on.
     atWork task gone =
         choose
@@ -2889,12 +3034,27 @@ explain g fuel at = \case
             , slot BranchSlot
             ]
     versionText (Work.Revision n) = "v" <> tshow n
-    reviewer = ("reviewer " <>) . reviewerIdText
+    reviewer = ("reviewer " <>) . slotText
+    shardIds = Text.intercalate ", " . map shardIdText . toList
+    pathList = Text.unwords . map pathText . toList
+    -- A new shard's add assigning these paths.
+    shardAdd paths =
+        Text.unwords
+            ( [ "state shard add"
+              , slot IdSlot
+              , "--title"
+              , slot TitleSlot
+              , "--why"
+              , slot WhySlot
+              ]
+                <> ["--assign " <> Artifact.shellWord (pathText path) | path <- toList paths]
+            )
     requirementIds = Text.unwords . map Requirement.requirementIdText . toList
     {- One group of every live requirement is a partition within any cap: the
     plan step records it, so a run elsewhere is moved there first. -}
     regroupFix live =
         atStep
+            at
             reviewPlanDone
             ( recordPlan
                 [ Text.intercalate "," (map Requirement.requirementIdText live) | not (null live)
@@ -2904,11 +3064,10 @@ explain g fuel at = \case
                             then "no requirement is live: no group; with the switches it had"
                             else "one group of every live requirement; with the switches it had"
                         )
-    recordPlan groups event =
-        Text.unwords (["state record", eventText event, slot TierSlot] <> groups)
     -- Every finding named decided, at the triage, so a run elsewhere is moved there first.
     decideFix fids =
         atStep
+            at
             triageDone
             ( \event ->
                 Text.unwords
@@ -2919,20 +3078,7 @@ explain g fuel at = \case
                     )
             )
             `commented` "each kept with a severity or dropped with a reason, as the triage step's task says; with the --row and --verdict flags it had"
-    {- The line that records this outcome of a review run's step, at that
-    step: a run elsewhere is moved there first. -}
-    atStep done line =
-        Text.intercalate
-            " && "
-            ([override (stateNameText event.step) | not atIt] <> [line event])
-      where
-        (event, atIt) = case at of
-            At place ->
-                let scoped = qualifyEvent place.scope done
-                 in (scoped, placeName place == scoped.step)
-            Out -> (done, False)
-            Exit -> (done, False)
-    reviewers = ("reviewers " <>) . Text.unwords . map reviewerIdText . toList
+    reviewers = ("reviewers " <>) . Text.unwords . map slotText . toList
     -- A reviewer's plan is the kernel's: its fix waits on the review, but a group's reviewer is dropped.
     reviewerRefused = \case
         Reviewer.KeptLocked one ->
@@ -3008,7 +3154,7 @@ explain g fuel at = \case
                     ("the hand-back of " <> reviewer one)
                     ("no worker of version " <> versionText v <> " was sent")
                     ( "state reviewer spawned "
-                        <> reviewerIdText one
+                        <> slotText one
                             `commented` "if its spawn went unrecorded"
                     )
     slice = Slice.sliceText
@@ -3119,6 +3265,29 @@ explain g fuel at = \case
                     <> sliceIdText one `commented` "if the plan no longer needs it"
                ]
 
+{- | The line that records this outcome of a review run's step, at that
+step, scoped as the run stands: a run elsewhere is moved there first.
+-}
+atStep :: Node -> EventName -> (EventName -> Text) -> Text
+atStep at done line =
+    Text.intercalate
+        " && "
+        ([override (stateNameText event.step) | not (atStepOf done at)] <> [line event])
+  where
+    event = case at of
+        At place -> qualifyEvent place.scope done
+        Out -> done
+        Exit -> done
+
+-- | The move to this state, outside the graph's edges.
+override :: Text -> Text
+override state = "state override " <> state <> " " <> slot WhySlot
+
+-- | The record of this plan step's outcome at a tier, then its requirement groups.
+recordPlan :: [Text] -> EventName -> Text
+recordPlan groups event =
+    Text.unwords (["state record", eventText event, slot TierSlot] <> groups)
+
 -- | The fix lines, or with none @state next@, saying why.
 orNext :: Text -> [Text] -> NonEmpty Text
 orNext none = fromMaybe (pure (goOn `commented` none)) . nonEmpty
@@ -3215,6 +3384,11 @@ refusalCode =
                 Log.ShardTaken {} -> "shard_id_taken"
                 Log.UnknownShard {} -> "unknown_shard"
                 Log.MixedShards -> "mixed_shards"
+                Log.ShardNeeded {} -> "shard_needed"
+                Log.ShardReviewed {} -> "shard_reviewed"
+                Log.Unassigned {} -> "unassigned_files"
+                Log.Unmatched {} -> "unmatched_paths"
+                Log.SeamsLacks {} -> "seams_lacks"
                 Log.GatheredTwice {} -> "gathered_twice"
                 Log.GatherIncomplete {} -> "gather_incomplete"
                 Log.NotThisRound {} -> "not_this_round"
@@ -3250,6 +3424,8 @@ refusalCode =
             SqlNotOneStatement -> "sql_not_one_statement"
             SqlError {} -> "sql_error"
         ReReviewLeft {} -> "re_review_left"
+        ReviewersPastCap {} -> "reviewers_past_cap"
+        ShardOutsidePlan -> "shard_outside_plan"
 
 {- | The code of a work graph's refusal: an edit of the plan's names the
 kind (@task_cycle@, @slice_cycle@), a worker's is alike for every kind.

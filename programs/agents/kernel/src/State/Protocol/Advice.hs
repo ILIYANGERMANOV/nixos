@@ -147,6 +147,8 @@ import State.Protocol.Record (
     goneCommand,
     recordCommand,
     recordOption,
+    shardAddUsage,
+    shardDropUsage,
     sliceAddUsage,
     slotName,
     spawnChildOption,
@@ -154,16 +156,13 @@ import State.Protocol.Record (
 import State.Protocol.Relay (childLeadRoom)
 import State.Protocol.Relay qualified as Relay
 import State.Requirement.Id (requirementIdText)
-import State.Review.Reviewer (
-    ReviewerId,
-    reviewerId,
-    reviewerIdText,
- )
 import State.Review.Seed (
     Tier (Code),
     Triviality (Trivial),
     sweptAlone,
  )
+import State.Review.Slot (placedSlot, slotText)
+import State.Review.Slot qualified as Slot
 import State.Role (
     RoleDef (..),
     SkipHere (..),
@@ -266,7 +265,7 @@ import State.Run.Fold (
     upward,
     usedUp,
  )
-import State.Run.Id (sliceIdText)
+import State.Run.Id (seamsShard, shardIdText, sliceIdText)
 import State.Run.Work (ChildRun (..), Work (..))
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer (ReviewerWork)
@@ -567,7 +566,7 @@ ciWaitCommand :: Text
 ciWaitCommand = "pr-ci-wait"
 
 -- | What a spawned worker takes: a task of the 10x's breakdown, or a slice of the engineer's plan.
-data Assignment = ForTask TaskId | ForSlice SliceId | ForReviewer ReviewerId
+data Assignment = ForTask TaskId | ForSlice SliceId | ForReviewer Slot.Slot
     deriving stock (Eq, Show)
 
 -- | What a run names at its end, by its flow: 'endRefs' renders it.
@@ -1415,9 +1414,8 @@ atReviewers fuel work = case reviewersAtOnce fuel work of
 -- | A spawn of each reviewer that takes a worker now, in the plan's order: parallel spans.
 reviewersAtOnce :: Category.Fuel -> ReviewerWork -> [Action]
 reviewersAtOnce fuel work =
-    [ Spawn (Reviewer.roleOf id') (Just (ForReviewer id'))
-    | reviewer <- Reviewer.sendable fuel work
-    , let id' = reviewerId reviewer
+    [ Spawn (Reviewer.roleOf slot.reviewer) (Just (ForReviewer slot))
+    | slot <- map placedSlot (Reviewer.sendable fuel work)
     ]
 
 {- | What the lead does at once at the slices' await, in the plan's order: pipe
@@ -1939,7 +1937,7 @@ assignmentId :: Assignment -> Text
 assignmentId = \case
     ForTask task -> taskIdText task
     ForSlice slice -> sliceIdText slice
-    ForReviewer reviewer -> reviewerIdText reviewer
+    ForReviewer slot -> slotText slot
 
 {- | Whether a spawn may run in the background where the interface can. A
 reviewer runs in the foreground: its review-lead is often a subagent, and a
@@ -1967,7 +1965,7 @@ handbackCommand :: AgentRole -> WorkerNode -> Text
 handbackCommand role node =
     "state handback " <> roleText role <> case node of
         OnSlice slice -> " --slice " <> sliceIdText slice
-        OnReviewer reviewer -> " --reviewer " <> reviewerIdText reviewer
+        OnReviewer slot -> " --reviewer " <> slotText slot
         OnNoNode -> ""
 
 -- | A worker as the advice names it: its role, then 'workerName'.
@@ -1981,7 +1979,7 @@ knows no agent id.
 workerName :: Worker -> Text
 workerName worker = case worker.node of
     OnSlice slice -> "on slice " <> sliceIdText slice
-    OnReviewer reviewer -> "for reviewer " <> reviewerIdText reviewer
+    OnReviewer slot -> "for reviewer " <> slotText slot
     OnNoNode -> "(spawned at event " <> tshow worker.spawnedAt <> ")"
 
 {- | The advice as its first line, for this principal and interface: the only
@@ -2347,7 +2345,9 @@ atLine steps g state action more = case state.at of
                        ]
     At place
         | place.name == stepName ReviewPlanS ->
-            stepLines place (reviewsLines state.start.flow <> seededLines (fuelOf state))
+            stepLines
+                place
+                (reviewsLines state.start.flow <> seededLines (fuelOf state) <> shardsLines)
         | place.name == reviewersAwait ->
             atPlace
                 place
@@ -2471,6 +2471,20 @@ seededLines fuel =
         : [ "a trivial diff at Low is swept alone: record no group; no reviewer runs and you judge every requirement"
           | sweptAlone fuel (Code Trivial)
           ]
+
+{- | How a review splits its diff, at @review_plan@, and the laws its plan
+keeps ("State.Review.Log.planHolds").
+-}
+shardsLines :: [Text]
+shardsLines =
+    [ "shard the diff by context: " <> shardAddUsage
+    , "no shard reviews it whole; every picked lane reviews every shard; every changed file but a generated one is in a shard"
+    , "two or more shards end with shard "
+        <> shardIdText seamsShard
+        <> ", after every other; "
+        <> shardDropUsage
+        <> " takes one back"
+    ]
 
 {- | The one line that says how to record by hand what a hook missed: the
 worker's spawn when the step names the command that records it, then its

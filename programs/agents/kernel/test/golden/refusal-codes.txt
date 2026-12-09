@@ -69,6 +69,11 @@ finding_id_taken
 shard_id_taken
 unknown_shard
 mixed_shards
+shard_needed
+shard_reviewed
+unassigned_files
+unmatched_paths
+seams_lacks
 gathered_twice
 gather_incomplete
 not_this_round
@@ -101,3 +106,5 @@ sql_not_read_only
 sql_not_one_statement
 sql_error
 re_review_left
+reviewers_past_cap
+shard_outside_plan

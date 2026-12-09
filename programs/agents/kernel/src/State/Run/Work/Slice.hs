@@ -64,8 +64,10 @@ import State.Run.Work (
     Closed (..),
     Edit (..),
     Ending (..),
+    InFlight (..),
     Kind (..),
     Life (..),
+    Releases (..),
     Revision (..),
     Settling (..),
     SpanRefusal (SpanGraph),
@@ -94,6 +96,7 @@ kind =
             AsSpan
                 { successors = PerFuel {low = 3, balanced = 6, max = 20}
                 , perPlan = PerFuel {low = 8, balanced = 20, max = Work.perPlanAtMax}
+                , inFlight = Unbounded
                 }
         , key = (.id)
         , after = (.deps)
@@ -104,6 +107,7 @@ kind =
         , settles = \(Merged _) -> OnceIdle
         , finishedAs = Awaited
         , enables = \(Merged _) -> True
+        , releases = OnDone
         , seed = []
         , retries = PerFuel {low = 1, balanced = 2, max = 5}
         }

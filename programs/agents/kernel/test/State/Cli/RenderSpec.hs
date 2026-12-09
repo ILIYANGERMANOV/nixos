@@ -103,6 +103,7 @@ spec = describe "State.Cli.Render" $ do
                                    , "Reviewers per plan"
                                    , "Retries per reviewer"
                                    , "Successors per reviewer"
+                                   , "Reviewers in flight"
                                    , "Requirement groups"
                                    , "Review agents"
                                    , "Full review of a fix to"

@@ -128,6 +128,7 @@ effectOf = \case
     ReviewerMoved _ _ -> Works
     ReviewGathered _ _ -> Works
     ShardPlanned _ -> Works
+    ShardDropped _ -> Works
     FileReviewed {} -> Works
     FindingRaised _ _ -> Works
     FindingTriaged _ _ -> Works

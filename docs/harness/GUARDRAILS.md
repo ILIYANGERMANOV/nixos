@@ -72,16 +72,17 @@ The caps by Fuel:
 | Slices per plan | 8 | 20 | 100 | one more add is refused |
 | Retries per slice | 1 | 2 | 5 | a new spawn after a failed or stopped worker is refused |
 | Successors per slice | 3 | 6 | 20 | a new spawn after an unfinished hand-back is refused |
-| Reviewers per plan | 7 | 10 | 100 | one more add is refused |
+| Reviewers per plan | 8 | 24 | 60 | a `review_plan.done` planting more slots (reviewer x shard) is refused; replay never refuses an old log |
 | Retries per reviewer | 1 | 1 | 2 | as for a slice |
 | Successors per reviewer | 1 | 2 | 3 | as for a slice |
+| Reviewers in flight | 16 | 16 | 16 | the advice spawns no more; a spawn by hand is still recorded |
 | Requirement groups | 1 | 4 | all | a `review_plan.done` with more groups is refused |
 
 They sit in each kind of work, under
 [`Run/Work/`](../../programs/agents/kernel/src/State/Run/Work), and the
 groups cap in [`Requirement.hs`](../../programs/agents/kernel/src/State/Requirement.hs).
 
-Every cap refuses the spend past it, whatever its mode
+Every cap but the in-flight one refuses the spend past it, whatever its mode
 ([`spend`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Run/Fold.hs#L1285)).
 The mode ([`AtCap`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Category/Meter.hs#L72))
 only picks what the advice offers at the used-up step

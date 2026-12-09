@@ -108,10 +108,12 @@ library
     State.Review.Gather
     State.Review.Handback
     State.Review.Log
+    State.Review.Packet
     State.Review.Render
     State.Review.Report
     State.Review.Reviewer
     State.Review.Seed
+    State.Review.Slot
     State.Role
     State.Run.Ask
     State.Run.Codec
@@ -280,6 +282,7 @@ test-suite state-test
     State.Review.GatherSpec
     State.Review.HandbackSpec
     State.Review.LogSpec
+    State.Review.PacketSpec
     State.Review.RenderSpec
     State.Review.ReportSpec
     State.Review.ReviewerSpec

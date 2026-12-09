@@ -104,7 +104,7 @@ import State.Artifact (
  )
 import State.Category.Flow (ScopePath)
 import State.Category.Fuel (Fuel, unrecorded)
-import State.Category.Graph (Node (..), OpenGraph (..), Place (..))
+import State.Category.Graph (Node (..), OpenGraph (..), Place (..), atStepOf)
 import State.Category.Step (StateName, stateNameText, stepName)
 import State.Cli.Command (
     Block (..),
@@ -303,6 +303,7 @@ import State.Protocol.Record (
     commented,
     failedHandback,
     recordGone,
+    reviewPlanDone,
  )
 import State.Protocol.Relay (ContextLimits)
 import State.Protocol.Relay qualified as Relay
@@ -312,8 +313,9 @@ import State.Review.Gather qualified as Gather
 import State.Review.Handback (exampleBlock, renderBlock)
 import State.Review.Log qualified as ReviewLog
 import State.Review.Report qualified as Review
-import State.Review.Reviewer (ReviewerId, reviewerIdText)
 import State.Review.Seed (Tiered (..), lockedNames, lockedReviewers)
+import State.Review.Slot (slotText)
+import State.Review.Slot qualified as Review
 import State.Role (RoleDef (..), graphOf)
 import State.Role qualified as Role
 import State.Run.Ask (
@@ -399,7 +401,13 @@ import State.Run.Fold (
 import State.Run.Fold qualified as Fold
 import State.Run.Gap (Evidence (..), GapArea (..))
 import State.Run.Gap qualified as Gap
-import State.Run.Id (EventRef (..), digestOf, eventRefText, numberedText)
+import State.Run.Id (
+    EventRef (..),
+    digestOf,
+    eventRefText,
+    numberedText,
+    shardIdText,
+ )
 import State.Run.Job (Found (..))
 import State.Run.Job qualified as Job
 import State.Run.Lifecycle (statusName)
@@ -951,7 +959,7 @@ ends that reviewer's worker by its token, a findings table with none as
 @READY@ ('handbackWord'), and keeps the text on the event. One the hook or
 the lead recorded already logs nothing.
 -}
-reviewerHandback :: RunState -> ReviewerId -> Text -> Plan
+reviewerHandback :: RunState -> Review.Slot -> Text -> Plan
 reviewerHandback state reviewer message
     | Reviewer.holds (Fold.fuelOf state) reviewer move state.reviewers =
         reviewerAlready reviewer move
@@ -1587,19 +1595,24 @@ runAnswer steps call found want = case want of
                         | Just role <- [spawned]
                         , event <- spawnedAt steps run.g run.state.at role
                         ]
-                 in case commit
-                        stamp
-                        run
-                        (opening <> spanStarted run parent spawn <> sliceSent run spawn) of
-                        -- A refused opening (a budget used up) or slice's worker still records its span: the agent runs either way.
-                        Left refusal ->
-                            ( either
-                                (const [])
-                                (map (.envelope) . fst)
-                                (commit stamp run (spanStarted run parent spawn))
-                            , failureText "spawn" (explainIn run.g run.state refusal)
-                            )
-                        Right (written, after) ->
+                    spanAlone refusal =
+                        ( either
+                            (const [])
+                            (map (.envelope) . fst)
+                            (commit stamp run (spanStarted run parent spawn))
+                        , failureText "spawn" (explainIn run.g run.state refusal)
+                        )
+                 in case ( reviewerUnplanned run spawn
+                         , commit
+                            stamp
+                            run
+                            (opening <> spanStarted run parent spawn <> sliceSent run spawn)
+                         ) of
+                        {- A refused opening (a budget used up), slice's worker or
+                        reviewer's slot still records its span: the agent runs either way. -}
+                        (Just refusal, _) -> spanAlone refusal
+                        (Nothing, Left refusal) -> spanAlone refusal
+                        (Nothing, Right (written, after)) ->
                             let opened = take (length opening) written
                                 (new, action, out) = adviceOf steps facts told Nothing stamp after
                                 warning = case (action, spawned) of
@@ -1778,6 +1791,16 @@ runAnswer steps call found want = case want of
                     )
         , not (Slice.holds (Fold.fuelOf run.state) slice sent run.state.slices)
         ]
+    {- A reviewer briefed for a slot the run's plan lacks, refused as it is
+    recorded: the fold skips such a span, so the lead would never learn its
+    brief names no slot. -}
+    reviewerUnplanned run spawn =
+        listToMaybe
+            [ Fold.ReviewerRefused refusal
+            | Just started <- [spawn]
+            , Just slot <- [Reviewer.briefSlot (familyOf steps started.role) started.brief]
+            , Just refusal <- [Reviewer.unplanned slot run.state.reviewers]
+            ]
     -- The caller's own span is the parent only in this run: a span names none of another.
     spanStarted run parent spawn =
         [ ( spanStartedSource run.state.run started.toolCall
@@ -3349,13 +3372,24 @@ heldAlready move =
     Plan [] (\_ _ -> printed (move <> " already: nothing written\n" <> nextLine))
 
 -- | A reviewer's move that holds already, recorded by a hook and the lead both: it logs nothing.
-reviewerAlready :: ReviewerId -> ReviewerMove -> Plan
+reviewerAlready :: Review.Slot -> ReviewerMove -> Plan
 reviewerAlready reviewer move =
-    heldAlready ("reviewer " <> reviewerIdText reviewer <> " " <> moveText)
+    heldAlready ("reviewer " <> slotText reviewer <> " " <> moveText)
   where
     moveText = case move of
         ReviewerSent -> "spawned"
         ReviewerHandedBack word _ -> "handed back " <> Codec.tokenWordName word
+
+{- | Why a @review_plan.done@ planting these reviewers is refused: its plan
+of shards breaks a law ('ReviewLog.planHolds'), or its plants leave more
+live reviewers than the cap at the run's Fuel.
+-}
+planRefusal :: RunState -> [Event] -> Maybe CommandRefusal
+planRefusal state planted = case ReviewLog.planHolds state.review of
+    Left broken -> Just (FoldRefused (Fold.ReviewRefused broken))
+    Right () ->
+        ReviewersPastCap
+            <$> Reviewer.pastCap (Fold.fuelOf state) planted state.reviewers
 
 -- | A slice's move as @state slice@ spells it, its version after a spawn.
 sliceMoveText :: SliceMove -> Text
@@ -3394,6 +3428,14 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
         | ParentLog _ <- reviewing -> Left (Told parentsRequirements)
     Record (Plain (RequirementDropped _))
         | ParentLog _ <- reviewing -> Left (Told parentsRequirements)
+    -- A review's shards are planned at its plan step, before their reviewers are planted.
+    Record (Plain (ShardPlanned _))
+        | not (atStepOf reviewPlanDone state.at) -> Left (Refusing ShardOutsidePlan)
+    Record (Plain (ShardDropped _))
+        | not (atStepOf reviewPlanDone state.at) -> Left (Refusing ShardOutsidePlan)
+    Record (Plain (ShardDropped shard))
+        | Map.notMember shard state.review.plan ->
+            Right (heldAlready ("shard " <> shardIdText shard <> " dropped"))
     -- The same merge again: its goal holds, so nothing is logged and voiding the merge undoes it.
     Record (MovesTask task moved)
         | Fold.holdsAlready state task moved ->
@@ -3457,6 +3499,10 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
             (Right (), rid : more) -> Left (Refusing (ReReviewLeft (rid :| more)))
             (Right (), []) -> Right ()
             (Left _, _) -> Right ()
+        let plants = Fold.plantedBy g state n event
+            planted = fromMaybe [] plants
+        -- The plan's laws and cap are the command's: the fold takes any plan, so every log replays.
+        maybe (Right ()) (Left . Refusing) (planRefusal state =<< plants)
         {- The file registered first, then the reviewers the outcome plants,
         then the outcome that names the file: the reviewers' await it leads
         to finds them, or it would pass at once. Only @review_plan.done@
@@ -3468,7 +3514,7 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
         Right
             ( Plan
                 ( registered
-                    <> Fold.plantedBy g state n event
+                    <> planted
                     <> Fold.gatheredBy kept n event
                     <> decisionsOf recording
                     <> [event]

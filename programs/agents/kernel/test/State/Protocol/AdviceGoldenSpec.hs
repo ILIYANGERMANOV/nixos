@@ -50,6 +50,7 @@ import State.Review.Seed (
     Tiered (..),
     Triviality (..),
  )
+import State.Review.Slot (wholeDiff)
 import State.Run.Ask (Kind (..), QId (..), Question (..))
 import State.Run.Event (
     AgentRole (..),
@@ -213,8 +214,8 @@ spec = describe "the advice at every state" $ do
                         )
                         :| [ fuelSet Balanced
                            , Overridden (StateName "review_plan") "the sources are gathered"
-                           , ReviewerPlanted (Locked (Blockers Standard))
-                           , ReviewerPlanted (Grouped 1 (requirementId 1 :| []))
+                           , ReviewerPlanted (wholeDiff (Locked (Blockers Standard)))
+                           , ReviewerPlanted (wholeDiff (Grouped 1 (requirementId 1 :| [])))
                            , Took
                                 mempty
                                 ( outcome
