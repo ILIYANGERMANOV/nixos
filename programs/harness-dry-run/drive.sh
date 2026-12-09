@@ -1,5 +1,6 @@
 # shellcheck shell=bash disable=SC2154 # run, harness, max_turns, max_wakes and the token limits are set by harness-dry-run.sh
-# The driver of a flow's engineer or 10x run. It starts one `claude -p`
+# The driver of a flow's root run, such as an engineer, 10x or review run.
+# It starts one `claude -p`
 # session, then, each time a session ends, wakes the run the way a person and
 # CI would, until the root run ends or the wakes run out. A `-p` session ends
 # with its turn, so nothing else would ever wake it. Each session's result JSON
@@ -78,9 +79,20 @@ limits_for() {
   esac
 }
 
+# The run's cost in USD over the session result files $@, in session order:
+# each session id's last total_cost_usd, summed, since a resumed session's
+# figure already holds its earlier spend.
+run_cost() {
+  jq -s 'group_by(.session_id) | map(last.total_cost_usd // 0) | add // 0' "$@"
+}
+
 # The Continue answers in a row at the same root facts after which the run
 # is stuck: the driver stops it as failed rather than answer forever.
 max_continues=3
+
+# The root role every session of the run starts as, such as
+# (--agent review-lead); none by default.
+agent=()
 
 # Runs the run from prompt $2 in dir $1 until wake says stop, then prints the
 # totals. With $3 true the limits watcher runs beside it. Never fails on a
@@ -88,7 +100,7 @@ max_continues=3
 # past max_continues.
 drive() {
   local cwd=$1 decision facts record status awaiting step pr_url unapproved urls watcher wakes=0
-  local continued=0 continued_on="" stuck=false
+  local continued=0 continued_on="" stuck=false results cost
   sessions=0 api_ms=0 denials=0
   mkdir -p "$run/sessions" "$run/relay/ended"
   if [[ $3 == true ]]; then
@@ -130,7 +142,10 @@ drive() {
     esac
   done
   [[ -z ${watcher-} ]] || stop_watcher "$watcher"
-  echo "harness-dry-run: $sessions sessions, $wakes wakes, $((api_ms / 1000))s in sessions, ${SECONDS}s in total, $denials auto-mode denials" >&2
+  mapfile -t results < <(seq -f "$run/sessions/%g.json" "$sessions")
+  cost=$(run_cost "${results[@]}")
+  printf 'harness-dry-run: %s sessions, %s wakes, %ss in sessions, %ss in total, %s auto-mode denials, %.2f USD\n' \
+    "$sessions" "$wakes" "$((api_ms / 1000))" "$SECONDS" "$denials" "$cost" >&2
   [[ $stuck == false ]]
 }
 
@@ -271,7 +286,7 @@ session() {
   out="$run/sessions/$sessions.json"
   echo "harness-dry-run: session $sessions in $dir: $prompt" >&2
   # shellcheck disable=SC2310 # a failed session is reported, never fatal: verify judges the run
-  (cd "$dir" && in_world "$harness/bin/claude-kategory" --model haiku "${resume[@]}" -p "$prompt" \
+  (cd "$dir" && in_world "$harness/bin/claude-kategory" --model haiku "${agent[@]}" "${resume[@]}" -p "$prompt" \
     --permission-mode auto --max-turns "$max_turns" --output-format json 9>&-) </dev/null >"$out" || code=$?
   sid=$(jq -r .session_id "$out")
   api_ms=$((api_ms + $(jq .duration_ms "$out")))
