@@ -847,35 +847,36 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     =<< hook world "handback" (handedBackBy "blockers-reviewer" "a1" "READY no block")
             again <- leadHandsBack world "blockers" "READY no block"
 
-            map (Text.takeWhile (/= ':')) again
-                `shouldBe` [ "reviewer blockers has no worker running, its last hand-back rejected"
-                           , "spawn the retry state next names, never pipe it again"
-                           , "next"
+            again
+                `shouldBe` [ "reviewer blockers has no worker running, its last hand-back rejected: The block has no `## Coverage` line. Under `## Coverage`, write each file you read as its repo path, one per line, with no bullet or backticks."
+                           , "spawn the retry state next names, never pipe it again: nothing written"
+                           , "next: state next"
                            ]
 
         it
-            "refuse a hand-back of another word once the worker ended, with no spawn to record" $ \world -> do
-            grouped world
-            spawnReviewer world "a1" "blockers"
-            _ <-
-                succeeded
-                    =<< hook
+            "refuse a hand-back of another word once the worker ended, with no spawn to record"
+            $ \world -> do
+                grouped world
+                spawnReviewer world "a1" "blockers"
+                _ <-
+                    succeeded
+                        =<< hook
+                            world
+                            "handback"
+                            (handedBackBy "blockers-reviewer" "a1" (cleanReview "blockers"))
+                ran <-
+                    stateIn
                         world
-                        "handback"
-                        (handedBackBy "blockers-reviewer" "a1" (cleanReview "blockers"))
-            ran <-
-                stateIn
-                    world
-                    "READY no block"
-                    ["handback", reviewerRole "blockers", "--reviewer", "blockers"]
+                        "READY no block"
+                        ["handback", reviewerRole "blockers", "--reviewer", "blockers"]
 
-            (ran.code, ran.err)
-                `shouldBe` ( 2
-                           ,
-                               [ "state handback: the hand-back of reviewer blockers - its worker of version v1 ended already"
-                               , "fix: state next  # its hand-back is recorded: do what the kernel says next"
-                               ]
-                           )
+                (ran.code, ran.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state handback: the hand-back of reviewer blockers - its worker of version v1 ended already"
+                                   , "fix: state next  # its hand-back is recorded: do what the kernel says next"
+                                   ]
+                               )
 
         it "log a hand-back once, the lead's first: the hook's end of its span is taken" $ \world -> do
             grouped world
