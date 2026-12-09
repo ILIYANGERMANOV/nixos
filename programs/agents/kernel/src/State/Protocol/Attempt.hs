@@ -141,9 +141,7 @@ reportError ctx message = case settle ctx (const Nothing) message of
     Accepted _ _ (bullet : _) ->
         Just
             ( knownNonBlank
-                ( renderBlockError
-                    (MalformedLine Findings (Text.strip (Text.takeWhile (/= '\n') bullet)))
-                )
+                (renderBlockError (MalformedLine Findings (Text.strip (Text.takeWhile (/= '\n') bullet))))
             )
 
 {- | The block as events: each file read, each finding under its fresh id in

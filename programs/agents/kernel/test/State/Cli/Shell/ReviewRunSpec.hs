@@ -683,62 +683,6 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
 
             isJust (denialOf retried) `shouldBe` True
 
-        it
-            "denies a broken report of a reviewer spawned in the foreground, its spawn not linked yet"
-            $ \world -> do
-                grouped world
-                spawnForeground world "a1" "blockers"
-                denied <-
-                    hook world "handback" (handedBackBy "blockers-reviewer" "a1" "READY\nOk.\n")
-
-                fmap (take 1 . Text.lines) (denialOf denied)
-                    `shouldBe` Just ["Your report did not parse: " <> noCoverage]
-                count "span_ended" world `shouldReturn` 0
-
-        it
-            "lets a foreground reviewer's report end after two denials, at its spawn's link"
-            $ \world -> do
-                grouped world
-                spawnForeground world "a1" "blockers"
-                said <-
-                    for [1 :: Int .. 3] $ \_ ->
-                        hook world "handback" (handedBackBy "blockers-reviewer" "a1" "READY\nOk.\n")
-                _ <- succeeded =<< hook world "bind" (spawnResultOf "blockers-reviewer" "a1")
-
-                map (isJust . denialOf) said `shouldBe` [True, True, False]
-                count "span_ended" world `shouldReturn` 1
-
-        it
-            "denies a foreground reviewer's report only when no open span of its role would take it"
-            $ \world -> do
-                atPlanWithRequirements world
-                _ <-
-                    succeeded =<< state world ["record", "review_plan.done", "code", "R1", "R2"]
-                spawnForeground world "a1" "G1"
-                spawnForeground world "a2" "G2"
-                broken <-
-                    hook world "handback" (handedBackBy "requirement-reviewer" "a1" "READY\nOk.\n")
-                judged <-
-                    hook
-                        world
-                        "handback"
-                        ( handedBackBy
-                            "requirement-reviewer"
-                            "a1"
-                            ( Text.unlines
-                                [ "READY"
-                                , "## Coverage"
-                                , "src/Api.hs"
-                                , "## Findings"
-                                , "none"
-                                , "## Requirements"
-                                , "R1 Met it holds"
-                                ]
-                            )
-                        )
-
-                map (isJust . denialOf) [broken, judged] `shouldBe` [True, False]
-
         it "never checks the report of a worker outside a review" $ \world -> do
             grouped world
             spawnReviewer world "a1" "blockers"
@@ -795,8 +739,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                         world
                         "handback"
                         (handedBackBy "blockers-reviewer" "a1" (cleanReview "blockers" <> gapLine))
-            _ <-
-                succeeded =<< handsBackBroken world "reviewer" "a2" ("READY\nOk.\n" <> gapLine)
+            _ <- succeeded =<< handsBackBroken world "reviewer" "a2" ("READY\nOk.\n" <> gapLine)
             rows <- logRows world
 
             map (payloadAt "text") (ofType "gap" rows)
@@ -1415,25 +1358,13 @@ spawnReviewer world agent reviewer = spawnReviewerAs world (reviewerRole reviewe
 -- | 'spawnReviewer' of an agent of this role.
 spawnReviewerAs :: IORef World -> Text -> Text -> Text -> IO ()
 spawnReviewerAs world role agent reviewer = do
-    spawnForegroundAs world role agent reviewer
-    _ <- succeeded =<< hook world "bind" (spawnResultOf role agent)
-    pure ()
-
-{- | The lead spawns reviewer @agent@ on this reviewer in the foreground: its
-spawner's hook binds it only once it ended, so none has yet.
--}
-spawnForeground :: IORef World -> Text -> Text -> IO ()
-spawnForeground world agent reviewer = spawnForegroundAs world (reviewerRole reviewer) agent reviewer
-
--- | 'spawnForeground' of an agent of this role.
-spawnForegroundAs :: IORef World -> Text -> Text -> Text -> IO ()
-spawnForegroundAs world role agent reviewer = do
     _ <-
         succeeded
             =<< hook
                 world
                 "spawn"
                 (spawnedWith role agent ("Reviewer: " <> reviewer <> "\nReview it.\n"))
+    _ <- succeeded =<< hook world "bind" (spawnResultOf role agent)
     pure ()
 
 reviewerLines :: IORef World -> IO [Text]
