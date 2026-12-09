@@ -16,8 +16,9 @@
 # origin.git as GitHub does. `pr review --approve` is refused, as GitHub
 # refuses an author's self-approval, unless HARNESS_DRY_RUN_AS_OWNER=1 says
 # the repo's owner calls. `api` answers a compare, a commit's check-runs, a
-# PR's commits and files, the branches and the default branch's root contents, all GET.
-# It also lists a PR's reviews, and creates one by a POST of the JSON body
+# PR's commits and files, the branches and the default branch's root
+# contents, all GET. It also lists a PR's reviews, and creates one by a POST
+# of the JSON body
 # --input names, as github-actions[bot]: a create-review's comments become
 # review threads. A seeded file review-422 in the state dir fails the next
 # create-review as GitHub refuses an unresolvable line, HTTP 422, and is
@@ -208,9 +209,10 @@ wrote() {
 }
 
 # Sets target, fields, jq_filter, title, body, base, head, draft, log, squash,
-# match, approve, name_only, on_branch, on_commit, limit, method and input from the flags
-# the faked calls share, after the words naming the call. A flag none of
-# them knows, or an api-only flag on another call, is no fake.
+# match, approve, name_only, on_branch, on_commit, limit, method and input
+# from the flags the faked calls share, after the words naming the call. A
+# flag none of them knows goes to unknown_flag. An api-only flag on another
+# call is no fake.
 parse_flags() {
   local call=("$@")
   # api's one positional word, its endpoint, may come after its flags, so

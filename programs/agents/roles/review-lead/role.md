@@ -199,10 +199,10 @@ change is for, in two or three sentences of your own.
    `gh issue view <number>` for each linked issue. A run adds each with
    `--source plan` for your prompt's, else `pr_body` or `linked_issue`,
    then runs `state requirements > <notes>/requirements.md`, `<notes>`
-   the run's notes directory. Under
-   `--parent` the parent's are already the run's: add none, write the
-   file, then append the assumptions your prompt names. Without a run, write them to `$D/requirements.md`, numbered R1,
-   R2 and on.
+   the run's notes directory. Under `--parent` the parent's are already
+   the run's: add none, write the file, then append the assumptions your
+   prompt names. Without a run, write them to `$D/requirements.md`,
+   numbered R1, R2 and on.
 6. **Groups.** Logically related requirements share one requirement agent;
    unrelated ones get their own, within your Requirement groups row. A
    group is STANDARD; mark one DEEP only if it is critical **and** only
