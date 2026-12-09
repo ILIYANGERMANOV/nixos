@@ -6,6 +6,8 @@ load ../shell-check/test_helper
 
 # A repo on branch feat, pushed to a bare origin beside it.
 setup() {
+  # The repo is harness-dry-run/toy unless a test names one.
+  unset GH_REPO
   export HARNESS_DRY_RUN_GH_STATE="$BATS_TEST_TMPDIR/gh"
   mkdir -p "$HARNESS_DRY_RUN_GH_STATE"
   git init -q --bare "$BATS_TEST_TMPDIR/origin.git"
@@ -290,6 +292,25 @@ pass $(git rev-parse HEAD)" ]
 
   [ "$(cat "$HARNESS_DRY_RUN_GH_STATE/calls.log")" = 'issue create --title t
 pr view --json url' ]
+}
+
+@test "each write served and each call not served is logged to writes.log, a served read is not" {
+  gh pr create --title t --body b >/dev/null
+  gh pr view 1 --json url >/dev/null
+  gh pr edit 1 --body c >/dev/null
+  gh api repos/o/r/pulls/1/reviews >/dev/null
+  echo '{"event": "COMMENT", "body": "b"}' >request.json
+  gh api repos/o/r/pulls/1/reviews --input request.json >/dev/null
+  gh api repos/o/r/issues/1/comments -f body=b || true
+  gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: "t"}) { clientMutationId } }' || true
+  gh pr diff 1 || true
+
+  [ "$(cat "$HARNESS_DRY_RUN_GH_STATE/writes.log")" = 'pr create --title t --body b
+pr edit 1 --body c
+api repos/o/r/pulls/1/reviews --input request.json
+api repos/o/r/issues/1/comments -f body=b
+api graphql -f query=mutation { resolveReviewThread(input: {threadId: "t"}) { clientMutationId } }
+pr diff 1' ]
 }
 
 @test "a subcommand with no fake fails naming it" {
@@ -634,6 +655,14 @@ review_request() {
 
   [ "$status" -eq 1 ]
   [[ $stderr == *'no fake for `gh pr view --paginate`'* ]]
+}
+
+@test "with GH_REPO set, repo view and a PR's URL name that repo" {
+  export GH_REPO=o/r
+  gh pr create --title t --body b >/dev/null
+
+  [ "$(gh repo view --json nameWithOwner,url --jq '[.nameWithOwner, .url] | @tsv')" = $'o/r\thttps://github.com/o/r' ]
+  [ "$(gh pr view 1 --json url --jq .url)" = https://github.com/o/r/pull/1 ]
 }
 
 @test "repo view names the repo, its default branch and its URLs" {

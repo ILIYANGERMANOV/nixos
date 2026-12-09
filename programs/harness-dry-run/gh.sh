@@ -41,6 +41,10 @@
 #
 # Any other call or flag fails loudly: a flow that needs it has to teach it
 # here, never get a silent success.
+#
+# The repo is $GH_REPO, as gh reads it, else harness-dry-run/toy. Each write
+# served here, and each call not served, is also logged to writes.log, so a
+# flow that must not write can be checked: only a served read is known safe.
 
 dir=${HARNESS_DRY_RUN_GH_STATE:?"fake gh: HARNESS_DRY_RUN_GH_STATE is not set"}
 printf '%s\n' "$*" >>"$dir/calls.log"
@@ -49,7 +53,8 @@ prs="$dir/prs"
 # tab separated, the id being the line's number.
 runs="$dir/ci/runs.tsv"
 origin="$dir/../origin.git"
-repo=harness-dry-run/toy
+# gh's own variable for the repo a call means, OWNER/REPO.
+repo=${GH_REPO:-harness-dry-run/toy}
 runs_url="https://github.com/$repo/actions/runs"
 # The user, the repo's owner, as a review's author.
 owner=harness-dry-run
@@ -63,6 +68,7 @@ main() {
       ;;
     "pr create")
       parse_flags "$@"
+      wrote "$@"
       create
       ;;
     "pr list")
@@ -83,6 +89,7 @@ main() {
       parse_flags "$@"
       # Only a body edit is faked: no flow edits anything else yet.
       [[ -n $body && -z $title$base ]] || no_fake "$@"
+      wrote "$@"
       resolve_pr
       # shellcheck disable=SC2016 # a jq filter, $body is jq's
       update '.body = $body' --arg body "$body"
@@ -90,6 +97,7 @@ main() {
       ;;
     "pr ready")
       parse_flags "$@"
+      wrote "$@"
       resolve_pr
       update '.isDraft = false'
       ;;
@@ -97,12 +105,14 @@ main() {
       parse_flags "$@"
       # Only a squash pinned to the head read is faked, as the merge loop runs it.
       [[ $squash == true && -n $match ]] || no_fake "$@"
+      wrote "$@"
       resolve_pr
       merge
       ;;
     "pr review")
       parse_flags "$@"
       [[ $approve == true ]] || no_fake "$@"
+      wrote "$@"
       resolve_pr
       approve
       ;;
@@ -129,6 +139,7 @@ main() {
       ;;
     "run rerun")
       parse_flags "$@"
+      wrote "$@"
       resolve_run
       touch "$dir/ci/$id.rerun"
       echo "Requested rerun of run $id"
@@ -136,6 +147,7 @@ main() {
     "issue create")
       parse_flags "$@"
       [[ -z $target ]] || no_fake "$@"
+      wrote "$@"
       # No flow reads a created issue back, so none is stored: every one
       # is #1. The issues a Gather reads are seeded in issues/.
       echo "https://github.com/$repo/issues/1"
@@ -152,8 +164,13 @@ main() {
 }
 
 no_fake() {
+  wrote "$@"
   echo "fake gh: no fake for \`gh $*\`: teach programs/harness-dry-run/gh.sh" >&2
   exit 1
+}
+
+wrote() {
+  printf '%s\n' "$*" >>"$dir/writes.log"
 }
 
 # Sets target, fields, jq_filter, title, body, base, head, draft, log, squash,
@@ -471,6 +488,7 @@ api() {
       reviews
       ;;
     "POST repos/"*/*/pulls/*/reviews)
+      wrote "$@"
       rest_pr "$endpoint" /reviews
       create_review
       ;;
