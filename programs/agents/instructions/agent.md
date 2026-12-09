@@ -72,6 +72,7 @@ A full check (`just check`, the whole test suite) takes minutes. Spend it once.
   files, commit, and push if the branch is pushed. Then hand back a short
   note - files touched, decisions, what remains, how to verify - and stop.
   Your caller continues with a fresh agent briefed from that note.
+- A lead hands over at its handover limit instead, as `state-lead.md` says.
 
 ## Writing for people
 

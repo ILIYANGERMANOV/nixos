@@ -25,6 +25,10 @@ let
     # Every question is plain text, the turn's last (programs/agents), so the
     # user reads and answers it the same way on any host; a picker call fails.
     permissions.deny = [ "AskUserQuestion" ];
+    # Fork mode, on in an interactive session such as a relayed one, hides a
+    # subagent's run_in_background and sends its every spawn to the
+    # background, where the child dies at the subagent's hand-back.
+    env.CLAUDE_CODE_FORK_SUBAGENT = "0";
   };
 
   # Settings that keep a session from accidentally reading the secret files it

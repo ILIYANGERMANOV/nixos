@@ -14,8 +14,11 @@ GUARD = os.environ["CONTEXT_GUARD"]
 
 ENGINEER = Spawned(Agent(AgentId("e1"), Role("engineer")))
 NO_ROLE = Spawned(Agent(AgentId("n1"), None))
+REVIEW_LEAD = Spawned(Agent(AgentId("r1"), Role("review-lead")))
 WARNED = ContextSize(300_600, 298_600)
 STOPPED = ContextSize(600_600, 598_600)
+ENGINEER_WARNED = ContextSize(260_600, 258_600)
+ENGINEER_STOPPED = ContextSize(350_600, 348_600)
 
 # Want: what the notice holds. Given: the caller, the context before and after.
 NOTICE_CASES: list[Case[tuple[Caller, ContextSize], str]] = [
@@ -82,34 +85,34 @@ NOTICE_CASES: list[Case[tuple[Caller, ContextSize], str]] = [
         (LEAD, ContextSize(300_600, None)),
     ),
     (
-        "Context 260k",
-        "an engineer warns at 260k",
-        (ENGINEER, ContextSize(260_600, 258_600)),
+        "Context 260k: hand over now, the hard stop is 350k.",
+        "an engineer warns at 260k and names its hard stop",
+        (ENGINEER, ENGINEER_WARNED),
     ),
     (
-        "over the 350k",
-        "an engineer stops at 350k",
-        (ENGINEER, ContextSize(350_600, 348_600)),
+        "Context 350k, past the 350k hard stop: hand over now",
+        "an engineer stops at its 350k hard stop",
+        (ENGINEER, ENGINEER_STOPPED),
     ),
     (
         "hand back",
         "an engineer's stop says hand back",
-        (ENGINEER, ContextSize(350_600, 348_600)),
+        (ENGINEER, ENGINEER_STOPPED),
     ),
     (
         "`state handover --reason context",
         "an engineer's stop hands its run over before it hands back",
-        (ENGINEER, ContextSize(350_600, 348_600)),
+        (ENGINEER, ENGINEER_STOPPED),
     ),
     (
         "enter handover mode",
         "an engineer's stop enters handover mode",
-        (ENGINEER, ContextSize(350_600, 348_600)),
+        (ENGINEER, ENGINEER_STOPPED),
     ),
     (
         "enter handover mode",
         "an engineer's warning enters handover mode",
-        (ENGINEER, ContextSize(260_600, 258_600)),
+        (ENGINEER, ENGINEER_WARNED),
     ),
     (
         "commit, push and hand back naming it",
@@ -191,6 +194,106 @@ def test_notice(want: str, given: tuple[Caller, ContextSize]) -> None:
             raise AssertionError(f"no notice: {silent}")
 
 
+# Want: a word the notice leaves out. A lead says "hard stop", a worker "budget".
+ABSENT_CASES: list[Case[ContextSize, str]] = [
+    ("budget", "an engineer's warning never says budget", ENGINEER_WARNED),
+    ("budget", "an engineer's stop never says budget", ENGINEER_STOPPED),
+]
+
+
+@guard_cases(ABSENT_CASES)
+def test_engineer_notice_leaves_out(want: str, given: ContextSize) -> None:
+    match observe([GUARD], after_tool_event(given, ENGINEER)):
+        case Note(context=str(told)):
+            assert want not in told
+        case silent:
+            raise AssertionError(f"no notice: {silent}")
+
+
+HANDOVER_GOLDEN = (
+    "enter handover mode: follow the drain line `state next` prints, let the "
+    "agents at work hand back and record them, "
+    '`state note --topic <t> --tier core|useful|archive "<text>"` for what '
+    'matters, then `state handover --reason context --summary "<s>" '
+    '--next "<step>"`; refused, run each `fix:` line, then rerun it if no fix line did'
+)
+SUCCESSOR_GOLDEN = (
+    "A successor session then takes the run on by itself: end this session as "
+    "`state next` says, its line starts the successor. If none starts, tell the "
+    "user to run `/<role> resume <run>` in a fresh session."
+)
+OTHER_WARN_GOLDEN = (
+    "Context 220k, budget 300k: stop there. Until then, never run a check "
+    "over about 4 minutes yourself: commit, push and hand back naming it."
+)
+OTHER_STOP_GOLDEN = (
+    "Context 300k, over the 300k budget: stop now. Commit, push, hand back "
+    "a short note (files, decisions, what remains, how to verify); a fresh agent "
+    "continues."
+)
+
+# Frozen texts: changing the engineer's wording leaves these byte for byte.
+GOLDEN_CASES: list[Case[tuple[Caller, ContextSize], str]] = [
+    (
+        (
+            "Context 300k: hand over now, the hard stop is 600k. Commit and push. "
+            "Leading a `state` run: "
+        )
+        + HANDOVER_GOLDEN
+        + ". "
+        + SUCCESSOR_GOLDEN
+        + (
+            " Else note what remains in your notes dir: stop at 600k. Never run "
+            "a check over about 4 minutes yourself now."
+        ),
+        "the main lead's warning",
+        (LEAD, WARNED),
+    ),
+    (
+        (
+            "Context 600k, past the 600k hard stop: hand over now, never stop dead. "
+            "Commit and push. Leading a `state` run: "
+        )
+        + HANDOVER_GOLDEN
+        + ", unless it is recorded. "
+        + SUCCESSOR_GOLDEN
+        + (
+            " Else write a short note (files, decisions, what remains, how to "
+            "verify) to your notes dir and tell the user how to resume in a fresh "
+            "session."
+        ),
+        "the main lead's hard stop",
+        (LEAD, STOPPED),
+    ),
+    (
+        OTHER_WARN_GOLDEN,
+        "the review-lead's warning",
+        (REVIEW_LEAD, ContextSize(220_600, 218_600)),
+    ),
+    (
+        OTHER_STOP_GOLDEN,
+        "the review-lead's stop",
+        (REVIEW_LEAD, ContextSize(300_600, 298_600)),
+    ),
+    (
+        OTHER_WARN_GOLDEN,
+        "any other role's warning",
+        (SUBAGENT, ContextSize(220_600, 218_600)),
+    ),
+    (
+        OTHER_STOP_GOLDEN,
+        "any other role's stop",
+        (SUBAGENT, ContextSize(300_600, 298_600)),
+    ),
+]
+
+
+@guard_cases(GOLDEN_CASES)
+def test_notice_text(want: str, given: tuple[Caller, ContextSize]) -> None:
+    caller, context = given
+    assert observe([GUARD], after_tool_event(context, caller)) == Note(context=want)
+
+
 @guard_cases(SILENT_CASES)
 def test_silence(want: Note, given: tuple[Caller, ContextSize | None]) -> None:
     agent, context = given
@@ -234,7 +337,7 @@ def test_override_drops_a_role_it_does_not_name_to_other(tmp_path: Path) -> None
     event = after_tool_event(ContextSize(8_600, 7_000), ENGINEER)
     match observe([GUARD], event, overridden(limits)):
         case Note(context=str(told)):
-            assert "over the 8k budget" in told
+            assert "past the 8k hard stop" in told
         case silent:
             raise AssertionError(f"no notice: {silent}")
 
