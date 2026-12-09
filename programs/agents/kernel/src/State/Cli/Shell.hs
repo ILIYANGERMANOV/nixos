@@ -695,8 +695,8 @@ jobReply steps name input call job = case job of
                     maybe Quiet Deny <$> spawnHeld call.session run spawned toolCall
             Nothing -> maybe Quiet Deny <$> unboundGate call slot gate
     -- A reviewer checks its own report before it ends its span: one that does not parse is denied.
-    Asks want@(Hook.HandedBack message _ _ _) ->
-        reportDenied call message >>= maybe (asked want) (pure . Deny)
+    Asks want@(Hook.HandedBack message _ role _) ->
+        reportDenied steps call role message >>= maybe (asked want) (pure . Deny)
     Asks want -> asked want
     Binds bind ->
         callerBinding call >>= \(slot, bound) ->
@@ -723,24 +723,24 @@ selfChecks = 2
 it in place: it is a reviewer's whose span a hand-back may still end, its
 trailers or block do not parse ('Attempt.reportError'), and fewer than
 'selfChecks' hand-backs of its were denied, each counted in its slot
-('checkFile'). None for any other hand-back, one whose span is not linked
-yet, or once the checks are spent.
+('checkFile'). None for any other hand-back, or once the checks are spent.
 -}
-reportDenied :: (Shell es) => Call -> Text -> Eff es (Maybe Text)
-reportDenied call message =
+reportDenied ::
+    (Shell es) => Steps -> Call -> AgentRole -> Text -> Eff es (Maybe Text)
+reportDenied steps call role message =
     slotFor call.session (keyOf call.agent) >>= \case
         Nothing -> pure Nothing
         Just at -> do
             denied <-
                 maybe 0 (fromMaybe 0 . readMaybe . Text.unpack)
                     <$> FileSystem.readText (checkFile at)
-            linked <- slotSpan (Just at)
-            found <- case (denied < selfChecks, linked) of
-                (True, Just link) ->
-                    -- A log that does not read checks nothing: the hand-back itself tells why.
-                    fromRight Nothing
-                        <$> onLog (\_ run -> ([], Right (reportErrorIn run link))) link.run
-                _ -> pure Nothing
+            -- A disk or git error checks nothing: the hand-back that goes on tells it, naming the run.
+            found <-
+                if denied < selfChecks
+                    then
+                        fromRight Nothing
+                            <$> try @IOException (ownReportError steps call role message at)
+                    else pure Nothing
             for found $ \why -> do
                 writeWhole (checkFile at) (tshow (denied + 1))
                 pure
@@ -750,11 +750,40 @@ reportDenied call message =
                         <> blockName ReviewHandback
                         <> "` prints, then hand it back again."
                     )
+
+{- | Why the slot's reviewer's report does not parse for its span: the one
+its slot links. A foreground spawn's agent is linked only once it ended
+('bindAnswer'), so an unlinked one's span is any open span of its role no
+other agent of the session holds ('Job.starting'), in the run it is bound
+to, else the one its cwd's worktree holds. Its report fails only when it
+fails for each: a report one of them would take is never denied. None for
+a log that does not read: the hand-back itself tells why.
+-}
+ownReportError ::
+    (Shell es) =>
+    Steps -> Call -> AgentRole -> Text -> Slot -> Eff es (Maybe NonBlank)
+ownReportError steps call role message at =
+    slotSpan (Just at) >>= \case
+        Just link -> checked (const [link.spanId]) link.run
+        Nothing -> do
+            bound <- readBinding (bindingFile at)
+            others <- otherLinks call
+            lookedUp (maybe (RunAt call.cwd) BoundRun bound)
+                >>= maybe (pure Nothing) (\run -> checked (openOfRole (spansIn run others)) run)
   where
+    checked spans run =
+        fromRight Nothing
+            <$> onLog (\_ loaded -> ([], Right (errorForAll loaded (spans loaded)))) run
+    openOfRole held loaded = case Job.starting role held (jobsAt steps loaded.g loaded.state) of
+        NoJob -> []
+        OneJob job -> [job.spanId]
+        Jobs first second rest -> map (.spanId) (first : second : rest)
+    -- None for no span: 'traverse' over 'Maybe' is a failure only when every span fails.
+    errorForAll loaded = listToMaybe <=< traverse (errorFor loaded.state)
     -- 'Fold.spanReviewer' also finds a span that ended on a closing message: its hand-back still ends it.
-    reportErrorIn run link =
-        Fold.spanReviewer run.state link.spanId
-            >>= Attempt.attemptCtx run.state.review run.state.reviewers
+    errorFor state spanId =
+        Fold.spanReviewer state spanId
+            >>= Attempt.attemptCtx state.review state.reviewers
             >>= (`Attempt.reportError` message)
 
 {- | Why the gate denies a call of a caller bound to no run ('Route.gate'):
@@ -1619,7 +1648,10 @@ workerStarted steps call role = do
         , worktreeOf run.state.start (keptLines run)
         , workerBegin steps run.g run.state role holding
         )
-    spansIn run links = Set.fromList [link.spanId | link <- links, link.run == run]
+
+-- | The spans of this run these links hold.
+spansIn :: RunId -> [SpanLink] -> Set SpanId
+spansIn run links = Set.fromList [link.spanId | link <- links, link.run == run]
 
 -- | The spans the session's other subagents are linked to.
 otherLinks ::
