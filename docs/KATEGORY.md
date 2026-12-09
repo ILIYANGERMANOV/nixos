@@ -377,7 +377,8 @@ review pipeline must treat it as code under review. OpenCode can skip it with
     Enterprise Server does not, and the workflow then fails at once.
   - The resume of an unfinished run with `--continue`.
   - How often GitHub refuses the inline comments (HTTP 422). The post job
-    then posts once more, with each comment in the summary.
+    then posts once more with each comment on its last line, if one spans
+    lines. After a second refusal it puts each comment in the summary.
   - Whether OpenCode runs the reviewers in parallel. The kernel lets it:
     see [ADR 0025](adr/0025-review-shards-on-the-work-graph.md).
 - **Missing tools.** No agent can stop another. No push notifications or

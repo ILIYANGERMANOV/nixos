@@ -8,6 +8,7 @@ module State.Review.Fixtures (
     rid,
     text,
     findingAt,
+    known,
 ) where
 
 import Data.Maybe (fromMaybe)

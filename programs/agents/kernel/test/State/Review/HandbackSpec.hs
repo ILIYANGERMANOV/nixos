@@ -181,14 +181,46 @@ spec = describe "State.Review.Handback" $ do
                 (handback (coverage <> finding <> ["## Requirements", "R1 Partly met"]))
                 `shouldBe` Left (MalformedLine Requirements "R1 Partly met")
 
-        it "refuses a finding in a file outside its coverage" $
+        it "strips a dash or a colon a reviewer puts before a verdict's reason" $
+            map
+                ( parseBlock diff (ids ["R1"])
+                    . handback
+                    . ((coverage <> finding <> ["## Requirements"]) <>)
+                    . pure
+                )
+                [ "R1 Met — The command prints the block."
+                , "R1 Met - The command prints the block."
+                , "R1 Met – The command prints the block."
+                , "R1 Met: The command prints the block."
+                ]
+                `shouldBe` replicate
+                    4
+                    ( Right
+                        (clean [blankName])
+                            { requirements =
+                                Map.fromList [(rid "R1", (Met, text "The command prints the block."))]
+                            }
+                    )
+
+        it "keeps a finding in a file outside its coverage" $
             parseBlock
                 diff
                 none
                 ( handback
                     (coverage <> ["## Findings", "F1 src/c.ts:3 Nit Typo", "   Why.", "   Fix: Fix."])
                 )
-                `shouldBe` Left (OutsideCoverage (no 1) (path "src/c.ts"))
+                `shouldBe` Right
+                    ( clean
+                        [ Finding
+                            { id = no 1
+                            , location = atLine (path "src/c.ts") (line 3)
+                            , severity = Nit
+                            , title = text "Typo"
+                            , why = text "Why."
+                            , fix = text "Fix."
+                            }
+                        ]
+                    )
 
         it
             "drops a bullet with no path or no severity word, as written, and keeps the others"
@@ -254,9 +286,29 @@ spec = describe "State.Review.Handback" $ do
                 readBack block (Text.unlines (above <> concat junk <> requirementLines))
                     === Right block {dropped = map (Text.intercalate "\n") junk}
 
-        it "refuses a finding number given twice" $
-            parseBlock diff none (handback (coverage <> finding <> drop 1 finding))
-                `shouldBe` Left (RepeatedFinding (no 1))
+        it "renumbers a finding number given again past the highest one" $
+            parseBlock
+                diff
+                none
+                ( handback
+                    ( coverage
+                        <> finding
+                        <> drop 1 finding
+                        <> drop 1 (withHeader "F3 src/b.ts Nit Other")
+                    )
+                )
+                `shouldBe` Right
+                    ( clean
+                        [ blankName
+                        , blankName {id = no 4}
+                        , blankName
+                            { id = no 3
+                            , location = InFile (path "src/b.ts")
+                            , severity = Nit
+                            , title = text "Other"
+                            }
+                        ]
+                    )
 
         it "strips git's a/ and b/ prefixes from paths that are not diff files" $
             parseBlock
@@ -391,11 +443,9 @@ spec = describe "State.Review.Handback" $ do
             map
                 renderBlockError
                 [ MalformedLine Findings "1. F1 src/a.ts Nit Typo"
-                , OutsideCoverage (no 2) (path "src/c.ts")
                 , MissingRequirements (ids ["R1", "R3"])
                 ]
                 `shouldBe` [ "This line under `## Findings` does not fit: \"1. F1 src/a.ts Nit Typo\". Under `## Findings`, write each finding as `F<k> <path>[:<line>[-<end>]] <Severity> <title>`, Severity one of Nit, Minor, Major, Blocker, then its why and its `Fix:` line indented. Write `none` for no finding. Keep every finding in that one list."
-                           , "Finding F2 is in `src/c.ts`, which `## Coverage` does not list. List every file you read there."
                            , "No verdict on R1, R3. Under `## Requirements`, write one line per listed requirement: `R<n> Met|Not met|Unverified <reason>`."
                            ]
 
