@@ -18,6 +18,7 @@ import Data.Map.Strict qualified as Map
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as Text
 import State.Protocol.Handback (
     Handback (..),
     handbackGaps,
@@ -27,7 +28,13 @@ import State.Protocol.Handback (
  )
 import State.Requirement.Id (RequirementId)
 import State.Review.Finding (Finding (..), FindingId, Path)
-import State.Review.Handback (ReviewBlock (..), parseBlock, renderBlockError)
+import State.Review.Handback (
+    BlockError (MalformedLine),
+    ReviewBlock (..),
+    Section (Findings),
+    parseBlock,
+    renderBlockError,
+ )
 import State.Review.Log (DiffFile (..), RaisedIn (..), ReviewLog)
 import State.Review.Log qualified as Log
 import State.Review.Reviewer (Reviewer (..))
@@ -122,13 +129,20 @@ settle ctx refusal message = either Refused id $ do
         other -> Right (Accepted [] other [])
 
 {- | Why a hand-back of this text does not parse, as 'settleAttempt' reads
-it: its trailers or its block. None for one that parses, whether or not the
-run takes its events: only the attempt's end asks the run.
+it: its trailers or its block, or the first finding bullet it would drop, as
+no finding should drop while the reviewer can still rewrite it. None for one
+that parses whole, whether or not the run takes its events: only the
+attempt's end asks the run.
 -}
 reportError :: AttemptCtx -> Text -> Maybe NonBlank
 reportError ctx message = case settle ctx (const Nothing) message of
     Refused why -> Just why
-    Accepted{} -> Nothing
+    Accepted _ _ [] -> Nothing
+    Accepted _ _ (bullet : _) ->
+        Just
+            ( knownNonBlank
+                (renderBlockError (MalformedLine Findings (Text.strip (Text.takeWhile (/= '\n') bullet))))
+            )
 
 {- | The block as events: each file read, each finding under its fresh id in
 its @F<k>@ order, then each requirement's verdict.

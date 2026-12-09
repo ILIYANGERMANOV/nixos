@@ -172,6 +172,10 @@ spec = describe "State.Protocol.Attempt" $ do
                            , Just (text "Run: no:run is no run id")
                            ]
 
+        it "names the first finding bullet that reads as no finding, so none drops" $
+            reportError (lane NeverHandsOver) (twoFindings "READY" <> noPath)
+                `shouldBe` Just (text (renderBlockError (MalformedLine Findings "F3 :3 Major no path")))
+
         it "passes a report that parses, its own FAILED too" $
             map (reportError (lane NeverHandsOver)) [clean, "FAILED out of calls\n"]
                 `shouldBe` [Nothing, Nothing]
