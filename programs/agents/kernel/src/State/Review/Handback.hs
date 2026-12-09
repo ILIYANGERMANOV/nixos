@@ -13,6 +13,7 @@ module State.Review.Handback (
     exampleBlock,
 ) where
 
+import Control.Applicative ((<|>))
 import Control.Monad (guard)
 import Data.Char (isAlphaNum, isDigit, isLetter, isSpace)
 import Data.Either (partitionEithers)
@@ -96,9 +97,10 @@ the reviewer's slot lists. It tolerates what reviewers write around it:
   bold, @**F1**@.
 * A finding's place reads leniently ('readLocation'): a line range, a
   GitHub anchor, backticks, or a path whose lines do not read.
-* A finding bullet that still reads as no finding, with no path, no
-  severity, no title, no why or no @Fix:@ line, is dropped and kept as
-  written, so the others stand.
+* A finding bullet with no severity, title, why or @Fix:@ line is kept
+  with a neutral stand-in for each ('findingOf'). One whose place holds no
+  path reads as no finding: it is dropped and kept as written, so the
+  others stand.
 * A finding in a file @## Coverage@ does not list is kept, and a number
   given again is taken anew past the highest ('renumbered').
 * A verdict's reason loses a dash or a colon before it: @R1 Met - why@.
@@ -230,22 +232,34 @@ looksLikeFinding line = case filter (Text.any isLetter) (Text.words line) of
 
 {- | One finding from its header, @F<k> <place> <Severity> <title>@, and its
 indented lines: the why, then the @Fix:@ line. A further line goes on with
-the one above it.
+the one above it. Only a place with no path reads as no finding: a part
+left out takes a neutral stand-in triage corrects, so no finding is lost.
+A missing severity is Minor, the word in its place starting the title; a
+missing title is the header as written; a missing why or fix says so.
 -}
 findingOf :: Text -> [Text] -> Maybe (Finding FindingNo)
 findingOf header body = do
     let (k, afterK) = word header
         (place, afterPlace) = word afterK
-        (rated, written) = word afterPlace
+        (rated, afterRated) = word afterPlace
+        (severity, written) = case parseSeverity rated of
+            Just given -> (given, afterRated)
+            Nothing -> (Minor, afterPlace)
     no <- Text.stripPrefix "F" k >>= parseFindingNo
     location <- readLocation place
-    severity <- parseSeverity rated
-    title <- parseNonBlank (Text.strip written)
-    why <- joined whyLines
-    fix <- case fixLines of
-        fixLine : more -> joined (Text.drop (Text.length "Fix:") fixLine : more)
-        [] -> Nothing
-    pure Finding {id = no, location, severity, title, why, fix}
+    title <- parseNonBlank (Text.strip written) <|> parseNonBlank header
+    pure
+        Finding
+            { id = no
+            , location
+            , severity
+            , title
+            , why = fromMaybe (knownNonBlank "The reviewer gave no why.") (joined whyLines)
+            , fix =
+                fromMaybe (knownNonBlank "The reviewer gave no fix.") $ case fixLines of
+                    fixLine : more -> joined (Text.drop (Text.length "Fix:") fixLine : more)
+                    [] -> Nothing
+            }
   where
     (whyLines, fixLines) = break (Text.isPrefixOf "fix:" . Text.toLower) body
     joined = parseNonBlank . Text.strip . Text.unwords

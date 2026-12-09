@@ -5,7 +5,7 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Hedgehog (Gen, forAll, tripping, (===))
+import Hedgehog (Gen, evalEither, forAll, tripping, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Requirement.Id (RequirementId)
@@ -222,30 +222,37 @@ spec = describe "State.Review.Handback" $ do
                         ]
                     )
 
-        it
-            "drops a bullet with no path or no severity word, as written, and keeps the others"
-            $ parseBlock
+        it "drops a bullet with no path, as written, and keeps the others" $
+            parseBlock
                 diff
                 none
                 ( handback
-                    ( coverage
-                        <> finding
-                        <> ["F2 :3 Major No path", "   Why.", "   Fix: Fix.", "F3 src/a.ts:3 Critical Bad"]
-                    )
+                    (coverage <> finding <> ["F2 :3 Major No path", "   Why.", "   Fix: Fix."])
                 )
                 `shouldBe` Right
-                    (clean [blankName])
-                        { dropped =
-                            ["F2 :3 Major No path\n   Why.\n   Fix: Fix.", "F3 src/a.ts:3 Critical Bad"]
-                        }
+                    (clean [blankName]) {dropped = ["F2 :3 Major No path\n   Why.\n   Fix: Fix."]}
 
-        it "drops a finding with no why or no Fix line, as written" $
+        it "keeps a bullet with no severity word as Minor, the word starting its title" $
+            parseBlock
+                diff
+                none
+                (handback (coverage <> withHeader "F1 src/a.ts:42 Critical Bad"))
+                `shouldBe` Right
+                    (clean [blankName {severity = Minor, title = text "Critical Bad"}])
+
+        it "keeps a bullet with no title under its header as written" $
+            parseBlock diff none (handback (coverage <> withHeader "F1 src/a.ts:42 Major"))
+                `shouldBe` Right (clean [blankName {title = text "F1 src/a.ts:42 Major"}])
+
+        it "keeps a bullet with no why or no Fix line, saying the reviewer gave none" $
             map
                 (parseBlock diff none . handback . (coverage <>) . ("## Findings" :))
-                [["F1 src/a.ts Nit Typo", "   Fix: Fix."], ["F2 src/a.ts Nit Typo", "   Why."]]
-                `shouldBe` [ Right (clean []) {dropped = ["F1 src/a.ts Nit Typo\n   Fix: Fix."]}
-                           , Right (clean []) {dropped = ["F2 src/a.ts Nit Typo\n   Why."]}
-                           ]
+                [["F1 src/a.ts Nit Typo", "   Fix: Fix."], ["F1 src/a.ts Nit Typo", "   Why."]]
+                `shouldBe` map
+                    (Right . clean . pure)
+                    [ typo {why = text "The reviewer gave no why."}
+                    , typo {fix = text "The reviewer gave no fix."}
+                    ]
 
         it "reads a finding cited as a line range, however the reviewer spells it" $
             map
@@ -282,9 +289,16 @@ spec = describe "State.Review.Handback" $ do
             $ do
                 block <- forAll genBlock
                 junk <- forAll (Gen.list (Range.linear 0 3) genJunk)
+                incomplete <- forAll (Gen.list (Range.linear 0 3) genIncomplete)
+                bullets <- forAll (Gen.shuffle (junk <> incomplete))
                 let (above, requirementLines) = break (== "## Requirements") (Text.lines (renderBlock block))
-                readBack block (Text.unlines (above <> concat junk <> requirementLines))
-                    === Right block {dropped = map (Text.intercalate "\n") junk}
+                    written = length block.findings
+                read' <-
+                    evalEither
+                        (readBack block (Text.unlines (above <> concat bullets <> requirementLines)))
+                read'.dropped === map (Text.intercalate "\n") (filter (`elem` junk) bullets)
+                take written read'.findings === block.findings
+                length read'.findings === written + length incomplete
 
         it "renumbers a finding number given again past the highest one" $
             parseBlock
@@ -479,6 +493,18 @@ blankName =
         , fix = text "Match a blank name again."
         }
 
+-- | @F1 src/a.ts Nit Typo@, its why @Why.@ and its fix @Fix.@
+typo :: Finding FindingNo
+typo =
+    Finding
+        { id = no 1
+        , location = InFile (path "src/a.ts")
+        , severity = Nit
+        , title = text "Typo"
+        , why = text "Why."
+        , fix = text "Fix."
+        }
+
 verdicts :: [Text]
 verdicts =
     [ "## Requirements"
@@ -553,12 +579,27 @@ genBlock = do
         Gen.choice
             [InFile <$> Gen.element covered, AtLines <$> Gen.element covered <*> genLines]
 
--- | A finding bullet that reads as none: no path, no severity word, or no @Fix:@ line.
+-- | A finding bullet that reads as none: its place holds no path.
 genJunk :: Gen [Text]
 genJunk = do
-    header <- ("F" <>) . findingNoText <$> genFindingNo
+    header <- genHeader
     Gen.element
         [ [header <> " :3 Major No path", "   Why.", "   Fix: Fix."]
-        , [header <> " src/a.ts Critical Bad severity", "   Why.", "   Fix: Fix."]
+        , [header <> " #L3 Major No path", "   Why.", "   Fix: Fix."]
+        ]
+
+{- | A finding bullet with a readable path that lacks the rest: a severity
+word, a title, a why or a @Fix:@ line.
+-}
+genIncomplete :: Gen [Text]
+genIncomplete = do
+    header <- genHeader
+    Gen.element
+        [ [header <> " src/a.ts Critical Bad severity", "   Why.", "   Fix: Fix."]
+        , [header <> " src/a.ts:3 Major", "   Why.", "   Fix: Fix."]
+        , [header <> " src/a.ts:3 Major No why", "   Fix: Fix."]
         , [header <> " src/a.ts:3 Major No fix", "   Why."]
         ]
+
+genHeader :: Gen Text
+genHeader = ("F" <>) . findingNoText <$> genFindingNo

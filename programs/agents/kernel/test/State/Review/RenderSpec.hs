@@ -201,8 +201,9 @@ spec = describe "State.Review.Render" $ do
                 length inlineIds + length summaryIds === length kept
 
         it
-            "spans each inline comment over lines one hunk holds, ending on its finding's" $
-            hedgehog $ do
+            "spans each inline comment over lines one hunk holds, ending on its finding's"
+            $ hedgehog
+            $ do
                 (current, hunks, findings) <- forAll genReview
                 let review = render hunks (viewWith current findings)
                     ends = Map.fromList [(f.id, f.location) | (f, Kept _) <- findings]

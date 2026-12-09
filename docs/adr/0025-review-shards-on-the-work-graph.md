@@ -64,8 +64,10 @@ review_group:  lane@api     lane@ui     (waits)       <- in parallel
   ([`Review/Handback.hs`](../../programs/agents/kernel/src/State/Review/Handback.hs)).
   A finding's place reads leniently: `path:N`, a range `path:N-M`, a
   GitHub anchor or backticks, and a path whose lines do not read is the
-  whole file. A finding bullet that still reads as none is dropped and
-  kept as written on the attempt's end; the others stand. A block whose
+  whole file. A bullet missing its severity, title, why or fix is kept
+  with a neutral stand-in triage corrects. Only a bullet whose place holds
+  no path is dropped, kept as written on the attempt's end; the others
+  stand. A block whose
   structure does not parse fails the attempt, which is retried. Its `Gap:`
   lines are logged however it settles. A slot that left files unread gets
   a successor told which ones.
