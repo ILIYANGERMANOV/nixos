@@ -180,12 +180,6 @@ review_world() {
   in_world git -C "$run/repo" checkout -q --detach "$head"
 }
 
-# The PR fixture of a review flow's PR $1: gh's record of it, open, its
-# mergeCommit the squash commit that is its head here.
-review_fixture() {
-  echo "$toplevel/programs/harness-dry-run/prs/$1.json"
-}
-
 # Fails, before any world is made, unless the checkout holds commit $1 and
 # its parent: a review world's head and base. A fixture's commit leaves the
 # history once its branch is squash-merged, so a later checkout fetches it.
@@ -569,7 +563,9 @@ if [[ ! -f "$config/.credentials.json" ]]; then
 fi
 toplevel=$(git rev-parse --show-toplevel)
 if [[ -n ${review_pr-} ]]; then
-  fixture=$(review_fixture "$review_pr")
+  # gh's record of the PR, open, its mergeCommit the squash commit that is
+  # its head here.
+  fixture=$toplevel/programs/harness-dry-run/prs/$review_pr.json
   head_sha=$(jq -r .mergeCommit.oid "$fixture")
   need_commits "$head_sha"
 fi
