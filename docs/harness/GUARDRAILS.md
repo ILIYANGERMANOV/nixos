@@ -169,8 +169,7 @@ The table is
 [`authority`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Run/Ask.hs#L131).
 The rule test: the answer is lower-impact, mostly obvious and reversible
 ([`Cond`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Run/Ask.hs#L109)).
-A review never asks the user: it runs headless in CI, so the review lead
-answers every kind and its forward is refused
+The review lead answers every kind because a review runs headless in CI
 ([ADR 0025](../adr/0025-review-shards-on-the-work-graph.md)).
 
 A question climbs until a rung may answer it:

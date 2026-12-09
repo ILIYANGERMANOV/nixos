@@ -282,18 +282,7 @@ jobs:
 >   step through `$GITHUB_ENV` or the action's files, and poison the
 >   repository's Actions cache.
 
-Known gaps of the review:
-
-- At `low` Fuel the reviewer slot cap is small. Every locked lane reviews
-  every shard, so a big pull request gets few shards.
-- Not yet proven in a live run:
-  - `job.workflow_sha`, which pins the tool. github.com has it; GitHub
-    Enterprise Server does not, and the workflow then fails at once.
-  - The resume of an unfinished run with `--continue`.
-  - How often GitHub refuses the inline comments (HTTP 422). The post job
-    then posts once more, with each comment in the summary.
-  - Whether OpenCode runs the reviewers in parallel. The kernel lets it:
-    see [ADR 0025](adr/0025-review-shards-on-the-work-graph.md).
+The review's other gaps are under [Known gaps](#known-gaps).
 
 ### Models
 
@@ -373,6 +362,17 @@ review pipeline must treat it as code under review. OpenCode can skip it with
   lead sits on the review lead rung, which answers every question itself
   and never asks the user
   ([GUARDRAILS](harness/GUARDRAILS.md#who-answers-which-question)).
+- **The review is small at `low` Fuel.** Its reviewer slot cap is small.
+  Every locked lane reviews every shard, so a big pull request gets few
+  shards.
+- **The review is not yet proven in a live run:**
+  - `job.workflow_sha`, which pins the tool. github.com has it; GitHub
+    Enterprise Server does not, and the workflow then fails at once.
+  - The resume of an unfinished run with `--continue`.
+  - How often GitHub refuses the inline comments (HTTP 422). The post job
+    then posts once more, with each comment in the summary.
+  - Whether OpenCode runs the reviewers in parallel. The kernel lets it:
+    see [ADR 0025](adr/0025-review-shards-on-the-work-graph.md).
 - **Missing tools.** No agent can stop another. No push notifications or
   PR-activity wake-ups: those steps are skipped.
 - **macOS.** Shells get `XDG_CONFIG_HOME` set. A tool that reads `~/Library`
