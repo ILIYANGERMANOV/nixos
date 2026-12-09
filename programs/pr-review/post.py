@@ -409,7 +409,7 @@ def parse_report(text: str) -> Report:
     """The fields a review needs from `state report review --json`
     (programs/agents/kernel/schema/review-report.v1.schema.json)."""
     try:
-        data = parse_json(text)
+        data = cast("Json", json.loads(text))
     except json.JSONDecodeError as error:
         raise UsageError(f"malformed report: {error}") from error
     match data:
@@ -424,10 +424,6 @@ def parse_report(text: str) -> Report:
             raise UsageError(
                 "malformed report: it needs a 40-hex headSha and rendered.summary and .inline"
             )
-
-
-def parse_json(text: str) -> Json:
-    return cast("Json", json.loads(text))
 
 
 def parse_summary(text: str) -> Summary:
@@ -530,7 +526,11 @@ def is_sqlite(path: Path) -> bool:
 def scrub(file: Path, values: Sequence[str]) -> None:
     if is_sqlite(file):
         scrub_sqlite(file, values)
-        return
+    else:
+        scrub_bytes(file, values)
+
+
+def scrub_bytes(file: Path, values: Sequence[str]) -> None:
     data = file.read_bytes()
     redacted = data
     for value in values:

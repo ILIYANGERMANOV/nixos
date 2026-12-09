@@ -67,6 +67,20 @@ def golden_json() -> dict[str, object]:
     return cast("dict[str, object]", json.loads(GOLDEN_TEXT))
 
 
+def report_json(summary: str, inline: list[dict[str, object]]) -> str:
+    """The golden report with its rendered summary and inline comments replaced."""
+    return json.dumps(
+        {**golden_json(), "rendered": {"summary": summary, "inline": inline}}
+    )
+
+
+def marker(round_: int) -> str:
+    return f"<!-- review:summary round:{round_} -->"
+
+
+MARKER = marker(1)
+
+
 # The kernel's format
 
 
@@ -130,10 +144,9 @@ def test_the_422_fallback_moves_the_inline_bodies_before_the_marker_and_counts_0
 
 
 def test_the_422_fallback_lists_each_comment_under_its_path_and_line() -> None:
-    marker = "<!-- review:summary round:1 -->"
     report = Report(
         HEAD,
-        Summary("## Verdict\n\nI left 2 comments on the diff.\n\n", marker),
+        Summary("## Verdict\n\nI left 2 comments on the diff.\n\n", MARKER),
         (Comment("a.py", 3, "first\n"), Comment("b.py", 9, "second\n")),
     )
 
@@ -144,16 +157,12 @@ def test_the_422_fallback_lists_each_comment_under_its_path_and_line() -> None:
         "<details><summary>2 comments GitHub could not place on the diff</summary>\n\n"
         "**`a.py` line 3**\n\nfirst\n\n\n"
         "**`b.py` line 9**\n\nsecond\n\n\n"
-        "</details>\n\n"
-        "<!-- review:summary round:1 -->"
+        f"</details>\n\n{MARKER}"
     )
 
 
 def test_the_422_fallback_of_a_review_with_no_inline_comment_is_its_summary() -> None:
-    summary = Summary(
-        "## Verdict\n\nI found nothing to change.\n\n",
-        "<!-- review:summary round:1 -->",
-    )
+    summary = Summary("## Verdict\n\nI found nothing to change.\n\n", MARKER)
 
     body = fallback_payload(Report(HEAD, summary, ()))["body"]
 
@@ -161,53 +170,33 @@ def test_the_422_fallback_of_a_review_with_no_inline_comment_is_its_summary() ->
 
 
 def test_an_inline_comment_on_the_first_line_parses() -> None:
-    inline = [{"path": "a.py", "line": 1, "body": "b"}]
-    report = json.dumps(
-        {
-            **golden_json(),
-            "rendered": {
-                "summary": "<!-- review:summary round:1 -->",
-                "inline": inline,
-            },
-        }
-    )
+    report = report_json(MARKER, [{"path": "a.py", "line": 1, "body": "b"}])
 
     assert parse_report(report).inline == (Comment("a.py", 1, "b"),)
 
 
 def test_a_summary_ending_in_a_newline_keeps_it_after_its_marker() -> None:
-    report = json.dumps(
-        {
-            **golden_json(),
-            "rendered": {
-                "summary": "text\n<!-- review:summary round:1 -->\n",
-                "inline": [],
-            },
-        }
-    )
+    report = report_json(f"text\n{MARKER}\n", [])
 
     parsed = parse_report(report)
 
-    assert parsed.summary == Summary("text\n", "<!-- review:summary round:1 -->\n")
+    assert parsed.summary == Summary("text\n", f"{MARKER}\n")
 
 
 def test_a_summary_past_the_limit_is_cut_with_a_note_and_keeps_its_marker() -> None:
-    summary = Summary(
-        "x" * (BODY_LIMIT + 10) + "\n\n", "<!-- review:summary round:1 -->"
-    )
+    summary = Summary("x" * (BODY_LIMIT + 10) + "\n\n", MARKER)
 
     body = fit(summary)
 
     assert len(body) == BODY_LIMIT
-    assert body.endswith("\n\n<!-- review:summary round:1 -->")
+    assert body.endswith("\n\n" + MARKER)
     assert "cut short" in body
 
 
 def test_a_summary_at_the_limit_is_sent_whole() -> None:
-    marker = "<!-- review:summary round:1 -->"
-    summary = Summary("x" * (BODY_LIMIT - len(marker)), marker)
+    summary = Summary("x" * (BODY_LIMIT - len(MARKER)), MARKER)
 
-    assert fit(summary) == summary.head + marker
+    assert fit(summary) == summary.head + MARKER
 
 
 @pytest.mark.parametrize(
@@ -218,27 +207,9 @@ def test_a_summary_at_the_limit_is_sent_whole() -> None:
         json.dumps({**golden_json(), "headSha": None}),
         json.dumps({**golden_json(), "headSha": "abc"}),
         json.dumps({k: v for k, v in golden_json().items() if k != "rendered"}),
-        json.dumps(
-            {**golden_json(), "rendered": {"summary": "no marker", "inline": []}}
-        ),
-        json.dumps(
-            {
-                **golden_json(),
-                "rendered": {
-                    "summary": "<!-- review:summary round:1 -->",
-                    "inline": [{"path": "a", "line": True, "body": "b"}],
-                },
-            }
-        ),
-        json.dumps(
-            {
-                **golden_json(),
-                "rendered": {
-                    "summary": "<!-- review:summary round:1 -->",
-                    "inline": [{"path": "a", "line": 0, "body": "b"}],
-                },
-            }
-        ),
+        report_json("no marker", []),
+        report_json(MARKER, [{"path": "a", "line": True, "body": "b"}]),
+        report_json(MARKER, [{"path": "a", "line": 0, "body": "b"}]),
     ],
     ids=[
         "not-json",
@@ -522,10 +493,6 @@ comments = st.builds(
 )
 
 
-def marker(round_: int) -> str:
-    return f"<!-- review:summary round:{round_} -->"
-
-
 def summary(head: str, count: int, marker: str) -> Summary:
     """A summary as the kernel lays it out: the count sentence, then the marker."""
     return Summary(f"{head}\n\nI left {count} comments on the diff.\n\n", marker)
@@ -695,17 +662,13 @@ def gh_json(env: dict[str, str], args: list[str]) -> dict[str, str]:
 def run_post(env: dict[str, str], tmp_path: Path) -> subprocess.CompletedProcess[str]:
     report = tmp_path / "review.json"
     _ = report.write_text(json.dumps({**golden_json(), "headSha": head_of(env)}))
+    return post_py(env, ["post", "--pr", "1", "--report", str(report)])
+
+
+def post_py(env: dict[str, str], args: list[str]) -> subprocess.CompletedProcess[str]:
+    """post.py as the workflow runs it: the runner's python3, isolated."""
     return subprocess.run(
-        [
-            os.environ["STDLIB_PYTHON"],
-            "-I",
-            str(POST),
-            "post",
-            "--pr",
-            "1",
-            "--report",
-            str(report),
-        ],
+        [os.environ["STDLIB_PYTHON"], "-I", str(POST), *args],
         env=env,
         capture_output=True,
         encoding="utf-8",
@@ -768,22 +731,9 @@ def test_posted_finds_the_review_a_post_made(
     _ = run_post(github, tmp_path)
 
     def posted(sha: str) -> str:
-        return subprocess.run(
-            [
-                os.environ["STDLIB_PYTHON"],
-                "-I",
-                str(POST),
-                "posted",
-                "--pr",
-                "1",
-                "--sha",
-                sha,
-            ],
-            env=github,
-            capture_output=True,
-            encoding="utf-8",
-            check=True,
-        ).stdout
+        result = post_py(github, ["posted", "--pr", "1", "--sha", sha])
+        assert result.returncode == 0, result.stderr
+        return result.stdout
 
     assert posted(head_of(github)) == "true\n"
     assert posted("f" * 40) == "false\n"
