@@ -475,6 +475,13 @@ workerSlice worker = case worker.node of
     OnReviewer _ -> Nothing
     OnNoNode -> Nothing
 
+-- | The reviewer a worker works, if it works one.
+workerReviewer :: Worker -> Maybe Slot
+workerReviewer worker = case worker.node of
+    OnReviewer reviewer -> Just reviewer
+    OnSlice _ -> Nothing
+    OnNoNode -> Nothing
+
 -- | A child of the run: a child run of its fan-out, or a span.
 data ChildId = RunChild RunId | SpanChild SpanId
     deriving stock (Eq, Show)
@@ -1191,19 +1198,19 @@ applyArm g state n = \case
             Its step moves by the hand-back's own events, never by this end;
             a reviewer, which the message failed, ends as the hand-back says. -}
             (WithHandback told _, (before, worker : after)) ->
-                Right
-                    state
-                        { messageEnded = before <> after
-                        , endedUnreported = maybe id Map.delete (workerSlice worker) state.endedUnreported
-                        , reviewers = case worker.node of
-                            OnReviewer reviewer -> Reviewer.replaced reviewer told state.reviewers
-                            OnSlice _ -> state.reviewers
-                            OnNoNode -> state.reviewers
-                        , review = case worker.node of
-                            OnReviewer reviewer -> Log.handedBack reviewer (rejection told) state.review
-                            OnSlice _ -> state.review
-                            OnNoNode -> state.review
-                        }
+                let unparked =
+                        state
+                            { messageEnded = before <> after
+                            , endedUnreported = maybe id Map.delete (workerSlice worker) state.endedUnreported
+                            }
+                 in Right $ case worker.node of
+                        OnReviewer reviewer ->
+                            handedBack
+                                reviewer
+                                (rejection told)
+                                unparked {reviewers = Reviewer.replaced reviewer told state.reviewers}
+                        OnSlice _ -> unparked
+                        OnNoNode -> unparked
             (WithHandback _ _, (_, [])) -> Left (SpanNotOpen ended)
             (NoHandback, _) -> Left (SpanNotOpen ended)
             (FinalMessage _, _) -> Left (SpanNotOpen ended)
@@ -1413,11 +1420,7 @@ spanSlice state span' = workerSlice =<< find (isSpan span') (state.workers <> st
 
 -- | The reviewer the span's worker works, if its brief names one: as 'spanSlice' finds a slice.
 spanReviewer :: RunState -> SpanId -> Maybe Slot
-spanReviewer state span' =
-    find (isSpan span') (state.workers <> state.messageEnded) >>= \worker -> case worker.node of
-        OnReviewer reviewer -> Just reviewer
-        OnSlice _ -> Nothing
-        OnNoNode -> Nothing
+spanReviewer state span' = workerReviewer =<< find (isSpan span') (state.workers <> state.messageEnded)
 
 {- | The event ending this span so, when it is open, or a real hand-back
 replacing the closing message it ended on (a harness may re-prompt an agent

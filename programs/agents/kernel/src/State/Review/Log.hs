@@ -18,7 +18,7 @@ module State.Review.Log (
     planHolds,
     unassigned,
     covers,
-    Handover (..),
+    Remaining (..),
     remaining,
     uncovered,
     freshFindingIds,
@@ -99,7 +99,7 @@ data ReviewLog = ReviewLog
     , coverage :: Map Slot (Set Path)
     -- ^ The files each reviewer read in each shard it reviewed.
     , rejected :: Map Slot NonBlank
-    -- ^ Why the kernel rejected each slot's latest hand-back, while its latest was ('handedBack').
+    -- ^ Why the kernel rejected each slot's latest hand-back: none once a later one is taken ('handedBack').
     , found :: Map FindingId Logged
     , judged :: Map RequirementId (Judgement, NonBlank)
     -- ^ The latest reviewer's judgement of each requirement, and its reason.
@@ -364,15 +364,15 @@ takes what its attempts left ('remaining'). A requirement group's slot and a
 lane reading the whole diff never hand over: they read what their calls
 allow, and their coverage is taken as they claim it.
 -}
-data Handover = NeverHandsOver | Remaining (Set Path)
+data Remaining = NeverHandsOver | Remaining (Set Path)
     deriving stock (Eq, Show)
 
 {- | The files the slot's attempts have left to read, if it hands over
-('Handover'): each file of the diff its shard assigns ('covers'), none
+('Remaining'): each file of the diff its shard assigns ('covers'), none
 generated nor deleted, less every file an attempt of the slot read. A slot
 on a shard the plan lacks never hands over.
 -}
-remaining :: Slot -> ReviewLog -> Handover
+remaining :: Slot -> ReviewLog -> Remaining
 remaining slot log' = case (slot.reviewer, slot.shard) of
     (LaneId _, Planned shard) -> case Map.lookup shard log'.plan of
         Just planned' ->

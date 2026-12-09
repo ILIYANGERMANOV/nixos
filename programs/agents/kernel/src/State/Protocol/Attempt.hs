@@ -49,7 +49,7 @@ data AttemptCtx = AttemptCtx
     -- ^ The requirements the slot judges: a group's, none for a lane.
     , freshIds :: [FindingId]
     -- ^ The ids its findings take, in their local @F<k>@ order ('Log.freshFindingIds').
-    , handover :: Log.Handover
+    , handover :: Log.Remaining
     -- ^ The files its attempts left to read, before this one ('Log.remaining').
     }
     deriving stock (Eq, Show)
@@ -83,7 +83,7 @@ data Settled = Accepted [Event] TokenWord | Refused NonBlank
 events, if it does. A token other than @READY@ is the worker's own word and
 adds nothing; a @READY@, or no token, carries the block ('parseBlock'). It
 ends @AWAIT@, handing over to a successor, while files the slot must read
-stay unread ('Log.Handover'). Refused: a hand-back whose trailers or block
+stay unread ('Log.Remaining'). Refused: a hand-back whose trailers or block
 do not parse, or whose events the run refuses, so its span still ends.
 -}
 settleAttempt :: AttemptCtx -> ([Event] -> Maybe Text) -> Text -> Settled
@@ -120,7 +120,7 @@ blockEvents ctx block =
            ]
 
 -- | @AWAIT@ while files the slot must read stay unread after this attempt, else @READY@.
-readWord :: Log.Handover -> [Path] -> TokenWord
+readWord :: Log.Remaining -> [Path] -> TokenWord
 readWord handover covered = case handover of
     Log.NeverHandsOver -> ReadyWord
     Log.Remaining left

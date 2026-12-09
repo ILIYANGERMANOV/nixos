@@ -1681,22 +1681,17 @@ runAnswer steps call found want = case want of
             let sources = hookSources run.state.run agent role message
                 said = either (failureText "handback") (.text)
                 -- An implementer's slice is the one its span's brief names.
-                slice = case linked of
-                    Just link | link.run == run.state.run -> Fold.spanSlice run.state link.spanId
-                    _ -> Nothing
-                ownLink = [link | Just link <- [linked], link.run == run.state.run]
+                ownLink = Monad.mfilter (\link -> link.run == run.state.run) linked
+                slice = ownLink >>= Fold.spanSlice run.state . (.spanId)
                 -- A reviewer's hand-back is settled first ('reviewerTold'), any other's told by its token.
-                reviewer =
-                    listToMaybe
-                        [slot | link <- ownLink, Just slot <- [Fold.spanReviewer run.state link.spanId]]
-                (added, spanEnding) = case reviewer of
+                (added, spanEnding) = case ownLink >>= Fold.spanReviewer run.state . (.spanId) of
                     Just slot ->
                         (`WithHandback` message) <$> reviewerTold stamp run slot message
                     Nothing -> ([], endingOf message)
                 -- Its span ends with its hand-back, in one write: a refused hand-back ends none.
                 ended =
                     [ end
-                    | link <- ownLink
+                    | Just link <- [ownLink]
                     , Just end <- [spanEnd run.state link.spanId spanEnding usage]
                     ]
                 -- Its block's events only when its end moves the reviewer: the lead's pipe may have logged them.
@@ -1715,12 +1710,10 @@ runAnswer steps call found want = case want of
                                 }
                         )
                 -- The lead piped this hand-back in first, ending the span with it: the hook's is held.
-                pipedFirst = case linked of
-                    Just link | link.run == run.state.run -> endedWithHandback (keptLines run) link.spanId
-                    _ -> False
+                pipedFirst = any (endedWithHandback (keptLines run) . (.spanId)) ownLink
                 {- A reviewer never comes here: its family is spawned beside the advice, and the run
                 awaits it at review_agents, never at its own forked review_group. So its unreadable
-                hand-back still ends its span, rejected, through 'reviewerTold' below. -}
+                hand-back still ends its span, rejected, through 'reviewerTold' above. -}
                 handedBackOf child =
                     either
                         (\failure -> ([], failureText "handback" failure))

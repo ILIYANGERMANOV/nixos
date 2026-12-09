@@ -48,7 +48,7 @@
     "uncovered": {
       "description": "The files each aspect was assigned and left unread, by its `ruleId`: repo-relative paths, as `artifactLocation.uri` holds them. An aspect with none left is absent; a finished run writes `{}` when every file was read. Absent only in a report an older kernel wrote.",
       "type": "object",
-      "propertyNames": { "pattern": "^[^/]+$" },
+      "propertyNames": { "$ref": "#/$defs/ruleId" },
       "additionalProperties": {
         "type": "array",
         "minItems": 1,
@@ -88,6 +88,11 @@
     "required": ["verdict", "assessment", "requirements", "rendered", "findings"]
   },
   "$defs": {
+    "ruleId": {
+      "description": "The reviewer's lane, or `requirements` for a requirement group: the same in every round. Never holds `/` (SARIF 3.27.5).",
+      "type": "string",
+      "pattern": "^[^/]+$"
+    },
     "finding": {
       "type": "object",
       "required": [
@@ -101,11 +106,7 @@
         "properties"
       ],
       "properties": {
-        "ruleId": {
-          "description": "The reviewer's lane, or `requirements` for a requirement group: the same in every round. Never holds `/` (SARIF 3.27.5).",
-          "type": "string",
-          "pattern": "^[^/]+$"
-        },
+        "ruleId": { "$ref": "#/$defs/ruleId" },
         "level": {
           "description": "From the severity: blocker and major are error, minor warning, nit note.",
           "enum": ["error", "warning", "note"]

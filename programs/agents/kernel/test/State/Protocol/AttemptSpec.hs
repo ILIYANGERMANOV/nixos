@@ -14,7 +14,7 @@ import State.Review.Finding (
  )
 import State.Review.Fixtures (findingId, line, path, rid, text)
 import State.Review.Handback (BlockError (..), Section (..), renderBlockError)
-import State.Review.Log (Handover (..), RaisedIn (..))
+import State.Review.Log (RaisedIn (..), Remaining (..))
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
 import State.Review.Slot (ShardRef (..), Slot (..))
 import State.Run.Event (
@@ -97,7 +97,7 @@ spec = describe "State.Protocol.Attempt" $ do
     taken = const Nothing
 
 -- | The blockers lane's slot on the api shard, its attempts leaving it so.
-lane :: Handover -> AttemptCtx
+lane :: Remaining -> AttemptCtx
 lane handover =
     AttemptCtx
         { slot = Slot blockers (Planned api)
