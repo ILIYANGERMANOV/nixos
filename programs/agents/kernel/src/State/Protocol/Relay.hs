@@ -72,7 +72,7 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
-import Numeric.Natural (Natural)
+import Numeric.Natural (Natural, minusNaturalMaybe)
 import State.Artifact (AbsPath)
 import State.Category.Flow (AgentRole (..))
 import State.Protocol.Record (failedCommand, goneCommand)
@@ -539,17 +539,18 @@ context and room add up to the handover. The limits are whole k, as
 -}
 contextLine :: Limits -> Tokens -> Text
 contextLine limits context
-    | WarnCrossed `elem` reached limits context =
-        "context " <> k context <> " · draining · hard stop " <> k limits.stop <> "\n"
-    | otherwise =
+    | WarnCrossed `notElem` reached limits context
+    , -- Below the limit the context's k is at most the limit's: always Just.
+      Just room <- kilo limits.warn `minusNaturalMaybe` kilo context =
         "context "
             <> k context
             <> " · handover "
             <> k limits.warn
             <> " · room "
-            -- Below the limit the context's k is at most the limit's: no underflow.
-            <> tshow (kilo limits.warn - kilo context)
+            <> tshow room
             <> "k\n"
+    | otherwise =
+        "context " <> k context <> " · draining · hard stop " <> k limits.stop <> "\n"
   where
     k tokens = tshow (kilo tokens) <> "k"
     kilo (Tokens count) = count `div` 1000
