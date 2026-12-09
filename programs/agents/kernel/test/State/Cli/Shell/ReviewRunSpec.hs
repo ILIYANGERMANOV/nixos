@@ -9,9 +9,7 @@ import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString qualified as BS
 import Data.Entity.Event (EventRow (..))
 import Data.Foldable (for_)
-import Data.Traversable (for)
 import Data.IORef (IORef)
-import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
@@ -621,58 +619,6 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                , "fix: state brief reviewer --reviewer G1"
                                ]
 
-    describe "a reviewer checks its own report as it hands back" $ do
-        it "denies a report that does not parse, saying why and how to fix it, logging nothing" $ \world -> do
-            grouped world
-            spawnReviewer world "a1" "blockers"
-            denied <- hook world "handback" (handedBackBy "blockers-reviewer" "a1" "READY\nOk.\n")
-
-            fmap Text.lines (denialOf denied)
-                `shouldBe` Just
-                    [ "Your report did not parse: " <> noCoverage
-                    , "Rewrite it in the form `state render review-handback` prints, then hand it back again."
-                    ]
-            count "span_ended" world `shouldReturn` 0
-
-        it "takes the rewritten report after a denied one" $ \world -> do
-            grouped world
-            spawnReviewer world "a1" "blockers"
-            _ <- hook world "handback" (handedBackBy "blockers-reviewer" "a1" "READY\nOk.\n")
-            fixed <- hook world "handback" (handedBackBy "blockers-reviewer" "a1" withFinding)
-            rows <- logRows world
-
-            denialOf fixed `shouldBe` Nothing
-            map (payloadAt "handback_token") (ofType "span_ended" rows)
-                `shouldBe` [Just (Aeson.String "ready")]
-
-        it "lets a report end after two denials, the lead's retry its fallback" $ \world -> do
-            grouped world
-            spawnReviewer world "a1" "blockers"
-            said <-
-                for [1 :: Int .. 3] $ \_ ->
-                    hook world "handback" (handedBackBy "blockers-reviewer" "a1" "READY\nOk.\n")
-            advised <- spawnsAdvised world
-
-            map (isJust . denialOf) said `shouldBe` [True, True, False]
-            advised
-                `shouldContain` ["SPAWN blockers-reviewer --reviewer blockers background: no"]
-
-        it "checks each retry's reports afresh" $ \world -> do
-            grouped world
-            spawnReviewer world "a1" "blockers"
-            _ <- handsBackBroken world "blockers-reviewer" "a1" "READY\nOk.\n"
-            spawnReviewer world "a2" "blockers"
-            retried <- hook world "handback" (handedBackBy "blockers-reviewer" "a2" "READY\nOk.\n")
-
-            isJust (denialOf retried) `shouldBe` True
-
-        it "never checks the report of a worker outside a review" $ \world -> do
-            grouped world
-            spawnReviewer world "a1" "blockers"
-            other <- hook world "handback" (handedBackBy "explorer" "a9" "READY\nOk.\n")
-
-            denialOf other `shouldBe` Nothing
-
     describe "each reviewer's hand-back, read as it ends" $ do
         it
             "logs the files read and each finding under the kernel's id, once however often it is told"
@@ -699,7 +645,9 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             $ \world -> do
                 grouped world
                 spawnReviewer world "a1" "blockers"
-                _ <- succeeded =<< handsBackBroken world "blockers-reviewer" "a1" "READY\nOk.\n"
+                _ <-
+                    succeeded
+                        =<< hook world "handback" (handedBackBy "blockers-reviewer" "a1" "READY\nOk.\n")
                 rows <- logRows world
                 brief <-
                     succeeded =<< state world ["brief", "reviewer", "--reviewer", "blockers"]
@@ -722,7 +670,9 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                         world
                         "handback"
                         (handedBackBy "blockers-reviewer" "a1" (cleanReview "blockers" <> gapLine))
-            _ <- succeeded =<< handsBackBroken world "reviewer" "a2" ("READY\nOk.\n" <> gapLine)
+            _ <-
+                succeeded
+                    =<< hook world "handback" (handedBackBy "reviewer" "a2" ("READY\nOk.\n" <> gapLine))
             rows <- logRows world
 
             map (payloadAt "text") (ofType "gap" rows)
@@ -732,11 +682,10 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             grouped world
             spawnReviewer world "a1" "blockers"
             _ <-
-                handsBackBroken
+                hook
                     world
-                    "blockers-reviewer"
-                    "a1"
-                    (cleanReview "blockers" <> "Run: a:b\n")
+                    "handback"
+                    (handedBackBy "blockers-reviewer" "a1" (cleanReview "blockers" <> "Run: a:b\n"))
             rows <- logRows world
 
             map (payloadAt "handback_error") (ofType "span_ended" rows)
@@ -893,7 +842,9 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
         it "point a repeated rejected hand-back at the retry state next names" $ \world -> do
             grouped world
             spawnReviewer world "a1" "blockers"
-            _ <- succeeded =<< handsBackBroken world "blockers-reviewer" "a1" "READY no block"
+            _ <-
+                succeeded
+                    =<< hook world "handback" (handedBackBy "blockers-reviewer" "a1" "READY no block")
             again <- leadHandsBack world "blockers" "READY no block"
 
             map (Text.takeWhile (/= ':')) again
@@ -1312,13 +1263,6 @@ withFinding =
         , "   its count lives in memory"
         , "   Fix: keep the count in the store"
         ]
-
-{- | A reviewer's report that does not parse, handed back until its own
-checks let it end ('selfChecks' denials, then the hand-back): the last reply.
--}
-handsBackBroken :: IORef World -> Text -> Text -> Text -> IO Ran
-handsBackBroken world role agent report =
-    last <$> for [1 :: Int .. 3] (\_ -> hook world "handback" (handedBackBy role agent report))
 
 -- | Why a hand-back with no block is rejected.
 noCoverage :: Text

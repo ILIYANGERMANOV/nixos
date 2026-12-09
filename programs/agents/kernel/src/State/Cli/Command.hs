@@ -21,7 +21,6 @@ module State.Cli.Command (
     defaultFlow,
     Raise (..),
     Block (..),
-    blockName,
     Failure (.., Failure),
     Exit (..),
     Usage (..),

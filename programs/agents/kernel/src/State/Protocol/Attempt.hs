@@ -8,7 +8,6 @@ module State.Protocol.Attempt (
     attemptCtx,
     Settled (..),
     settleAttempt,
-    reportError,
 ) where
 
 import Data.Bifunctor qualified as Bifunctor
@@ -100,35 +99,24 @@ settleAttempt ::
     Text ->
     ([Event], Settled)
 settleAttempt ctx here agent refusal message =
-    ( either (const []) (handbackGaps here agent) (parseHandback message)
-    , settle ctx refusal message
+    ( either (const []) (handbackGaps here agent) handback
+    , either Refused id $ do
+        parsed <- Bifunctor.first (knownNonBlank . refusalText) handback
+        case handbackWord parsed.token of
+            ReadyWord -> do
+                block <-
+                    Bifunctor.first
+                        (knownNonBlank . renderBlockError)
+                        (parseBlock ctx.diffFiles ctx.listed message)
+                let events = blockEvents ctx block
+                maybe
+                    (Right (Accepted events (readWord ctx.handover block.coverage) block.dropped))
+                    (Left . knownNonBlank)
+                    (refusal events)
+            other -> Right (Accepted [] other [])
     )
-
--- | How the attempt settles, 'settleAttempt' less its gaps.
-settle :: AttemptCtx -> ([Event] -> Maybe Text) -> Text -> Settled
-settle ctx refusal message = either Refused id $ do
-    parsed <- Bifunctor.first (knownNonBlank . refusalText) (parseHandback message)
-    case handbackWord parsed.token of
-        ReadyWord -> do
-            block <-
-                Bifunctor.first
-                    (knownNonBlank . renderBlockError)
-                    (parseBlock ctx.diffFiles ctx.listed message)
-            let events = blockEvents ctx block
-            maybe
-                (Right (Accepted events (readWord ctx.handover block.coverage) block.dropped))
-                (Left . knownNonBlank)
-                (refusal events)
-        other -> Right (Accepted [] other [])
-
-{- | Why a hand-back of this text does not parse, as 'settleAttempt' reads
-it: its trailers or its block. None for one that parses, whether or not the
-run takes its events: only the attempt's end asks the run.
--}
-reportError :: AttemptCtx -> Text -> Maybe NonBlank
-reportError ctx message = case settle ctx (const Nothing) message of
-    Refused why -> Just why
-    Accepted{} -> Nothing
+  where
+    handback = parseHandback message
 
 {- | The block as events: each file read, each finding under its fresh id in
 its @F<k>@ order, then each requirement's verdict.

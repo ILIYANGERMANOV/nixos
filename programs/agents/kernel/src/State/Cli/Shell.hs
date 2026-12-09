@@ -47,7 +47,6 @@ import Data.Text.Encoding (
  )
 import Data.Text.IO qualified as TextIO
 import Data.Time (UTCTime)
-import Data.Traversable (for)
 import Effectful (Eff, IOE, runEff, (:>))
 import Effectful.Error.Static (Error, catchError, runErrorNoCallStack)
 import Effectful.Exception (Handler (..), catches, throwIO, try, tryJust)
@@ -109,7 +108,6 @@ import State.Category.Graph (Node (..), OpenGraph (..), Place (..), atStepOf)
 import State.Category.Step (StateName, stateNameText, stepName)
 import State.Cli.Command (
     Block (..),
-    blockName,
     BriefPart (..),
     Command (..),
     CommandRefusal (..),
@@ -220,7 +218,6 @@ import State.Protocol.Binding (
     SpanLink (..),
     bindingFile,
     bindingIn,
-    checkFile,
     goalFile,
     leadFile,
     ledFile,
@@ -467,7 +464,6 @@ import System.IO (hSetEncoding, mkTextEncoding, stderr, stdout)
 import System.IO qualified as IO
 import System.IO.Error (isDoesNotExistError)
 import System.Posix.Env.ByteString qualified as Posix
-import Text.Read (readMaybe)
 
 {- | Every effect the shell runs on. A run store it cannot open is an
 'OpenRefusal' it tells as a failure.
@@ -694,65 +690,18 @@ jobReply steps name input call job = case job of
                 Spawns spawned toolCall ->
                     maybe Quiet Deny <$> spawnHeld call.session run spawned toolCall
             Nothing -> maybe Quiet Deny <$> unboundGate call slot gate
-    -- A reviewer checks its own report before it ends its span: one that does not parse is denied.
-    Asks want@(Hook.HandedBack message _ _ _) ->
-        reportDenied call message >>= maybe (asked want) (pure . Deny)
-    Asks want -> asked want
-    Binds bind ->
-        callerBinding call >>= \(slot, bound) ->
-            replyOf job
-                <$> telling name bound (bindAnswer steps name call bind slot bound)
-    Ends end -> replyOf job <$> agentsEnded steps input call end
-  where
-    asked want =
+    Asks want ->
         callerBinding call >>= \(slot, bound) ->
             replyOf job
                 <$> telling
                     name
                     bound
                     (wantAnswer steps name input call want slot bound)
-
-{- | How often a reviewer's own report check denies its hand-back before it
-lets one end its span, rejected, for the lead's retry: so a reviewer that
-cannot fix its report never loops.
--}
-selfChecks :: Int
-selfChecks = 2
-
-{- | Why the caller's own report is denied as it hands back, so it rewrites
-it in place: it is a reviewer's whose span is open, its trailers or block do
-not parse ('Attempt.reportError'), and fewer than 'selfChecks' hand-backs of
-its were denied, each counted in its slot ('checkFile'). None for any other
-hand-back, one whose span is not linked yet, or once the checks are spent.
--}
-reportDenied :: (Shell es) => Call -> Text -> Eff es (Maybe Text)
-reportDenied call message =
-    slotFor call.session (keyOf call.agent) >>= \case
-        Nothing -> pure Nothing
-        Just at -> do
-            denied <- maybe 0 (fromMaybe 0 . readMaybe . Text.unpack) <$> FileSystem.readText (checkFile at)
-            linked <- slotSpan (Just at)
-            found <- case (denied < selfChecks, linked) of
-                (True, Just link) ->
-                    either (const Nothing) id
-                        <$> onLog (\_ run -> ([], Right (reportErrorIn run link))) link.run
-                _ -> pure Nothing
-            for found $ \why -> do
-                writeWhole (checkFile at) (tshow (denied + 1))
-                pure
-                    ( "Your report did not parse: "
-                        <> Artifact.nonBlankText why
-                        <> "\nRewrite it in the form `state render "
-                        <> blockName ReviewHandback
-                        <> "` prints, then hand it back again."
-                    )
-  where
-    reportErrorIn run link
-        | Fold.spanOpen run.state link.spanId =
-            Fold.spanReviewer run.state link.spanId
-                >>= Attempt.attemptCtx run.state.review run.state.reviewers
-                >>= (`Attempt.reportError` message)
-        | otherwise = Nothing
+    Binds bind ->
+        callerBinding call >>= \(slot, bound) ->
+            replyOf job
+                <$> telling name bound (bindAnswer steps name call bind slot bound)
+    Ends end -> replyOf job <$> agentsEnded steps input call end
 
 {- | Why the gate denies a call of a caller bound to no run ('Route.gate'):
 none for an agent that leads nothing.
