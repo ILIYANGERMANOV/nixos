@@ -7,7 +7,10 @@ kernel.
 module State.Run.ReplaySpec (spec) where
 
 import Data.Aeson (Value, eitherDecodeStrictText, encode, withObject, (.:))
+import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Parser, parseEither)
+import Data.Bifunctor qualified as Bifunctor
 import Data.ByteString.Lazy qualified as LBS
 import Data.Entity.Event (EventRow (..))
 import Data.Foldable (toList)
@@ -39,6 +42,7 @@ import State.Golden (golden)
 import State.Protocol.Advice (advise, nothingRead)
 import State.Protocol.AdviceLint (lint)
 import State.Protocol.Printed (printed)
+import State.Review.Report qualified as Report
 import State.Run.Codec qualified as Codec
 import State.Run.Event (
     Envelope (..),
@@ -57,6 +61,7 @@ import State.Run.Fold (
     unvoided,
  )
 import State.Run.RunGen (architectGraph, g, loadSteps, reviewGraph, tenXGraph)
+import State.Step.Artifact (Url (..))
 import State.Step.Review (Outcome (PickFinal))
 import State.Step.Ship (Outcome (GapsDone))
 import State.Table (Steps)
@@ -129,6 +134,24 @@ spec = describe "an in-flight log, as stored" $ do
     -}
     oldIssue <- runIO (stored "architect-old-issue")
     oldArchitectSpec oldIssue
+    {- A review run as #805's run C logged it, through the commands and hooks
+    over the doubles: an override past review_plan before any plan, its
+    shards dropped, two reviewers whose briefs name no slot handing back READY
+    with a Blocker, then triage and the hand-back with no finding logged.
+    -}
+    runC <- runIO (stored "review-run-c")
+    it "reports run C's review incomplete, never mergeable: no plan, no file read" $
+        reviewFacts (snd (replayed reviewGraph runC))
+            `shouldBe` Right
+                ( Aeson.object
+                    [ "verdict" Aeson..= ("incomplete" :: Text)
+                    , "shortfalls"
+                        Aeson..= [ Aeson.object ["kind" Aeson..= ("no_plan" :: Text)]
+                                 , Aeson.object ["kind" Aeson..= ("low_coverage" :: Text)]
+                                 ]
+                    , "coverage" Aeson..= Aeson.object ["read" Aeson..= (0 :: Int), "total" Aeson..= (4 :: Int)]
+                    ]
+                )
     it "prints for each pinned run an advice no lint rule flags" $
         [ violation
         | (graph, rows) <-
@@ -447,6 +470,13 @@ oldFlowGapsSpec old = describe "a log of the flow before derisk, with gaps" $ do
 -- | The fixture's rows, as @state dump@ printed them.
 stored :: String -> IO Text
 stored name = Text.readFile ("test/golden/replay/" <> name <> ".jsonl")
+
+-- | The verdict, shortfalls and coverage of the run's review report, as its JSON states them.
+reviewFacts :: RunState -> Either String Value
+reviewFacts state = do
+    report <- Bifunctor.first show (Report.reviewReport (Url "https://github.com/o/r/pull/1") state)
+    json <- eitherDecodeStrictText (Report.printed Report.Json report)
+    pure (Aeson.Object (KeyMap.filterWithKey (\key _ -> key `elem` ["verdict", "shortfalls", "coverage"]) json))
 
 -- | The fixture's first @n@ rows: the run as it stood at that seq.
 rowsUpTo :: Int -> Text -> Text
