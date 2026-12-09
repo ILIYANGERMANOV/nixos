@@ -6,8 +6,8 @@ choose.
 ## Task
 
 Hold the diff's approach against four anchors that no written house rule
-covers, and report each hit, rated by the bar's Severity. Each anchor names its CWE id, so a finding cites a standard and
-not taste. "I would have done it differently" is taste: drop it.
+covers, and report each hit, rated by the bar's Severity. Each anchor names
+its CWE id, so a finding cites a standard and not taste. "I would have done it differently" is taste: drop it.
 
 ### The anchors
 
