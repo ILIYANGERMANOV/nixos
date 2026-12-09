@@ -2374,7 +2374,7 @@ atLine steps g state action more = case state.at of
                         (Just (spawnedId "state reviewer spawned "))
                         (spawnedRole <> " --reviewer " <> spawnedId "")
                    ]
-    At place -> stepLines place (inheritedLines state.review place.name)
+    At place -> stepLines place (inheritedLines state.review.sources place.name)
     Out -> "at the end: the flow is done" :| []
     Exit -> "at the end: the flow is done" :| []
   where
@@ -2482,13 +2482,14 @@ seededLines fuel =
 gathers was inherited from the parent engineer run ('Fold.inheritedSources'):
 its notes write nothing then, so a researcher's work would be dropped.
 -}
-inheritedLines :: ReviewLog -> StateName -> [Text]
-inheritedLines review name =
+inheritedLines ::
+    Map Log.SourceKind (Log.SourceOrigin, Log.Source) -> StateName -> [Text]
+inheritedLines sources name =
     [ line
     | loop <- [contextLoop, riskLoop]
     , namedState loop == name
     , Just kind <- [loopSource loop]
-    , line <- case Map.lookup (Log.BodyOf kind) review.sources of
+    , line <- case Map.lookup (Log.BodyOf kind) sources of
         Just (Log.Inherited, _) ->
             [ bodyKindText kind
                 <> " is inherited from the parent engineer run's research: take enough and spawn no researcher"

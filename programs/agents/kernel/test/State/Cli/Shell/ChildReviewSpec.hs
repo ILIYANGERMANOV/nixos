@@ -570,7 +570,8 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
             "inherits the engineer's research as code context and risk, gathers the rest, and its loops' notes keep them"
             $ \world -> do
                 engineer <- engineerResearchedAtReview world
-                gathered <- baseReviewGathered world engineer
+                baseReview world engineer
+                gathered <- succeeded =<< state world ["next"]
                 notesDone <-
                     traverse
                         (state world . ("record" :))
@@ -602,7 +603,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
 
         it "refuses its gather, writing nothing, when the parent's log does not read" $ \world -> do
             engineer <- engineerAtReview world
-            _ <- baseReview world engineer
+            baseReview world engineer
             editLog world (const [])
             refused <- state world ["next"]
             sources <- childSources world
@@ -666,10 +667,6 @@ baseReview world parent = do
             }
     _ <- succeeded =<< state world ["record", "fuel.set", "balanced"]
     pure ()
-
--- | As 'baseReview', then its gather by @state next@: what that prints.
-baseReviewGathered :: IORef World -> Text -> IO [Text]
-baseReviewGathered world parent = baseReview world parent >> (succeeded =<< state world ["next"])
 
 -- | The sources the review run at @/review@ logged, in order: each one's kind, origin and body.
 childSources :: IORef World -> IO [(Text, Log.SourceOrigin, Text)]

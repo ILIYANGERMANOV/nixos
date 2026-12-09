@@ -2229,11 +2229,15 @@ reportReview pr format =
 
 -- | The run's log replayed, read without the lock.
 replayedRun :: (Log :> es) => RunId -> Eff es (Either Failure RunState)
-replayedRun run =
+replayedRun run = (>>= fmap snd . replayed run) <$> wholeLog run
+
+-- | The run's whole log, read without the lock: one that does not read, or holds nothing, refuses.
+wholeLog :: (Log :> es) => RunId -> Eff es (Either Failure (NonEmpty Envelope))
+wholeLog run =
     Log.readUntil run Nothing <&> \case
         Left unread -> Left (unreadRefusal run unread)
         Right Log.Logged {events = []} -> Left (noSuchRun run)
-        Right Log.Logged {events = first : rest} -> snd <$> replayed run (first :| rest)
+        Right Log.Logged {events = first : rest} -> Right (first :| rest)
 
 -- | The lines a gap's evidence names: each must be stored, in any run.
 evidenceOf :: RunCommand -> [EventRef]
@@ -5838,11 +5842,7 @@ gatheredHere =
 inheritedBy :: (Log :> es) => Maybe RunId -> Eff es (Either Failure [Event])
 inheritedBy = \case
     Nothing -> pure (Right [])
-    Just parent ->
-        Log.readUntil parent Nothing <&> \case
-            Left unread -> Left (unreadRefusal parent unread)
-            Right Log.Logged {events = []} -> Left (noSuchRun parent)
-            Right Log.Logged {events} -> Right (Fold.inheritedSources events)
+    Just parent -> fmap (Fold.inheritedSources . toList) <$> wholeLog parent
 
 {- | The gather's write as the lock finds the run: none once another
 @state next@ took it past @gather@, which logged it then.
