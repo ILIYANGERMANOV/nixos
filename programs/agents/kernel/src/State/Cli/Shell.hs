@@ -1718,13 +1718,12 @@ runAnswer steps call found want = case want of
                 pipedFirst = case linked of
                     Just link | link.run == run.state.run -> endedWithHandback (keptLines run) link.spanId
                     _ -> False
-                -- A reviewer's hand-back the run cannot read still ends its span, rejected, so a retry may follow.
-                unread failure = case reviewer of
-                    Just _ -> (fst (told (Plan [] (\_ _ -> mempty))), failureText "handback" failure)
-                    Nothing -> ([], failureText "handback" failure)
+                {- A reviewer never comes here: its family is spawned beside the advice, and the run
+                awaits it at review_agents, never at its own forked review_group. So its unreadable
+                hand-back still ends its span, rejected, through 'reviewerTold' below. -}
                 handedBackOf child =
                     either
-                        unread
+                        (\failure -> ([], failureText "handback" failure))
                         (fmap said . told)
                         ( handbackPlan
                             steps

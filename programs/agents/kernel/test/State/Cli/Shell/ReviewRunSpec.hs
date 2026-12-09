@@ -24,7 +24,11 @@ import State.Review.Fixtures qualified as Review
 import State.Review.Handback (BlockError (..), Section (..), renderBlockError)
 import State.Review.Log qualified as Log
 import State.Review.Render (Hunk (..))
-import State.Run.Event (Event (FindingRaised, ReviewGathered), Sha (..))
+import State.Run.Event (
+    Event (FindingRaised, ReviewGathered, ShardPlanned),
+    Sha (..),
+ )
+import State.Run.EventGen (plannedShard, shardId)
 import Test.Hspec (
     Spec,
     before,
@@ -586,6 +590,26 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
 
             map (payloadAt "handback_error") (ofType "span_ended" rows)
                 `shouldBe` [Just (Aeson.String "Run: a:b is no run id")]
+
+        it
+            "fails a block whose events the run refuses, saying why, and logs none of them"
+            $ \world -> do
+                grouped world
+                spawnReviewer world "a1" "blockers"
+                -- Blockers reviews the whole diff, which a shard planned since splits: its block is refused.
+                editLog world (appendEvent (ShardPlanned (plannedShard (shardId "api"))))
+                _ <- hook world "handback" (handedBackBy "blockers-reviewer" "a1" withFinding)
+                rows <- logRows world
+
+                map (payloadAt "handback_token") (ofType "span_ended" rows)
+                    `shouldBe` [Just (Aeson.String "failed")]
+                map (payloadAt "handback_error") (ofType "span_ended" rows)
+                    `shouldBe` [ Just
+                                    ( Aeson.String
+                                        "the whole diff - the review reads the diff whole or in planned shards, never both"
+                                    )
+                               ]
+                ofType "finding" rows `shouldBe` []
 
         it
             "hands a slot that left assigned files unread over, its successor's brief listing them"
