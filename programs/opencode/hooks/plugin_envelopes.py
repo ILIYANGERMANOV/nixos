@@ -3,8 +3,12 @@ plugin builds them: every test of the adapter draws on these. They carry
 OpenCode 1.19.5's own hook input and output (packages/opencode/src/session/
 tools.ts, session/prompt.ts, tool/*.ts)."""
 
+import json
+import os
+import subprocess
 from collections.abc import Sequence
 from pathlib import Path
+from typing import cast
 
 from agent_hook import Json, JsonObject
 
@@ -102,3 +106,24 @@ def task_output(
     lines = [f'<task id="{child}" state="{state}">']
     lines += [] if summary is None else [f"<summary>{summary}</summary>"]
     return "\n".join([*lines, f"<{tag}>", text, f"</{tag}>", "</task>"])
+
+
+def answer(payload: JsonObject, manifest: Path | None = None) -> JsonObject:
+    """What the plugin reads back from the profile's hooks for `payload`:
+    opencode-kategory's, unless `manifest` names others. python-tests names the
+    built adapter and the profile's manifest (python.nix); they are read here,
+    not at import, so a test that only builds envelopes needs neither."""
+    hooks = manifest or Path(os.environ["AGENT_HOOK_OPENCODE_MANIFEST"])
+    done = subprocess.run(
+        [
+            os.environ["AGENT_HOOK_OPENCODE"],
+            os.environ["AGENT_HOOK_OPENCODE_TOOLS"],
+            str(hooks),
+        ],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (done.returncode, done.stderr) == (0, ""), done.stderr
+    return cast("JsonObject", json.loads(done.stdout))
