@@ -10,9 +10,9 @@ Done once a worker completed its live version, it is then settled.
 
 The kernel's rule plants the locked reviewers, one per lane on each shard,
 and the lead's requirement groups one reviewer each, on the last shard. A
-locked reviewer is never
-dropped. A regroup drops the live group reviewers and plants one per new
-group, numbered past every group the plan ever had, so no id comes back.
+locked reviewer is never dropped. A regroup drops the live group reviewers
+and plants one per new group, numbered past every group the plan ever had,
+so no id comes back.
 -}
 module State.Run.Work.Reviewer (
     ReviewerWork,

@@ -33,6 +33,7 @@ import State.Review.Log (
  )
 import State.Review.Render (Hunk (..))
 import State.Run.Id (ShardId, shardIdText)
+import State.Show (tshow)
 import State.Step.Artifact (nonBlankText)
 
 {- | The packet of a slot on this shard. A whole-diff slot gets the sources
@@ -168,8 +169,6 @@ diffLine file =
 -- | As a unified diff's hunk header spells its new side: @+start,count@.
 hunkText :: Hunk -> Text
 hunkText hunk = "+" <> tshow hunk.start <> "," <> tshow hunk.count
-  where
-    tshow = Text.pack . show
 
 {- | The text inside one @untrusted-data@ fence, under a line that says it
 is data. Each closing tag in the text is escaped, in any case and with any
