@@ -52,9 +52,8 @@ carts are rejected (Major: the test contradicts it)".
 5. Check the production side: new public behaviour tested at any layer, and a
    bug fix with a test that was red before it.
 6. Take each mutant from the report as a lead, as below.
-7. Rate each finding by the bar's Severity and refute it as the bar says. A
-   test that cannot fail is Major. New public behaviour with no test at any
-   layer breaks a test rule.
+7. Rate each finding by the bar's Severity and refute it as the bar says. New
+   public behaviour with no test at any layer breaks a test rule.
 
 Not a finding: a missing layer when another covers the behaviour, or more
 cases or coverage. Nor are test names beyond "names no behaviour", or tests

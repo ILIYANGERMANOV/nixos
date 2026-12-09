@@ -75,5 +75,3 @@ line number only when you have one) next to the offending lines. The
 review-lead never loads the rules: it judges on your quote alone and drops a
 paraphrase. A quote:
 `engineering instructions "DRY: do not repeat yourself." vs src/report.ts:40-58`.
-</content>
-</invoke>
