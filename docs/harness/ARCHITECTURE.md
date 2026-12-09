@@ -166,7 +166,7 @@ and the tools, skills, operations and prose it needs.
 The one list of the harness's decisions. Some ADRs were merged into a
 later one; each merged number keeps its row and links its old text at the
 last commit that had it. Numbers are never reused: the next new ADR is
-0025.
+0026.
 
 | ADR | Decides |
 |---|---|
@@ -184,6 +184,7 @@ last commit that had it. Numbers are never reused: the next new ADR is
 | [0022][adr0022] | merged into 0014 |
 | [0023](../adr/0023-append-only-event-store-with-rebuilt-projections.md) | an append-only event store with rebuilt projections; total decode |
 | [0024](../adr/0024-work-graph-folded-from-edits.md) | one work graph folded from edits for every kind of work; status a join |
+| [0025](../adr/0025-review-shards-on-the-work-graph.md) | a review's shards are reviewer slots on the work graph, with a seams shard last; its lead answers every question |
 
 [adr0012]: https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/docs/adr/0012-engineer-state-machine.md
 [adr0015]: https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/docs/adr/0015-state-program.md

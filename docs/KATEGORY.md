@@ -158,11 +158,24 @@ pull request review in CI:
 - It has no browser QA (Playwright, Chromium, ffmpeg). Its closure is about
   820 MiB instead of 2.9 GiB, so a cold CI runner fetches less.
 - It sets `OPENCODE_DISABLE_PROJECT_CONFIG=1`. The reviewed repo's
-  `opencode.json`, `.opencode/`, `AGENTS.md` and `CLAUDE.md` never load.
+  `opencode.json`, `.opencode/` and root `AGENTS.md` do not load, and
+  `OPENCODE_DISABLE_CLAUDE_CODE=1` keeps its `CLAUDE.md` out. An `AGENTS.md`
+  in a subdirectory still loads once an agent reads a file there: OpenCode
+  checks no flag for it.
 - Its data, state and cache live in `~/.opencode-kategory-review`.
 
-The flake also exports `state`, the engineer flow's event log, for a runner
-without the harness: `nix run "github:ILIYANGERMANOV/nixos#state"`.
+The flake also exports `state`, the event log of every flow, for a runner
+without the harness: `nix run "github:ILIYANGERMANOV/nixos#state"`. The
+`review` flavor keeps its store under its own state dir, so point `state`
+there to read a review run:
+
+```sh
+XDG_STATE_HOME="$HOME/.opencode-kategory-review/state" \
+  nix run "github:ILIYANGERMANOV/nixos#state" -- report review --pr <pr url>
+```
+
+It exits 0 once the run finished, and 3 while it is unfinished or no run
+exists. `--json` and `--markdown` pick the format.
 
 #### Example: review pull requests in GitHub Actions
 
@@ -209,9 +222,21 @@ jobs:
 ```
 
 - Pin `@<sha>` to a full commit. It also pins the review tool: the workflow
-  runs `nix run github:ILIYANGERMANOV/nixos/<sha>#review`.
+  runs `nix run github:ILIYANGERMANOV/nixos/<sha>#review`. The latest one:
+  `git ls-remote https://github.com/ILIYANGERMANOV/nixos refs/heads/main`.
+- `fuel` defaults to `balanced`. `max` runs more review lanes and allows more
+  reviewer slots; `low` allows the fewest. No Fuel skips a stage. The lanes
+  each Fuel locks are
+  [`lockedReviewers`](../programs/agents/kernel/src/State/Review/Seed.hs);
+  the caps are in
+  [GUARDRAILS: Fuel and caps](harness/GUARDRAILS.md#fuel-and-caps).
 - The models are `provider/model`. One key serves both, so their providers
   must match: `deepseek`, `anthropic`, `openai` or `openrouter`.
+  `lead-model` defaults to `deepseek/deepseek-v4-pro`, `worker-model` to
+  `deepseek/deepseek-flash`.
+- The workflow reads the run's end with `state report review`, as
+  [above](#review). While the run is unfinished it resumes the lead's
+  session, at most twice, then fails.
 - The workflow checks out the pull request with its whole history and
   installs Nix itself. Your dev shell is not used.
 - Caches: `cachix-name` for a Cachix cache it pulls from, and pushes to
@@ -237,8 +262,13 @@ jobs:
 >   request.
 > - A pull request can change `.opencode/`, `opencode.json` or `AGENTS.md`.
 >   OpenCode loads them, and plugins are code. `review` sets
->   `OPENCODE_DISABLE_PROJECT_CONFIG=1`, which skips them all, the project's
->   `AGENTS.md` too. Set it yourself with any other flavor.
+>   `OPENCODE_DISABLE_PROJECT_CONFIG=1`, which skips them and the root
+>   `AGENTS.md`. Set it yourself with any other flavor.
+> - An `AGENTS.md` in a subdirectory still loads, so a pull request can
+>   steer its own reviewer by adding one.
+> - The review reads the repo's rules from the pull request's head, so a
+>   pull request can rewrite the rules it is judged by
+>   ([#793](https://github.com/ILIYANGERMANOV/nixos/issues/793)).
 > - Never run it on `pull_request_target` with a fork's code: that runs its
 >   code with your secrets. The workflow skips forks for this reason.
 > - Anyone who can push or comment can inject instructions, and an agent's
@@ -252,12 +282,30 @@ jobs:
 >   step through `$GITHUB_ENV` or the action's files, and poison the
 >   repository's Actions cache.
 
+Known gaps of the review:
+
+- At `low` Fuel the reviewer slot cap is small. Every locked lane reviews
+  every shard, so a big pull request gets few shards.
+- Not yet proven in a live run:
+  - `job.workflow_sha`, which pins the tool. github.com has it; GitHub
+    Enterprise Server does not, and the workflow then fails at once.
+  - The resume of an unfinished run with `--continue`.
+  - How often GitHub refuses the inline comments (HTTP 422). The post job
+    then posts once more, with each comment in the summary.
+  - Whether OpenCode runs the reviewers in parallel. The kernel lets it:
+    see [ADR 0025](adr/0025-review-shards-on-the-work-graph.md).
+
 ### Models
 
 | Who | Model |
 |---|---|
-| Lead, large roles | `deepseek/deepseek-v4-pro` |
-| Small and medium roles | `deepseek/deepseek-flash` |
+| Lead | `deepseek/deepseek-v4-pro` |
+| `checker`, the one role with a tier | `deepseek/deepseek-flash` |
+| Every other role | its spawner's model |
+
+In `review`, `KATEGORY_LEAD_MODEL` sets the lead roles' model and
+`KATEGORY_WORKER_MODEL` every other role's. The workflow sets them from
+`lead-model` and `worker-model`.
 
 `--model`, a project `opencode.json` or `.opencode/opencode.json` wins over
 the lead's model. The roles keep theirs.
@@ -321,7 +369,10 @@ review pipeline must treat it as code under review. OpenCode can skip it with
   that dir's `node_modules` or make the dir read-only.
 - **Headless answers log as the user's.** `state` has no answerer but the
   user, so the headless lead's own answers are recorded as `by: user`. Its
-  final text names them as its own.
+  final text names them as its own. A `review` run is the exception: its
+  lead sits on the review lead rung, which answers every question itself
+  and never asks the user
+  ([GUARDRAILS](harness/GUARDRAILS.md#who-answers-which-question)).
 - **Missing tools.** No agent can stop another. No push notifications or
   PR-activity wake-ups: those steps are skipped.
 - **macOS.** Shells get `XDG_CONFIG_HOME` set. A tool that reads `~/Library`
