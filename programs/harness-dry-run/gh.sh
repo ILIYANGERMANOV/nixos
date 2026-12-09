@@ -152,6 +152,11 @@ main() {
       # is #1. The issues a Gather reads are seeded in issues/.
       echo "https://github.com/$repo/issues/1"
       ;;
+    # Claude Code asks at start. The world's gh is logged out, as gh words it.
+    "auth token")
+      echo "no oauth token found for github.com" >&2
+      exit 1
+      ;;
     # Before `api *`: its -f and -F are fields, not parse_flags' body file.
     "api graphql") graphql "$@" ;;
     api\ *)
@@ -494,6 +499,10 @@ api() {
       ;;
     "GET repos/"*/*/branches) branches ;;
     "GET repos/"*/*/contents) contents ;;
+    # The world holds only $repo: any other is not found, as GitHub answers
+    # an absent one. A reviewer checking an action's pin reads one.
+    "GET repos/$repo/"*) no_fake "$@" ;;
+    "GET repos/"*) http_error 404 "Not Found" '[]' ;;
     *) no_fake "$@" ;;
   esac
 }

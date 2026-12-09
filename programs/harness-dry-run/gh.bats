@@ -313,6 +313,22 @@ api graphql -f query=mutation { resolveReviewThread(input: {threadId: "t"}) { cl
 pr diff 1' ]
 }
 
+@test "auth token answers as a logged-out gh, a read" {
+  run --separate-stderr gh auth token --hostname github.com
+
+  [ "$status" -eq 1 ]
+  [ "$stderr" = 'no oauth token found for github.com' ]
+  [ ! -e "$HARNESS_DRY_RUN_GH_STATE/writes.log" ]
+}
+
+@test "a read of another repo answers 404, as the world holds only its own repo" {
+  run --separate-stderr gh api repos/cachix/cachix-action/git/refs/tags/v18 --jq .object.sha
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == 'gh: Not Found (HTTP 404)' ]]
+  [ ! -e "$HARNESS_DRY_RUN_GH_STATE/writes.log" ]
+}
+
 @test "a subcommand with no fake fails naming it" {
   run --separate-stderr gh pr merge --squash
 
@@ -538,11 +554,11 @@ origin() {
   [ "$output" = '[1,0]' ]
 }
 
-@test "an api path with no fake fails naming it" {
-  run --separate-stderr gh api repos/o/r/merges
+@test "an api path with no fake on the world's repo fails naming it" {
+  run --separate-stderr gh api repos/harness-dry-run/toy/merges
 
   [ "$status" -eq 1 ]
-  [[ $stderr == *'gh api repos/o/r/merges'* ]]
+  [[ $stderr == *'gh api repos/harness-dry-run/toy/merges'* ]]
 }
 
 @test "api contents lists the default branch's root" {
