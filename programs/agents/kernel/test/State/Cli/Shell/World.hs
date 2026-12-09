@@ -36,6 +36,8 @@ module State.Cli.Shell.World (
     childJudged,
     plantedReviewers,
     cleanHandback,
+    childHandback,
+    keeping,
     delegating,
     untaskedChild,
     atWorktree,
@@ -548,13 +550,14 @@ childRun world parent dir task = do
     startedIn world ["--notes", Text.pack dir, "--parent", parent, "--task", task]
 
 {- | A child review run of this run, at its review fork, of the PR, with
-no hook, triaged with these @triage.done@ arguments ('childJudged'), then
+no hook, its blockers reviewer raising this many findings, the triage
+keeping each, with these @triage.done@ arguments too ('childJudged'), then
 handed back by the child's lead, which settles the parent's await. Later calls run in the
 parent's worktree again. The child's id.
 -}
-childReview :: IORef World -> Text -> [Text] -> [Text] -> IO Text
-childReview world parent groups judgement = do
-    child <- childJudged world parent groups judgement
+childReview :: IORef World -> Text -> [Text] -> Int -> [Text] -> IO Text
+childReview world parent groups kept judgement = do
+    child <- childJudged world parent groups kept judgement
     -- The child's @state next@ past its hand_back is what hands it back.
     mapM_ (succeeded <=< state world) [["record", "handback.done"], ["next"]]
     atWorktree world "/work"
@@ -564,10 +567,12 @@ childReview world parent groups judgement = do
 the parent's worktree, it works in one of its own, where later calls run,
 moved past its gather, at Low on a code tier, these requirement groups
 recorded, each reviewer it plants sent and handed back by the lead's
-records, then triaged with these @triage.done@ arguments. The child's id.
+records, its blockers reviewer raising this many findings
+('childHandback'), then triaged with these @triage.done@ arguments, each
+finding kept. The child's id.
 -}
-childJudged :: IORef World -> Text -> [Text] -> [Text] -> IO Text
-childJudged world parent groups judgement = do
+childJudged :: IORef World -> Text -> [Text] -> Int -> [Text] -> IO Text
+childJudged world parent groups kept judgement = do
     -- A finished run's notes dir starts no other: a later child takes the next one free.
     taken <- (.disk.dirs) <$> readIORef world
     let fresh =
@@ -605,12 +610,25 @@ childJudged world parent groups judgement = do
             succeeded
                 =<< stateIn
                     world
-                    (encodeUtf8 (cleanHandback tasks reviewer))
+                    (encodeUtf8 (childHandback kept tasks reviewer))
                     ["handback", reviewerRole reviewer, "--reviewer", reviewer]
         )
         reviewers
-    _ <- succeeded =<< state world (["record", "triage.done"] <> judgement)
+    _ <-
+        succeeded
+            =<< state world (["record", "triage.done"] <> keeping kept <> judgement)
     pure child
+
+{- | The ids the kernel gives the findings a child review's blockers
+reviewer raises when it raises this many ('childHandback'): a child
+review's first round, numbered from 1. Each is a row of its judgement.
+-}
+childFindings :: Int -> [Text]
+childFindings kept = ["1.blockers." <> Text.pack (show k) | k <- [1 .. kept]]
+
+-- | The @triage.done@ arguments keeping each of 'childFindings'.
+keeping :: Int -> [Text]
+keeping = concatMap (\fid -> ["--decide", fid <> "=kept:major"]) . childFindings
 
 -- | The ids of @state tasks@' @reviewer <id> (...): planned@ lines.
 plantedReviewers :: [Text] -> [Text]
@@ -624,9 +642,28 @@ requirement its group lists. Enough on a diff reviewed whole, where no slot
 hands over.
 -}
 cleanHandback :: [Text] -> Text -> Text
-cleanHandback tasks reviewer =
-    Text.unlines (["READY", "## Coverage", "## Findings", "none"] <> verdicts)
+cleanHandback = childHandback 0
+
+{- | 'cleanHandback', but the blockers reviewer raises this many findings,
+each on the file it lists read: the ones 'childFindings' names.
+-}
+childHandback :: Int -> [Text] -> Text -> Text
+childHandback kept tasks reviewer =
+    Text.unlines
+        (["READY", "## Coverage"] <> read' <> ["## Findings"] <> findings <> verdicts)
   where
+    (read', findings) = case (reviewer, kept) of
+        ("blockers", n) | n > 0 -> (["src/Lib.hs"], concatMap finding [1 .. n])
+        _ -> ([], ["none"])
+    finding k =
+        [ "F"
+            <> Text.pack (show k)
+            <> " src/Lib.hs:"
+            <> Text.pack (show k)
+            <> " Major the check is gone"
+        , "   a blank input reaches the write"
+        , "   Fix: check the input again"
+        ]
     verdicts = case concatMap grouped tasks of
         [] -> []
         listed -> "## Requirements" : [requirement <> " Met it holds" | requirement <- listed]
@@ -1200,9 +1237,10 @@ data Act
     | -- | The lead merged this slice's branch: @state slice merged@ at the worktree's HEAD.
       Merged Text
     | {- | A child review run of the run, with no hook: its requirement
-      groups, then its triage's rows and verdicts ('childReview').
+      groups, the findings it keeps, then its triage's other arguments
+      ('childReview').
       -}
-      ChildReview [Text] [Text]
+      ChildReview [Text] Int [Text]
 
 {- | Starts the run, then each act and a @state next@ after it, every call
 exiting 0. The @recorded@ lines they print, without their sequence numbers.
@@ -1244,9 +1282,9 @@ driveOn world = traverse (\act -> (<>) <$> perform act <*> next)
         Merged slice -> do
             Sha sha <- headOf . (.commits) <$> readIORef world
             succeeded =<< state world ["slice", "merged", slice, sha]
-        ChildReview groups judgement -> do
+        ChildReview groups kept judgement -> do
             parent <- runOf world
-            [] <$ childReview world parent groups judgement
+            [] <$ childReview world parent groups kept judgement
     plan = notes </> "plan.md"
 
 -- | The @recorded <seq> <event> -> <state>@ lines of an output, without their sequence numbers.
@@ -1273,7 +1311,7 @@ toSimplifyPr :: [Act]
 toSimplifyPr =
     Record ["fuel.set", "balanced"]
         : toImplement
-            <> [ ChildReview [] []
+            <> [ ChildReview [] 0 []
                , Record ["pick.final"]
                , Handback "pr-describer" ready
                , Handback "pr-visualizer" ready

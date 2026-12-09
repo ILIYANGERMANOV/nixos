@@ -407,7 +407,7 @@ spec = describe "State.Cli.Command" $ do
                 [["risky"], [], ["code", "docs-only"]]
                 `shouldBe` replicate 3 (Left "record review_plan.done")
 
-        it "records each decision a triage takes, in order, with its rows" $
+        it "records each decision a triage takes, in order" $
             triagedBy
                 [ "--decide"
                 , "1.blockers.1=kept:minor"
@@ -415,8 +415,6 @@ spec = describe "State.Cli.Command" $ do
                 , "2.G1.3=dropped:fixed"
                 , "--decide"
                 , "1.tests.2=dropped:out_of_scope"
-                , "--row"
-                , "R1"
                 ]
                 `shouldBe` Right
                     (
@@ -427,7 +425,7 @@ spec = describe "State.Cli.Command" $ do
                             , Review.Dropped (Review.Rejected Review.OutOfScope)
                             )
                         ]
-                    , stepTook (TriageDone (Picks (Set.singleton (Label "R1")) Map.empty))
+                    , stepTook (TriageDone Map.empty)
                     )
 
         it "reads every drop reason a triage may give back as itself" . hedgehog $ do
@@ -444,6 +442,10 @@ spec = describe "State.Cli.Command" $ do
 
         it "refuses an option the event does not take" $
             recorded ["refactor.done", "--row", "R1"]
+                `shouldBe` Left "Invalid option `--row'"
+
+        it "refuses a row on a triage: its rows are the kept findings" $
+            recorded ["triage.done", "--row", "R1"]
                 `shouldBe` Left "Invalid option `--row'"
 
         it "takes a repeated flag once per time it is given" $

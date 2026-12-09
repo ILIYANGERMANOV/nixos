@@ -95,26 +95,15 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                         =<< hook
                             world
                             "handback"
-                            (handedBackBy "blockers-reviewer" "a1" (cleanReview "blockers"))
+                            (handedBackBy "blockers-reviewer" "a1" withFinding)
                 _ <-
                     succeeded
                         =<< hook world "handback" (handedBackBy "reviewer" "a2" (cleanReview "G1"))
                 done <- reviewerLines world
                 awaited <- succeeded =<< state world ["next"]
-                partial <- state world ["record", "triage.done", "--verdict", "R1=met"]
-                _ <-
-                    succeeded
-                        =<< state
-                            world
-                            [ "record"
-                            , "triage.done"
-                            , "--row"
-                            , "B1"
-                            , "--verdict"
-                            , "R1=met"
-                            , "--verdict"
-                            , "R2=not-met"
-                            ]
+                let kept = ["record", "triage.done", "--decide", "1.blockers.1=kept:major"]
+                partial <- state world (kept <> ["--verdict", "R1=met"])
+                _ <- succeeded =<< state world (kept <> verdicts)
                 _ <- succeeded =<< state world ["record", "handback.done"]
                 ended <- succeeded =<< state world ["next"]
 
@@ -145,8 +134,12 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                ]
                 take 1 awaited
                     `shouldBe` [triageAdvice]
+                awaited
+                    `shouldContain` [ "  decide each finding below with --decide <finding-id>=<decision>"
+                                    , "  1.blockers.1 src/Api.hs:3 Major the limiter resets on restart"
+                                    ]
                 (partial.code, any ("R2" `Text.isInfixOf`) partial.err) `shouldBe` (2, True)
-                take 1 ended `shouldBe` ["DONE R1=met R2=not-met findings: B1"]
+                take 1 ended `shouldBe` ["DONE R1=met R2=not-met findings: 1.blockers.1"]
 
         it "with no requirement group, plants the regressions reviewer too" $ \world -> do
             _ <- atPlan world ["--pr", prUrl]
@@ -293,21 +286,19 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                            )
 
         it
-            "refuses the triage while a finding has no decision, naming each, then judges the kept ones beside the bridge rows"
+            "refuses the triage while a finding has no decision, naming each, then rows the kept ones"
             $ \world -> do
                 atTriage world
-                undecided <- state world (["record", "triage.done", "--row", "B1"] <> verdicts)
+                undecided <- state world (["record", "triage.done"] <> verdicts)
                 _ <-
                     succeeded
-                        =<< state
-                            world
-                            (["record", "triage.done"] <> decisions <> ["--row", "B1"] <> verdicts)
+                        =<< state world (["record", "triage.done"] <> decisions <> verdicts)
                 _ <- succeeded =<< state world ["record", "handback.done"]
                 ended <- succeeded =<< state world ["next"]
 
                 (undecided.code, take 1 undecided.err)
                     `shouldBe` (2, [unsettledLine "1.tests.1 2.blockers.1"])
-                take 1 ended `shouldBe` ["DONE R1=met R2=not-met findings: 2.blockers.1, B1"]
+                take 1 ended `shouldBe` ["DONE R1=met R2=not-met findings: 2.blockers.1"]
 
         it "refuses a decision with an unknown severity, naming every form" $ \world -> do
             atTriage world
@@ -658,19 +649,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     leadHandsBack world "G1" (Text.unlines (drop 1 (Text.lines (cleanReview "G1"))))
                 done <- reviewerLines world
                 awaited <- succeeded =<< state world ["next"]
-                _ <-
-                    succeeded
-                        =<< state
-                            world
-                            [ "record"
-                            , "triage.done"
-                            , "--row"
-                            , "B1"
-                            , "--verdict"
-                            , "R1=met"
-                            , "--verdict"
-                            , "R2=not-met"
-                            ]
+                _ <- succeeded =<< state world (["record", "triage.done"] <> verdicts)
                 _ <- succeeded =<< state world ["record", "handback.done"]
                 ended <- succeeded =<< state world ["next"]
                 events <- loggedEvents world
@@ -692,7 +671,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                , "reviewer_handed_back"
                                , "reviewer_handed_back"
                                ]
-                take 1 ended `shouldBe` ["DONE R1=met R2=not-met findings: B1"]
+                take 1 ended `shouldBe` ["DONE R1=met R2=not-met findings: none"]
 
         it
             "keeps the text piped into state handback reviewer on the reviewer_handed_back event"
@@ -809,7 +788,6 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                             world
                             ( ["record", "triage.done"]
                                 <> concatMap (\d -> ["--decide", d]) reportedDecisions
-                                <> ["--row", "B1"]
                                 <> verdicts
                             )
                 _ <-
@@ -1088,7 +1066,7 @@ unsettledLine ids =
 -- | The advice's first line at @triage@.
 triageAdvice :: Text
 triageAdvice =
-    "RUN state record triage.done [--decide <finding-id>=<decision>]... [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]..."
+    "RUN state record triage.done [--decide <finding-id>=<decision>]... [--verdict R<number>=<met|not-met|unverified>]..."
 
 -- | The lead pipes a reviewer's hand-back in, as the hook would have recorded it.
 leadHandsBack :: IORef World -> Text -> Text -> IO [Text]

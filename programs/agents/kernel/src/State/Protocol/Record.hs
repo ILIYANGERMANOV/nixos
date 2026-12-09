@@ -880,8 +880,7 @@ recordables =
                     Plain . tookIn a.scope . ReviewPlanDone tiered
                         <$> traverse requirementGroup groups
                 [] -> Left ("the tier first, one of " <> tierChoices <> ", then the groups")
-    {- The rows are a bridge until k6 parses the reviewers' findings into the
-    log: k6 removes --row, and the kept findings are the rows. -}
+    -- The kept findings are the judgement's rows ('State.Run.Fold.picksFrom').
     triage =
         outcome
             triageDone
@@ -889,20 +888,16 @@ recordables =
             []
             [ -- The decision's forms are too long for the usage line: a refusal spells them.
               Flag "decide" "<finding-id>=<decision>" Repeated
-            , Flag "row" "<label>" Repeated
             , Flag "verdict" ("R<number>=<" <> choices judgementText <> ">") Repeated
             ]
             $ \a -> case a.positional of
                 [] ->
                     ( \decisions verdicts ->
-                        Triaging
-                            decisions
-                            verdicts
-                            (tookIn a.scope . TriageDone . Picks (Set.fromList (map Label (options "row" a))))
+                        Triaging decisions verdicts (tookIn a.scope . TriageDone)
                     )
                         <$> traverse decide (options "decide" a)
                         <*> traverse verdict (options "verdict" a)
-                _ -> Left "decisions, rows and verdicts are options"
+                _ -> Left "decisions and verdicts are options"
     url noun filled s done = outcome (builtEvent s done) (slotName filled) [filled] [] $ \a -> case a.positional of
         [raw] -> Right (Plain (tookIn a.scope (done (Url raw))))
         _ -> Left noun

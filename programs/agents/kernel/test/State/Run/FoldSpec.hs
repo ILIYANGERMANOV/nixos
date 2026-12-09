@@ -119,7 +119,6 @@ import State.Run.EventGen (
     genNonBlank,
     genObservation,
     genOneLine,
-    genPicks,
     genProposal,
     genQuestion,
     genReading,
@@ -130,6 +129,7 @@ import State.Run.EventGen (
     genSpanEnding,
     genStop,
     genTaskState,
+    genVerdicts,
     hookLine,
     line,
     lineOf,
@@ -399,29 +399,28 @@ spec = describe "State.Run.Fold" $ do
                 findings <- forAll genFindings
                 first' <- forAll (decideEach findings)
                 later <- forAll (decideEach =<< Gen.subsequence findings)
-                bridge <- forAll genPicks
+                verdicts <- forAll genVerdicts
                 cover 10 "a later decision" (not (null later))
-                picksFrom bridge (settledBy findings (first' <> later))
+                picksFrom verdicts (settledBy findings (first' <> later))
                     === picksFrom
-                        bridge
+                        verdicts
                         ( settledBy
                             findings
                             (Map.toList (Map.union (Map.fromList later) (Map.fromList first')))
                         )
-        it "a_triage_of_no_finding_is_its_bridge" . hedgehog $ do
-            bridge <- forAll genPicks
-            picksFrom bridge (settledBy [] []) === bridge
-        it "adds_each_kept_finding_to_the_bridge_rows_by_its_id_and_leaves_the_verdicts"
+        it "a_triage_of_no_finding_has_no_row_and_its_verdicts" . hedgehog $ do
+            verdicts <- forAll genVerdicts
+            picksFrom verdicts (settledBy [] []) === Picks Set.empty verdicts
+        it "rows_each_kept_finding_by_its_id_and_keeps_the_verdicts"
             . hedgehog
             $ do
                 findings <- forAll genFindings
                 decisions <- forAll (decideEach findings)
-                bridge <- forAll genPicks
-                let picks = picksFrom bridge (settledBy findings decisions)
+                verdicts <- forAll genVerdicts
+                let picks = picksFrom verdicts (settledBy findings decisions)
                     kept = [Label (Review.findingIdText fid) | (fid, Review.Kept _) <- decisions]
                 cover 10 "a kept finding" (not (null kept))
-                (picks.rows, picks.verdicts)
-                    === (bridge.rows <> Set.fromList kept, bridge.verdicts)
+                (picks.rows, picks.verdicts) === (Set.fromList kept, verdicts)
 
     describe "a review's gather block" $ do
         let gatherGraph = either (error . show) id (graph Block.reviewGather)

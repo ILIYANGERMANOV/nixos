@@ -156,6 +156,10 @@ import State.Protocol.Record (
 import State.Protocol.Relay (childLeadRoom)
 import State.Protocol.Relay qualified as Relay
 import State.Requirement.Id (requirementIdText)
+import State.Review.Finding (findingIdText)
+import State.Review.Handback (renderFinding)
+import State.Review.Log (ReviewLog)
+import State.Review.Log qualified as Log
 import State.Review.Seed (
     Tier (Code),
     Triviality (Trivial),
@@ -300,7 +304,7 @@ import State.Step.Plan (
     Sing (Adopt, Confirm, PlanS, Present),
     correctionText,
  )
-import State.Step.ReviewRun (Sing (ReviewGroup, ReviewPlanS))
+import State.Step.ReviewRun (Sing (ReviewGroup, ReviewPlanS, TriageS))
 import State.Step.Ship (Outcome (..), Sing (Ready))
 import State.Table (
     Row (notifies, runner, task),
@@ -2342,6 +2346,7 @@ atLine steps g state action more = case state.at of
             stepLines
                 place
                 (reviewsLines state.start.flow <> seededLines (fuelOf state) <> shardsLines)
+        | place.name == stepName TriageS -> stepLines place (triageLines state.review)
         | place.name == reviewersAwait ->
             atPlace
                 place
@@ -2466,6 +2471,16 @@ seededLines fuel =
         : [ "a trivial diff at Low is swept alone: record no group; no reviewer runs and you judge every requirement"
           | sweptAlone fuel (Code Trivial)
           ]
+
+{- | The findings the triage still decides, each by the id its @--decide@
+names; the reviewers' hand-backs logged them ('Log.raised').
+-}
+triageLines :: ReviewLog -> [Text]
+triageLines review = case Log.untriaged review of
+    [] -> ["no finding is left to decide"]
+    findings ->
+        "decide each finding below with --decide <finding-id>=<decision>"
+            : concatMap (renderFinding findingIdText) findings
 
 {- | How a review splits its diff, at @review_plan@, and the laws its plan
 keeps ("State.Review.Log.planHolds").

@@ -20,6 +20,7 @@ module State.Run.EventGen (
     genOutcomeNamed,
     outcomeNames,
     genPicks,
+    genVerdicts,
     genRunId,
     genQId,
     genQuestion,
@@ -1098,7 +1099,7 @@ templates =
     , outcome (ReReviewRows (Sha ""))
     , outcome (ReviewPlanDone (Tiered (Code NotTrivial) noFacts) [])
     , outcome ReviewGroupDone
-    , outcome (TriageDone (Picks Set.empty Map.empty))
+    , outcome (TriageDone Map.empty)
     , outcome (HandBackDone Nothing)
     , outcome (DescribeDone (Sha ""))
     , outcome (VisualDone (Sha ""))
@@ -1200,7 +1201,7 @@ likeIn = \case
                 <$> (Tiered <$> genTier <*> genFacts)
                 <*> Gen.list (Range.linear 0 3) (Gen.nonEmpty (Range.linear 1 3) genRequirementId)
         ReviewGroupDone -> pure ReviewGroupDone
-        TriageDone _ -> TriageDone <$> genPicks
+        TriageDone _ -> TriageDone <$> genVerdicts
         HandBackDone _ -> HandBackDone <$> Gen.maybe genNonBlank
     ShipLayer -> \case
         DescribeDone _ -> DescribeDone <$> genSha
@@ -1237,14 +1238,12 @@ likeIn = \case
 
 -- | Few labels and requirements, so rounds share them often.
 genPicks :: Gen Picks
-genPicks =
-    Picks
-        <$> genSet (Label <$> Gen.element ["A", "B", "C"])
-        <*> ( Map.fromList
-                <$> Gen.list
-                    (Range.linear 0 2)
-                    ((,) <$> genVerdictKey <*> Gen.enumBounded)
-            )
+genPicks = Picks <$> genSet (Label <$> Gen.element ["A", "B", "C"]) <*> genVerdicts
+
+genVerdicts :: Gen (Map.Map VerdictKey Judgement)
+genVerdicts =
+    Map.fromList
+        <$> Gen.list (Range.linear 0 2) ((,) <$> genVerdictKey <*> Gen.enumBounded)
 
 -- | Keyed at R1 or R2, v1 or v2, or legacy: a log from before ids holds these.
 genVerdictKey :: Gen VerdictKey

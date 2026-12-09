@@ -76,6 +76,7 @@ module State.Step.Artifact (
     draftData,
     commitData,
     picksData,
+    verdictsData,
     requirementGroupData,
     tasksData,
     breakdownTasksData,
@@ -88,6 +89,7 @@ module State.Step.Artifact (
     draftOf,
     commitOf,
     picksOf,
+    verdictsOf,
     requirementGroupOf,
     breakdownOf,
     breakdownTasksOf,
@@ -608,7 +610,11 @@ commitData commit = headData commit.head <> "touches" .= map areaName (Set.toLis
 picksData :: Picks -> Series
 picksData picks =
     "rows" .= map (\(Label label) -> label) (Set.toList picks.rows)
-        <> pair "verdicts" (list verdictEncoding (Map.toList picks.verdicts))
+        <> verdictsData picks.verdicts
+
+-- | The verdicts under @verdicts@, each keyed by its requirement's version or its legacy text.
+verdictsData :: Map VerdictKey Judgement -> Series
+verdictsData verdicts = pair "verdicts" (list verdictEncoding (Map.toList verdicts))
   where
     verdictEncoding (key, judgement) =
         pairs (keyData key <> "outcome" .= judgementName judgement)
@@ -694,10 +700,14 @@ picksOf :: Object -> Parser Picks
 picksOf obj =
     Picks
         <$> (obj .: "rows" >>= distinct "row" . map Label)
-        <*> ( obj .: "verdicts"
-                >>= traverse (withObject "verdict" verdictOf)
-                >>= keyed "requirement"
-            )
+        <*> verdictsOf obj
+
+-- | The verdicts 'verdictsData' writes: one per key.
+verdictsOf :: Object -> Parser (Map VerdictKey Judgement)
+verdictsOf obj =
+    obj .: "verdicts"
+        >>= traverse (withObject "verdict" verdictOf)
+        >>= keyed "requirement"
   where
     verdictOf verdict =
         (,)

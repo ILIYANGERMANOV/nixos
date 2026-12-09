@@ -126,7 +126,7 @@ spec = describe "a run's requirements over the doubles" $ before newWorld $ do
                 `shouldReturn` ( 2
                                ,
                                    [ "state record: the verdicts recorded - live requirements lack a verdict at their version now: R1 R3"
-                                   , "fix: state record pick.final --verdict R1=\"<verdict>\" --verdict R3=\"<verdict>\"  # with the --row and --verdict flags it had"
+                                   , "fix: state record pick.final --verdict R1=\"<verdict>\" --verdict R3=\"<verdict>\"  # with the other flags it had"
                                    ]
                                )
 
@@ -170,7 +170,7 @@ atPick world texts = do
             world
             ( atReview
                 <> [ Commit
-                   , ChildReview [] ["--row", "B1"]
+                   , ChildReview [] 1 []
                    , Record ["pick.loop"]
                    , Handback "fixer" ready
                    , Commit

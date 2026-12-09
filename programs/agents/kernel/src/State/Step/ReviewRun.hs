@@ -18,6 +18,7 @@ import Data.Aeson (Object, (.:), (.:?), (.=))
 import Data.Aeson.Types (Parser)
 import Data.Bool (bool)
 import Data.List.NonEmpty (NonEmpty)
+import Data.Map.Strict (Map)
 import State.Category.Flow (Name)
 import State.Category.Step
 import State.Category.Ty (TyOf (..))
@@ -34,14 +35,15 @@ import State.Review.Seed (
     triviality,
  )
 import State.Step.Artifact (
+    Judgement,
     NonBlank,
-    Picks,
+    VerdictKey,
     nonBlankText,
     parseNonBlank,
-    picksData,
-    picksOf,
     requirementGroupData,
     requirementGroupOf,
+    verdictsData,
+    verdictsOf,
  )
 
 type data ReviewRunStep = GatherSources | ReviewPlanS | ReviewGroup | TriageS | HandBack
@@ -77,12 +79,10 @@ instance StepSet ReviewRunStep where
         -- \| A reviewer handed back its findings: the forked child's own done, which no parent records.
         ReviewGroupDone :: Outcome ReviewGroup 'Continued
         {- \| Every finding decided, by the @triaged@ events logged in the same
-        write, and a verdict per live requirement. Its rows are a bridge
-        until k6 parses the reviewers' findings into the log: k6 removes
-        them, and the judgement is then the log's kept findings alone
-        ('State.Run.Fold.picksFrom').
+        write, and a verdict per live requirement. The judgement's rows are
+        the log's kept findings ('State.Run.Fold.picksFrom').
         -}
-        TriageDone :: Picks -> Outcome TriageS 'Continued
+        TriageDone :: Map VerdictKey Judgement -> Outcome TriageS 'Continued
         -- \| The hand-back, with the lead's assessment the posted review shows, when given.
         HandBackDone :: Maybe NonBlank -> Outcome HandBack 'Continued
 
@@ -135,14 +135,14 @@ instance StepSet ReviewRunStep where
                 <> "trivial" .= (triviality tier == Trivial)
                 <> "groups" .= map requirementGroupData groups
         ReviewGroupDone -> mempty
-        TriageDone picks -> picksData picks
+        TriageDone verdicts -> verdictsData verdicts
         HandBackDone assessment -> foldMap (("assessment" .=) . nonBlankText) assessment
 
     decoders =
         [ Decoder GatherSources (const (pure GatherSourcesDone))
         , Decoder ReviewPlanS reviewPlanOf
         , Decoder ReviewGroup (const (pure ReviewGroupDone))
-        , Decoder TriageS (fmap TriageDone . picksOf)
+        , Decoder TriageS (fmap TriageDone . verdictsOf)
         , Decoder HandBack handBackOf
         ]
 

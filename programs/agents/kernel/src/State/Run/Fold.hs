@@ -1740,7 +1740,7 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
             review <- Bifunctor.first ReviewRefused (Log.settled state.review)
             -- A triage derives the judgement afresh; the hand-back keeps it.
             Right $ case settling of
-                Triages bridge -> (Just (picksFrom bridge review), state.assessment)
+                Triages verdicts -> (Just (picksFrom verdicts review), state.assessment)
                 HandingBack assessed -> (state.judgement, assessed)
     case requirementsAt state.start of
         OwnLog -> heldAgainst state.requirements state name effect
@@ -1872,10 +1872,10 @@ await needs no outcome: it is left by itself once every reviewer is settled
 data Reviewing = Partitions Tiered [NonEmpty RequirementId] | StillPartitions
 
 {- | A review run's outcome that needs every finding decided: a triage,
-whose judgement it derives with the bridge it carries ('picksFrom'), or the
-hand-back.
+whose judgement it derives with the verdicts it carries ('picksFrom'), or
+the hand-back.
 -}
-data Settling = Triages Picks | HandingBack (Maybe NonBlank)
+data Settling = Triages (Map VerdictKey Judgement) | HandingBack (Maybe NonBlank)
 
 {- | @slice@ is done once the plan holds a live slice. The slices' await
 needs no outcome: it is left by itself once every live slice is settled
@@ -1991,32 +1991,31 @@ reviewingBy = \case
 -- | A review run's outcome that needs every finding decided.
 settlingBy :: Outcome (s :: ReviewRunStep) l -> Maybe Settling
 settlingBy = \case
-    TriageDone picks -> Just (Triages picks)
+    TriageDone verdicts -> Just (Triages verdicts)
     HandBackDone assessment -> Just (HandingBack assessment)
     GatherSourcesDone -> Nothing
     ReviewPlanDone _ _ -> Nothing
     ReviewGroupDone -> Nothing
 
--- | What a triage's verdicts judge: the bridge's.
+-- | What a triage's verdicts judge.
 triageJudges :: Settling -> Maybe (Set VerdictKey)
 triageJudges = \case
-    Triages bridge -> Just (Map.keysSet bridge.verdicts)
+    Triages verdicts -> Just (Map.keysSet verdicts)
     HandingBack _ -> Nothing
 
-{- | A review's judgement, derived, never written: the bridge's rows and
-verdicts, plus a row per finding the lead keeps, labelled by its id. The
-latest decision on a finding is the log's ('Log.triaged'). The bridge rows
-go with k6, which logs this round's findings: the kept ones are then all.
+{- | A review's judgement, derived, never written: the triage's verdicts,
+and a row per finding the lead keeps, labelled by its id. The latest
+decision on a finding is the log's ('Log.triaged').
 -}
-picksFrom :: Picks -> Log.Settled -> Picks
-picksFrom bridge review =
-    bridge
+picksFrom :: Map VerdictKey Judgement -> Log.Settled -> Picks
+picksFrom verdicts review =
+    Picks
         { rows =
-            bridge.rows
-                <> Set.fromList
-                    [ Event.Label (Finding.findingIdText finding.id)
-                    | (finding, Finding.Kept _) <- Log.decided review
-                    ]
+            Set.fromList
+                [ Event.Label (Finding.findingIdText finding.id)
+                | (finding, Finding.Kept _) <- Log.decided review
+                ]
+        , verdicts
         }
 
 {- | The review run holds what its outcome needs ('Reviewing'): its groups,

@@ -32,6 +32,7 @@ module State.Review.Log (
     Settled,
     decided,
     settled,
+    untriaged,
     reviewView,
     diffOf,
     diffFiles,
@@ -496,6 +497,16 @@ settled log' =
     decision logged = case logged.triage of
         Untriaged -> Left logged.finding.id
         Triaged call -> Right (logged.finding, call)
+
+-- | The findings with no decision yet, by id: the ones 'settled' names.
+untriaged :: ReviewLog -> [Finding FindingId]
+untriaged log' =
+    [ logged.finding
+    | logged <- Map.elems log'.found
+    , case logged.triage of
+        Untriaged -> True
+        Triaged _ -> False
+    ]
 
 {- | The entry under its key, logged once: the same again, as compared, is a
 no-op, another under the key is refused.
