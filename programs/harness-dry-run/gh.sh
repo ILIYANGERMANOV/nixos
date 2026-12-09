@@ -791,7 +791,8 @@ pr_files() {
     [[ -n $path ]] || continue
     counts=$(git --git-dir="$origin" diff --no-renames --numstat "$range" -- "$path")
     read -r added deleted _ <<<"$counts"
-    patch=$(git --git-dir="$origin" diff --no-renames "$range" -- "$path" | sed -n '/^@@/,$p')
+    patch=$(git --git-dir="$origin" diff --no-renames "$range" -- "$path")
+    patch=$(sed -n '/^@@/,$p' <<<"$patch")
     out+=("$(jq -n -c --arg f "$path" --arg s "$status" --arg a "$added" --arg d "$deleted" --arg p "$patch" \
       '{A: "added", D: "removed", M: "modified", T: "changed"} as $word
         # A binary file counts "-" lines, as git does: GitHub counts it 0.
