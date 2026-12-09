@@ -61,15 +61,21 @@ HANDOVER = (
     'matters, then `state handover --reason context --summary "<s>" '
     '--next "<step>"`; refused, run each `fix:` line, then rerun it if no fix line did'
 )
+# A lead's openings: it hands over at its warn limit, so its stop is a hard
+# stop, never a budget. "Budget" is a worker's word.
+LEAD_WARN_OPENING = "Context {size}k: hand over now, the hard stop is {stop}k."
+LEAD_STOP_OPENING = "Context {size}k, past the {stop}k hard stop: hand over now"
 # The engineer role leads a child `state` run: its caller resumes it. Its
 # handover mode starts at its warn limit, as the kernel's does.
 ENGINEER_WARN = (
-    "Context {size}k, budget {stop}k: hand over now. Commit, push, "
+    LEAD_WARN_OPENING
+    + " Commit, push, "
     + HANDOVER
     + ", then hand back; a fresh agent continues."
 )
 ENGINEER_HAND_BACK = (
-    "Context {size}k, over the {stop}k budget: hand over now. Commit, push, "
+    LEAD_STOP_OPENING
+    + ". Commit, push, "
     + HANDOVER
     + ", then hand back; a fresh agent continues."
 )
@@ -86,10 +92,8 @@ SUCCESSOR = (
     "user to run `/<role> resume <run>` in a fresh session."
 )
 LEAD_WARN = (
-    (
-        "Context {size}k: hand over now, the hard stop is {stop}k. Commit and "
-        "push. Leading a `state` run: "
-    )
+    LEAD_WARN_OPENING
+    + " Commit and push. Leading a `state` run: "
     + HANDOVER
     + ". "
     + SUCCESSOR
@@ -99,10 +103,8 @@ LEAD_WARN = (
     )
 )
 RESUME = (
-    (
-        "Context {size}k, past the {stop}k hard stop: hand over now, never stop "
-        "dead. Commit and push. Leading a `state` run: "
-    )
+    LEAD_STOP_OPENING
+    + ", never stop dead. Commit and push. Leading a `state` run: "
     + HANDOVER
     + ", unless it is recorded. "
     + SUCCESSOR

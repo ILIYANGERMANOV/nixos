@@ -115,7 +115,7 @@ tools. Tech debt in the code under change is not one.
 
 **Guard**:
 A hook that blocks an accident before it costs context or leaks a secret: a
-large read, a foreground wait, a context past its budget, a secret read. Its
+large read, a foreground wait, a context past its limit, a secret read. Its
 message says what to do instead.
 
 ## Work
