@@ -357,6 +357,88 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                ]
                            )
 
+    describe "a plan of two shards and seams" $ do
+        it
+            "plants every locked lane on each shard and the requirement group on seams alone"
+            $ \world -> do
+                atShards world
+                _ <- succeeded =<< planShards world
+                listed <- reviewerLines world
+
+                listed
+                    `shouldBe` [ "reviewer blockers@ui (locked, standard): planned"
+                               , "reviewer blockers@api (locked, standard): planned"
+                               , "reviewer blockers@seams (locked, standard): planned"
+                               , "reviewer G1@seams (group of R1 R2): planned"
+                               ]
+
+        it "advises the seams slots only once every other shard's slot is done" $ \world -> do
+            atShards world
+            _ <- succeeded =<< planShards world
+            first <- spawnsAdvised world
+            handsBackReady world "a1" "blockers@api"
+            between <- spawnsAdvised world
+            handsBackReady world "a2" "blockers@ui"
+            after <- spawnsAdvised world
+
+            (first, between, after)
+                `shouldBe` (
+                               [ "SPAWN blockers-reviewer --reviewer blockers@ui background: no"
+                               , "SPAWN blockers-reviewer --reviewer blockers@api background: no"
+                               ]
+                           , ["SPAWN blockers-reviewer --reviewer blockers@ui background: no"]
+                           ,
+                               [ "SPAWN blockers-reviewer --reviewer blockers@seams background: no"
+                               , "SPAWN requirement-reviewer --reviewer G1@seams background: no"
+                               ]
+                           )
+
+        it "refuses a plan leaving a file of the diff in no shard, naming it" $ \world -> do
+            atShards world
+            _ <- succeeded =<< state world ["shard", "drop", "seams"]
+            _ <- succeeded =<< addShard world "seams" ["src/Wire.hs"] ["api"]
+            _ <- succeeded =<< state world ["shard", "drop", "ui"]
+
+            refusedPlan
+                world
+                "state record: review_plan.done - every file of the diff but a generated one is in some shard, and these are in none: src/Ui.hs"
+
+        it "refuses a plan assigning a path no file of the diff lies under" $ \world -> do
+            atShards world
+            _ <- succeeded =<< addShard world "docs" ["docs"] []
+
+            refusedPlan
+                world
+                "state record: review_plan.done - these assigned paths cover no file of the diff: docs"
+
+        it "refuses a plan whose seams shard waits on fewer than every other shard" $ \world -> do
+            atShards world
+            _ <- succeeded =<< state world ["shard", "drop", "seams"]
+            _ <- succeeded =<< addShard world "seams" ["src/Wire.hs"] ["api"]
+
+            refusedPlan
+                world
+                "state record: review_plan.done - a plan of two or more shards ends with shard seams, after every other one, and it does not wait on: ui"
+
+        it "refuses a plan past the reviewer cap at its Fuel" $ \world -> do
+            atShardsAt "low" world
+
+            refusedPlanOf
+                world
+                ["--changes-model", "--changes-tests"]
+                "state record: review_plan.done - its plants leave 16 live reviewers, past the cap of 8 at the run's Fuel"
+
+        it "refuses to drop a shard another waits on" $ \world -> do
+            atShards world
+            refused <- state world ["shard", "drop", "api"]
+
+            (refused.code, take 1 refused.err)
+                `shouldBe` ( 2
+                           ,
+                               [ "state shard: api - these shards wait on it: seams. A shard is dropped once none waits on it"
+                               ]
+                           )
+
     describe "each reviewer's brief" $ do
         let spawn world agent reviewer =
                 hook
@@ -669,6 +751,75 @@ atPlanWithRequirements world = do
     _ <- atPlan world ["--pr", prUrl]
     addRequirements world
 
+{- | At @review_plan@ with R1 and R2 and a gathered diff of three files:
+shards api and ui, and seams after both.
+-}
+atShards :: IORef World -> IO ()
+atShards = atShardsAt "balanced"
+
+-- | 'atShards' at this Fuel.
+atShardsAt :: Text -> IORef World -> IO ()
+atShardsAt fuel world = do
+    _ <- atPlanAt fuel world ["--pr", prUrl]
+    addRequirements world
+    editLog
+        world
+        ( appendEvent
+            ( ReviewGathered
+                Log.Gathered
+                (Log.DiffIndex (map changed ["src/Api.hs", "src/Ui.hs", "src/Wire.hs"]))
+            )
+        )
+    for_
+        [ ("api", ["src/Api.hs"], [])
+        , ("ui", ["src/Ui.hs"], [])
+        , ("seams", ["src/Wire.hs"], ["api", "ui"])
+        ]
+        $ \(shard, assigned, after) -> succeeded =<< addShard world shard assigned after
+  where
+    changed file = Log.DiffFile (Review.path file) Log.Modified False [Hunk 1 1]
+
+-- | @state shard add@ of this shard, assigning these paths, after these shards.
+addShard :: IORef World -> Text -> [Text] -> [Text] -> IO Ran
+addShard world shard assigned after =
+    state world $
+        ["shard", "add", shard, "--title", "the " <> shard, "--why", "it changes"]
+            <> concatMap (\path -> ["--assign", path]) assigned
+            <> concatMap (\ids -> ["--after", Text.intercalate "," ids]) (nonEmpty' after)
+  where
+    nonEmpty' ids = [ids | not (null ids)]
+
+-- | @review_plan.done@ of a code tier over R1 and R2.
+planShards :: IORef World -> IO Ran
+planShards world = state world ["record", "review_plan.done", "code", "R1,R2"]
+
+-- | The lead spawns @agent@ on this slot, and it hands back READY.
+handsBackReady :: IORef World -> Text -> Text -> IO ()
+handsBackReady world agent slot = do
+    spawnReviewer world agent slot
+    _ <-
+        succeeded
+            =<< hook world "handback" (handedBackBy (reviewerRole slot) agent "READY\nOk.\n")
+    pure ()
+
+-- | The @SPAWN@ lines of @state next@'s advice.
+spawnsAdvised :: IORef World -> IO [Text]
+spawnsAdvised world =
+    filter ("SPAWN " `Text.isPrefixOf`) <$> (succeeded =<< state world ["next"])
+
+-- | @review_plan.done@ is refused with this line, and plants no reviewer.
+refusedPlan :: IORef World -> Text -> IO ()
+refusedPlan world = refusedPlanOf world []
+
+-- | 'refusedPlan' of a @review_plan.done@ with these switches too.
+refusedPlanOf :: IORef World -> [Text] -> Text -> IO ()
+refusedPlanOf world switches line = do
+    refused <- state world (["record", "review_plan.done", "code", "R1,R2"] <> switches)
+    events <- loggedEvents world
+
+    (refused.code, take 1 refused.err) `shouldBe` (2, [line])
+    filter (== "reviewer_planted") events `shouldBe` []
+
 -- | At @review_agents@: blockers and G1, of R1 and R2, planted by a code tier, no worker sent.
 grouped :: IORef World -> IO ()
 grouped world = do
@@ -834,9 +985,13 @@ reviewerLines world =
 gather; @state next@'s advice at @review_plan@.
 -}
 atPlan :: IORef World -> [Text] -> IO [Text]
-atPlan world target = do
+atPlan = atPlanAt "balanced"
+
+-- | 'atPlan' at this Fuel.
+atPlanAt :: Text -> IORef World -> [Text] -> IO [Text]
+atPlanAt fuel world target = do
     _ <- startedIn world (["--flow", "review"] <> target)
-    _ <- succeeded =<< state world ["record", "fuel.set", "balanced"]
+    _ <- succeeded =<< state world ["record", "fuel.set", fuel]
     _ <-
         succeeded
             =<< state world ["override", "review_plan", "the sources are gathered"]

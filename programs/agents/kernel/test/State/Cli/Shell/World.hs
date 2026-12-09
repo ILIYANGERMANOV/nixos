@@ -189,7 +189,7 @@ import State.Protocol.Advice (PrView (..), PullRequest (..), Readiness (..))
 import State.Protocol.Record (Slot, fillWith)
 import State.Protocol.SlotFill (filler)
 import State.Review.Gather (GraphQl)
-import State.Review.Reviewer (parseReviewerId)
+import State.Review.Slot qualified as Review
 import State.Run.Codec (eventType)
 import State.Run.Event (
     AgentRole (..),
@@ -616,13 +616,13 @@ plantedReviewers = concatMap $ \line -> case Text.words line of
     "reviewer" : reviewer : _ -> [reviewer]
     _ -> []
 
--- | The role a reviewer of this id runs as, as its SPAWN names it.
+-- | The role a reviewer of this slot runs as, as its SPAWN names it.
 reviewerRole :: Text -> Text
-reviewerRole reviewer =
+reviewerRole slot =
     maybe
-        (error ("no reviewer id: " <> Text.unpack reviewer))
-        (roleText . Reviewer.roleOf)
-        (parseReviewerId reviewer)
+        (error ("no reviewer slot: " <> Text.unpack slot))
+        (\parsed -> roleText (Reviewer.roleOf parsed.reviewer))
+        (Review.parseSlot slot)
 
 -- | An architect run whose engineer's prompt hands the work to a child engineer: at the fork that spawns it.
 delegating :: IORef World -> IO Text
