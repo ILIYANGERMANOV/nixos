@@ -775,14 +775,13 @@ wants steps hook event = case hook of
         SessionEnded {} -> "sessionEnded"
 
 {- | How a spawned agent begins: a role that leads a flow runs its own
-run, a step runner its steps, a lane reviewer too, as its family runs them
-('tracked'); any other agent is no business of the flows.
+run, a step runner its steps; any other agent is no business of the flows.
 -}
 spawnedBegin :: Steps -> AgentRole -> Maybe Begin
 spawnedBegin steps spawned = case leads spawned of
     Just _ -> Just SpawnedLead
     Nothing
-        | tracked steps spawned -> Just (SpawnedWorker spawned)
+        | spawned `elem` agentRoles steps -> Just (SpawnedWorker spawned)
         | otherwise -> Nothing
 
 {- | What the words typed after a lead skill ask: to take a run over
