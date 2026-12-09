@@ -1686,7 +1686,7 @@ runAnswer steps call found want = case want of
             Right Nothing -> grownAt toolCall called tokens Nothing
             Right (Just limits) ->
                 let own = Relay.limitsFor limits ((.role) =<< call.agent)
-                    line = Relay.contextLine own.stop tokens
+                    line = Relay.contextLine own tokens
                     shown = if calledState called then line else ""
                  in case Relay.reached own tokens of
                         [] -> (shown <>) <$> grownAt toolCall called tokens Nothing

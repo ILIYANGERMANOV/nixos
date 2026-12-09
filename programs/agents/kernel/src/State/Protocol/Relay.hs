@@ -72,7 +72,7 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
-import Numeric.Natural (Natural, minusNaturalMaybe)
+import Numeric.Natural (Natural)
 import State.Artifact (AbsPath)
 import State.Category.Flow (AgentRole (..))
 import State.Protocol.Record (failedCommand, goneCommand)
@@ -515,7 +515,7 @@ crossingOf = \case
 crossingText :: Crossing -> Text
 crossingText = \case
     WarnCrossed ->
-        "state: context past its warn limit: handover mode, the run drains for its handover: "
+        "state: context past its handover limit: handover mode, the run drains for its handover: "
             <> drainRule
             <> "; let the agents at work hand back and record them, `state note "
             <> tierChoice
@@ -527,23 +527,31 @@ crossingText = \case
             <> quotedHandover
             <> " unless it is recorded, then the line `state next` names: it starts the successor session and ends this one\n"
 
-{- | A lead's context against its hard stop, as it sees it under a @state@
-call: @context 189k · stop 400k · room 211k@. Each in whole k (1000 tokens),
-floored as the context guard shows it; room is the stop's k less the
-context's, none past the stop, so the three add up.
+{- | A lead's context against its limits, as it sees it under a @state@ call.
+Below the handover (warn) limit, the room left to it:
+@context 77k · handover 300k · room 223k@. From the limit on, where 'reached'
+starts the drain, the drain and the hard stop instead:
+@context 312k · draining · hard stop 600k@.
+
+Each in whole k (1000 tokens), floored as the context guard shows it, so
+context and room add up to the handover. The limits are whole k, as
+@hooks/context.json@ sets them, so room below the limit is at least 1k.
 -}
-contextLine :: Tokens -> Tokens -> Text
-contextLine stop context =
-    "context "
-        <> tshow contextK
-        <> "k · stop "
-        <> tshow stopK
-        <> "k · room "
-        <> tshow (fromMaybe 0 (minusNaturalMaybe stopK contextK))
-        <> "k\n"
+contextLine :: Limits -> Tokens -> Text
+contextLine limits context
+    | WarnCrossed `elem` reached limits context =
+        "context " <> k context <> " · draining · hard stop " <> k limits.stop <> "\n"
+    | otherwise =
+        "context "
+            <> k context
+            <> " · handover "
+            <> k limits.warn
+            <> " · room "
+            -- Below the limit the context's k is at most the limit's: no underflow.
+            <> tshow (kilo limits.warn - kilo context)
+            <> "k\n"
   where
-    contextK = kilo context
-    stopK = kilo stop
+    k tokens = tshow (kilo tokens) <> "k"
     kilo (Tokens count) = count `div` 1000
 
 -- | The step a crossing at this size logs: the warn limit starts the drain.
