@@ -582,7 +582,8 @@ origin() {
   pr_adding a
   git rm -q b.txt
   git commit -q -m "drop b"
-  git push -q origin a
+  # origin has no post-receive hook here, so the push moves the pull ref too.
+  git push -q origin a a:refs/pull/1/head
   : >"$HARNESS_DRY_RUN_GH_STATE/writes.log"
 
   run gh api repos/harness-dry-run/toy/pulls/1/files --paginate \
@@ -591,6 +592,14 @@ origin() {
   [ "$status" -eq 0 ]
   [ "$output" = '["a.txt","added",1,0,1,"@@ -0,0 +1 @@\n+a"]'$'\n''["b.txt","removed",0,1,1,"@@ -1 +0,0 @@\n-old"]' ]
   [ ! -s "$HARNESS_DRY_RUN_GH_STATE/writes.log" ]
+}
+
+@test "after its head branch is deleted, pr diff and api pulls files both still list the PR's files" {
+  pr_adding a
+  origin update-ref -d refs/heads/a
+
+  [ "$(gh pr diff 1 --name-only)" = a.txt ]
+  [ "$(gh api repos/harness-dry-run/toy/pulls/1/files --jq '.[].filename')" = a.txt ]
 }
 
 @test "api pulls files of an unknown PR is not found, as gh words it" {

@@ -413,10 +413,17 @@ create() {
 # PR $n's changes as gh prints them: from the merge base of its base branch
 # and its pushed head, whole or, with --name-only, the paths alone.
 diff_pr() {
-  local base flags=()
-  base=$(jq -r .baseRefName "$pr")
+  local range flags=()
+  range=$(pr_range "$pr")
   [[ $name_only == false ]] || flags=(--name-only)
-  git --git-dir="$origin" diff "${flags[@]}" "refs/heads/$base...refs/pull/$n/head"
+  git --git-dir="$origin" diff "${flags[@]}" "$range"
+}
+
+# The base...head range of the PR stored in file $1, on its pull ref: GitHub
+# keeps refs/pull/<n>/head after the head branch is deleted, so the PR's
+# changes outlive its branch.
+pr_range() {
+  jq -r '"refs/heads/\(.baseRefName)...refs/pull/\(.number)/head"' "$1"
 }
 
 # GitHub makes refs/pull/<n>/head when the PR opens, at its head's commit;
@@ -776,10 +783,8 @@ pr_commits() {
 # REST lists them: each path, its status, its line counts and its hunks. A
 # rename lists as a removal and an addition: the fake detects none.
 pr_files() {
-  local base oid range changed status path counts added deleted patch files out=()
-  base=$(jq -r .baseRefName "$pr")
-  oid=$(pr_head "$pr")
-  range="refs/heads/$base...$oid"
+  local range changed status path counts added deleted patch files out=()
+  range=$(pr_range "$pr")
   changed=$(git --git-dir="$origin" diff --no-renames --name-status "$range")
   while IFS=$'\t' read -r status path; do
     # An empty diff reads as one empty line.
