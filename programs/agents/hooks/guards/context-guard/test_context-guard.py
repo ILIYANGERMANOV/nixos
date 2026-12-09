@@ -15,8 +15,11 @@ GUARD = os.environ["CONTEXT_GUARD"]
 LEAD = None
 ENGINEER = Agent(AgentId("e1"), Role("engineer"))
 NO_ROLE = Agent(AgentId("n1"), None)
+REVIEW_LEAD = Agent(AgentId("r1"), Role("review-lead"))
 WARNED = ContextSize(300_600, 298_600)
 STOPPED = ContextSize(600_600, 598_600)
+ENGINEER_WARNED = ContextSize(260_600, 258_600)
+ENGINEER_STOPPED = ContextSize(350_600, 348_600)
 
 # Want: what the notice holds. Given: the caller, the context before and after.
 NOTICE_CASES: list[Case[tuple[Agent | None, ContextSize], str]] = [
@@ -78,39 +81,34 @@ NOTICE_CASES: list[Case[tuple[Agent | None, ContextSize], str]] = [
         (LEAD, ContextSize(300_600, None)),
     ),
     (
-        "Context 260k",
-        "an engineer warns at 260k",
-        (ENGINEER, ContextSize(260_600, 258_600)),
-    ),
-    (
         "Context 260k: hand over now, the hard stop is 350k.",
-        "an engineer's warning names its hard stop",
-        (ENGINEER, ContextSize(260_600, 258_600)),
+        "an engineer warns at 260k and names its hard stop",
+        (ENGINEER, ENGINEER_WARNED),
     ),
     (
         "Context 350k, past the 350k hard stop: hand over now",
         "an engineer stops at its 350k hard stop",
-        (ENGINEER, ContextSize(350_600, 348_600)),
+        (ENGINEER, ENGINEER_STOPPED),
     ),
     (
         "hand back",
         "an engineer's stop says hand back",
-        (ENGINEER, ContextSize(350_600, 348_600)),
+        (ENGINEER, ENGINEER_STOPPED),
     ),
     (
         "`state handover --reason context",
         "an engineer's stop hands its run over before it hands back",
-        (ENGINEER, ContextSize(350_600, 348_600)),
+        (ENGINEER, ENGINEER_STOPPED),
     ),
     (
         "enter handover mode",
         "an engineer's stop enters handover mode",
-        (ENGINEER, ContextSize(350_600, 348_600)),
+        (ENGINEER, ENGINEER_STOPPED),
     ),
     (
         "enter handover mode",
         "an engineer's warning enters handover mode",
-        (ENGINEER, ContextSize(260_600, 258_600)),
+        (ENGINEER, ENGINEER_WARNED),
     ),
     (
         "commit, push and hand back naming it",
@@ -190,11 +188,6 @@ def test_notice(want: str, given: tuple[Agent | None, ContextSize]) -> None:
             assert want in told
         case silent:
             raise AssertionError(f"no notice: {silent}")
-
-
-REVIEW_LEAD = Agent(AgentId("r1"), Role("review-lead"))
-ENGINEER_WARNED = ContextSize(260_600, 258_600)
-ENGINEER_STOPPED = ContextSize(350_600, 348_600)
 
 
 # Want: a word the notice leaves out. A lead says "hard stop", a worker "budget".
