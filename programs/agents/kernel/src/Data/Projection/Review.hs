@@ -55,6 +55,7 @@ import State.Review.Log (
     shardRefText,
  )
 import State.Review.Reviewer (ReviewerId, aspectText, reviewerIdText)
+import State.Review.Slot (Slot (..))
 import State.Run.Event (Envelope, RunId)
 import State.Run.Fold (RunState (..))
 import State.Step.Artifact (nonBlankText)
@@ -71,7 +72,7 @@ projection =
 rows :: NonEmpty (Envelope, RunState) -> [Insert]
 rows trace =
     [ fileReviewedInsert final.run reviewer shard path
-    | ((reviewer, shard), paths) <- Map.toList review.coverage
+    | (Slot reviewer shard, paths) <- Map.toList review.coverage
     , path <- Set.toList paths
     ]
         <> map (findingInsert final.run) (Map.elems review.found)

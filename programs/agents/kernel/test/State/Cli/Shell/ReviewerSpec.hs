@@ -14,6 +14,7 @@ import State.Review.Reviewer (
     Reviewer (..),
     ReviewerId (GroupId),
  )
+import State.Review.Slot (ShardRef (WholeDiff), Slot (..), wholeDiff)
 import State.Run.Event (Event (ReviewerDropped, ReviewerPlanted))
 import State.Run.EventGen (requirementId)
 import Test.Hspec (Spec, before, describe, it, shouldBe, shouldNotContain)
@@ -49,11 +50,11 @@ planted :: IORef World -> IO ()
 planted world = do
     _ <- startedRun world
     editLog world $
-        appendEvent (ReviewerDropped (GroupId 1))
-            . appendEvent (ReviewerPlanted (Grouped 2 (requirementId 2 :| [requirementId 3])))
-            . appendEvent (ReviewerPlanted (Grouped 1 (requirementId 1 :| [])))
-            . appendEvent (ReviewerPlanted (Locked Tests))
-            . appendEvent (ReviewerPlanted (Locked (Blockers Deep)))
+        appendEvent (ReviewerDropped (Slot (GroupId 1) WholeDiff))
+            . appendEvent (ReviewerPlanted (wholeDiff (Grouped 2 (requirementId 2 :| [requirementId 3]))))
+            . appendEvent (ReviewerPlanted (wholeDiff (Grouped 1 (requirementId 1 :| []))))
+            . appendEvent (ReviewerPlanted (wholeDiff (Locked Tests)))
+            . appendEvent (ReviewerPlanted (wholeDiff (Locked (Blockers Deep))))
 
 -- | The section titled so, and its indented lines.
 sectionOf :: Text -> [Text] -> [Text]

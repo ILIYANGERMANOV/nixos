@@ -162,7 +162,8 @@ import State.Requirement qualified as Requirement
 import State.Review.Finding (findingIdText)
 import State.Review.Log qualified as Log
 import State.Review.Report qualified as Review
-import State.Review.Reviewer (ReviewerId, parseReviewerId, reviewerIdText)
+import State.Review.Slot (parseSlot, slotText)
+import State.Review.Slot qualified as Review
 import State.Review.Seed (
     GroupCount (..),
     TierRefusal (..),
@@ -437,7 +438,7 @@ data Review
     deriving stock (Eq, Show)
 
 -- | The plan's node a worker's hand-back ends: an implementer's slice, or a reviewer's reviewer.
-data Worked = WorkedSlice SliceId | WorkedReviewer ReviewerId
+data Worked = WorkedSlice SliceId | WorkedReviewer Review.Slot
     deriving stock (Eq, Show)
 
 {- | A child's flow, when not named, is its parent's fan-out's; a top run's
@@ -794,7 +795,7 @@ commandInfo steps scope argv =
                                 <$> textOption "section" "<step>" "only the section of this step"
                                 <|> fmap OfSlice . sliceIdOf
                                     <$> textOption "slice" "<id>" "the slice an implementer works"
-                                <|> fmap OfReviewer . reviewerIdOf
+                                <|> fmap OfReviewer . slotOf
                                     <$> textOption "reviewer" "<id>" "the reviewer a reviewer works"
                                 <|> Right . Whole . fmap TaskId
                                     <$> optional (textOption "task" "<id>" "the task of the breakdown")
@@ -1404,20 +1405,20 @@ commandInfo steps scope argv =
             <$> textOption flag meta about
     reviewerDrop =
         sub "drop" "Drop a group's reviewer, G<n>: its id is never used again" $
-            fmap (OnRun . Record . Plain . ReviewerDropped) . reviewerIdOf
+            fmap (OnRun . Record . Plain . ReviewerDropped) . slotOf
                 <$> textArgument "<id>"
     reviewerSpawned =
         sub
             "spawned"
             "A worker was sent to the reviewer: when the spawn hook missed it"
             $ fmap (\reviewer -> OnRun (Record (Plain (ReviewerMoved reviewer ReviewerSent))))
-                . reviewerIdOf
+                . slotOf
                 <$> textArgument "<id>"
     -- Only the role a reviewer runs as works it; an implementer works a slice.
     workedBy role = \case
         Left raw -> WorkedSlice <$> sliceIdOf raw
         Right raw ->
-            reviewerIdOf raw >>= \reviewer -> case Reviewer.roleOf reviewer of
+            slotOf raw >>= \reviewer -> case Reviewer.roleOf reviewer.reviewer of
                 worker
                     | worker == role -> Right (WorkedReviewer reviewer)
                     | otherwise ->
@@ -1430,11 +1431,11 @@ commandInfo steps scope argv =
                                     <> raw
                                 )
                             )
-    reviewerIdOf raw =
+    slotOf raw =
         parsedOr
             ("reviewer " <> raw)
-            "a reviewer's id is a lane's name or G<n>, as state show lists it"
-            (parseReviewerId raw)
+            "a reviewer's id is a lane's name or G<n>, then @<shard> on a planned shard, as state show lists it"
+            (parseSlot raw)
     requirementIdOf raw =
         parsedOr
             ("requirement " <> raw)
@@ -2135,6 +2136,11 @@ data CommandRefusal
       is left. The fold takes it, so a log that holds one still replays.
       -}
       ReReviewLeft (NonEmpty Requirement.RequirementId)
+    | {- | A @review_plan.done@ whose plants leave more live reviewers than
+      the cap at the run's Fuel. The fold takes them, so a log planted past
+      today's cap still replays.
+      -}
+      ReviewersPastCap Reviewer.PastCap
     deriving stock (Eq, Show)
 
 -- | A refusal as the log keeps it, for @next@ and @show@ to warn of.
@@ -2212,6 +2218,21 @@ explainRefusal g fuel at = \case
                         `commented` "with the same --row flags: a fixer fixes them, then a re_review checks the fix"
                     )
                 )
+    ReviewersPastCap past ->
+        Failure
+            BadInput
+            "review_plan.done"
+            ( "its plants leave "
+                <> tshow past.slots
+                <> " live reviewers, past the cap of "
+                <> tshow past.cap
+                <> " at the run's Fuel"
+            )
+            ( pure
+                ( Text.unwords ["state record review_plan.done", slot TierSlot]
+                    `commented` "with fewer requirement groups after it, and the switches it had"
+                )
+            )
 
 {- | A need's close naming a line outside the caller's run tree, told with
 its code, as no run logs it.
@@ -2889,7 +2910,7 @@ explain g fuel at = \case
             , slot BranchSlot
             ]
     versionText (Work.Revision n) = "v" <> tshow n
-    reviewer = ("reviewer " <>) . reviewerIdText
+    reviewer = ("reviewer " <>) . slotText
     requirementIds = Text.unwords . map Requirement.requirementIdText . toList
     {- One group of every live requirement is a partition within any cap: the
     plan step records it, so a run elsewhere is moved there first. -}
@@ -2932,7 +2953,7 @@ explain g fuel at = \case
                  in (scoped, placeName place == scoped.step)
             Out -> (done, False)
             Exit -> (done, False)
-    reviewers = ("reviewers " <>) . Text.unwords . map reviewerIdText . toList
+    reviewers = ("reviewers " <>) . Text.unwords . map slotText . toList
     -- A reviewer's plan is the kernel's: its fix waits on the review, but a group's reviewer is dropped.
     reviewerRefused = \case
         Reviewer.KeptLocked one ->
@@ -3008,7 +3029,7 @@ explain g fuel at = \case
                     ("the hand-back of " <> reviewer one)
                     ("no worker of version " <> versionText v <> " was sent")
                     ( "state reviewer spawned "
-                        <> reviewerIdText one
+                        <> slotText one
                             `commented` "if its spawn went unrecorded"
                     )
     slice = Slice.sliceText
@@ -3250,6 +3271,7 @@ refusalCode =
             SqlNotOneStatement -> "sql_not_one_statement"
             SqlError {} -> "sql_error"
         ReReviewLeft {} -> "re_review_left"
+        ReviewersPastCap {} -> "reviewers_past_cap"
 
 {- | The code of a work graph's refusal: an edit of the plan's names the
 kind (@task_cycle@, @slice_cycle@), a worker's is alike for every kind.

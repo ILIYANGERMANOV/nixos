@@ -44,6 +44,7 @@ import State.Protocol.Printed (printed)
 import State.Protocol.Record (commandOption)
 import State.Protocol.Relay (Crossing (..), crossingText)
 import State.Review.Reviewer (Depth (..), LockedReviewer (..), Reviewer (..))
+import State.Review.Slot (wholeDiff)
 import State.Review.Seed (
     DiffFacts (..),
     Tier (..),
@@ -213,8 +214,8 @@ spec = describe "the advice at every state" $ do
                         )
                         :| [ fuelSet Balanced
                            , Overridden (StateName "review_plan") "the sources are gathered"
-                           , ReviewerPlanted (Locked (Blockers Standard))
-                           , ReviewerPlanted (Grouped 1 (requirementId 1 :| []))
+                           , ReviewerPlanted (wholeDiff (Locked (Blockers Standard)))
+                           , ReviewerPlanted (wholeDiff (Grouped 1 (requirementId 1 :| [])))
                            , Took
                                 mempty
                                 ( outcome

@@ -60,6 +60,8 @@ import State.Run.Event (
 import State.Run.Id (newSliceId, sliceIdText)
 import State.Run.Work (
     AsSpan (..),
+    InFlight (..),
+    Releases (..),
     Attempt (..),
     Closed (..),
     Edit (..),
@@ -94,6 +96,7 @@ kind =
             AsSpan
                 { successors = PerFuel {low = 3, balanced = 6, max = 20}
                 , perPlan = PerFuel {low = 8, balanced = 20, max = Work.perPlanAtMax}
+                , inFlight = Unbounded
                 }
         , key = (.id)
         , after = (.deps)
@@ -104,6 +107,7 @@ kind =
         , settles = \(Merged _) -> OnceIdle
         , finishedAs = Awaited
         , enables = \(Merged _) -> True
+        , releases = OnDone
         , seed = []
         , retries = PerFuel {low = 1, balanced = 2, max = 5}
         }

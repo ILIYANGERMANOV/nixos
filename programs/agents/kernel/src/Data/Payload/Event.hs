@@ -98,6 +98,7 @@ import State.Review.Log (
  )
 import State.Review.Log qualified as Log
 import State.Review.Render (Hunk (..))
+import State.Review.Slot (Placed (..), Slot (..), parseSlot, slotText)
 import State.Review.Reviewer (
     Depth,
     Lane (..),
@@ -549,10 +550,13 @@ eventData = \case
     RequirementDropped rid -> requirementIdData rid
     FedBack sentiment text ->
         "sentiment" .= sentimentText sentiment <> "text" .= Artifact.nonBlankText text
-    ReviewerPlanted reviewer -> reviewerData reviewer
-    ReviewerDropped reviewer -> reviewerIdData reviewer
-    ReviewerMoved reviewer move ->
-        reviewerIdData reviewer <> case move of
+    ReviewerPlanted placed ->
+        reviewerData placed.reviewer
+            <> shardRefData placed.shard
+            <> afterSlotsData placed.after
+    ReviewerDropped slot -> slotData slot
+    ReviewerMoved slot move ->
+        slotData slot <> case move of
             ReviewerSent -> mempty
             ReviewerHandedBack word handback ->
                 "handback_token" .= tokenWordName word <> foldMap ("handback" .=) handback
@@ -770,12 +774,14 @@ eventOf kind obj = case kind of
         FedBack
             <$> (obj .: "sentiment" >>= named "sentiment" (parseByName sentimentText))
             <*> nonBlankAt "text"
-    "reviewer_planted" -> ReviewerPlanted <$> reviewerOf obj
-    "reviewer_dropped" -> ReviewerDropped <$> reviewerIdAt obj
-    "reviewer_spawned" -> ReviewerMoved <$> reviewerIdAt obj <*> pure ReviewerSent
+    "reviewer_planted" ->
+        ReviewerPlanted
+            <$> (Placed <$> reviewerOf obj <*> shardRefAt obj <*> afterSlotsAt obj)
+    "reviewer_dropped" -> ReviewerDropped <$> slotAt obj
+    "reviewer_spawned" -> ReviewerMoved <$> slotAt obj <*> pure ReviewerSent
     "reviewer_handed_back" ->
         ReviewerMoved
-            <$> reviewerIdAt obj
+            <$> slotAt obj
             <*> ( ReviewerHandedBack
                     <$> (obj .: "handback_token" >>= named "handback token" (parseByName tokenWordName))
                     <*> obj .:? "handback"
@@ -1091,6 +1097,24 @@ reviewerIdData reviewer = "reviewer" .= reviewerIdText reviewer
 
 reviewerIdAt :: Object -> Parser ReviewerId
 reviewerIdAt obj = obj .: "reviewer" >>= named "reviewer id" parseReviewerId
+
+-- | A slot, flat: its reviewer's id, and its shard's unless the whole diff's.
+slotData :: Slot -> Series
+slotData slot = reviewerIdData slot.reviewer <> shardRefData slot.shard
+
+slotAt :: Object -> Parser Slot
+slotAt obj = Slot <$> reviewerIdAt obj <*> shardRefAt obj
+
+-- | The slots a planted one waits on: none leaves the @after@ key out, as every reviewer logged before shards was.
+afterSlotsData :: [Slot] -> Series
+afterSlotsData = \case
+    [] -> mempty
+    slots -> "after" .= map slotText slots
+
+afterSlotsAt :: Object -> Parser [Slot]
+afterSlotsAt obj =
+    fromMaybe []
+        <$> (obj .:? "after" >>= traverse (traverse (named "slot, <reviewer>[@<shard>]" parseSlot)))
 
 findingIdData :: Review.FindingId -> Series
 findingIdData fid = "finding" .= Review.findingIdText fid

@@ -80,7 +80,8 @@ import State.Protocol.Hook (
     hookName,
     opensChild,
  )
-import State.Review.Reviewer (ReviewerId, originText, reviewerIdText)
+import State.Review.Reviewer (originText)
+import State.Review.Slot (Placed (..), Slot, slotText)
 import State.Role (leads, ledBy, runnerRole)
 import State.Run.Ask (
     ChildTask (..),
@@ -436,7 +437,7 @@ briefPart ::
 briefPart steps g state worktree agent = \case
     Whole task -> brief steps g state worktree agent task
     OfSlice slice -> sliceBrief steps g state agent slice
-    OfReviewer reviewer -> reviewerBrief steps g state agent reviewer
+    OfReviewer slot -> reviewerBrief steps g state agent slot
     Section name -> Bifunctor.first (NoSuchSection name) (briefSection steps agent name)
 
 {- | The @state brief@ line that prints this part of a role's brief, as a
@@ -447,7 +448,7 @@ briefCommand agent part =
     "state brief " <> roleText agent <> case part of
         Whole task -> foldMap ((" --task " <>) . taskIdText) task
         OfSlice slice -> " --slice " <> sliceIdText slice
-        OfReviewer reviewer -> " --reviewer " <> reviewerIdText reviewer
+        OfReviewer slot -> " --reviewer " <> slotText slot
         Section name -> " --section " <> stateNameText name
 
 {- | A role's brief skeleton: its 'stepBrief'; then the rule its hand-back
@@ -523,20 +524,20 @@ reviewerBrief ::
     OpenGraph ->
     RunState ->
     AgentRole ->
-    ReviewerId ->
+    Slot ->
     Either BriefRefusal Text
-reviewerBrief steps g state agent reviewer =
+reviewerBrief steps g state agent slot =
     ( \found ->
         Text.unlines
-            [ Reviewer.briefPrefix <> " " <> reviewerIdText reviewer
-            , "Reviews: " <> originText found
+            [ Reviewer.briefPrefix <> " " <> slotText slot
+            , "Reviews: " <> originText found.reviewer
             , ""
             ]
             <> fold (stepBrief steps g state agent)
     )
         <$> Bifunctor.first
             (NoNode . Fold.ReviewerRefused . Reviewer.SpanRefused . Work.SpanGraph)
-            (Work.known Reviewer.kind reviewer state.reviewers)
+            (Work.known Reviewer.kind slot state.reviewers)
 
 {- | A brief for a child that takes no task, to fill in: the fields a task
 would give it, the request in the user's words, the plan it carries out and

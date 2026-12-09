@@ -133,7 +133,8 @@ import State.FlowName (LedFlow (..))
 import State.Requirement qualified as Requirement
 import State.Review.Finding qualified as Review
 import State.Review.Log qualified as Log
-import State.Review.Reviewer (Reviewer, ReviewerId)
+import State.Review.Reviewer (ReviewerId)
+import State.Review.Slot (Placed, Slot)
 import State.Role (AgentRole (..), FlowName (..), roleText)
 import State.Run.Ask (
     Above,
@@ -404,16 +405,16 @@ data Event
       RequirementDropped Requirement.RequirementId
     | -- | The user's feedback, its sentiment and words (@state feedback@): logged only, the fold ignores it.
       FedBack Sentiment NonBlank
-    | {- | A reviewer joins the review's plan: a locked one the kernel's rule
-      seeded, or a requirement group's.
+    | {- | A reviewer joins the review's plan on a shard: a locked one the
+      kernel's rule seeded, or a requirement group's.
       -}
-      ReviewerPlanted Reviewer
-    | -- | A group's reviewer leaves the plan: a tombstone, its id never used again.
-      ReviewerDropped ReviewerId
-    | {- | The lead recorded a reviewer's worker by hand (@state reviewer
+      ReviewerPlanted Placed
+    | -- | A group's reviewer's slot leaves the plan: a tombstone, its id never used again.
+      ReviewerDropped Slot
+    | {- | The lead recorded a slot's worker by hand (@state reviewer
       spawned@, @state handback reviewer --reviewer@): a hook missed it.
       -}
-      ReviewerMoved ReviewerId ReviewerMove
+      ReviewerMoved Slot ReviewerMove
     | -- | A source the review's reviewers read: gathered by this run, or inherited.
       ReviewGathered Log.SourceOrigin Log.Source
     | -- | A shard joins the review's plan: the same shard again is a no-op.

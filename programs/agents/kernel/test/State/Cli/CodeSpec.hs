@@ -33,6 +33,7 @@ import State.Requirement qualified as Requirement
 import State.Review.Fixtures qualified as Review
 import State.Review.Log qualified as Log
 import State.Review.Reviewer (Lane (BlockersLane), ReviewerId (LaneId))
+import State.Review.Slot (ShardRef (WholeDiff), Slot (..))
 import State.Role (Rung (..))
 import State.Run.Ask (Above (..), Kind (..), QId (..), Reply (..), qidText)
 import State.Run.Ask qualified as Ask
@@ -327,7 +328,7 @@ data Ids = Ids
     , qid :: QId
     , task :: TaskId
     , slice :: SliceId
-    , reviewer :: ReviewerId
+    , reviewer :: Slot
     }
     deriving stock (Show)
 
@@ -338,7 +339,7 @@ ids =
         (QId (runId "r7f2") 2)
         (TaskId "t1")
         (sliceId "s1")
-        (LaneId BlockersLane)
+        (Slot (LaneId BlockersLane) WholeDiff)
 
 {- | Ids as the kernel mints them. A run id from a hand-edited log may hold
 any text but a colon or a line break; a fix naming such a one is not quoted.
@@ -350,7 +351,7 @@ genIds = do
     Ids run (QId run seq')
         <$> genTaskId
         <*> genSliceId
-        <*> pure (LaneId BlockersLane)
+        <*> pure (Slot (LaneId BlockersLane) WholeDiff)
 
 {- | Every refusal: one per constructor, then the reviewer's of the codes a
 slice shares, then those with nothing open to name.

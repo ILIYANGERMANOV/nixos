@@ -18,18 +18,18 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import State.Category.Flow (AgentRole)
 import State.Category.Step (StateName)
-import State.Review.Reviewer (ReviewerId)
+import State.Review.Slot (Slot)
 import State.Run.Fold (Worker (..), WorkerNode (..))
 import State.Run.Id (SliceId, SpanId (..))
 import State.Step.Artifact (TaskId)
 
 {- | What of a role's brief to print: all of it, with a child engineer's
-task, an implementer's slice, a reviewer's reviewer, or one step's section.
+task, an implementer's slice, a reviewer's slot, or one step's section.
 -}
 data BriefPart
     = Whole (Maybe TaskId)
     | OfSlice SliceId
-    | OfReviewer ReviewerId
+    | OfReviewer Slot
     | Section StateName
     deriving stock (Eq, Show)
 

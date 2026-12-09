@@ -184,7 +184,8 @@ import State.Requirement (RequirementId, Requirements)
 import State.Requirement qualified as Requirement
 import State.Review.Finding qualified as Finding
 import State.Review.Log qualified as Log
-import State.Review.Reviewer (Lane, Reviewer (..), ReviewerId, laneOf)
+import State.Review.Reviewer (Lane, Reviewer (..), laneOf)
+import State.Review.Slot (Placed (..), Slot)
 import State.Review.Seed (
     GroupCount (..),
     Tiered (..),
@@ -453,15 +454,15 @@ data Worker = Worker
     deriving stock (Eq, Show)
 
 {- | The plan node a worker's brief names: a slice, an implementer's
-('Slice.briefSlice'), a reviewer, a reviewer's ('Reviewer.briefReviewer'),
+('Slice.briefSlice'), a reviewer, a reviewer's ('Reviewer.briefSlot'),
 or none, any other worker's or a brief naming no node of the plan.
 -}
-data WorkerNode = OnSlice SliceId | OnReviewer ReviewerId | OnNoNode
+data WorkerNode = OnSlice SliceId | OnReviewer Slot | OnNoNode
     deriving stock (Eq, Show)
 
 -- | The node a span's brief names: each kind's worker family reads only its own prefix.
 briefedNode :: AgentRole -> Text -> WorkerNode
-briefedNode family brief = case (Slice.briefSlice family brief, Reviewer.briefReviewer family brief) of
+briefedNode family brief = case (Slice.briefSlice family brief, Reviewer.briefSlot family brief) of
     (Just slice, _) -> OnSlice slice
     (Nothing, Just reviewer) -> OnReviewer reviewer
     (Nothing, Nothing) -> OnNoNode
@@ -1242,7 +1243,7 @@ applyArm g state n = \case
     RequirementChanged rid text -> going (inRequirements (Requirement.changed rid text))
     RequirementDropped rid -> going (inRequirements (Requirement.dropped rid))
     -- A reviewer's event is taken at any step: the review flow plants them.
-    ReviewerPlanted reviewer -> going (inReviewers (Reviewer.planted (fuelOf state) n reviewer))
+    ReviewerPlanted placed -> going (inReviewers (Reviewer.planted n placed))
     ReviewerDropped reviewer -> going (inReviewers (Reviewer.dropped reviewer))
     ReviewerMoved reviewer move -> going (inReviewers (Reviewer.moved (fuelOf state) reviewer move))
     -- A review's event is taken at any step: its steps log what their workers did.
@@ -1724,7 +1725,7 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
                     Nothing -> state.tiered
                 , grouping = case effect.reviewing of
                     Just (Partitions tiered groups) ->
-                        [seatOf reviewer | ReviewerPlanted reviewer <- planting tiered state groups]
+                        [seatOf placed.reviewer | ReviewerPlanted placed <- planting tiered state groups]
                     Just StillPartitions -> state.grouping
                     Nothing -> state.grouping
                 , judgement
@@ -1985,7 +1986,7 @@ reviewed requirements state = \case
     StillPartitions ->
         partitioned
             state.tiered
-            [group | Grouped _ group <- Work.nodesOf Reviewer.kind state.reviewers]
+            [group | Placed {reviewer = Grouped _ group} <- Work.nodesOf Reviewer.kind state.reviewers]
   where
     partitioned tiered groups = case (any (sweptAlone (fuelOf state) . (.tier)) tiered, groups) of
         (True, []) -> Right ()
@@ -2565,9 +2566,9 @@ unplanted state =
     genericLength (filter (`notElem` standing) state.grouping)
   where
     standing =
-        [ seatOf reviewer
+        [ seatOf placed.reviewer
         | listed <- toList state.reviewers.breakdown
-        , reviewer <- toList listed.nodes
+        , placed <- toList listed.nodes
         ]
 
 -- | What a reviewer stands for, whatever its number: its lane, or its group's requirements.

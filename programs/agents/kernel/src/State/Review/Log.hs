@@ -65,7 +65,8 @@ import State.Review.Finding (
  )
 import State.Review.Render (Hunk, Hunks, ReviewView (..))
 import State.Review.Reviewer (ReviewerId)
-import State.Run.Id (ShardId, shardIdText)
+import State.Review.Slot (ShardRef (..), Slot (..), shardRefText)
+import State.Run.Id (ShardId)
 import State.Step.Artifact (Judgement, NonBlank, Sha)
 
 -- | A review run's log of its review: empty before its first review event.
@@ -74,7 +75,7 @@ data ReviewLog = ReviewLog
     -- ^ Each kind gathered once a round: only 'gathered' writes it, so a key matches its source's kind.
     , plan :: Map ShardId Shard
     -- ^ The shards the lead split the diff into: none when it reviews the diff whole.
-    , coverage :: Map (ReviewerId, ShardRef) (Set Path)
+    , coverage :: Map Slot (Set Path)
     -- ^ The files each reviewer read in each shard it reviewed.
     , found :: Map FindingId Logged
     }
@@ -161,7 +162,7 @@ planned shard log'
             <$> loggedOnce (ShardTaken shard.id) id shard.id shard log'.plan
   where
     readWhole =
-        any ((== WholeDiff) . snd) (Map.keys log'.coverage)
+        any ((== WholeDiff) . (.shard)) (Map.keys log'.coverage)
             || any ((== ThisRound WholeDiff) . (.raisedIn)) log'.found
 
 {- | The round this review is: one past the latest round that posted on the
@@ -197,7 +198,7 @@ reviewed ::
 reviewed reviewer shard path log' =
     log'
         { coverage =
-            Map.insertWith Set.union (reviewer, shard) (Set.singleton path) log'.coverage
+            Map.insertWith Set.union (Slot reviewer shard) (Set.singleton path) log'.coverage
         }
         <$ inPlan shard log'.plan
 
@@ -303,7 +304,7 @@ reviewView fuel run assessment verdicts reasons log' =
             { round = currentRound log'
             , fuel
             , run
-            , shards = count (Set.map snd (Map.keysSet log'.coverage))
+            , shards = count (Set.map (.shard) (Map.keysSet log'.coverage))
             , reviewers = count (Map.keysSet log'.coverage)
             , assessment
             , findings = decided review
@@ -320,7 +321,7 @@ reviewView fuel run assessment verdicts reasons log' =
         <$> settled log'
   where
     count = fromIntegral . Set.size
-    checked = Map.mapKeysWith Set.union fst log'.coverage
+    checked = Map.mapKeysWith Set.union (.reviewer) log'.coverage
 
 -- | Each file's hunks in the diff the round gathered: none before it has.
 hunks :: ReviewLog -> Hunks
@@ -328,20 +329,6 @@ hunks log' = Map.fromList [(file.path, file.hunks) | file <- diffFiles log']
 
 diffFiles :: ReviewLog -> [DiffFile]
 diffFiles = maybe [] (.files) . diffOf
-
-{- | The shard a file is read or a finding raised in: the whole diff, when
-the lead plans no shards, or one it planned. A review never holds both.
--}
-data ShardRef = WholeDiff | Planned ShardId
-    deriving stock (Eq, Ord, Show)
-
-{- | As the store's NOT NULL @shard@ column spells it. 'WholeDiff' has a
-space, which no shard id holds, so it never reads as a planned one.
--}
-shardRefText :: ShardRef -> Text
-shardRefText = \case
-    WholeDiff -> "whole diff"
-    Planned shard -> shardIdText shard
 
 {- | A part of the diff the lead gives its own reviewers: the files they
 review, the files they read for context, and the shards whose findings

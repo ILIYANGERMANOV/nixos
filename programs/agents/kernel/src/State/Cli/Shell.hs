@@ -312,7 +312,8 @@ import State.Review.Gather qualified as Gather
 import State.Review.Handback (exampleBlock, renderBlock)
 import State.Review.Log qualified as ReviewLog
 import State.Review.Report qualified as Review
-import State.Review.Reviewer (ReviewerId, reviewerIdText)
+import State.Review.Slot (slotText)
+import State.Review.Slot qualified as Review
 import State.Review.Seed (Tiered (..), lockedNames, lockedReviewers)
 import State.Role (RoleDef (..), graphOf)
 import State.Role qualified as Role
@@ -951,7 +952,7 @@ ends that reviewer's worker by its token, a findings table with none as
 @READY@ ('handbackWord'), and keeps the text on the event. One the hook or
 the lead recorded already logs nothing.
 -}
-reviewerHandback :: RunState -> ReviewerId -> Text -> Plan
+reviewerHandback :: RunState -> Review.Slot -> Text -> Plan
 reviewerHandback state reviewer message
     | Reviewer.holds (Fold.fuelOf state) reviewer move state.reviewers =
         reviewerAlready reviewer move
@@ -1587,19 +1588,24 @@ runAnswer steps call found want = case want of
                         | Just role <- [spawned]
                         , event <- spawnedAt steps run.g run.state.at role
                         ]
-                 in case commit
-                        stamp
-                        run
-                        (opening <> spanStarted run parent spawn <> sliceSent run spawn) of
-                        -- A refused opening (a budget used up) or slice's worker still records its span: the agent runs either way.
-                        Left refusal ->
-                            ( either
-                                (const [])
-                                (map (.envelope) . fst)
-                                (commit stamp run (spanStarted run parent spawn))
-                            , failureText "spawn" (explainIn run.g run.state refusal)
-                            )
-                        Right (written, after) ->
+                    spanAlone refusal =
+                        ( either
+                            (const [])
+                            (map (.envelope) . fst)
+                            (commit stamp run (spanStarted run parent spawn))
+                        , failureText "spawn" (explainIn run.g run.state refusal)
+                        )
+                 in case ( reviewerUnplanned run spawn
+                         , commit
+                            stamp
+                            run
+                            (opening <> spanStarted run parent spawn <> sliceSent run spawn)
+                         ) of
+                        {- A refused opening (a budget used up), slice's worker or
+                        reviewer's slot still records its span: the agent runs either way. -}
+                        (Just refusal, _) -> spanAlone refusal
+                        (Nothing, Left refusal) -> spanAlone refusal
+                        (Nothing, Right (written, after)) ->
                             let opened = take (length opening) written
                                 (new, action, out) = adviceOf steps facts told Nothing stamp after
                                 warning = case (action, spawned) of
@@ -1778,6 +1784,16 @@ runAnswer steps call found want = case want of
                     )
         , not (Slice.holds (Fold.fuelOf run.state) slice sent run.state.slices)
         ]
+    {- A reviewer briefed for a slot the run's plan lacks, refused as it is
+    recorded: the fold skips such a span, so the lead would never learn its
+    brief names no slot. -}
+    reviewerUnplanned run spawn =
+        listToMaybe
+            [ Fold.ReviewerRefused refusal
+            | Just started <- [spawn]
+            , Just slot <- [Reviewer.briefSlot (familyOf steps started.role) started.brief]
+            , Just refusal <- [Reviewer.unplanned slot run.state.reviewers]
+            ]
     -- The caller's own span is the parent only in this run: a span names none of another.
     spanStarted run parent spawn =
         [ ( spanStartedSource run.state.run started.toolCall
@@ -3349,9 +3365,9 @@ heldAlready move =
     Plan [] (\_ _ -> printed (move <> " already: nothing written\n" <> nextLine))
 
 -- | A reviewer's move that holds already, recorded by a hook and the lead both: it logs nothing.
-reviewerAlready :: ReviewerId -> ReviewerMove -> Plan
+reviewerAlready :: Review.Slot -> ReviewerMove -> Plan
 reviewerAlready reviewer move =
-    heldAlready ("reviewer " <> reviewerIdText reviewer <> " " <> moveText)
+    heldAlready ("reviewer " <> slotText reviewer <> " " <> moveText)
   where
     moveText = case move of
         ReviewerSent -> "spawned"
@@ -3457,6 +3473,12 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
             (Right (), rid : more) -> Left (Refusing (ReReviewLeft (rid :| more)))
             (Right (), []) -> Right ()
             (Left _, _) -> Right ()
+        let planted = Fold.plantedBy g state n event
+        -- The cap is the command's: the fold takes any plants, so a log planted past it replays.
+        maybe
+            (Right ())
+            (Left . Refusing . ReviewersPastCap)
+            (Reviewer.pastCap (Fold.fuelOf state) planted state.reviewers)
         {- The file registered first, then the reviewers the outcome plants,
         then the outcome that names the file: the reviewers' await it leads
         to finds them, or it would pass at once. Only @review_plan.done@
@@ -3468,7 +3490,7 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
         Right
             ( Plan
                 ( registered
-                    <> Fold.plantedBy g state n event
+                    <> planted
                     <> Fold.gatheredBy kept n event
                     <> decisionsOf recording
                     <> [event]

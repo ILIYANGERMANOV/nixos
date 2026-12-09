@@ -112,6 +112,7 @@ library
     State.Review.Report
     State.Review.Reviewer
     State.Review.Seed
+    State.Review.Slot
     State.Role
     State.Run.Ask
     State.Run.Codec

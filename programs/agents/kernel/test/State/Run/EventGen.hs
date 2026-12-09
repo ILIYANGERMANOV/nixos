@@ -59,6 +59,8 @@ module State.Run.EventGen (
     genRequirementId,
     genRequirement,
     genReviewer,
+    genSlot,
+    genPlaced,
     requirementId,
     sliceId,
     sliceOf,
@@ -153,6 +155,7 @@ import State.Requirement qualified as Requirement
 import State.Review.FindingGen qualified as Review
 import State.Review.Fixtures qualified as ReviewFixture
 import State.Review.Log qualified as Log
+import State.Review.Slot (Placed (..), Slot (..))
 import State.Review.Render (Hunk (..))
 import State.Review.Reviewer (LockedReviewer (..), Reviewer (..), reviewerId)
 import State.Review.Seed (
@@ -349,10 +352,10 @@ genEvent =
         , RequirementChanged <$> genRequirementId <*> genNonBlank
         , RequirementDropped <$> genRequirementId
         , FedBack <$> Gen.enumBounded <*> genNonBlank
-        , ReviewerPlanted <$> genReviewer
-        , ReviewerDropped . reviewerId <$> genReviewer
-        , ReviewerMoved . reviewerId
-            <$> genReviewer
+        , ReviewerPlanted <$> genPlaced
+        , ReviewerDropped <$> genSlot
+        , ReviewerMoved
+            <$> genSlot
             <*> Gen.choice
                 [ pure ReviewerSent
                 , ReviewerHandedBack <$> Gen.enumBounded <*> Gen.maybe genText
@@ -821,6 +824,14 @@ genReviewer =
             <$> Gen.integral (Range.linear 1 20)
             <*> Gen.nonEmpty (Range.linear 1 3) genRequirementId
         ]
+
+-- | A reviewer on the whole diff or a planned shard.
+genSlot :: Gen Slot
+genSlot = Slot . reviewerId <$> genReviewer <*> genShardRef
+
+-- | A reviewer planted on a shard, waiting on none to a few slots.
+genPlaced :: Gen Placed
+genPlaced = Placed <$> genReviewer <*> genShardRef <*> Gen.list (Range.linear 0 2) genSlot
 
 -- | A requirement from any source, its text one line.
 genRequirement :: Gen Requirement.Requirement
