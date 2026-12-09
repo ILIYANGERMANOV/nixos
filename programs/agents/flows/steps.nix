@@ -253,7 +253,7 @@ let
         task = "Review the diff for the lane or requirement group your prompt names, as your role and prompt say, and hand back your finding blocks as the bar's Return says.";
       };
       triage = reviewStep {
-        task = "Review: triage the reviewers' findings and judge each requirement as your role's Phase 4 says. Then run `state record triage.done` with: `--decide <finding-id>=<decision>` for each finding the run logged, such as an earlier review's on the PR; `--row <label>` for each surviving row, a short slug of its finding; and `--verdict R<number>=<met|not-met|unverified>` for each live requirement. A decision is `kept:` and a severity (nit, minor, major, blocker), or `dropped:` and a reason (not_reproduced, duplicate, out_of_scope, no_rule; fixed or refuted for an earlier round's finding only). A refusal names each logged finding still undecided.";
+        task = "Review: triage the reviewers' findings and judge each requirement as your role's Phase 4 says. Then run `state record triage.done` with: one `--decide` for each finding the run logged, such as an earlier review's on the PR; one `--row <label>` for each surviving row, a short slug of its finding; and one `--verdict` for each live requirement. A decision is kept with a severity or dropped with a reason: a wrong one is refused with every form. Only an earlier round's finding is dropped as fixed or refuted. A refusal names each logged finding still undecided.";
       };
       handback = reviewStep {
         task = "Review: hand back once, the findings and a verdict per requirement id, as your role's Output says. Then run `state record handback.done --assessment <text>` with your one-line assessment.";

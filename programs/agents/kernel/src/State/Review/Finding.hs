@@ -49,6 +49,7 @@ module State.Review.Finding (
     NewReason (..),
     NewDecision (..),
     newDecision,
+    parseNewDecision,
     MergeVerdict (..),
     severityVerdict,
     mergeVerdict,
@@ -280,6 +281,14 @@ newDecision :: NewDecision -> Decision
 newDecision = \case
     KeepNew severity -> Kept severity
     Reject reason -> Dropped (Rejected reason)
+
+-- | The decision as one on a finding raised this round, unless it says fixed or refuted.
+parseNewDecision :: Decision -> Maybe NewDecision
+parseNewDecision = \case
+    Kept severity -> Just (KeepNew severity)
+    Dropped (Rejected reason) -> Just (Reject reason)
+    Dropped Fixed -> Nothing
+    Dropped Refuted -> Nothing
 
 {- | What the kept findings say about merging, best to worst. Joining takes
 the worse, and 'Mergeable' is the identity: no finding, nothing blocks.

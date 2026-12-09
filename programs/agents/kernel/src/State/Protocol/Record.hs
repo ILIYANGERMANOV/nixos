@@ -81,7 +81,9 @@ import State.Protocol.Handback (parseTouches, refusalText)
 import State.Requirement (RequirementId)
 import State.Requirement qualified as Requirement
 import State.Review.Finding (
+    DecisionCase (..),
     FindingId,
+    decisionCaseText,
     dropReasonText,
     dropReasons,
     parseDropReason,
@@ -515,12 +517,12 @@ triageDone = builtEvent TriageS TriageDone
 
 -- | A decision as @--decide@ takes it after the @=@: @kept:<severity>@ or @dropped:<reason>@.
 decisionUsage :: Text
-decisionUsage =
-    "kept:<"
-        <> choices severityName
-        <> ">|dropped:<"
-        <> Text.intercalate "|" (map dropReasonText dropReasons)
-        <> ">"
+decisionUsage = Text.intercalate "|" (map form [minBound .. maxBound])
+  where
+    form decision = decisionCaseText decision <> ":<" <> values decision <> ">"
+    values = \case
+        KeptCase -> choices severityName
+        DroppedCase -> Text.intercalate "|" (map dropReasonText dropReasons)
 
 -- | The user's yes to one more interview round, and why.
 extend :: Recordable
@@ -870,7 +872,7 @@ recordables =
             triageDone
             ""
             []
-            [ -- The decision's forms are long: the step's task text and a refusal spell them.
+            [ -- The decision's forms are too long for the usage line: a refusal spells them.
               Flag "decide" "<finding-id>=<decision>" Repeated
             , Flag "row" "<label>" Repeated
             , Flag "verdict" ("R<number>=<" <> choices judgementText <> ">") Repeated
@@ -907,10 +909,13 @@ recordables =
             , Just call <- Text.stripPrefix "=" decision ->
                 (fid,) <$> decisionOf call
         _ -> Left (raw <> " is not <finding-id>=<decision>")
-    decisionOf raw = case Text.breakOn ":" raw of
-        ("kept", severity) -> Finding.Kept <$> known "severity" parseSeverity (Text.drop 1 severity)
-        ("dropped", reason) -> Finding.Dropped <$> known "drop reason" parseDropReason (Text.drop 1 reason)
-        _ -> Left (raw <> " is not " <> decisionUsage)
+    -- Any wrong decision is refused with every form, as the step's task text names none.
+    decisionOf raw =
+        let (name, value) = Text.breakOn ":" raw
+         in maybe (Left (raw <> " is not " <> decisionUsage)) Right $
+                parseByName decisionCaseText name >>= \case
+                    KeptCase -> Finding.Kept <$> parseSeverity (Text.drop 1 value)
+                    DroppedCase -> Finding.Dropped <$> parseDropReason (Text.drop 1 value)
     known :: Text -> (Text -> Maybe a) -> Text -> Either Text a
     known what parse raw = maybe (Left ("no " <> what <> " " <> raw)) Right (parse raw)
 

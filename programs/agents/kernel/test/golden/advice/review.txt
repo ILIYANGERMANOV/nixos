@@ -128,7 +128,7 @@ RUN state record triage.done [--decide <finding-id>=<decision>]... [--row <label
   options:
     state record triage.done [--decide <finding-id>=<decision>]... [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]... - on to handback
   fuel: balanced
-Review: triage the reviewers' findings and judge each requirement as your role's Phase 4 says. Then run `state record triage.done` with: `--decide <finding-id>=<decision>` for each finding the run logged, such as an earlier review's on the PR; `--row <label>` for each surviving row, a short slug of its finding; and `--verdict R<number>=<met|not-met|unverified>` for each live requirement. A decision is `kept:` and a severity (nit, minor, major, blocker), or `dropped:` and a reason (not_reproduced, duplicate, out_of_scope, no_rule; fixed or refuted for an earlier round's finding only). A refusal names each logged finding still undecided.
+Review: triage the reviewers' findings and judge each requirement as your role's Phase 4 says. Then run `state record triage.done` with: one `--decide` for each finding the run logged, such as an earlier review's on the PR; one `--row <label>` for each surviving row, a short slug of its finding; and one `--verdict` for each live requirement. A decision is kept with a severity or dropped with a reason: a wrong one is refused with every form. Only an earlier round's finding is dropped as fixed or refuted. A refusal names each logged finding still undecided.
 
 == handback
 RUN state record handback.done [--assessment <text>]

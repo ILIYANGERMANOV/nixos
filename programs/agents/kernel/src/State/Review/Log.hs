@@ -51,13 +51,14 @@ import State.Requirement.Id (RequirementId)
 import State.Review.BodyKind (BodyKind (..), bodyKindText)
 import State.Review.Finding (
     Decision (..),
-    DropReason (..),
     Finding (..),
     FindingId (..),
     Path,
     Round,
     firstRound,
+    newDecision,
     nextRound,
+    parseNewDecision,
  )
 import State.Review.Render (Hunk, ReviewView (..))
 import State.Review.Reviewer (ReviewerId)
@@ -222,21 +223,18 @@ inPlan ref plan = case ref of
         | otherwise -> Left (UnknownShard shard)
 
 {- | The lead's call on the finding from here on: the latest wins, every
-call stays in the log. A finding raised this round is never fixed nor
-refuted: nothing changed since it was raised.
+call stays in the log. A call on a finding raised this round parses as a
+'NewDecision', and the parsed call is the one logged: nothing changed since
+the finding was raised, so it is never fixed nor refuted.
 -}
 triaged :: FindingId -> Decision -> ReviewLog -> Either Refusal ReviewLog
 triaged fid decision log' = case Map.lookup fid log'.found of
     Nothing -> Left (UnknownFinding fid)
     Just logged ->
-        let next = log' {found = Map.insert fid logged {triage = Triaged decision} log'.found}
-         in case logged.raisedIn of
-                ThisRound _ -> case decision of
-                    Kept _ -> Right next
-                    Dropped (Rejected _) -> Right next
-                    Dropped Fixed -> Left (NotNew fid)
-                    Dropped Refuted -> Left (NotNew fid)
-                PostedIn _ -> Right next
+        (\call -> log' {found = Map.insert fid logged {triage = Triaged call} log'.found})
+            <$> case logged.raisedIn of
+                ThisRound _ -> maybe (Left (NotNew fid)) (Right . newDecision) (parseNewDecision decision)
+                PostedIn _ -> Right decision
 
 {- | A review with a decision on every finding: built by 'settled' alone,
 so the findings it holds are each decided.

@@ -296,6 +296,20 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     `shouldBe` (2, [unsettledLine "1.tests.1 2.blockers.1"])
                 take 1 ended `shouldBe` ["DONE R1=met R2=not-met findings: 2.blockers.1, B1"]
 
+        it "refuses a decision with an unknown severity, naming every form" $ \world -> do
+            atTriage world
+            refused <-
+                state
+                    world
+                    (["record", "triage.done", "--decide", "2.blockers.1=kept:huge"] <> verdicts)
+
+            (refused.code, take 1 refused.err)
+                `shouldBe` ( 2
+                           ,
+                               [ "state record: record triage.done - kept:huge is not kept:<nit|minor|major|blocker>|dropped:<not_reproduced|duplicate|out_of_scope|no_rule|fixed|refuted>"
+                               ]
+                           )
+
         it
             "refuses the hand-back while a finding raised since the triage has no decision"
             $ \world -> do
