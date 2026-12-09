@@ -73,6 +73,7 @@ import State.Review.Finding (
     Location (..),
     Marker (..),
     Round,
+    atLine,
     findingIdText,
     lineFrom,
     locationText,
@@ -481,7 +482,7 @@ readInline :: Thread -> Text -> Maybe (Finding FindingId)
 readInline thread body = do
     path <- parsePath thread.path
     let location = case thread.anchor of
-            OnLine n | Just line <- lineFrom n -> AtLine path line
+            OnLine n | Just line <- lineFrom n -> atLine path line
             _ -> InFile path
     fst <$> parseInline location body
 

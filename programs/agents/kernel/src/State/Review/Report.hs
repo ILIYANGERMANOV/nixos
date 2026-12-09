@@ -46,6 +46,8 @@ import State.Review.Finding (
     fingerprintText,
     lane,
     lineNumber,
+    linesEnd,
+    linesStart,
     origin,
     pathText,
     roundNumber,
@@ -273,11 +275,14 @@ locationJson location =
   where
     (path, region) = case location of
         InFile file -> (file, [])
-        AtLine file line ->
+        AtLines file lines' ->
             ( file
             ,
                 [ "region"
-                    .= object ["startLine" .= lineNumber line, "endLine" .= lineNumber line]
+                    .= object
+                        [ "startLine" .= lineNumber (linesStart lines')
+                        , "endLine" .= lineNumber (linesEnd lines')
+                        ]
                 ]
             )
 

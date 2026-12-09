@@ -17,8 +17,9 @@ import State.Cli.Shell.World
 import State.Review.Finding (
     Finding (..),
     FindingId (..),
-    Location (AtLine, InFile),
+    Location (InFile),
     Severity (Major, Minor, Nit),
+    atLine,
  )
 import State.Review.Fixtures qualified as Review
 import State.Review.Handback (BlockError (..), Section (..), renderBlockError)
@@ -592,6 +593,25 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 advised
                     `shouldContain` ["SPAWN blockers-reviewer --reviewer blockers background: no"]
 
+        it "logs a reviewer's Gap line, its hand-back taken or rejected" $ \world -> do
+            grouped world
+            spawnReviewer world "a1" "blockers"
+            spawnReviewer world "a2" "G1"
+            let gapLine = "Gap: harness tool papercut the diff tool truncates\n"
+            _ <-
+                succeeded
+                    =<< hook
+                        world
+                        "handback"
+                        (handedBackBy "blockers-reviewer" "a1" (cleanReview "blockers" <> gapLine))
+            _ <-
+                succeeded
+                    =<< hook world "handback" (handedBackBy "reviewer" "a2" ("READY\nOk.\n" <> gapLine))
+            rows <- logRows world
+
+            map (payloadAt "text") (ofType "gap" rows)
+                `shouldBe` replicate 2 (Just (Aeson.String "the diff tool truncates"))
+
         it "ends a reviewer's span, failed, when its trailers do not parse" $ \world -> do
             grouped world
             spawnReviewer world "a1" "blockers"
@@ -1035,7 +1055,7 @@ atReportedTriage world = do
   where
     api = Review.path "src/Api.hs"
     reported =
-        [ Review.findingAt "2.blockers.1" (AtLine api (Review.line 12)) Major
+        [ Review.findingAt "2.blockers.1" (atLine api (Review.line 12)) Major
         , Review.findingAt "2.blockers.2" (InFile api) Minor
         , Review.findingAt "2.G1.1" (InFile (Review.path "src/Ui.hs")) Major
         , Review.findingAt "1.tests.1" (InFile api) Nit

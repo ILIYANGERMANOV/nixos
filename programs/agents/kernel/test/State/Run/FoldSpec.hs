@@ -278,7 +278,7 @@ spec = describe "State.Run.Fold" $ do
                 `shouldBe` Left (ReviewRefused (Log.UnknownFinding fid))
         it "refuses another finding under a raised finding's id" $
             reviewed
-                [raised, raisedAt (Review.AtLine (Review.path "src/Main.hs") (Review.line 3))]
+                [raised, raisedAt (Review.atLine (Review.path "src/Main.hs") (Review.line 3))]
                 `shouldBe` Left (ReviewRefused (Log.FindingTaken fid))
         it "takes the same finding raised again as a no-op that keeps its decision" $
             reviewed [raised, FindingTriaged fid (Review.Kept Review.Minor), raised]

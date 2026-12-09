@@ -5,9 +5,9 @@ import Data.Map.Strict qualified as Map
 import State.Review.Finding (
     Decision (..),
     DropReason (..),
-    Location (..),
     NewReason (..),
     Severity (..),
+    atLine,
  )
 import State.Review.Fixtures (findingAt, line, path, round')
 import State.Review.Render (Hunk (..), Placement (..))
@@ -69,5 +69,5 @@ spec = describe "State.Review.Report" $ do
         $ map level [Blocker, Major, Minor, Nit] `shouldBe` [Error, Error, Warning, Note]
   where
     hunks = Map.fromList [(path "src/a.ts", [Hunk {start = 3, count = 2}])]
-    inHunk = AtLine (path "src/a.ts") (line 4)
-    outsideHunk = AtLine (path "src/a.ts") (line 9)
+    inHunk = atLine (path "src/a.ts") (line 4)
+    outsideHunk = atLine (path "src/a.ts") (line 9)

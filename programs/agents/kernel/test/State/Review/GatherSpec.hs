@@ -22,6 +22,7 @@ import State.Review.Finding (
     Location (..),
     Path,
     Severity (..),
+    atLine,
     pathText,
     roundNumber,
  )
@@ -727,7 +728,7 @@ resets :: Finding FindingId
 resets =
     Finding
         { id = findingId "1.regressions.1"
-        , location = AtLine (path "src/limiter.ts") (line 42)
+        , location = atLine (path "src/limiter.ts") (line 42)
         , severity = Major
         , title = text "The limit resets."
         , why = text "The counter lives in memory."

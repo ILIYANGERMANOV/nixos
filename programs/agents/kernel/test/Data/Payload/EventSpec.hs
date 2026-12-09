@@ -68,6 +68,7 @@ import State.Golden (golden)
 import State.Requirement (Version (..))
 import State.Review.Finding (
     Location (..),
+    atLine,
     dropReasonText,
     dropReasons,
     severityName,
@@ -477,6 +478,20 @@ spec = describe "Data.Payload.Event" $ do
                 , "{\"span\":1,\"status_code\":\"error\",\"error_type\":\"no_handback\",\"handback_error\":\"x\"}"
                 ]
                 `shouldBe` [False, False, False, False]
+        it
+            "reads handback_dropped as the bullets the kernel dropped, never beside handback_error"
+            $ map
+                endedAs
+                [ "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"ready\",\"handback_dropped\":[\"F2 :3\"],\"handback\":\"READY\"}"
+                , "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"failed\",\"handback_dropped\":[\"F2 :3\"],\"handback_error\":\"x\",\"handback\":\"READY\"}"
+                , "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"ready\",\"handback_dropped\":[],\"handback\":\"READY\"}"
+                ]
+                `shouldSatisfy` \case
+                    [ Right (SpanEnded _ (WithHandback (Trimmed ReadyWord ("F2 :3" :| [])) "READY") _)
+                        , Left _
+                        , Left _
+                        ] -> True
+                    _ -> False
 
         it "a_count_not_reported_is_left_out_never_0" . hedgehog $ do
             usage <- forAll genUsage
@@ -502,8 +517,9 @@ spec = describe "Data.Payload.Event" $ do
         let raised =
                 Review.findingAt
                     "1.blockers.1"
-                    (AtLine (Review.path "src/Main.hs") (Review.line 42))
+                    (atLine (Review.path "src/Main.hs") (Review.line 42))
                     Review.Blocker
+            range = Review.spanning (Review.line 42) (Review.line 44)
             row = eventRow (line 2 (FindingRaised (Log.ThisRound Log.WholeDiff) raised))
             decoded payload = (.event) <$> known (decodeRow shipped row {Row.payload = payload})
             fields =
@@ -521,6 +537,35 @@ spec = describe "Data.Payload.Event" $ do
                 , "{" <> fields <> ",\"posted\":0}"
                 ]
                 `shouldBe` [False, False]
+        it "writes a range at its start line, with its end as end_line" $
+            payloadValue
+                ( eventRow
+                    ( line
+                        2
+                        ( FindingRaised
+                            (Log.ThisRound Log.WholeDiff)
+                            raised {Review.location = AtLines (Review.path "src/Main.hs") range}
+                        )
+                    )
+                ).payload
+                `shouldBe` payloadValue (row {Row.payload = "{" <> fields <> ",\"end_line\":44}"}).payload
+        it "reads end_line as the range's end" $
+            decoded ("{" <> fields <> ",\"end_line\":44}")
+                `shouldBe` Right
+                    ( FindingRaised
+                        (Log.ThisRound Log.WholeDiff)
+                        raised {Review.location = AtLines (Review.path "src/Main.hs") range}
+                    )
+        it "refuses an end_line not past the start, or on a whole file" $
+            map
+                (isRight . decoded)
+                [ "{" <> fields <> ",\"end_line\":42}"
+                , "{" <> fields <> ",\"end_line\":7}"
+                , "{"
+                    <> Text.replace "src/Main.hs:42" "src/Main.hs" fields
+                    <> ",\"end_line\":44}"
+                ]
+                `shouldBe` [False, False, False]
 
     it "reads a row of a newer payload version as unknown" $
         decodeRow shipped (eventRow refused) {Row.schemaVersion = 2}
@@ -1350,6 +1395,13 @@ eventGoldens =
                 (SpanId 8)
                 (WithHandback (Rejected (titled "no ## Coverage section")) "READY\nOk.")
                 unreported
+           , SpanEnded
+                (SpanId 9)
+                ( WithHandback
+                    (Trimmed ReadyWord ("F2 :3 Major no path\n   Why.\n   Fix: Fix." :| []))
+                    "READY\n## Coverage\nsrc/Main.hs\n## Findings\nF2 :3 Major no path\n   Why.\n   Fix: Fix."
+                )
+                unreported
            , SpanEnded (SpanId 6) NoHandback unreported
            , SpanEnded
                 (SpanId 7)
@@ -1494,8 +1546,17 @@ eventGoldens =
            ]
     , FindingRaised
         (Log.ThisRound Log.WholeDiff)
-        (raisedAt "1.blockers.1" (AtLine (Review.path "src/Main.hs") (Review.line 42)))
+        (raisedAt "1.blockers.1" (atLine (Review.path "src/Main.hs") (Review.line 42)))
         :| [ FindingRaised
+                (Log.ThisRound Log.WholeDiff)
+                ( raisedAt
+                    "1.blockers.2"
+                    ( AtLines
+                        (Review.path "src/Main.hs")
+                        (Review.spanning (Review.line 64) (Review.line 72))
+                    )
+                )
+           , FindingRaised
                 (Log.ThisRound (Log.Planned (shardId "api")))
                 (raisedAt "2.G1.3" (InFile (Review.path "src/Api.hs")))
            , FindingRaised

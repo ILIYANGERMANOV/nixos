@@ -19,6 +19,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import State.Protocol.Handback (
     Handback (..),
+    handbackGaps,
     handbackWord,
     parseHandback,
     refusalText,
@@ -31,9 +32,11 @@ import State.Review.Log qualified as Log
 import State.Review.Reviewer (Reviewer (..))
 import State.Review.Slot (Placed (..), Slot (..))
 import State.Run.Event (
+    AgentRole,
     Event (FileReviewed, FindingRaised, RequirementJudged),
     TokenWord (..),
  )
+import State.Run.Gap (GapArea)
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer (ReviewerWork)
 import State.Run.Work.Reviewer qualified as Reviewer
@@ -72,23 +75,33 @@ attemptCtx log' work slot =
             }
 
 {- | How an attempt settles: its hand-back taken, with the events its block
-adds, in order, and the token its end records, or refused with the reason
-its retry reads, adding nothing.
+adds, in order, the token its end records and the finding bullets it
+dropped, as written; or refused with the reason its retry reads, adding
+nothing.
 -}
-data Settled = Accepted [Event] TokenWord | Refused NonBlank
+data Settled = Accepted [Event] TokenWord [Text] | Refused NonBlank
     deriving stock (Eq, Show)
 
 {- | The attempt a hand-back of this text settles, given why the run refuses
-events, if it does. A token other than @READY@ is the worker's own word and
-adds nothing; a @READY@, or no token, carries the block ('parseBlock'). It
-ends @AWAIT@, handing over to a successor, while files the slot must read
-stay unread ('Log.Remaining'). Refused: a hand-back whose trailers or block
-do not parse, or whose events the run refuses, so its span still ends.
+events, if it does, and the gaps its @Gap:@ lines log, met here by this
+worker, however it settles. A token other than @READY@ is the worker's own
+word and adds nothing; a @READY@, or no token, carries the block
+('parseBlock'), less the bullets that read as no finding. It ends @AWAIT@,
+handing over to a successor, while files the slot must read stay unread
+('Log.Remaining'). Refused: a hand-back whose trailers or block do not
+parse, or whose events the run refuses, so its span still ends.
 -}
-settleAttempt :: AttemptCtx -> ([Event] -> Maybe Text) -> Text -> Settled
-settleAttempt ctx refusal message =
-    either Refused id $ do
-        parsed <- Bifunctor.first (knownNonBlank . refusalText) (parseHandback message)
+settleAttempt ::
+    AttemptCtx ->
+    GapArea ->
+    AgentRole ->
+    ([Event] -> Maybe Text) ->
+    Text ->
+    ([Event], Settled)
+settleAttempt ctx here agent refusal message =
+    ( either (const []) (handbackGaps here agent) handback
+    , either Refused id $ do
+        parsed <- Bifunctor.first (knownNonBlank . refusalText) handback
         case handbackWord parsed.token of
             ReadyWord -> do
                 block <-
@@ -97,10 +110,13 @@ settleAttempt ctx refusal message =
                         (parseBlock ctx.diffFiles ctx.listed message)
                 let events = blockEvents ctx block
                 maybe
-                    (Right (Accepted events (readWord ctx.handover block.coverage)))
+                    (Right (Accepted events (readWord ctx.handover block.coverage) block.dropped))
                     (Left . knownNonBlank)
                     (refusal events)
-            other -> Right (Accepted [] other)
+            other -> Right (Accepted [] other [])
+    )
+  where
+    handback = parseHandback message
 
 {- | The block as events: each file read, each finding under its fresh id in
 its @F<k>@ order, then each requirement's verdict.

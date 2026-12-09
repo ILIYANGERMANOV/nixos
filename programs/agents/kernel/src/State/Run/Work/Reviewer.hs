@@ -78,7 +78,8 @@ import State.Run.Event (
     ReviewerMove (..),
     SpanEnding (..),
     TokenWord (..),
-    Told (..),
+    Told,
+    toldWord,
  )
 import State.Run.Work (
     AsSpan (..),
@@ -312,14 +313,12 @@ holds fuel reviewer move work = moved fuel reviewer move work == Right work
 
 -- | A hand-back as the work graph counts it: a rejected one failed.
 endingOf :: Told -> Ending
-endingOf = \case
-    Rejected _ -> Failed
-    Told word -> case word of
-        ReadyWord -> Completed
-        FailedWord -> Failed
-        BlockedWord -> Failed
-        NeedsDecisionWord -> HandedOver
-        AwaitWord -> HandedOver
+endingOf told = case toldWord told of
+    ReadyWord -> Completed
+    FailedWord -> Failed
+    BlockedWord -> Failed
+    NeedsDecisionWord -> HandedOver
+    AwaitWord -> HandedOver
 
 {- | The slots to send a worker to now, in the plan's order: none of its
 workers runs, none completed it, each slot it waits on finished, dropped or
