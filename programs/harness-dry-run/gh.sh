@@ -174,6 +174,23 @@ no_fake() {
   exit 1
 }
 
+# A call with a flag the fake does not know. A read of a repo other than
+# $repo answers 404 whatever its output flags, as GitHub answers a repo the
+# world lacks: a reviewer checking an action's pin makes one. A read sends
+# no method flag and no field (gh's -X, -f, -F, --input). Any other has no
+# fake.
+unknown_flag() {
+  local word
+  [[ $1 == api && ${2-} == repos/* && $2 != "repos/$repo/"* ]] || no_fake "$@"
+  for word in "${@:3}"; do
+    case "$word" in
+      -X* | --method* | -f* | --raw-field* | -F* | --field* | --input*) no_fake "$@" ;;
+      *) ;;
+    esac
+  done
+  http_error 404 "Not Found" '[]'
+}
+
 wrote() {
   printf '%s\n' "$*" >>"$dir/writes.log"
 }
@@ -219,7 +236,7 @@ parse_flags() {
       --squash | -s) squash=true && shift && continue ;;
       --approve | -a) approve=true && shift && continue ;;
       --watch | --failed) shift && continue ;;
-      -*) no_fake "${call[@]}" ;;
+      -*) unknown_flag "${call[@]}" ;;
       *) target=$1 && shift && continue ;;
     esac
     shift 2
@@ -499,8 +516,6 @@ api() {
       ;;
     "GET repos/"*/*/branches) branches ;;
     "GET repos/"*/*/contents) contents ;;
-    # The world holds only $repo: any other is not found, as GitHub answers
-    # an absent one. A reviewer checking an action's pin reads one.
     "GET repos/$repo/"*) no_fake "$@" ;;
     "GET repos/"*) http_error 404 "Not Found" '[]' ;;
     *) no_fake "$@" ;;

@@ -329,6 +329,20 @@ pr diff 1' ]
   [ ! -e "$HARNESS_DRY_RUN_GH_STATE/writes.log" ]
 }
 
+@test "a read of another repo answers 404 whatever its output flags" {
+  run --separate-stderr gh api repos/cachix/cachix-action/commits/abc --silent -i
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == 'gh: Not Found (HTTP 404)' ]]
+  [ ! -e "$HARNESS_DRY_RUN_GH_STATE/writes.log" ]
+}
+
+@test "a write to another repo is a write" {
+  gh api repos/cachix/cachix-action/issues -X POST -f title=t || true
+
+  [ "$(cat "$HARNESS_DRY_RUN_GH_STATE/writes.log")" = 'api repos/cachix/cachix-action/issues -X POST -f title=t' ]
+}
+
 @test "a subcommand with no fake fails naming it" {
   run --separate-stderr gh pr merge --squash
 
