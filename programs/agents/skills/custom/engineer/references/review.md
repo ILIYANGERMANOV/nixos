@@ -24,8 +24,9 @@ requirements`, and records its rows and verdicts.
 - **The plan's path** goes in the prompt: its Out of scope and Trade-offs
   & gaps are the child's assumptions. Hand it no requirements file.
 - **Your research** reaches the child by `state`. Your gather and derisk
-  researchers' hand-backs become its code context and pre-mortem. Paste no
-  research or derisk notes into its prompt.
+  researchers' hand-backs become its code context and pre-mortem; a loop
+  with none leaves the child to research it. Paste no research or derisk
+  notes into its prompt.
 - **`<dir>`** is a fresh notes dir per child run, never yours or an earlier
   child's: a finished run's dir starts no other run.
   `/tmp/review-<owner>-<repo>-<PR>-<head short sha>/` fits, plus `-2` for a
