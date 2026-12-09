@@ -5818,7 +5818,9 @@ of its PR, then its @gather.done@: the events @state next@ logs at
 @gather@, in one write. A PR's sources come from GitHub, its base and head
 fetched first when the repo lacks them; a diff with no PR has none of a
 PR's, and asks GitHub nothing. A read that fails is an outage, and nothing
-is logged: a source is never empty for want of a read.
+is logged. The one exception is an optional source GitHub refuses to show
+while the rest of its reply reads, its linked issues or its similar PRs:
+that source is an empty body with a note saying it was not readable.
 -}
 gatherSources ::
     (Gh :> es, Git :> es, Ctx :> es) =>
@@ -5868,7 +5870,7 @@ gathering = \case
         similar <- case nonEmpty commits of
             Nothing -> pure ""
             Just found ->
-                fmap Gather.similarPrsBody
+                fmap (Gather.readableBody Gather.similarPrsBody)
                     . readOr "the SimilarPrs reply"
                     . Gather.parseSimilarPrs found
                     =<< Gh.graphql (Gather.similarPrsQuery pr.repo (fmap (.sha) found))

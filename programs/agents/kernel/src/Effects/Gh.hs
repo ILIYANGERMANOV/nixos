@@ -2,7 +2,8 @@
 timeout. The run's PR: the branch's, or the one a URL names; the effect
 hands back what @gh@ did, unread, and
 'State.Protocol.Advice.pullRequestOf' reads it. And a GraphQL query's
-reply, which a review cannot do without: a failure throws 'GhOutage'.
+reply, which a review cannot do without: a failure throws 'GhOutage', a
+partial reply comes back.
 -}
 module Effects.Gh (
     Gh (..),
@@ -13,7 +14,8 @@ module Effects.Gh (
 ) where
 
 import Control.Exception (Exception)
-import Data.Aeson (Value, eitherDecodeStrictText)
+import Data.Aeson (Value (Object), eitherDecodeStrictText)
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Effectful (
@@ -50,8 +52,9 @@ instance Exception GhOutage
 prView :: (Gh :> es) => PrRef -> Eff es PrView
 prView = send . PrView
 
-{- | The reply of @gh api graphql@, or 'GhOutage' thrown. A reply with
-@errors@ is one: gh exits 1 on it.
+{- | The reply of @gh api graphql@, or 'GhOutage' thrown. A partial reply,
+@data@ beside @errors@, is a reply: its parser decides which errors it
+can do without.
 -}
 graphql :: (Gh :> es) => GraphQl -> Eff es Value
 graphql = send . GraphQlQuery
@@ -84,7 +87,18 @@ runGhIO = interpret $ \_ -> \case
                         )
                         pure
                         (eitherDecodeStrictText (Text.pack out))
-                Just (ExitFailure _, _, err) -> throwIO (GhOutage ("gh api graphql: " <> Text.pack err))
+                Just (ExitFailure _, out, err) -> case partialReply out of
+                    Just reply -> pure reply
+                    Nothing -> throwIO (GhOutage ("gh api graphql: " <> Text.pack err))
+
+{- | A partial result, which gh exits 1 on: a reply whose @data@ is a
+non-null object (GraphQL spec, September 2026, 7.1.3 and 7.1.5). A request
+error has no @data@ and a failed execution has it null: neither is one.
+-}
+partialReply :: String -> Maybe Value
+partialReply out = case eitherDecodeStrictText (Text.pack out) of
+    Right reply@(Object o) | Just (Object _) <- KeyMap.lookup "data" o -> Just reply
+    _ -> Nothing
 
 prViewArgs :: PrRef -> [String]
 prViewArgs ref = ["pr", "view"] <> which <> ["--json", Text.unpack prViewFields]

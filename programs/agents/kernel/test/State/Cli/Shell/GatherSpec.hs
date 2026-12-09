@@ -4,7 +4,8 @@ doubles: every source a read gives, or an outage and no source.
 module State.Cli.Shell.GatherSpec (spec) where
 
 import Control.Monad ((<=<))
-import Data.Aeson (Value, object, (.=))
+import Data.Aeson (Value (Object), object, toJSON, (.=))
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Bifunctor (first)
 import Data.Either (isLeft)
 import Data.Foldable (for_)
@@ -79,6 +80,14 @@ spec = describe "State.Cli.Shell gather" $ do
                 , ("linked_issue", "")
                 , ("earlier_threads", "")
                 ]
+    it "logs linked issues GitHub would not show as an empty body with a note" $ do
+        gathered <-
+            gatherWith (refusing ["repository", "pullRequest", "closingIssuesReferences"])
+        fmap (lookup "linked_issue" . sourcesOf) gathered
+            `shouldBe` Right (Just "not readable: FORBIDDEN")
+    it "fails, logging nothing, when GitHub refuses a source that is not optional" $
+        gatherWith (refusing ["repository", "pullRequest", "reviews"])
+            >>= (`shouldSatisfy` isLeft)
     it "fails, logging nothing, when GitHub fails" $
         gatherWith (\w -> w {graphql = []}) >>= (`shouldSatisfy` isLeft)
     it "fails, logging nothing, when a git fetch fails" $
@@ -242,6 +251,29 @@ onGitHub w =
         }
   where
     repo = fromMaybe (error "a repo") (parseRepo "o/r")
+
+{- | GitHub giving the Gather reply partial: an execution error at this path,
+as when the token may not read what sits there.
+-}
+refusing :: [Text] -> World -> World
+refusing path w = w {graphql = [(query, partial) | (query, _) <- w.graphql]}
+  where
+    partial = case reply of
+        Object o ->
+            Object
+                ( KeyMap.insert
+                    "errors"
+                    ( toJSON
+                        [ object
+                            [ "type" .= ("FORBIDDEN" :: Text)
+                            , "path" .= path
+                            , "message" .= ("Resource not accessible by integration" :: Text)
+                            ]
+                        ]
+                    )
+                    o
+                )
+        other -> other
 
 -- | ctx naming one earlier commit, which GitHub links to merged PR #12.
 withSimilar :: World -> World

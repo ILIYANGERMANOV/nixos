@@ -2,10 +2,11 @@
 module State.Review.GatherSpec (spec) where
 
 import Control.Monad (when)
-import Data.Aeson (Value (Null), object, (.=))
+import Data.Aeson (Value (Null, Number, Object, String), object, toJSON, (.=))
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Pair)
 import Data.Either (isLeft)
-import Data.List (sort, sortOn)
+import Data.List (isPrefixOf, sort, sortOn)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
@@ -34,6 +35,7 @@ import State.Review.Gather (
     GatherReply (..),
     GraphQl (..),
     Page (..),
+    Readable (..),
     SimilarCommit (..),
     Thread (..),
     Variable (..),
@@ -45,6 +47,7 @@ import State.Review.Gather (
     parseGather,
     parseSimilarCommits,
     parseSimilarPrs,
+    readableBody,
     similarPrsBody,
     similarPrsQuery,
  )
@@ -113,6 +116,68 @@ spec = describe "State.Review.Gather" $ do
                         LinkedIssue
                         "## #7 Rate limit the API\nhttps://github.com/acme/api/issues/7\n\nClients flood us."
                     ]
+
+        it "gives linked issues GitHub would not show an empty body with a note" $ do
+            let unreadable connection' =
+                    issuesOf
+                        ( withErrors
+                            [gitHubError "FORBIDDEN" (linkedIssues <> [String "nodes", Number 0])]
+                            (reply' ["closingIssuesReferences" .= connection'] [] [])
+                        )
+            -- A null node, a null connection and a list GitHub filtered.
+            map unreadable [connection 1 [Null], Null, connection 1 []]
+                `shouldBe` replicate 3 "not readable: FORBIDDEN"
+
+        it "names an unreadable source by the error's code, else by nothing" $ do
+            let withError e = issuesOf (withErrors [e] (reply [] []))
+            withError
+                ( object
+                    [ "path" .= linkedIssues
+                    , "extensions" .= object ["code" .= ("undefinedField" :: Text)]
+                    ]
+                )
+                `shouldBe` "not readable: undefinedField"
+            withError (object ["path" .= linkedIssues]) `shouldBe` "not readable"
+
+        it "refuses an error outside the linked issues, or with no path" $ do
+            let refused e = parseGather (withErrors [e] (reply [] []))
+            refused
+                ( gitHubError
+                    "FORBIDDEN"
+                    [String "repository", String "pullRequest", String "reviews"]
+                )
+                `shouldSatisfy` isLeft
+            refused (object ["message" .= ("rate limited" :: Text)]) `shouldSatisfy` isLeft
+
+        it
+            "refuses an error under the linked issues whose null bubbled up to the pull request"
+            $ parseGather
+                ( withErrors
+                    [ gitHubError
+                        "NOT_FOUND"
+                        (linkedIssues <> [String "nodes", Number 0, String "title"])
+                    ]
+                    (object ["data" .= object ["repository" .= object ["pullRequest" .= Null]]])
+                )
+                `shouldSatisfy` isLeft
+
+        it
+            "reads a reply whose errors all sit under the linked issues, and refuses any other"
+            $ hedgehog
+            $ do
+                under <- forAll (Gen.list (Range.linear 0 3) genSegment)
+                outside <-
+                    forAll
+                        ( Gen.maybe
+                            ( Gen.filter
+                                (not . (linkedIssues `isPrefixOf`))
+                                (Gen.list (Range.linear 0 4) genSegment)
+                            )
+                        )
+                let errorAt p = object (["message" .= ("x" :: Text)] <> ["path" .= p' | Just p' <- [p]])
+                issuesOf (withErrors [errorAt (Just (linkedIssues <> under))] (reply [] []))
+                    === "not readable"
+                isLeft (parseGather (withErrors [errorAt outside] (reply [] []))) === True
 
         it
             "gives the description, then every comment, review and thread comment but ours as one timeline, oldest first"
@@ -321,11 +386,48 @@ spec = describe "State.Review.Gather" $ do
             let commits =
                     SimilarCommit shaA "Add a limiter"
                         :| [SimilarCommit shaB "Fix it", SimilarCommit shaA "Again"]
-            map (isJust . snd)
+            fmap (map (isJust . snd))
                 <$> parseSimilarPrs
                     commits
                     (similarAnswer [withPrs [similarPr], Null, withPrs []])
-                `shouldBe` Right [True, False, False]
+                `shouldBe` Right (Readable [True, False, False])
+
+        it "gives the similar PRs GitHub would not show an empty body with a note" $
+            readableBody similarPrsBody
+                <$> parseSimilarPrs
+                    (SimilarCommit shaA "Add a limiter" :| [SimilarCommit shaB "Fix it"])
+                    ( withErrors
+                        [ gitHubError
+                            "FORBIDDEN"
+                            [ String "repository"
+                            , String "c1"
+                            , String "associatedPullRequests"
+                            , String "nodes"
+                            , Number 0
+                            ]
+                        ]
+                        (similarAnswer [withPrs [similarPr], withPrs [Null]])
+                    )
+                `shouldBe` Right "not readable: FORBIDDEN"
+
+        it
+            "refuses a similar PRs error outside the commits, or with the repository nulled"
+            $ do
+                let commits = SimilarCommit shaA "Add a limiter" :| []
+                parseSimilarPrs
+                    commits
+                    ( withErrors
+                        [gitHubError "NOT_FOUND" [String "repository"]]
+                        (similarAnswer [Null])
+                    )
+                    `shouldSatisfy` isLeft
+                parseSimilarPrs
+                    commits
+                    ( withErrors
+                        [gitHubError "FORBIDDEN" [String "repository", String "c0"]]
+                        (object ["data" .= object ["repository" .= Null]])
+                    )
+                    `shouldSatisfy` isLeft
 
         it "writes each commit with its PR, and nothing when there is none" $ do
             similarPrsBody [] `shouldBe` ""
@@ -333,7 +435,7 @@ spec = describe "State.Review.Gather" $ do
                 `shouldSatisfy` Text.isInfixOf "- `aaaaaaa` Fix it: no PR"
 
         it "writes each PR once, with its description, comments and review threads" $
-            similarPrsBody
+            readableBody similarPrsBody
                 <$> parseSimilarPrs
                     (SimilarCommit shaA "Add a limiter" :| [SimilarCommit shaB "Fix the limiter"])
                     (similarAnswer [withPrs [similarPr], withPrs [similarPr]])
@@ -351,7 +453,7 @@ spec = describe "State.Review.Gather" $ do
 
         it "names the comments and threads a similar PR's pages left out" $ do
             let body =
-                    similarPrsBody
+                    readableBody similarPrsBody
                         <$> parseSimilarPrs
                             (SimilarCommit shaA "Add a limiter" :| [])
                             ( similarAnswer
@@ -389,7 +491,7 @@ spec = describe "State.Review.Gather" $ do
             $ do
                 given <- forAll genConversation
                 let body =
-                        either Text.pack similarPrsBody $
+                        either Text.pack (readableBody similarPrsBody) $
                             parseSimilarPrs
                                 (SimilarCommit shaA "Add a limiter" :| [])
                                 ( similarAnswer
@@ -449,6 +551,9 @@ spec = describe "State.Review.Gather" $ do
     prBodyOf changed reviews threads = case (.sources) . fromPr <$> parseGather (reply' changed reviews threads) of
         Right (Body PrBody body : _) -> body
         other -> Text.pack (show other)
+    issuesOf value = case (.sources) . fromPr <$> parseGather value of
+        Right (_ : Body LinkedIssue body : _) -> body
+        other -> Text.pack (show other)
     issueBodyOf comments =
         case (.sources) . fromPr
             <$> parseGather
@@ -498,6 +603,41 @@ issue comments =
 
 connection :: Int -> [Value] -> Value
 connection total nodes = object ["totalCount" .= total, "nodes" .= nodes]
+
+-- | The reply given with these execution errors beside its @data@.
+withErrors :: [Value] -> Value -> Value
+withErrors errors = \case
+    Object o -> Object (KeyMap.insert "errors" (toJSON errors) o)
+    other -> error ("not a reply: " <> show other)
+
+-- | An execution error as GitHub shapes one: its type at the top level, and the path that failed.
+gitHubError :: Text -> [Value] -> Value
+gitHubError type' path' =
+    object
+        [ "type" .= type'
+        , "path" .= path'
+        , "message" .= ("Resource not accessible" :: Text)
+        ]
+
+-- | The path of the linked issues in 'gatherQuery''s reply.
+linkedIssues :: [Value]
+linkedIssues = map String ["repository", "pullRequest", "closingIssuesReferences"]
+
+-- | A path segment: a field, an alias or a list index.
+genSegment :: Gen Value
+genSegment =
+    Gen.choice
+        [ String
+            <$> Gen.element
+                [ "repository"
+                , "pullRequest"
+                , "closingIssuesReferences"
+                , "reviews"
+                , "nodes"
+                , "c0"
+                ]
+        , Number . fromIntegral <$> Gen.int (Range.linear 0 9)
+        ]
 
 -- | A thread on line 42 of the limiter, with the fields given changed: the last of a key wins.
 thread' :: [Pair] -> [Value] -> Value
