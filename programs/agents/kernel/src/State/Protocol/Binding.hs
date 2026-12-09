@@ -12,6 +12,7 @@ is at, so each hook first reads the agent's binding to its run:
 <root>/<session>/led-<main|agent id>        the run an agent's own @state init@ bound it to
 <root>/<session>/goal-<main|agent id>       the goal typed with a lead skill, until its run logs it
 <root>/<session>/model-<main|agent id>      the model the session started with, for its run's bind to log
+<root>/<session>/check-<agent id>           how often its own report check denied its hand-back
 @
 
 The root is @$XDG_STATE_HOME/state/bindings@. A binding's text is the run
@@ -44,6 +45,7 @@ module State.Protocol.Binding (
     modelFile,
     renderModel,
     modelIn,
+    checkFile,
     sessionDir,
     slottedAgents,
     Lookup (..),
@@ -196,6 +198,10 @@ renderModel model =
 modelIn :: Text -> Maybe Model
 modelIn text = join (parseMaybe modelOf =<< decodeStrict (encodeUtf8 text))
 
+-- | How often a reviewer's own report check denied its hand-back: a count, absent for none.
+checkFile :: Slot -> FilePath
+checkFile slot = slot.dir </> (checkPrefix <> slot.name)
+
 -- | The session's own agent's slot, and the prefixes of the files beside a slot.
 mainName
     , stashPrefix
@@ -204,7 +210,8 @@ mainName
     , leadPrefix
     , ledPrefix
     , goalPrefix
-    , modelPrefix ::
+    , modelPrefix
+    , checkPrefix ::
         FilePath
 mainName = "main"
 stashPrefix = "handback-"
@@ -214,6 +221,7 @@ leadPrefix = "lead-"
 ledPrefix = "led-"
 goalPrefix = "goal-"
 modelPrefix = "model-"
+checkPrefix = "check-"
 
 -- | The directory of a slot's session, whose names 'slottedAgents' reads.
 sessionDir :: Slot -> FilePath
@@ -235,6 +243,7 @@ slottedAgents names =
             , ledPrefix
             , goalPrefix
             , modelPrefix
+            , checkPrefix
             ]
         )
     ]
