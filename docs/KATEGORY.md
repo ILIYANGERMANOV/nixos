@@ -243,6 +243,8 @@ jobs:
 - Caches: `cachix-name` for a Cachix cache it pulls from, and pushes to
   with `cachix-push: true` and a write token. A private cache needs at
   least a read token. `extra-nix-config` for other caches, read-only.
+  Defaults: `cachix-name` empty (no Cachix), `cachix-push` false,
+  `extra-nix-config` empty. The secret `cachix-auth-token` is optional.
 - One review of a pull request runs at a time. A second dispatch waits.
 - Reviewers can `git fetch` a private repository: the review job's
   read-only token serves git.
@@ -366,6 +368,10 @@ review pipeline must treat it as code under review. OpenCode can skip it with
 - **The review is small at `low` Fuel.** Its reviewer slot cap is small.
   Every locked lane reviews every shard, so a big pull request gets few
   shards.
+- **The review's agent can read the Cachix token.** With `cachix-name`
+  set, the token sits in HOME, and every shell the agent runs can read it.
+  The artifact redacts it, but the agent can still send it out. See the
+  [warning](#example-review-pull-requests-in-github-actions) above.
 - **The review is not yet proven in a live run:**
   - `job.workflow_sha`, which pins the tool. github.com has it; GitHub
     Enterprise Server does not, and the workflow then fails at once.
