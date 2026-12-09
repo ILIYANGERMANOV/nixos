@@ -217,6 +217,8 @@ jobs:
       extra-nix-config: |         # other caches, read-only
         extra-substituters = https://cache.example.org
         extra-trusted-public-keys = cache.example.org-1:<key>
+      budget-minutes: 60          # the review job's timeout; default 120
+      debug: true                 # also upload OpenCode's data, redacted
     secrets:
       api-key: ${{ secrets.LLM_API_KEY }}
       cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }} # optional
@@ -246,14 +248,24 @@ jobs:
   Defaults: `cachix-name` empty (no Cachix), `cachix-push` false,
   `extra-nix-config` empty. The secret `cachix-auth-token` is optional.
 - One review of a pull request runs at a time. A second dispatch waits.
+- `budget-minutes` is the review job's timeout, at least 11. The build and
+  the review step time out first, the review 5 minutes before the job, so
+  a stuck review fails the job and posts nothing. The review step sets `REVIEW_DEADLINE`, its end in seconds
+  since the epoch.
 - Reviewers can `git fetch` a private repository: the review job's
   read-only token serves git.
 - It posts one review on the reviewed commit: a summary with the verdict,
   plus inline comments. It never approves. A second run on the same commit
   posts nothing.
 - Each run uploads the artifact `pr-review-<pr>-<attempt>` for 14 days: the
-  run store, the lead's notes, `review.json` and `review.md`. The key and the
-  tokens are replaced by `*` first. OpenCode's transcripts are never uploaded.
+  run store, the lead's notes, `review.json`, `review.md` and `run.log`, the
+  agents' output, kept out of the public job log. The key and the tokens are
+  replaced by `*` first.
+- `debug: true` also uploads `pr-review-debug-<pr>-<attempt>`, redacted the
+  same way: OpenCode's database and logs, the kernel's bindings and
+  `models.tsv`, each session's model, tokens and cost. It holds the
+  transcripts, so it is kept 1 day on a public repository and 14 on a
+  private one.
 - A pull request from a fork is skipped with a notice.
 
 > [!WARNING]
