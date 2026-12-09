@@ -13,6 +13,8 @@
   # name -> decrypted-file path, for the secrets THIS host provides. Paths only,
   # never values. A server or secret file whose secret is absent is dropped.
   secrets ? { },
+  # false builds the kernel without its test suite: see kernel/default.nix.
+  kernelTests ? true,
   ...
 }:
 
@@ -302,6 +304,7 @@ let
     roles = pkgs.writeText "roles.json" (builtins.toJSON families);
     vocabulary = ./hooks/vocabulary.json;
     contextLimits = ./hooks/context.json;
+    tests = kernelTests;
   };
   # `vale-house`: vale with the house style for agent prose, on PATH beside `ctx`.
   vale-house = import ./vale { inherit pkgs; };

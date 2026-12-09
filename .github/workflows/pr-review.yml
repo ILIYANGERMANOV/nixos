@@ -7,8 +7,8 @@ name: PR review
 # Two jobs split the privileges. `review` holds the LLM key and reads the
 # untrusted pull request, but its token is read-only. `post` holds the only
 # write token, but no key and no checkout of the pull request: it parses the
-# review artifact as data. The tool itself, `#review`, `#state` and post.py,
-# comes from this workflow's own commit, never from the pull request.
+# review artifact as data. The tool itself, `#review`, `#review-state` and
+# post.py, comes from this workflow's own commit, never from the pull request.
 on:
   workflow_call:
     inputs:
@@ -42,6 +42,19 @@ on:
         description: Push the paths the review builds to cachix-name. Needs a write token in cachix-auth-token.
         type: boolean
         default: false
+      budget-minutes:
+        description: >-
+          The review job's timeout. The build and the review step each time
+          out first, so a stuck review fails the job instead of cancelling it.
+        type: number
+        default: 120
+      debug:
+        description: >-
+          Also upload OpenCode's database and logs and the kernel's bindings,
+          redacted. Kept 1 day on a public repository, where anyone signed in
+          can read them, and 14 days on a private one.
+        type: boolean
+        default: false
     secrets:
       api-key:
         description: The key of the models' provider.
@@ -56,7 +69,7 @@ jobs:
   review:
     runs-on: ubuntu-24.04
     # A cold build takes 6-10 minutes and a max review runs many reviewers.
-    timeout-minutes: 120
+    timeout-minutes: ${{ inputs.budget-minutes }}
     # One review of a pull request at a time. A group apart from the post
     # job's, so the two never wait on each other.
     concurrency:
@@ -68,6 +81,10 @@ jobs:
       issues: read # the issues it closes, as review context
     outputs:
       finished: ${{ steps.review.outputs.finished }}
+    env:
+      # Minutes kept after the review step to stop the agents, redact and
+      # upload, and kept for the steps before the build.
+      RESERVE_MINUTES: 5
     steps:
       # `job.workflow_*` is allowed in a step's env and `with:` only, not at the
       # job level. A runner without it gives an empty string.
@@ -75,6 +92,7 @@ jobs:
         id: tool
         env:
           PR: ${{ inputs.pr }}
+          BUDGET: ${{ inputs.budget-minutes }}
           TOOL_REPO: ${{ job.workflow_repository }}
           TOOL_SHA: ${{ job.workflow_sha }}
         run: |
@@ -86,22 +104,28 @@ jobs:
             echo '::error::This runner gives no job.workflow_repository or job.workflow_sha.'
             exit 1
           fi
+          # Expressions have no arithmetic, so the steps' timeouts are
+          # computed here and in the build step.
+          build=$((BUDGET - 2 * RESERVE_MINUTES))
+          if [ "$build" -le 0 ]; then
+            echo "::error::Input budget-minutes must exceed $((2 * RESERVE_MINUTES)), not $BUDGET."
+            exit 1
+          fi
           {
             echo "repo=$TOOL_REPO"
             echo "sha=$TOOL_SHA"
+            echo "start=$(date +%s)"
+            echo "build-minutes=$build"
           } >>"$GITHUB_OUTPUT"
 
-      # The pull request's checkout below replaces the workspace, so post.py
-      # moves to the runner's temp dir first.
+      # The tool's post.py, read before the pull request's checkout replaces
+      # the workspace.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ steps.tool.outputs.repo }}
           ref: ${{ steps.tool.outputs.sha }}
           sparse-checkout: programs/pr-review
           persist-credentials: false
-
-      - name: Keep post.py
-        run: cp programs/pr-review/post.py "$RUNNER_TEMP/post.py"
 
       # One key serves both models, so their providers must match.
       - name: Pick the provider's key variable
@@ -110,7 +134,7 @@ jobs:
           LEAD_MODEL: ${{ inputs.lead-model }}
           WORKER_MODEL: ${{ inputs.worker-model }}
         run: |
-          var="$(python3 -I "$RUNNER_TEMP/post.py" provider-env --lead "$LEAD_MODEL" --worker "$WORKER_MODEL")"
+          var="$(python3 -I programs/pr-review/post.py provider-env --lead "$LEAD_MODEL" --worker "$WORKER_MODEL")"
           echo "var=$var" >>"$GITHUB_OUTPUT"
 
       # Before the LLM runs: a fork's code never meets the key, and a head we
@@ -130,7 +154,7 @@ jobs:
             echo run=false >>"$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ "$(python3 -I "$RUNNER_TEMP/post.py" posted --pr "$PR" --sha "$head")" = true ]; then
+          if [ "$(python3 -I programs/pr-review/post.py posted --pr "$PR" --sha "$head")" = true ]; then
             echo "::notice::Pull request #$PR already has our review of $head."
             echo run=false >>"$GITHUB_OUTPUT"
             exit 0
@@ -173,12 +197,39 @@ jobs:
           authToken: ${{ secrets.cachix-auth-token }}
           skipPush: ${{ !inputs.cachix-push }}
 
+      # Its own step, so a build error shows in the log, which the review
+      # step's does not hold. Then the review gets the minutes left before
+      # the reserve.
+      - name: Build the tool
+        id: build
+        if: steps.gate.outputs.run == 'true'
+        timeout-minutes: ${{ fromJSON(steps.tool.outputs.build-minutes) }}
+        env:
+          TOOL_REPO: ${{ steps.tool.outputs.repo }}
+          TOOL_SHA: ${{ steps.tool.outputs.sha }}
+          START: ${{ steps.tool.outputs.start }}
+          BUDGET: ${{ inputs.budget-minutes }}
+        run: |
+          tool="github:$TOOL_REPO/$TOOL_SHA"
+          nix build --no-link "$tool#review" "$tool#review-state"
+          deadline=$((START + (BUDGET - RESERVE_MINUTES) * 60))
+          minutes=$(((deadline - $(date +%s)) / 60))
+          if [ "$minutes" -le 0 ]; then
+            echo "::error::The build left no time for the review within budget-minutes $BUDGET."
+            exit 1
+          fi
+          {
+            echo "minutes=$minutes"
+            echo "deadline=$deadline"
+          } >>"$GITHUB_OUTPUT"
+
       # The key lives in this step's env only, under the name the provider
       # reads. Every shell the agent runs can still read it (docs/KATEGORY.md):
       # use a low-limit key.
       - name: Review
         id: review
         if: steps.gate.outputs.run == 'true'
+        timeout-minutes: ${{ fromJSON(steps.build.outputs.minutes) }}
         env:
           API_KEY: ${{ secrets.api-key }}
           KEY_VAR: ${{ steps.provider.outputs.var }}
@@ -190,6 +241,9 @@ jobs:
           NOTES: ${{ steps.gate.outputs.notes }}
           TOOL_REPO: ${{ steps.tool.outputs.repo }}
           TOOL_SHA: ${{ steps.tool.outputs.sha }}
+          # When the step times out, in seconds since the epoch, so the
+          # kernel can end its run first.
+          REVIEW_DEADLINE: ${{ steps.build.outputs.deadline }}
         run: |
           # Both checkouts drop their credentials, so git fetches by the
           # reviewers would be anonymous and fail on a private repository.
@@ -199,16 +253,25 @@ jobs:
           tool="github:$TOOL_REPO/$TOOL_SHA"
           report="$RUNNER_TEMP/pr-review-report"
           mkdir -p "$report"
+          # The agents' output goes to a file in the redacted artifact, never
+          # to the public log, where the runner would run a `::command::` line
+          # they print. Without these variables they cannot set the env, PATH
+          # or outputs of later steps the plain way.
+          log="$report/run.log"
+          tool_run() {
+            env -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STATE -u GITHUB_STEP_SUMMARY \
+              nix run "$@" 2>>"$log"
+          }
           # An open stdin stalls `opencode run`. Its exit code says nothing
           # about the review: the report below does.
           review() {
-            nix run "$tool#review" -- run --auto --agent review-lead "$@" </dev/null ||
+            tool_run "$tool#review" -- run --auto --agent review-lead "$@" </dev/null >>"$log" ||
               echo "::warning::opencode run exited $?."
           }
           # The `review` wrapper moves OpenCode's state here, and the run store with it.
           state_report() {
             XDG_STATE_HOME="$HOME/.opencode-kategory-review/state" \
-              nix run "$tool#state" -- report review --pr "$PR_URL" "$@"
+              tool_run "$tool#review-state" -- report review --pr "$PR_URL" "$@"
           }
           review "$(printf 'state init --notes "%s" --flow review --pr "%s"\nFuel: %s' "$NOTES" "$PR_URL" "$FUEL")"
           # A lead that ends its turn early leaves the run unfinished: resume
@@ -239,9 +302,60 @@ jobs:
             esac
           done
 
+      # Best effort: an agent process left running could still rewrite what
+      # the steps below run or read. Each one inherited the key's variable,
+      # which no runner process has; an agent that dropped it, or used sudo,
+      # escapes this.
+      - name: Stop the agents
+        if: always() && steps.review.outcome != 'skipped'
+        env:
+          KEY_VAR: ${{ steps.provider.outputs.var }}
+        run: |
+          for environ in /proc/[0-9]*/environ; do
+            # Another user's process is unreadable, and one may exit meanwhile.
+            if grep -qz "^$KEY_VAR=" "$environ" 2>/dev/null; then
+              pid="${environ#/proc/}"
+              kill -KILL "${pid%/environ}" 2>/dev/null || :
+            fi
+          done
+
+      # models.tsv: each OpenCode session's agent, model, tokens and cost.
+      # The agents could have planted a trap in opencode.db or HOME, so the
+      # query runs before the fresh post.py checkout, with no secret and no
+      # GITHUB_* file to write. The runner's sqlite3 runs with no init file,
+      # and -safe denies it writefile() and shell commands. Opened read-write,
+      # it checkpoints the WAL into the db the debug artifact uploads.
+      - name: Query the models of the agents
+        if: always() && inputs.debug && steps.review.outcome != 'skipped'
+        continue-on-error: true
+        run: |
+          debug="$RUNNER_TEMP/pr-review-debug"
+          mkdir -p "$debug"
+          # Its output stays out of the public log, as the review's does.
+          env -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STATE -u GITHUB_STEP_SUMMARY \
+            /usr/bin/sqlite3 -init /dev/null -safe -batch -bail -header -separator "$(printf '\t')" \
+            "$HOME/.opencode-kategory-review/data/opencode/opencode.db" \
+            'SELECT id, parent_id, agent, model, tokens_input, tokens_output, tokens_reasoning,
+              tokens_cache_read, tokens_cache_write, cost, time_created, time_updated
+            FROM session ORDER BY time_created' \
+            </dev/null >"$debug/models.tsv" 2>"$debug/models.log" ||
+            { echo '::error::The models.tsv query on opencode.db failed.'; exit 1; }
+
+      # A fresh post.py: the agents could write to any file they reach, the
+      # workspace included. It replaces the pull request's checkout. No step
+      # after it runs code the agents could have touched.
+      - if: always() && steps.review.outcome != 'skipped'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.tool.outputs.repo }}
+          ref: ${{ steps.tool.outputs.sha }}
+          sparse-checkout: programs/pr-review
+          persist-credentials: false
+
       # Fail closed: a file that still holds a key or a token is deleted and
       # the step fails, so nothing is uploaded. OpenCode's transcripts are
-      # never staged. The Cachix token sits in HOME, where the agent can read it.
+      # only staged with debug, below. The Cachix token sits in HOME, where
+      # the agent can read it.
       - name: Stage and redact the run's store and notes
         id: redact
         if: always() && steps.review.outcome != 'skipped'
@@ -254,7 +368,7 @@ jobs:
           report="$RUNNER_TEMP/pr-review-report"
           found=()
           for path in "$HOME/.opencode-kategory-review/state/state/kernel-v2.db" "$NOTES" \
-            "$report/review.json" "$report/review.md"; do
+            "$report/review.json" "$report/review.md" "$report/run.log"; do
             if [ -e "$path" ]; then
               found+=("$path")
             fi
@@ -263,7 +377,7 @@ jobs:
             echo '::notice::The review left nothing to upload.'
             exit 0
           fi
-          python3 -I "$RUNNER_TEMP/post.py" redact --env API_KEY --env GH_TOKEN --env CACHIX_AUTH_TOKEN \
+          /usr/bin/python3 -I programs/pr-review/post.py redact --env API_KEY --env GH_TOKEN --env CACHIX_AUTH_TOKEN \
             --out "$RUNNER_TEMP/pr-review-artifact" "${found[@]}"
 
       - if: always() && steps.redact.outcome == 'success'
@@ -273,6 +387,47 @@ jobs:
           path: ${{ runner.temp }}/pr-review-artifact
           if-no-files-found: warn
           retention-days: 14
+
+      # Its own redact call and artifact, so a leak here never blocks the
+      # review's artifact or its post. Debug is best effort: its steps never
+      # fail the job, which would skip the post.
+      - name: Stage and redact the debug data
+        id: debug
+        if: always() && inputs.debug && steps.review.outcome != 'skipped'
+        continue-on-error: true
+        env:
+          API_KEY: ${{ secrets.api-key }}
+          GH_TOKEN: ${{ github.token }}
+          CACHIX_AUTH_TOKEN: ${{ secrets.cachix-auth-token }}
+          PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          home="$HOME/.opencode-kategory-review"
+          debug="$RUNNER_TEMP/pr-review-debug"
+          found=()
+          for path in "$home/data/opencode/opencode.db" "$home/data/opencode/log" \
+            "$home/state/state/bindings" "$debug/models.tsv" "$debug/models.log"; do
+            if [ -e "$path" ]; then
+              found+=("$path")
+            fi
+          done
+          /usr/bin/python3 -I programs/pr-review/post.py redact --env API_KEY --env GH_TOKEN --env CACHIX_AUTH_TOKEN \
+            --out "$RUNNER_TEMP/pr-review-debug-artifact" "${found[@]}"
+          if [ "$PRIVATE" != true ]; then
+            {
+              echo '> [!WARNING]'
+              echo '> The debug artifact holds the transcripts of the agents. Anyone signed in can read it for 1 day: delete it once read.'
+            } >>"$GITHUB_STEP_SUMMARY"
+          fi
+
+      # upload-artifact leaves out hidden files, such as a dotfile in a log dir.
+      - if: always() && steps.debug.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-review-debug-${{ inputs.pr }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pr-review-debug-artifact
+          if-no-files-found: error
+          retention-days: ${{ github.event.repository.private && 14 || 1 }}
 
   post:
     needs: review

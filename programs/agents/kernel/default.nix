@@ -32,6 +32,9 @@
   contextLimits,
   # programs/agents/ctx: the branch diff a review gathers.
   ctx,
+  # false skips the test suite: the CI review's runtime only (flake.nix's
+  # `review`), whose own CI already runs the suite as `haskell-tests`.
+  tests ? true,
 }:
 let
   inherit (pkgs) lib;
@@ -146,7 +149,7 @@ let
         pkgs.git
         ctx
       ];
-      doCheck = true;
+      doCheck = tests;
       inherit testFlags;
       # ctx's store in the build's own dir: a darwin build shares the host's
       # /tmp, where /tmp/ctx would end up a build user's.
