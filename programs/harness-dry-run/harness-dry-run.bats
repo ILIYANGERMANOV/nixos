@@ -245,11 +245,11 @@ detached() { harness_dry_run --detach "$@" 3>&-; }
   run -1 grep -E '^(GH_TOKEN|GITHUB_TOKEN)=' "$BATS_TEST_TMPDIR/env"
 }
 
-@test "usage lists the engineer, 10x, architect and first flows" {
+@test "usage lists the engineer, 10x, architect, first and review flows" {
   run --separate-stderr harness_dry_run
 
   [ "$status" -eq 2 ]
-  [[ $stderr == *"flows: smoke | happy | unhappy | 10x | 10x-unhappy | architect | first"* ]]
+  [[ $stderr == *"flows: smoke | happy | unhappy | 10x | 10x-unhappy | architect | first | review | review-large"* ]]
 }
 
 @test "the toy repo's CLAUDE.md names its one check" {
@@ -496,6 +496,98 @@ Fuel: Low" ]
   [ "$status" -eq 0 ] || fail "exit $status: $stderr"
   [ "$(cat "$BATS_TEST_TMPDIR/verified")" = "--10x --unhappy $(run_dir)" ]
   [ "$(cat "$BATS_TEST_TMPDIR/ci")" = red-once ]
+}
+
+# PR #$1's fixture in the checkout, its head a new commit there on a new base
+# commit: sets base and head.
+review_fixture() {
+  local commit=(git -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty)
+  "${commit[@]}" -m base
+  base=$(git rev-parse HEAD)
+  "${commit[@]}" -m "the PR's squash"
+  head=$(git rev-parse HEAD)
+  mkdir -p programs/harness-dry-run/prs
+  jq -n --argjson n "$1" --arg head "$head" '{number: $n, url: "https://github.com/o/r/pull/\($n)",
+    title: "T", body: "B", baseRefName: "epic/x", headRefName: "feat/x", mergeCommit: {oid: $head},
+    state: "OPEN", isDraft: false, comments: [], reviews: [], commits: []}' \
+    >"programs/harness-dry-run/prs/$1.json"
+}
+
+@test "review seeds origin with the PR's base and head branches and pull ref, and clones it at the head" {
+  logged_in
+  scripted_sessions
+  review_fixture 797
+  plays 1 "$(root_is "finished	0	handback	")"
+
+  run --separate-stderr harness_dry_run review Balanced
+
+  [ "$status" -eq 0 ] || fail "exit $status: $stderr"
+  run=$(run_dir)
+  [ "$(git -C "$run/origin.git" rev-parse refs/heads/epic/x)" = "$base" ]
+  [ "$(git -C "$run/origin.git" rev-parse refs/heads/feat/x)" = "$head" ]
+  [ "$(git -C "$run/origin.git" rev-parse refs/pull/797/head)" = "$head" ]
+  [ "$(git -C "$run/repo" rev-parse HEAD)" = "$head" ]
+  [ "$(git -C "$run/repo" config remote.origin.url)" = https://github.com/o/r ]
+  [ "$(recorded_env GH_REPO)" = o/r ]
+  [ "$(HARNESS_DRY_RUN_GH_STATE="$run/gh" GH_REPO=o/r bash "$BATS_TEST_DIRNAME/gh.sh" \
+    pr view https://github.com/o/r/pull/797 --json title,body,state,headRefOid --jq '[.title, .body, .state, .headRefOid] | @tsv')" = "T	B	OPEN	$head" ]
+}
+
+@test "review drives a review lead as the pr-review workflow starts it, out of reach of its context limits, and verifies it as a review" {
+  logged_in
+  scripted_sessions
+  review_fixture 797
+  plays 1 "$(root_is "active	0	triage	")"
+  plays 2 "$(root_is "finished	0	handback	")"
+
+  run --separate-stderr harness_dry_run review Balanced
+
+  [ "$status" -eq 0 ] || fail "exit $status: $stderr"
+  run=$(run_dir)
+  [ "$(cat "$BATS_TEST_TMPDIR/cwd.1")" = "$(cd "$run/repo" && pwd -P)" ]
+  [ "$(sed -n '1,7p' "$BATS_TEST_TMPDIR/argv.1")" = "--model
+haiku
+--agent
+review-lead
+-p
+state init --notes \"$run/notes\" --flow review --pr \"https://github.com/o/r/pull/797\"
+Fuel: Balanced" ]
+  [ "$(sed -n '3,6p' "$BATS_TEST_TMPDIR/argv.2")" = $'--agent\nreview-lead\n--resume\nsid-1' ]
+  [ "$(cat "$BATS_TEST_TMPDIR/verified")" = "--review $run" ]
+  [ "$(jq '.main.warn == .other.warn and .main.stop == .other.stop' "$run/limits.json")" = true ]
+  [[ $stderr == *"2 sessions, 1 wakes"*", 0.00 USD"* ]]
+}
+
+@test "review-large reviews PR #791" {
+  logged_in
+  scripted_sessions
+  review_fixture 791
+  plays 1 "$(root_is "finished	0	handback	")"
+
+  harness_dry_run review-large Balanced
+
+  grep -qF -- '--pr "https://github.com/o/r/pull/791"' "$BATS_TEST_TMPDIR/argv.1"
+}
+
+@test "a review whose head commit the checkout lacks fails at once with the fetch that gets it, and makes no world" {
+  logged_in
+  review_fixture 797
+  jq '.mergeCommit.oid = "1111111111111111111111111111111111111111"' programs/harness-dry-run/prs/797.json >fixture
+  mv fixture programs/harness-dry-run/prs/797.json
+
+  run --separate-stderr harness_dry_run review Balanced
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"git fetch origin 1111111111111111111111111111111111111111"* ]]
+  [ -z "$(ls "$TMPDIR")" ]
+  [ ! -e "$BATS_TEST_TMPDIR/nix.log" ]
+}
+
+@test "each shipped PR fixture is open, named by its number, and names its head commit" {
+  for fixture in "$BATS_TEST_DIRNAME"/prs/*.json; do
+    jq -e --arg n "$(basename "$fixture" .json)" '(.number | tostring) == $n and .state == "OPEN"
+      and (.mergeCommit.oid | test("^[0-9a-f]{40}$")) and (.url | endswith("/pull/\($n)"))' "$fixture"
+  done
 }
 
 @test "a 10x's toy clone sits in the run's ~/repos, its origin the GitHub SSH URL that fetches from and pushes to the run's origin.git" {

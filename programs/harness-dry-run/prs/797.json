@@ -1,0 +1,16 @@
+{
+  "baseRefName": "epic/pr-review",
+  "body": "🤖 Posted by an AI agent. No human has read it yet.\n\nThe reusable `pr-review.yml` gets an optional Cachix cache. Reviewers can now fetch from a private repository.\n\n## Cachix modes\n\n| Mode | Caller passes | Workflow does |\n|---|---|---|\n| none (default) | nothing | no Cachix step |\n| read-only | `cachix-name`, optional read token | pulls, `skipPush: true` |\n| read-write | `cachix-name`, write token, `cachix-push: true` | pulls and pushes |\n\n```yaml\nwith:\n  cachix-name: your-cache\n  cachix-push: true\nsecrets:\n  cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}\n```\n\n## Changes\n\n- `.github/workflows/pr-review.yml`\n  - New inputs `cachix-name` and `cachix-push`, new optional secret `cachix-auth-token`.\n  - `cachix/cachix-action` v18.0.0, pinned by sha, after install-nix. It runs only when `cachix-name` is set.\n  - The `netrc-file` line goes into nix.conf only when `cachix-name` is set. It lets Nix read a private cache.\n  - The review job gets a concurrency group per repository and PR, with no cancel. It differs from the post job's group, so the two never deadlock.\n  - `gh auth setup-git` runs at the top of the Review script. Both checkouts drop their credentials, so a reviewer's `git fetch` on a private repository failed.\n  - The Cachix token joins the artifact redaction list: the agent can read it from HOME.\n- `docs/KATEGORY.md`\n  - The caller example uses `cachix-name`. `extra-nix-config` stays for other read-only caches.\n  - The example drops its own concurrency group: the workflow holds it now.\n  - A warning: a write token lets an injected agent push to the cache.\n\n## Checks\n\n- `zizmor` check, `just tech shell` (actionlint), `just links`: pass.\n- No end-to-end run yet. The first private-repo dispatch proves `gh auth setup-git` and the Cachix step.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n",
+  "headRefName": "ci/pr-review-cachix",
+  "mergeCommit": {
+    "oid": "09e825b3afae4af6dcc98cec536b76ec3d80357e"
+  },
+  "number": 797,
+  "title": "[ci] pr-review: optional Cachix, private-repo fetch",
+  "url": "https://github.com/ILIYANGERMANOV/nixos/pull/797",
+  "state": "OPEN",
+  "isDraft": false,
+  "comments": [],
+  "reviews": [],
+  "commits": []
+}
