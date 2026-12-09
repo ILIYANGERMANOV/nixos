@@ -233,6 +233,7 @@ spec = describe "state-hook over the doubles" $ do
                                 world
                                 engineer
                                 ["R1,R2"]
+                                0
                                 ["--verdict", "R1=met", "--verdict", "R2=met"]
                         before' <- loggedEvents world
 
@@ -254,6 +255,7 @@ spec = describe "state-hook over the doubles" $ do
                             world
                             engineer
                             ["R1,R2"]
+                            0
                             ["--verdict", "R1=met", "--verdict", "R2=met"]
                     atWorktree world "/work"
 
@@ -270,6 +272,7 @@ spec = describe "state-hook over the doubles" $ do
                                 world
                                 engineer
                                 ["R1,R2"]
+                                0
                                 ["--verdict", "R1=met", "--verdict", "R2=met"]
                         atWorktree world "/work"
 
@@ -293,6 +296,7 @@ spec = describe "state-hook over the doubles" $ do
                                 world
                                 engineer
                                 ["R1,R2"]
+                                0
                                 ["--verdict", "R1=met", "--verdict", "R2=met"]
 
                         events <- logged world
@@ -310,6 +314,7 @@ spec = describe "state-hook over the doubles" $ do
                                 world
                                 engineer
                                 ["R1,R2"]
+                                0
                                 ["--verdict", "R1=met", "--verdict", "R2=met"]
 
                         _ <-
@@ -335,6 +340,7 @@ spec = describe "state-hook over the doubles" $ do
                                 world
                                 engineer
                                 ["R1,R2"]
+                                0
                                 ["--verdict", "R1=met", "--verdict", "R2=met"]
 
                         events <- logged world
@@ -352,7 +358,7 @@ spec = describe "state-hook over the doubles" $ do
                     _ <-
                         driveOn
                             world
-                            [ ChildReview [] []
+                            [ ChildReview [] 0 []
                             , Record ["pick.final"]
                             , Handback "pr-describer" ready
                             , Handback "pr-visualizer" ready
@@ -374,7 +380,7 @@ spec = describe "state-hook over the doubles" $ do
                     _ <-
                         driveOn
                             world
-                            [ ChildReview [] []
+                            [ ChildReview [] 0 []
                             , Record ["pick.final"]
                             , Handback "pr-describer" ready
                             , Handback "pr-visualizer" ready
@@ -405,6 +411,7 @@ spec = describe "state-hook over the doubles" $ do
                                 world
                                 engineer
                                 ["R1,R2"]
+                                0
                                 ["--verdict", "R1=met", "--verdict", "R2=met"]
                         _ <- succeeded =<< hook world "spawn" (spawnedAs "review-lead" "a2")
                         _ <- succeeded =<< hook world "bind" (spawnResultOf "review-lead" "a2")
@@ -429,6 +436,7 @@ spec = describe "state-hook over the doubles" $ do
                                 world
                                 engineer
                                 ["R1,R2"]
+                                0
                                 ["--verdict", "R1=met", "--verdict", "R2=met"]
                         before' <- logged world
 
@@ -451,6 +459,7 @@ spec = describe "state-hook over the doubles" $ do
                                 world
                                 engineer
                                 ["R1,R2"]
+                                0
                                 ["--verdict", "R1=met", "--verdict", "R2=met"]
                         before' <- logged world
 
@@ -474,6 +483,7 @@ spec = describe "state-hook over the doubles" $ do
                                 world
                                 engineer
                                 ["R1,R2"]
+                                0
                                 ["--verdict", "R1=met", "--verdict", "R2=met"]
                         atWorktree world "/work"
 

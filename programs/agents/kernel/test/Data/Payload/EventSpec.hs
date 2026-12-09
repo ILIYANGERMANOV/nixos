@@ -9,6 +9,7 @@ import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (parseEither)
 import Data.Char (isAsciiLower, isDigit)
+import Data.Either (isRight)
 import Data.Entity.Event (EventRow (..))
 import Data.Entity.Event qualified as Row
 import Data.Entity.Run (RunRow (..))
@@ -159,6 +160,7 @@ import State.Run.Event (
     TaskRef (..),
     TaskState (..),
     TokenWord (..),
+    Told (..),
     Url (..),
     Usage (..),
     VerdictKey (..),
@@ -449,6 +451,32 @@ spec = describe "Data.Payload.Event" $ do
                            , True
                            , False
                            ]
+
+        let endedAs payload = (.event) <$> known (decodeRow shipped ended {Row.payload = payload})
+        it "reads a hand-back written before handback_error as told by its token" $
+            endedAs
+                "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"failed\",\"handback\":\"FAILED x\"}"
+                `shouldBe` Right
+                    (SpanEnded (SpanId 1) (WithHandback (Told FailedWord) "FAILED x") unreported)
+        it
+            "reads handback_error beside failed as the kernel's rejection, with its reason"
+            $ endedAs
+                "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"failed\",\"handback_error\":\"no Coverage\",\"handback\":\"READY\"}"
+                `shouldBe` Right
+                    ( SpanEnded
+                        (SpanId 1)
+                        (WithHandback (Rejected (titled "no Coverage")) "READY")
+                        unreported
+                    )
+        it "refuses handback_error beside any token but failed, or beside no hand-back" $
+            map
+                (isRight . endedAs)
+                [ "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"ready\",\"handback_error\":\"x\",\"handback\":\"READY\"}"
+                , "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"await\",\"handback_error\":\"x\",\"handback\":\"AWAIT\"}"
+                , "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"failed\",\"handback_error\":\" \",\"handback\":\"READY\"}"
+                , "{\"span\":1,\"status_code\":\"error\",\"error_type\":\"no_handback\",\"handback_error\":\"x\"}"
+                ]
+                `shouldBe` [False, False, False, False]
 
         it "a_count_not_reported_is_left_out_never_0" . hedgehog $ do
             usage <- forAll genUsage
@@ -873,10 +901,29 @@ spec = describe "Data.Payload.Event" $ do
             textless =
                 ReviewerMoved
                     (Slot (GroupId 1) Log.WholeDiff)
-                    (ReviewerHandedBack ReadyWord Nothing)
+                    (ReviewerHandedBack (Told ReadyWord) Nothing)
         it
             "reads a row with no handback key, as written before the key, as one with no text"
             $ decodeRow shipped handedBack `shouldBe` Known refused {event = textless}
+        it
+            "reads handback_error beside failed as the kernel's rejection, and refuses it beside ready"
+            $ map
+                ( \payload ->
+                    either
+                        (const Nothing)
+                        (Just . (.event))
+                        (known (decodeRow shipped handedBack {Row.payload = payload}))
+                )
+                [ "{\"reviewer\":\"G1\",\"handback_token\":\"failed\",\"handback_error\":\"no Coverage\"}"
+                , "{\"reviewer\":\"G1\",\"handback_token\":\"ready\",\"handback_error\":\"no Coverage\"}"
+                ]
+                `shouldBe` [ Just
+                                ( ReviewerMoved
+                                    (Slot (GroupId 1) Log.WholeDiff)
+                                    (ReviewerHandedBack (Rejected (titled "no Coverage")) Nothing)
+                                )
+                           , Nothing
+                           ]
   where
     refused =
         Envelope
@@ -1293,12 +1340,16 @@ eventGoldens =
            ]
     , SpanEnded
         (SpanId 5)
-        (WithHandback ReadyWord "READY built\nTouches: none")
+        (WithHandback (Told ReadyWord) "READY built\nTouches: none")
         (Usage (Just 1200) (Just 300) (Just 800) (Just 100) (Just 900))
         :| [ SpanEnded
                 (SpanId 5)
-                (WithHandback BlockedWord "BLOCKED no access")
+                (WithHandback (Told BlockedWord) "BLOCKED no access")
                 (Usage (Just 10) Nothing Nothing Nothing Nothing)
+           , SpanEnded
+                (SpanId 8)
+                (WithHandback (Rejected (titled "no ## Coverage section")) "READY\nOk.")
+                unreported
            , SpanEnded (SpanId 6) NoHandback unreported
            , SpanEnded
                 (SpanId 7)
@@ -1454,6 +1505,18 @@ eventGoldens =
     , FindingTriaged (Review.findingId "1.blockers.1") (Review.Kept Review.Major)
         :| [ FindingTriaged (Review.findingId "1.blockers.1") (Review.Dropped reason)
            | reason <- dropReasons
+           ]
+    , RequirementJudged
+        (Slot (GroupId 1) (Log.Planned (shardId "api")))
+        (requirementId 2)
+        Met
+        (titled "the handler checks the token")
+        :| [ RequirementJudged
+                (Slot (GroupId 1) Log.WholeDiff)
+                (requirementId 3)
+                judgement
+                (titled "no test reads the expiry")
+           | judgement <- [NotMet, Unverified]
            ]
     ]
   where

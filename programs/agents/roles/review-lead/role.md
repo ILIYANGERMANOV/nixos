@@ -101,7 +101,7 @@ Loop `state next`, do what it says and record the outcome, until `DONE` or
   `risk` loops research what a decision still needs, within your
   Researchers and Derisk researchers rows: `enough` when nothing is open.
 - `review_plan` records Phase 1's tier and facts and Phase 2's groups.
-  `triage` records Phase 4's decisions, rows and verdicts.
+  `triage` records Phase 4's decisions and verdicts.
   `review_plan.done` lands at the await `review_agents`.
 - A large diff splits into shards by context: `state shard add <id>
   --title <title> --why <why> --assign <path>... [--after <id>,...]`, and
@@ -116,10 +116,10 @@ Loop `state next`, do what it says and record the outcome, until `DONE` or
   requirements` to the notes directory's `requirements.md`; under
   `--parent`, then append the assumptions your prompt names.
 - `triage.done` takes a `--decide <finding-id>=kept:<severity>` or
-  `=dropped:<reason>` per finding the run logged, a `--row <label>` per
-  surviving row, a short slug of its finding, and
-  `--verdict R<n>=met|not-met|unverified` per live requirement. It is
-  refused while a logged finding has no decision, and names those ids.
+  `=dropped:<reason>` per finding the run logged, and
+  `--verdict R<n>=met|not-met|unverified` per live requirement. `state
+  next` lists each finding still undecided by its id. The kept findings
+  are the rows.
 - Then record `handback.done`, run `state next` once more and return. Under
   `--parent` the return opens `READY <summary>`, then `Run: <run id>` from
   `state init`.
@@ -344,14 +344,13 @@ Five exceptions:
   do it? A paraphrase is dropped. Do not drop a verified one because you
   find it defensible - the user wrote the rule - unless Data model's Not a
   violation list names it. A Major also needs to be a data-model violation
-  by the bar, with a `trigger` naming what a record can now hold or lose;
-  without one, correct it to Minor.
-- **Scream findings** quote no rule: judge each on its `trigger`, what
-  breaks, for whom and when, and its CWE id. A Major also needs it broken
-  today; otherwise correct it to Minor.
+  by the bar, its why naming what a record can now hold or lose; without
+  that, correct it to Minor.
+- **Scream findings** quote no rule: judge each on its why, what breaks,
+  for whom and when, and its CWE id. A Major also needs it broken today;
+  otherwise correct it to Minor.
 - **Test findings** are judged on the quoted rule or the quoted intent. A
-  Major also needs its `trigger` to name the survivor or break the test
-  misses, the intent it rejects or the old code it passes on; without one,
+  Major also needs its why to name the survivor or break the test misses, the intent it rejects or the old code it passes on; without one,
   correct it to Minor if a quoted rule backs it, else drop it. A survivor
   alone is Minor. Never raise a coverage wish.
 - **Requirement findings** skip step 2. A `not met` verdict is a Major row

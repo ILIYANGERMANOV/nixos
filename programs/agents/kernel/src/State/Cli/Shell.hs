@@ -209,6 +209,7 @@ import State.Protocol.Advice (
     skippable,
  )
 import State.Protocol.Advice qualified as Advice
+import State.Protocol.Attempt qualified as Attempt
 import State.Protocol.Binding (
     AgentId (..),
     Key (..),
@@ -955,18 +956,40 @@ tokenOf :: Text -> Maybe Handback.Token
 tokenOf message = either (const Nothing) (.token) (parseHandback message)
 
 {- | A reviewer's hand-back the lead pipes in when the hook missed it: it
-ends that reviewer's worker by its token, a findings table with none as
-@READY@ ('handbackWord'), and keeps the text on the event. One the hook or
-the lead recorded already logs nothing.
+ends that reviewer's worker as the kernel settles it ('reviewerTold'), with
+the events its block adds first, and keeps the text on the event. One the
+hook or the lead recorded already logs nothing.
 -}
-reviewerHandback :: RunState -> Review.Slot -> Text -> Plan
-reviewerHandback state reviewer message
-    | Reviewer.holds (Fold.fuelOf state) reviewer move state.reviewers =
+reviewerHandback :: Stamp -> Loaded -> Review.Slot -> Text -> Plan
+reviewerHandback stamp run reviewer message
+    | Reviewer.holds (Fold.fuelOf run.state) reviewer move run.state.reviewers =
         reviewerAlready reviewer move
     | otherwise =
-        Plan [ReviewerMoved reviewer move] (\_ new -> printed (recordedLines new))
+        Plan
+            (added <> [ReviewerMoved reviewer move])
+            (\_ new -> printed (recordedLines new))
   where
-    move = ReviewerHandedBack (handbackWord (tokenOf message)) (Just message)
+    (added, told') = reviewerTold stamp run reviewer message
+    move = ReviewerHandedBack told' (Just message)
+
+{- | What a reviewer's hand-back tells, and the events its block adds, which
+the run takes ('Attempt.settleAttempt'): rejected, adding none, when it is
+malformed or the run refuses its events. A slot the plan lacks is told by
+its token, as any hand-back is: the work graph refuses or ignores its end.
+-}
+reviewerTold :: Stamp -> Loaded -> Review.Slot -> Text -> ([Event], Event.Told)
+reviewerTold stamp run reviewer message =
+    case Attempt.attemptCtx run.state.review run.state.reviewers reviewer of
+        Nothing -> ([], Event.Told (handbackWord (tokenOf message)))
+        Just ctx -> case Attempt.settleAttempt ctx refusal message of
+            Attempt.Accepted added word -> (added, Event.Told word)
+            Attempt.Refused why -> ([], Event.Rejected why)
+  where
+    refusal added = case commit stamp run (map (Cli,) added) of
+        Right _ -> Nothing
+        Left refused' ->
+            let failure = explainIn run.g run.state refused'
+             in Just (failure.what <> " - " <> failure.why)
 
 -- | The span ended with a hand-back in this log.
 endedWithHandback :: [Envelope] -> SpanId -> Bool
@@ -1658,28 +1681,39 @@ runAnswer steps call found want = case want of
             let sources = hookSources run.state.run agent role message
                 said = either (failureText "handback") (.text)
                 -- An implementer's slice is the one its span's brief names.
-                slice = case linked of
-                    Just link | link.run == run.state.run -> Fold.spanSlice run.state link.spanId
-                    _ -> Nothing
+                ownLink = Monad.mfilter (\link -> link.run == run.state.run) linked
+                slice = ownLink >>= Fold.spanSlice run.state . (.spanId)
+                -- A reviewer's hand-back is settled first ('reviewerTold'), any other's told by its token.
+                (added, spanEnding) = case ownLink >>= Fold.spanReviewer run.state . (.spanId) of
+                    Just slot ->
+                        (`WithHandback` message) <$> reviewerTold stamp run slot message
+                    Nothing -> ([], endingOf message)
                 -- Its span ends with its hand-back, in one write: a refused hand-back ends none.
                 ended =
                     [ end
-                    | Just link <- [linked]
-                    , link.run == run.state.run
-                    , Just end <- [spanEnd run.state link.spanId (endingOf message) usage]
+                    | Just link <- [ownLink]
+                    , Just end <- [spanEnd run.state link.spanId spanEnding usage]
                     ]
+                -- Its block's events only when its end moves the reviewer: the lead's pipe may have logged them.
+                blockEvents = case commit stamp run ended of
+                    Right (_, after) | after.state.reviewers /= run.state.reviewers -> added
+                    _ -> []
                 told plan =
                     record
                         stamp
                         run
-                        (take (length plan.events) sources <> map fst ended)
+                        (take (length plan.events + length blockEvents) sources <> map fst ended)
                         ( Right
-                            plan {events = plan.events <> map snd ended, say = childrenTold run.g plan.say}
+                            plan
+                                { events = plan.events <> blockEvents <> map snd ended
+                                , say = childrenTold run.g plan.say
+                                }
                         )
                 -- The lead piped this hand-back in first, ending the span with it: the hook's is held.
-                pipedFirst = case linked of
-                    Just link | link.run == run.state.run -> endedWithHandback (keptLines run) link.spanId
-                    _ -> False
+                pipedFirst = any (endedWithHandback (keptLines run) . (.spanId)) ownLink
+                {- A reviewer never comes here: its family is spawned beside the advice, and the run
+                awaits it at review_agents, never at its own forked review_group. So its unreadable
+                hand-back still ends its span, rejected, through 'reviewerTold' above. -}
                 handedBackOf child =
                     either
                         (\failure -> ([], failureText "handback" failure))
@@ -1997,7 +2031,7 @@ execute steps = \case
                                 run
                                 ( unlogged $ case worked of
                                     Just (WorkedReviewer reviewer) ->
-                                        Right (reviewerHandback run.state reviewer message)
+                                        Right (reviewerHandback stamp run reviewer message)
                                     Just (WorkedSlice slice) -> workerHandback (Just slice)
                                     Nothing -> workerHandback Nothing
                                 )
@@ -3378,7 +3412,7 @@ reviewerAlready reviewer move =
   where
     moveText = case move of
         ReviewerSent -> "spawned"
-        ReviewerHandedBack word _ -> "handed back " <> Codec.tokenWordName word
+        ReviewerHandedBack told _ -> "handed back " <> Codec.tokenWordName (Event.toldWord told)
 
 {- | Why a @review_plan.done@ planting these reviewers is refused: its plan
 of shards breaks a law ('ReviewLog.planHolds'), or its plants leave more
@@ -5818,7 +5852,9 @@ of its PR, then its @gather.done@: the events @state next@ logs at
 @gather@, in one write. A PR's sources come from GitHub, its base and head
 fetched first when the repo lacks them; a diff with no PR has none of a
 PR's, and asks GitHub nothing. A read that fails is an outage, and nothing
-is logged: a source is never empty for want of a read.
+is logged. The one exception is an optional source GitHub refuses to show
+while the rest of its reply reads, its linked issues or its similar PRs:
+that source is an empty body with a note saying it was not readable.
 -}
 gatherSources ::
     (Gh :> es, Git :> es, Ctx :> es) =>
@@ -5868,7 +5904,7 @@ gathering = \case
         similar <- case nonEmpty commits of
             Nothing -> pure ""
             Just found ->
-                fmap Gather.similarPrsBody
+                fmap (Gather.readableBody Gather.similarPrsBody)
                     . readOr "the SimilarPrs reply"
                     . Gather.parseSimilarPrs found
                     =<< Gh.graphql (Gather.similarPrsQuery pr.repo (fmap (.sha) found))

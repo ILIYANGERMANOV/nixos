@@ -19,6 +19,8 @@
   fuelSkills,
   # The instructions every agent loads.
   agent,
+  # The bar every review role judges at, which pastes a reviewer's hand-back block.
+  bar,
   # The harness docs' flow page, which embeds each flow's diagram.
   flows,
 }:
@@ -52,6 +54,7 @@ pkgs.runCommand "agents-rendered" { nativeBuildInputs = [ state ]; } ''
     pkgs.lib.mapAttrsToList (role: skill: ''block ${skill} "fuel --role ${role}"'') fuelSkills
   )}
   block ${agent} gaps
+  block ${bar} review-handback
   inline ${engineer}/SKILL.md "init --flow engineer"
   inline ${tenX}/SKILL.md "init --flow 10x"
   block ${architect}/SKILL.md "states --flow architect"

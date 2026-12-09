@@ -96,6 +96,7 @@ library
     State.Flow.Role.TenX
     State.FlowName
     State.Protocol.Advice
+    State.Protocol.Attempt
     State.Protocol.Binding
     State.Protocol.Handback
     State.Protocol.Hook
@@ -269,6 +270,7 @@ test-suite state-test
     State.Protocol.AdviceLint
     State.Protocol.AdviceLintSpec
     State.Protocol.AdviceSpec
+    State.Protocol.AttemptSpec
     State.Protocol.BindingSpec
     State.Protocol.HandbackSpec
     State.Protocol.HookSpec

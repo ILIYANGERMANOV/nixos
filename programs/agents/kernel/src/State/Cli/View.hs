@@ -533,7 +533,7 @@ reviewerBrief steps g state agent slot = do
             (NoNode . Fold.ReviewerRefused . Reviewer.SpanRefused . Work.SpanGraph)
             (Work.known Reviewer.kind slot state.reviewers)
     packed <-
-        Bifunctor.first (NoNode . Fold.ReviewRefused) (packet state.review slot.shard)
+        Bifunctor.first (NoNode . Fold.ReviewRefused) (packet state.review slot)
     pure
         ( Text.unlines
             [ Reviewer.briefPrefix <> " " <> slotText slot

@@ -156,6 +156,10 @@ import State.Protocol.Record (
 import State.Protocol.Relay (childLeadRoom)
 import State.Protocol.Relay qualified as Relay
 import State.Requirement.Id (requirementIdText)
+import State.Review.Finding (findingIdText)
+import State.Review.Handback (renderFinding)
+import State.Review.Log (ReviewLog)
+import State.Review.Log qualified as Log
 import State.Review.Seed (
     Tier (Code),
     Triviality (Trivial),
@@ -300,7 +304,7 @@ import State.Step.Plan (
     Sing (Adopt, Confirm, PlanS, Present),
     correctionText,
  )
-import State.Step.ReviewRun (Sing (ReviewGroup, ReviewPlanS))
+import State.Step.ReviewRun (Sing (ReviewGroup, ReviewPlanS, TriageS))
 import State.Step.Ship (Outcome (..), Sing (Ready))
 import State.Table (
     Row (notifies, runner, task),
@@ -1382,29 +1386,23 @@ reviewersAwait = namedState reviewAgents
 
 {- | At @review_agents@, the reviewers' await: send a worker to each
 reviewer that takes one, all at once ('reviewersAtOnce'); else end the turn
-while one runs. A reviewer spent and not done leaves only by a drop, which
-a locked one refuses: the lead stops the run then. With none left, a
+while one runs. A spent reviewer settles as dropped
+('Reviewer.unsettled'), and frees the reviewers waiting on it, so every
+other unsettled one takes a worker. With none to send and none running, a
 reviewer briefed for no reviewer of the plan still runs: the await is left
 by itself once it hands back.
 -}
 atReviewers :: Category.Fuel -> ReviewerWork -> Action
 atReviewers fuel work = case reviewersAtOnce fuel work of
     first : _ -> first
-    [] -> case (Work.busy Reviewer.kind work, Work.unsettled Reviewer.kind work) of
-        (_ : _, _) ->
+    [] -> case Work.busy Reviewer.kind work of
+        _ : _ ->
             Run
                 ( one
                     "wait for each reviewer"
                     "you spawned them in the foreground: each hand-back is recorded as it returns, then state next"
                 )
-        ([], _ : _) ->
-            Run
-                ( commandOption
-                    "state reviewer drop <id>"
-                    "a spent group's reviewer leaves the plan; a locked one never does, so stop the run"
-                    :| []
-                )
-        ([], []) ->
+        [] ->
             Run
                 ( one
                     "wait for the running reviewer"
@@ -2348,10 +2346,12 @@ atLine steps g state action more = case state.at of
             stepLines
                 place
                 (reviewsLines state.start.flow <> seededLines (fuelOf state) <> shardsLines)
+        | place.name == stepName TriageS -> stepLines place (triageLines state.review)
         | place.name == reviewersAwait ->
             atPlace
                 place
-                ( tshow (length reviewers - length (Work.unsettled Reviewer.kind state.reviewers))
+                ( tshow
+                    (length reviewers - length (Reviewer.unsettled (fuelOf state) state.reviewers))
                     <> " of "
                     <> tshow (length reviewers)
                     <> " reviewers done"
@@ -2471,6 +2471,16 @@ seededLines fuel =
         : [ "a trivial diff at Low is swept alone: record no group; no reviewer runs and you judge every requirement"
           | sweptAlone fuel (Code Trivial)
           ]
+
+{- | The findings the triage still decides, each by the id its @--decide@
+names; the reviewers' hand-backs logged them ('Log.raised').
+-}
+triageLines :: ReviewLog -> [Text]
+triageLines review = case Log.untriaged review of
+    [] -> ["no finding is left to decide"]
+    findings ->
+        "decide each finding below with --decide <finding-id>=<decision>"
+            : concatMap (renderFinding findingIdText) findings
 
 {- | How a review splits its diff, at @review_plan@, and the laws its plan
 keeps ("State.Review.Log.planHolds").

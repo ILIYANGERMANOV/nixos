@@ -132,6 +132,7 @@ effectOf = \case
     FileReviewed {} -> Works
     FindingRaised _ _ -> Works
     FindingTriaged _ _ -> Works
+    RequirementJudged {} -> Works
 
 -- | The standing an effect leaves, or why the run takes it no more.
 transition :: Effect -> Standing -> Either Barred Standing

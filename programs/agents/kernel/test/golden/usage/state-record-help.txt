@@ -50,8 +50,7 @@ Available commands:
   review_plan.done         <docs-only|code|sensitive> [R<number>,... ...]
                            [--changes-model] [--changes-tests] [--sweep-hit]
                            [--trivial]
-  triage.done              [--decide <finding-id>=<decision>]... [--row
-                           <label>]... [--verdict
+  triage.done              [--decide <finding-id>=<decision>]... [--verdict
                            R<number>=<met|not-met|unverified>]...
   handback.done            [--assessment <text>]
   describe.done            no arguments

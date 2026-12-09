@@ -54,6 +54,6 @@ whose observable output stays the same.
   docs promise.
 - Not a finding: a hypothetical outside consumer with no evidence.
 
-Its `trigger` names the caller's `path:line`, or the row or input, then the
-result before against after. Its `evidence` quotes the changed line and the
-caller's line.
+Its why names the caller's `path:line`, or the row or input, then the
+result before against after. It quotes the changed line and the caller's
+line.

@@ -250,10 +250,10 @@ let
         runner = "reviewer";
         prose = reviewerProse "reviewer";
         lead = "Review: spawn the role each SPAWN names, one per locked reviewer and per requirement group, each in the foreground. The await moves on by itself once each handed back. Each reviewer's task:";
-        task = "Review the diff for the lane or requirement group your prompt names, as your role and prompt say, and hand back your finding blocks as the bar's Return says.";
+        task = "Review the diff for the lane or requirement group your prompt names, as your role and prompt say, and hand back as the bar's Return says: `READY`, then the Coverage, Findings and Requirements block.";
       };
       triage = reviewStep {
-        task = "Review: triage the reviewers' findings and judge each requirement as your role's Phase 4 says. Then run `state record triage.done` with: one `--decide` for each finding the run logged, such as an earlier review's on the PR; one `--row <label>` for each surviving row, a short slug of its finding; and one `--verdict` for each live requirement. A decision is kept with a severity or dropped with a reason: a wrong one is refused with every form. Only an earlier round's finding is dropped as fixed or refuted. A refusal names each logged finding still undecided.";
+        task = "Review: triage the reviewers' findings and judge each requirement as your role's Phase 4 says. Then run `state record triage.done` with: one `--decide` for each finding the run logged, by the id `state next` lists, a reviewer's or an earlier review's on the PR; and one `--verdict` for each live requirement. The kept findings are the rows. A decision is kept with a severity or dropped with a reason: a wrong one is refused with every form. Only an earlier round's finding is dropped as fixed or refuted. A refusal names each logged finding still undecided.";
       };
       handback = reviewStep {
         task = "Review: hand back once, the findings and a verdict per requirement id, as your role's Output says. Then run `state record handback.done --assessment <text>` with your one-line assessment.";

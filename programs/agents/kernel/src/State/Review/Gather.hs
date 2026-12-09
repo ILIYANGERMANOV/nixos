@@ -19,6 +19,9 @@ module State.Review.Gather (
     Thread (..),
     Anchor (..),
     parseGather,
+    Readable (..),
+    ErrorType (..),
+    readableBody,
     FromPr (..),
     Earlier (..),
     fromPr,
@@ -39,15 +42,16 @@ module State.Review.Gather (
     diffIndex,
 ) where
 
+import Control.Applicative ((<|>))
 import Control.Monad (join, when, zipWithM)
-import Data.Aeson (Object, Value)
+import Data.Aeson (Object, Value (String))
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.Types (Parser, parseEither, withObject, (.:), (.:?))
 import Data.ByteString qualified as ByteString
 import Data.Char (isOctDigit, ord)
 import Data.Containers.ListUtils (nubOrdOn)
 import Data.Either (partitionEithers)
-import Data.List (sortOn)
+import Data.List (isPrefixOf, sortOn)
 import Data.List.NonEmpty (NonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
@@ -89,7 +93,7 @@ import State.Step.Artifact (
     PrAddress (..),
     Repo (..),
     Sha,
-    parseNonBlank,
+    knownNonBlank,
     parseSha,
     shaText,
  )
@@ -213,11 +217,58 @@ data GatherReply = GatherReply
     , baseOid :: Sha
     , headOid :: Sha
     , comments :: Page Comment
-    , issues :: Page Issue
+    , issues :: Readable (Page Issue)
     , reviews :: Page Comment
     , threads :: Page Thread
     }
     deriving stock (Eq, Show)
+
+{- | An optional source: read, or refused by GitHub while the rest of the
+reply read, with the error's type when it names one.
+-}
+data Readable a = Readable a | Unreadable (Maybe ErrorType)
+    deriving stock (Eq, Show, Functor, Foldable, Traversable)
+
+-- | An execution error's kind as GitHub names it, such as @FORBIDDEN@.
+newtype ErrorType = ErrorType Text
+    deriving stock (Eq, Show)
+
+{- | Which optional source, if any, an execution error leaves unread. Every
+error must sit at or under one of these paths, else the reply is 'Left':
+an outage. An error's @path@ names the field that failed, aliases by their
+alias and list items by index (GraphQL spec, September 2026, 7.1.4 and
+7.1.6). One under them makes the source 'Unreadable', named by the first
+error's type. Its null may have bubbled higher, past the source: the
+caller's parse of @data@ still refuses that.
+-}
+optionalErrors :: [[Text]] -> Value -> Either String (Readable ())
+optionalErrors prefixes = parseEither $ withObject "reply" $ \reply -> do
+    errors <- fromMaybe [] <$> reply .:? "errors"
+    types <- traverse optionalError errors
+    pure
+        (maybe (Readable ()) (Unreadable . NonEmpty.head) (NonEmpty.nonEmpty types))
+  where
+    optionalError = withObject "error" $ \e -> do
+        path <- e .:? "path"
+        case path of
+            Just segments
+                | any (\prefix -> map String prefix `isPrefixOf` segments) prefixes ->
+                    errorType e
+            _ -> do
+                message <- e .:? "message"
+                fail ("an error outside the optional sources: " <> maybe "" Text.unpack message)
+    -- GitHub names the type at the top level, the spec's way is extensions.code.
+    errorType e = do
+        type' <- e .:? "type"
+        code <- e .:? "extensions" >>= maybe (pure Nothing) (.:? "code")
+        pure (ErrorType <$> (type' <|> code))
+
+-- | A source's text, or for one GitHub would not show, an empty body with a note.
+readableBody :: (a -> Text) -> Readable a -> Text
+readableBody body = \case
+    Readable a -> body a
+    Unreadable Nothing -> "not readable"
+    Unreadable (Just (ErrorType kind)) -> "not readable: " <> kind
 
 -- | The first page of a list, and how long the whole list is.
 data Page a = Page {total :: Natural, nodes :: [a]}
@@ -257,18 +308,24 @@ longer shows (@line@ null) sits on the file.
 data Anchor = OnLine Natural | OnFile
     deriving stock (Eq, Show)
 
--- | 'gatherQuery''s reply. A reply of another shape is a bug or an outage: 'Left'.
+{- | 'gatherQuery''s reply. A reply of another shape is a bug or an outage:
+'Left'. So is an execution error anywhere but under the linked issues,
+which GitHub may refuse to show while the PR reads.
+-}
 parseGather :: Value -> Either String GatherReply
-parseGather = parseEither $ withObject "reply" $ \reply -> do
-    pr <- objectAt ["data", "repository", "pullRequest"] reply
-    GatherReply
-        <$> bodyOf pr
-        <*> (pr .: "baseRefOid" >>= sha)
-        <*> (pr .: "headRefOid" >>= sha)
-        <*> commentsOf pr
-        <*> (pr .: "closingIssuesReferences" >>= page issue)
-        <*> (pr .: "reviews" >>= page comment)
-        <*> threadsOf pr
+parseGather value = do
+    linked <-
+        optionalErrors [["repository", "pullRequest", "closingIssuesReferences"]] value
+    flip parseEither value $ withObject "reply" $ \reply -> do
+        pr <- objectAt ["data", "repository", "pullRequest"] reply
+        GatherReply
+            <$> bodyOf pr
+            <*> (pr .: "baseRefOid" >>= sha)
+            <*> (pr .: "headRefOid" >>= sha)
+            <*> commentsOf pr
+            <*> for linked (\() -> pr .: "closingIssuesReferences" >>= page issue)
+            <*> (pr .: "reviews" >>= page comment)
+            <*> threadsOf pr
   where
     sha raw = maybe (fail ("not a commit sha: " <> Text.unpack raw)) pure (parseSha raw)
     issue = withObject "issue" $ \o ->
@@ -365,7 +422,10 @@ fromPr reply =
             zipWith
                 Body
                 prKinds
-                [prBody reply others, issuesBody reply.issues, threadsBody reply threads unread]
+                [ prBody reply others
+                , readableBody issuesBody reply.issues
+                , threadsBody reply threads unread
+                ]
         , earlier =
             Map.elems
                 ( Map.unionWith
@@ -437,7 +497,7 @@ summaryFinding b =
         , fix = sentence ("See round " <> roundText b.posted <> " summary.")
         }
   where
-    sentence = fromMaybe (error "a sentence is not blank") . parseNonBlank
+    sentence = knownNonBlank
 
 {- | The description, then the conversation as one 'timeline': every
 comment, every review with a body, and every comment of each review thread
@@ -612,18 +672,23 @@ data SimilarPr = SimilarPr
     deriving stock (Eq, Show)
 
 {- | 'similarPrsQuery''s reply, each commit with its PR. A commit GitHub does
-not know is null and one it links to no PR has none: both have no PR.
+not know is null and one it links to no PR has none: both have no PR. An
+execution error under a commit leaves the whole source unread; one
+elsewhere is 'Left'.
 -}
 parseSimilarPrs ::
     NonEmpty SimilarCommit ->
     Value ->
-    Either String [(SimilarCommit, Maybe SimilarPr)]
-parseSimilarPrs commits = parseEither $ withObject "reply" $ \reply -> do
-    repo <- objectAt ["data", "repository"] reply
-    for (zip commitAliases (NonEmpty.toList commits)) $ \(alias, commit) -> do
-        object <- repo .: Key.fromText alias
-        (commit,) . join <$> traverse firstPr object
+    Either String (Readable [(SimilarCommit, Maybe SimilarPr)])
+parseSimilarPrs commits value = do
+    readable <- optionalErrors [["repository", alias] | (alias, _) <- aliased] value
+    flip parseEither value $ withObject "reply" $ \reply -> do
+        repo <- objectAt ["data", "repository"] reply
+        for readable $ \() -> for aliased $ \(alias, commit) -> do
+            object <- repo .: Key.fromText alias
+            (commit,) . join <$> traverse firstPr object
   where
+    aliased = zip commitAliases (NonEmpty.toList commits)
     firstPr = withObject "commit" $ \o -> do
         prs <- o .: "associatedPullRequests" >>= (.: "nodes")
         traverse pr (listToMaybe prs)

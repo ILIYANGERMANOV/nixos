@@ -90,14 +90,14 @@ no test caught on changed lines.
 
 ### Evidence
 
-A test finding has no failing input, so its `trigger` carries one of: the
+A test finding has no failing input, so its why carries one of: the
 surviving mutant quoted from the report ("`parse.ts:12` `>` to `>=`
 survived"); the break the test misses, reasoned from reading and marked
 unproven ("return `[]` from `parse` - unproven, the test asserts only the
 length"); the intended behaviour it rejects; the old code it passes on; or the
 behaviour-preserving refactor that turns it red.
 
-Its `evidence` quotes the rule from the engineering tests reference verbatim,
+The why also quotes the rule from the engineering tests reference verbatim,
 with its line when you have it, next to the offending test lines. For an
 intent contradiction, quote the source of the intent (commit subject, changed
 production line, doc) next to the assertion. The review-lead never loads the
@@ -105,8 +105,9 @@ rules: it judges on your quote alone and drops a paraphrase.
 
 ## Output
 
-Line 1 is the bar's `READY`; with no mutant data, its payload says so. Then
-intent-unclear blocks, uncapped because each becomes a question:
+Line 1 is the bar's `READY`; with no mutant data, its payload says so. Then,
+before `## Coverage`, intent-unclear blocks, uncapped because each becomes a
+question:
 
 ```
 file:line
@@ -117,4 +118,4 @@ readings    2 to 4 plausible answers from the diff, each with the severity
             it implies
 ```
 
-Then at most four of the bar's finding blocks, majors first, or `NONE`.
+Then the bar's block, with at most four findings, Majors first.

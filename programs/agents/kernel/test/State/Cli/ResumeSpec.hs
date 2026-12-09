@@ -75,6 +75,7 @@ import State.Run.Event (
     SpanEnding (..),
     SpanId (..),
     TokenWord (..),
+    Told (..),
     unreported,
  )
 import State.Run.EventGen (absolutePath, uri)
@@ -1001,7 +1002,7 @@ researched world = do
         ( appendEvent
             ( SpanEnded
                 (SpanId (fromIntegral n))
-                (WithHandback ReadyWord "found the cause")
+                (WithHandback (Told ReadyWord) "found the cause")
                 unreported
             )
             . appendSpan "researcher"

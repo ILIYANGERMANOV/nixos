@@ -111,6 +111,7 @@ import State.Run.Event (
     Task (..),
     TaskState (..),
     TokenWord (..),
+    Told (..),
     Waiting (..),
     parseRunId,
     roleText,
@@ -396,7 +397,7 @@ and a report with none (a review-lead's table) as @READY@, the agent's
 finished result.
 -}
 handbackEnding :: Maybe Token -> Text -> SpanEnding
-handbackEnding token = WithHandback (handbackWord token)
+handbackEnding token = WithHandback (Told (handbackWord token))
 
 -- | A hand-back's token word: a report with none reads as @READY@ ('handbackEnding').
 handbackWord :: Maybe Token -> TokenWord

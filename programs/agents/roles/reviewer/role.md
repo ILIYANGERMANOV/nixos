@@ -15,7 +15,7 @@ the bar and report what breaks it.
 - Your prompt: the review directory `$D` with the diff to read, and what
   to check, such as a set of requirements or a file group.
 - The bar in your instructions says what counts as a finding and the shape
-  of each finding block.
+  of your hand-back.
 - The code your part reaches: the changed functions, their callers one hop
   out and the tests that pin them.
 
@@ -35,8 +35,8 @@ the cart's total instead.
 </example>
 <example>
 The fixes add 400 lines. The lead gives you the `export/` hunks. You read
-them against their callers and find nothing the bar counts. You return
-`NONE`.
+them against their callers and find nothing the bar counts. Your
+`## Findings` says `none`.
 </example>
 </examples>
 
@@ -51,12 +51,5 @@ them against their callers and find nothing the bar counts. You return
 
 ## Output
 
-Line 1 is the bar's `READY`. Then one verdict line per requirement your
-prompt names, in a `requirement-reviewer`'s shape, so the lead records each
-as `R<n>`:
-
-```
-verdict  met | not met | unverified  R<n>: examined <files and cases, 15 words max>
-```
-
-Then the bar's finding blocks, or `NONE`.
+The bar's Return: line 1 `READY`, then its block, with a verdict under
+`## Requirements` for each requirement your prompt names.

@@ -11,10 +11,11 @@ module State.Review.Packet (
 import Data.Char (isSpace)
 import Data.List.NonEmpty (toList)
 import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import State.Review.BodyKind (BodyKind (..))
-import State.Review.Finding (findingIdText, pathText)
+import State.Review.Finding (Path, findingIdText, pathText)
 import State.Review.Handback (renderFinding)
 import State.Review.Log (
     Change (..),
@@ -23,6 +24,7 @@ import State.Review.Log (
     Logged (..),
     RaisedIn (..),
     Refusal (UnknownShard),
+    Remaining (..),
     ReviewLog (..),
     Shard (..),
     ShardRef (..),
@@ -30,33 +32,59 @@ import State.Review.Log (
     SourceKind (..),
     changeCase,
     changeCaseText,
+    remaining,
     sourceKindText,
  )
 import State.Review.Render (Hunk (..))
+import State.Review.Slot (Slot (..))
 import State.Run.Id (ShardId, shardIdText)
 import State.Show (tshow)
 import State.Step.Artifact (nonBlankText)
 
-{- | The packet of a slot on this shard. A whole-diff slot gets the sources
-alone: no shard is planned, so it has no other shard to map nor one to wait
-on. Refused for a shard the plan lacks.
+{- | The packet of a slot: what its earlier attempts left it, then its
+shard. A whole-diff slot gets the sources alone: no shard is planned, so it
+has no other shard to map nor one to wait on. Refused for a shard the plan
+lacks.
 -}
-packet :: ReviewLog -> ShardRef -> Either Refusal Text
-packet log' = \case
-    WholeDiff -> Right (sections [gathered])
+packet :: ReviewLog -> Slot -> Either Refusal Text
+packet log' slot = case slot.shard of
+    WholeDiff -> Right (sections [earlier, gathered])
     Planned shardId -> case Map.lookup shardId log'.plan of
         Nothing -> Left (UnknownShard shardId)
         Just shard ->
             Right
                 ( sections
-                    [ yourShard shard
+                    [ earlier
+                    , yourShard shard
                     , shardMap (filter ((/= shardId) . (.id)) (Map.elems log'.plan))
                     , findingsBefore log' shard.after
                     , gathered
                     ]
                 )
   where
+    earlier = earlierAttempts log' slot
     gathered = sources log'
+
+{- | What the slot's earlier attempts left its next one: why the kernel
+rejected the latest, and the files still to read once one read some
+('remaining'). Nothing for a first attempt.
+-}
+earlierAttempts :: ReviewLog -> Slot -> [Text]
+earlierAttempts log' slot = case rejectedWhy <> left of
+    [] -> []
+    lines' -> "## Your slot's earlier attempts" : "" : lines'
+  where
+    rejectedWhy =
+        [ "The last hand-back was rejected: " <> nonBlankText why
+        | Just why <- [Map.lookup slot log'.rejected]
+        ]
+    left = case remaining slot log' of
+        Remaining files
+            | Map.member slot log'.coverage ->
+                [ "Files still to read, the others read already: " <> pathList (Set.toList files)
+                ]
+        Remaining _ -> []
+        NeverHandsOver -> []
 
 -- | The sections that hold anything, each under its heading and ended by a blank line.
 sections :: [[Text]] -> Text
@@ -68,13 +96,14 @@ yourShard shard =
     , ""
     , nonBlankText shard.title
     , "Why: " <> nonBlankText shard.why
-    , "Assigned: " <> paths (toList shard.assigned)
-    , "Context: " <> paths shard.context
+    , "Assigned: " <> pathList (toList shard.assigned)
+    , "Context: " <> pathList shard.context
     ]
-  where
-    paths = \case
-        [] -> "none"
-        some -> Text.intercalate ", " (map pathText some)
+
+pathList :: [Path] -> Text
+pathList = \case
+    [] -> "none"
+    some -> Text.intercalate ", " (map pathText some)
 
 -- | One line per other shard; nothing when the plan has no other.
 shardMap :: [Shard] -> [Text]

@@ -18,6 +18,7 @@ module State.Review.Finding (
     parseRound,
     FindingNo,
     findingNoFrom,
+    findingNosPast,
     findingNoText,
     parseFindingNo,
     Line,
@@ -134,6 +135,10 @@ findingNoText (FindingNo n) = tshow n
 
 parseFindingNo :: Text -> Maybe FindingNo
 parseFindingNo = fmap FindingNo . parsePositive
+
+-- | The numbers past all these, ascending from one past the highest: from 1 when none is.
+findingNosPast :: [FindingNo] -> [FindingNo]
+findingNosPast taken = map FindingNo [1 + maximum (0 : [n | FindingNo n <- taken]) ..]
 
 {- | A line of a file on the diff's new (right) side, from 1, as a unified
 diff's @+start@ counts it.

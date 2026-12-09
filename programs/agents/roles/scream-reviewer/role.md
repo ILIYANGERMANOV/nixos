@@ -55,6 +55,6 @@ today: major, citing CWE-488.
 
 ## Output
 
-The bar's `READY` line, then its finding blocks, or `NONE`, at most three. A
-scream quotes no rule: its `trigger` is the consequence, its `evidence` the
-lines and the anchor's CWE id. Minor, or major only when it is broken today.
+The bar's Return: line 1 `READY`, then its block, with at most three
+findings. A scream quotes no rule: its why is the consequence, the lines and
+the anchor's CWE id. Minor, or Major only when it is broken today.

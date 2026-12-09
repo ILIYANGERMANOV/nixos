@@ -19,6 +19,7 @@ module State.Run.Fold (
     ledger,
     returnOf,
     spanSlice,
+    spanReviewer,
     endSpan,
     spanOpen,
     agentEndedIn,
@@ -474,6 +475,13 @@ workerSlice worker = case worker.node of
     OnReviewer _ -> Nothing
     OnNoNode -> Nothing
 
+-- | The reviewer a worker works, if it works one.
+workerReviewer :: Worker -> Maybe Slot
+workerReviewer worker = case worker.node of
+    OnReviewer reviewer -> Just reviewer
+    OnSlice _ -> Nothing
+    OnNoNode -> Nothing
+
 -- | A child of the run: a child run of its fan-out, or a span.
 data ChildId = RunChild RunId | SpanChild SpanId
     deriving stock (Eq, Show)
@@ -883,6 +891,7 @@ runStart = \case
     FileReviewed {} -> Nothing
     FindingRaised _ _ -> Nothing
     FindingTriaged _ _ -> Nothing
+    RequirementJudged {} -> Nothing
     Observed _ -> Nothing
     SelfResumed _ -> Nothing
 
@@ -953,6 +962,7 @@ outcomeOf = \case
     FileReviewed {} -> Nothing
     FindingRaised _ _ -> Nothing
     FindingTriaged _ _ -> Nothing
+    RequirementJudged {} -> Nothing
     Observed _ -> Nothing
     SelfResumed _ -> Nothing
 
@@ -1178,23 +1188,29 @@ applyArm g state n = \case
                     }
             )
                 <$> case worker.node of
-                    OnReviewer reviewer -> inReviewers (Reviewer.ended reviewer ending)
+                    OnReviewer reviewer ->
+                        handedBack reviewer (endingRejection ending)
+                            <$> inReviewers (Reviewer.ended reviewer ending)
                     OnSlice _ -> Right state
                     OnNoNode -> Right state
         (_, []) -> case (ending, break (isSpan ended) state.messageEnded) of
             {- A real hand-back replaces the closing message the span ended on.
             Its step moves by the hand-back's own events, never by this end;
             a reviewer, which the message failed, ends as the hand-back says. -}
-            (WithHandback word _, (before, worker : after)) ->
-                Right
-                    state
-                        { messageEnded = before <> after
-                        , endedUnreported = maybe id Map.delete (workerSlice worker) state.endedUnreported
-                        , reviewers = case worker.node of
-                            OnReviewer reviewer -> Reviewer.replaced reviewer word state.reviewers
-                            OnSlice _ -> state.reviewers
-                            OnNoNode -> state.reviewers
-                        }
+            (WithHandback told _, (before, worker : after)) ->
+                let unparked =
+                        state
+                            { messageEnded = before <> after
+                            , endedUnreported = maybe id Map.delete (workerSlice worker) state.endedUnreported
+                            }
+                 in Right $ case worker.node of
+                        OnReviewer reviewer ->
+                            handedBack
+                                reviewer
+                                (rejection told)
+                                unparked {reviewers = Reviewer.replaced reviewer told state.reviewers}
+                        OnSlice _ -> unparked
+                        OnNoNode -> unparked
             (WithHandback _ _, (_, [])) -> Left (SpanNotOpen ended)
             (NoHandback, _) -> Left (SpanNotOpen ended)
             (FinalMessage _, _) -> Left (SpanNotOpen ended)
@@ -1247,7 +1263,14 @@ applyArm g state n = \case
     -- A reviewer's event is taken at any step: the review flow plants them.
     ReviewerPlanted placed -> going (inReviewers (Reviewer.planted n placed))
     ReviewerDropped reviewer -> going (inReviewers (Reviewer.dropped reviewer))
-    ReviewerMoved reviewer move -> going (inReviewers (Reviewer.moved (fuelOf state) reviewer move))
+    ReviewerMoved reviewer move ->
+        going
+            ( ( case move of
+                    Event.ReviewerHandedBack told _ -> handedBack reviewer (rejection told)
+                    Event.ReviewerSent -> id
+              )
+                <$> inReviewers (Reviewer.moved (fuelOf state) reviewer move)
+            )
     -- A review's event is taken at any step: its steps log what their workers did.
     ReviewGathered origin source -> going (inReview (Log.gathered origin source))
     ShardPlanned shard -> going (inReview (Log.planned shard))
@@ -1256,6 +1279,8 @@ applyArm g state n = \case
     FileReviewed reviewer shard path -> going (inReview (Log.reviewed reviewer shard path))
     FindingRaised raisedIn finding -> going (inReview (Log.raised raisedIn finding))
     FindingTriaged fid decision -> going (inReview (Log.triaged fid decision))
+    RequirementJudged slot rid judgement reason ->
+        going (inReview (Log.judged slot rid judgement reason))
     -- A replay drops every void, so only an 'append' that is no 'appendTo' meets one.
     Voided target _ -> Left (NotVoidable target)
   where
@@ -1272,6 +1297,7 @@ applyArm g state n = \case
     inReview change =
         (\review -> state {review})
             <$> Bifunctor.first ReviewRefused (change state.review)
+    handedBack reviewer told moved = moved {review = Log.handedBack reviewer told moved.review}
     afterMove scoped fan task = \case
         Event.Round _ -> reopened g n scoped
         InCi _ -> Right
@@ -1296,6 +1322,19 @@ applyArm g state n = \case
         RunActive -> joined g n moved
         RunStopped _ -> moved
         RunFinished -> moved
+
+-- | Why the kernel rejected the hand-back a span ended on, if it did.
+endingRejection :: SpanEnding -> Maybe NonBlank
+endingRejection = \case
+    WithHandback told _ -> rejection told
+    NoHandback -> Nothing
+    FinalMessage _ -> Nothing
+
+-- | Why the kernel rejected a hand-back, if it did.
+rejection :: Event.Told -> Maybe NonBlank
+rejection = \case
+    Event.Rejected why -> Just why
+    Event.Told _ -> Nothing
 
 -- | The run's open gaps, each as @run:seq@ names it.
 openGaps :: RunState -> [EventRef]
@@ -1378,6 +1417,10 @@ while the span is open, or a hand-back may still replace its end.
 -}
 spanSlice :: RunState -> SpanId -> Maybe SliceId
 spanSlice state span' = workerSlice =<< find (isSpan span') (state.workers <> state.messageEnded)
+
+-- | The reviewer the span's worker works, if its brief names one: as 'spanSlice' finds a slice.
+spanReviewer :: RunState -> SpanId -> Maybe Slot
+spanReviewer state span' = workerReviewer =<< find (isSpan span') (state.workers <> state.messageEnded)
 
 {- | The event ending this span so, when it is open, or a real hand-back
 replacing the closing message it ended on (a harness may re-prompt an agent
@@ -1700,7 +1743,7 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
             review <- Bifunctor.first ReviewRefused (Log.settled state.review)
             -- A triage derives the judgement afresh; the hand-back keeps it.
             Right $ case settling of
-                Triages bridge -> (Just (picksFrom bridge review), state.assessment)
+                Triages verdicts -> (Just (picksFrom verdicts review), state.assessment)
                 HandingBack assessed -> (state.judgement, assessed)
     case requirementsAt state.start of
         OwnLog -> heldAgainst state.requirements state name effect
@@ -1832,10 +1875,10 @@ await needs no outcome: it is left by itself once every reviewer is settled
 data Reviewing = Partitions Tiered [NonEmpty RequirementId] | StillPartitions
 
 {- | A review run's outcome that needs every finding decided: a triage,
-whose judgement it derives with the bridge it carries ('picksFrom'), or the
-hand-back.
+whose judgement it derives with the verdicts it carries ('picksFrom'), or
+the hand-back.
 -}
-data Settling = Triages Picks | HandingBack (Maybe NonBlank)
+data Settling = Triages (Map VerdictKey Judgement) | HandingBack (Maybe NonBlank)
 
 {- | @slice@ is done once the plan holds a live slice. The slices' await
 needs no outcome: it is left by itself once every live slice is settled
@@ -1951,32 +1994,31 @@ reviewingBy = \case
 -- | A review run's outcome that needs every finding decided.
 settlingBy :: Outcome (s :: ReviewRunStep) l -> Maybe Settling
 settlingBy = \case
-    TriageDone picks -> Just (Triages picks)
+    TriageDone verdicts -> Just (Triages verdicts)
     HandBackDone assessment -> Just (HandingBack assessment)
     GatherSourcesDone -> Nothing
     ReviewPlanDone _ _ -> Nothing
     ReviewGroupDone -> Nothing
 
--- | What a triage's verdicts judge: the bridge's.
+-- | What a triage's verdicts judge.
 triageJudges :: Settling -> Maybe (Set VerdictKey)
 triageJudges = \case
-    Triages bridge -> Just (Map.keysSet bridge.verdicts)
+    Triages verdicts -> Just (Map.keysSet verdicts)
     HandingBack _ -> Nothing
 
-{- | A review's judgement, derived, never written: the bridge's rows and
-verdicts, plus a row per finding the lead keeps, labelled by its id. The
-latest decision on a finding is the log's ('Log.triaged'). The bridge rows
-go with k6, which logs this round's findings: the kept ones are then all.
+{- | A review's judgement, derived, never written: the triage's verdicts,
+and a row per finding the lead keeps, labelled by its id. The latest
+decision on a finding is the log's ('Log.triaged').
 -}
-picksFrom :: Picks -> Log.Settled -> Picks
-picksFrom bridge review =
-    bridge
+picksFrom :: Map VerdictKey Judgement -> Log.Settled -> Picks
+picksFrom verdicts review =
+    Picks
         { rows =
-            bridge.rows
-                <> Set.fromList
-                    [ Event.Label (Finding.findingIdText finding.id)
-                    | (finding, Finding.Kept _) <- Log.decided review
-                    ]
+            Set.fromList
+                [ Event.Label (Finding.findingIdText finding.id)
+                | (finding, Finding.Kept _) <- Log.decided review
+                ]
+        , verdicts
         }
 
 {- | The review run holds what its outcome needs ('Reviewing'): its groups,
@@ -2539,7 +2581,8 @@ childRunsAwaited g state family = case state.at of
 
 {- | The awaited work's live nodes not settled with no worker at work on
 them, as the 'ledger' counts those: a fan-out's tasks with no child
-running, or slices or reviewers with no open span. Reviewers count too
+running, or slices or reviewers with no open span, a spent reviewer
+settled ('Reviewer.unsettled'). Reviewers count too
 while the last grouping's are not all planted ('unplanted'), whatever the
 order its rows were written in. A run holds one plan of slices and one of
 reviewers, whatever the await's scope.
@@ -2558,7 +2601,7 @@ unworked state scope = \case
     Reviewers ->
         idle
             [reviewer | OnReviewer reviewer <- spanNodes]
-            (Work.unsettled Reviewer.kind state.reviewers)
+            (Reviewer.unsettled (fuelOf state) state.reviewers)
             + unplanted state
   where
     spanNodes = map (.node) state.workers

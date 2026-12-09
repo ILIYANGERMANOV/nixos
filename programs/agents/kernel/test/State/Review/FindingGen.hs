@@ -41,7 +41,7 @@ import State.Review.Finding (
     roundFrom,
  )
 import State.Review.Reviewer (ReviewerId (..))
-import State.Step.Artifact (NonBlank, parseNonBlank)
+import State.Step.Artifact (NonBlank, knownNonBlank)
 
 genSeverity :: Gen Severity
 genSeverity = Gen.enumBounded
@@ -97,7 +97,7 @@ genReviewText = do
             (Range.linear 1 8)
             (Gen.frequency [(4, plain), (1, Gen.element hostile)])
     pure
-        (fromMaybe (error "words are not blank") (parseNonBlank (Text.unwords words')))
+        (knownNonBlank (Text.unwords words'))
   where
     plain = Gen.text (Range.linear 1 10) Gen.alphaNum
     hostile :: [Text]

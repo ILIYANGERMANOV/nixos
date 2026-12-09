@@ -170,6 +170,7 @@ eventType = \case
     FileReviewed {} -> "file_reviewed"
     FindingRaised _ _ -> "finding"
     FindingTriaged _ _ -> "triaged"
+    RequirementJudged {} -> "requirement_judged"
     Observed observation -> observationType observation
     SelfResumed step -> selfResumeType step
 

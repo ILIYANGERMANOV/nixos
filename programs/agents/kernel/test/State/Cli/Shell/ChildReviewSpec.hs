@@ -85,8 +85,6 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                         world
                         [ "record"
                         , "triage.done"
-                        , "--row"
-                        , "B1"
                         , "--verdict"
                         , "R1=met"
                         , "--verdict"
@@ -97,7 +95,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                 `shouldBe` Right
                     ( Just
                         ( Picks
-                            (Set.singleton (Label "B1"))
+                            Set.empty
                             ( Map.fromList
                                 [ (Keyed (requirementId 1) (Version 1), Met)
                                 , (Keyed (requirementId 2) (Version 1), NotMet)
@@ -123,6 +121,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                         world
                         engineer
                         ["R1,R2"]
+                        0
                         ["--verdict", "R1=met", "--verdict", "R2=met"]
                 events <- loggedEvents world
                 shown <- succeeded =<< state world ["show"]
@@ -144,13 +143,14 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                     world
                     engineer
                     ["R1,R2"]
-                    ["--row", "B1", "--verdict", "R1=met", "--verdict", "R2=not-met"]
+                    1
+                    ["--verdict", "R1=met", "--verdict", "R2=not-met"]
             picked <- succeeded =<< state world ["record", "pick.loop"]
 
             recorded picked `shouldBe` ["pick.loop -> fix"]
             lastEvent world
                 `shouldReturn` stepTook
-                    (PickLoop (Picks (Set.singleton (Label "B1")) (verdicts Met NotMet)))
+                    (PickLoop (Picks (Set.singleton (Label "1.blockers.1")) (verdicts Met NotMet)))
 
         it "refuses a pick from a child's judgement lacking a requirement's verdict" $ \world -> do
             engineer <- engineerAtReview world
@@ -159,6 +159,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                     world
                     engineer
                     ["R1,R2"]
+                    0
                     ["--verdict", "R1=met", "--verdict", "R2=met"]
             _ <-
                 succeeded =<< state world ["requirement", "add", "--source", "plan", "Three"]
@@ -176,6 +177,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                     world
                     engineer
                     ["R1,R2"]
+                    0
                     ["--verdict", "R1=met", "--verdict", "R2=met"]
             _ <-
                 succeeded =<< state world ["requirement", "add", "--source", "plan", "Three"]
@@ -204,7 +206,8 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                     world
                     engineer
                     ["R1,R2"]
-                    ["--row", "B1", "--verdict", "R1=met", "--verdict", "R2=not-met"]
+                    1
+                    ["--verdict", "R1=met", "--verdict", "R2=not-met"]
             refused <-
                 state
                     world
@@ -226,6 +229,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                         world
                         engineer
                         ["R1,R2"]
+                        0
                         ["--verdict", "R1=met", "--verdict", "R2=not-met"]
                 before' <- loggedEvents world
                 refused <- state world ["record", "pick.final"]
@@ -290,21 +294,19 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                     world
                     engineer
                     ["R1,R2"]
-                    [ "--row"
-                    , "B1"
-                    , "--row"
-                    , "B2"
-                    , "--verdict"
+                    2
+                    [ "--verdict"
                     , "R1=met"
                     , "--verdict"
                     , "R2=not-met"
                     ]
-            picked <- succeeded =<< state world ["record", "pick.loop", "--row", "B2"]
+            picked <-
+                succeeded =<< state world ["record", "pick.loop", "--row", "1.blockers.2"]
 
             recorded picked `shouldBe` ["pick.loop -> fix"]
             lastEvent world
                 `shouldReturn` stepTook
-                    (PickLoop (Picks (Set.singleton (Label "B2")) (verdicts Met NotMet)))
+                    (PickLoop (Picks (Set.singleton (Label "1.blockers.2")) (verdicts Met NotMet)))
 
         it "refuses a typed row the child did not find" $ \world -> do
             engineer <- engineerAtReview world
@@ -313,7 +315,8 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                     world
                     engineer
                     ["R1,R2"]
-                    ["--row", "B1", "--verdict", "R1=met", "--verdict", "R2=met"]
+                    1
+                    ["--verdict", "R1=met", "--verdict", "R2=met"]
             refused <- state world ["record", "pick.loop", "--row", "X9"]
 
             (refused.code, take 1 refused.err)
@@ -330,6 +333,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                     world
                     engineer
                     ["R1,R2"]
+                    0
                     ["--verdict", "R1=met", "--verdict", "R2=met"]
             atWorktree world "/work"
             settled <-
@@ -441,6 +445,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                     world
                     engineer
                     ["R1,R2"]
+                    0
                     ["--verdict", "R1=met", "--verdict", "R2=met"]
             mapM_ (succeeded <=< state world) [["record", "handback.done"], ["next"]]
             w <- readIORef world
@@ -492,6 +497,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                         world
                         engineer
                         ["R1,R2"]
+                        0
                         ["--verdict", "R1=met", "--verdict", "R2=met"]
                 _ <- succeeded =<< state world ["record", "handback.done"]
                 leadBound world child
@@ -510,6 +516,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                         world
                         engineer
                         ["R1,R2"]
+                        0
                         ["--verdict", "R1=met", "--verdict", "R2=met"]
                 _ <- succeeded =<< state world ["record", "handback.done"]
                 other <- startedIn world ["--notes", "/other"]
@@ -620,7 +627,7 @@ atSecondPick fuel world = do
             [ Record ["fuel.set", fuel]
             , Override "spawn_review"
             , Commit
-            , ChildReview [] ["--row", "B1"]
+            , ChildReview [] 1 []
             , Record ["pick.loop"]
             , Handback "fixer" ready
             , Commit

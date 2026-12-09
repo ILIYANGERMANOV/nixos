@@ -1,0 +1,5 @@
+[
+{"reviewer":"G1","shard":"api","requirement":"R2","judgement":"met","reason":"the handler checks the token"},
+{"reviewer":"G1","requirement":"R3","judgement":"not_met","reason":"no test reads the expiry"},
+{"reviewer":"G1","requirement":"R3","judgement":"unverified","reason":"no test reads the expiry"}
+]

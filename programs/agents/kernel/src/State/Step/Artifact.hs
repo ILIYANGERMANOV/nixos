@@ -33,6 +33,7 @@ module State.Step.Artifact (
     epicNameText,
     NonBlank,
     parseNonBlank,
+    knownNonBlank,
     nonBlankText,
     breaksLine,
     Shape (..),
@@ -76,6 +77,7 @@ module State.Step.Artifact (
     draftData,
     commitData,
     picksData,
+    verdictsData,
     requirementGroupData,
     tasksData,
     breakdownTasksData,
@@ -88,6 +90,7 @@ module State.Step.Artifact (
     draftOf,
     commitOf,
     picksOf,
+    verdictsOf,
     requirementGroupOf,
     breakdownOf,
     breakdownTasksOf,
@@ -362,6 +365,15 @@ parseNonBlank raw
     | Text.all isSpace raw || Text.any breaksLine raw = Nothing
     | otherwise = Just (NonBlank raw)
 
+{- | Text the caller built so it is one non-blank line, such as a sentence the
+kernel writes. A blank or broken line is a bug in that caller, so it throws.
+-}
+knownNonBlank :: Text -> NonBlank
+knownNonBlank raw =
+    fromMaybe
+        (error ("not one non-blank line: " <> show raw))
+        (parseNonBlank raw)
+
 nonBlankText :: NonBlank -> Text
 nonBlankText (NonBlank text) = text
 
@@ -608,7 +620,11 @@ commitData commit = headData commit.head <> "touches" .= map areaName (Set.toLis
 picksData :: Picks -> Series
 picksData picks =
     "rows" .= map (\(Label label) -> label) (Set.toList picks.rows)
-        <> pair "verdicts" (list verdictEncoding (Map.toList picks.verdicts))
+        <> verdictsData picks.verdicts
+
+-- | The verdicts under @verdicts@, each keyed by its requirement's version or its legacy text.
+verdictsData :: Map VerdictKey Judgement -> Series
+verdictsData verdicts = pair "verdicts" (list verdictEncoding (Map.toList verdicts))
   where
     verdictEncoding (key, judgement) =
         pairs (keyData key <> "outcome" .= judgementName judgement)
@@ -694,10 +710,14 @@ picksOf :: Object -> Parser Picks
 picksOf obj =
     Picks
         <$> (obj .: "rows" >>= distinct "row" . map Label)
-        <*> ( obj .: "verdicts"
-                >>= traverse (withObject "verdict" verdictOf)
-                >>= keyed "requirement"
-            )
+        <*> verdictsOf obj
+
+-- | The verdicts 'verdictsData' writes: one per key.
+verdictsOf :: Object -> Parser (Map VerdictKey Judgement)
+verdictsOf obj =
+    obj .: "verdicts"
+        >>= traverse (withObject "verdict" verdictOf)
+        >>= keyed "requirement"
   where
     verdictOf verdict =
         (,)

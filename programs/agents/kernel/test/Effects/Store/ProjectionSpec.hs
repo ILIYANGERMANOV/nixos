@@ -189,6 +189,7 @@ import State.Run.Event (
     TaskRef (..),
     TaskState (..),
     TokenWord (ReadyWord),
+    Told (..),
     Url (..),
     Usage (..),
     runIdText,
@@ -1299,7 +1300,7 @@ refusals =
         spanRow
             1
             Nothing
-            (Just (SpanEnd epoch (WithHandback ReadyWord "READY") unreported))
+            (Just (SpanEnd epoch (WithHandback (Told ReadyWord) "READY") unreported))
     active = runState Active Balanced
     stopped = runState (Stopped (Stop minBound "why")) Balanced
     openEpic =
@@ -1464,8 +1465,9 @@ spanRows =
         : [ spanRow
                 3
                 (Just (SpanId 1))
-                (Just (SpanEnd epoch (WithHandback word "said") usage))
-          | word <- [minBound .. maxBound]
+                (Just (SpanEnd epoch (WithHandback told "said") usage))
+          | told <-
+                Rejected (Review.text "no Coverage section") : map Told [minBound .. maxBound]
           , usage <- [unreported, Usage (Just 10) (Just 2) (Just 3) (Just 4) (Just 8)]
           ]
 

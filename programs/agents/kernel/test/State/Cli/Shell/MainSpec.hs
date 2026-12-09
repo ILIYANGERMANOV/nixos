@@ -1069,22 +1069,22 @@ spec = describe "state over the doubles" $ do
                     drive
                         world
                         ( atReview
-                            <> childRound "R1"
+                            <> childRound
                             <> [Handback "fixer" ready]
-                            <> reviewRound "R1" []
+                            <> reviewRound "1.blockers.1" []
                         )
 
                 advice <- succeeded =<< state world ["next"]
 
                 take 1 advice
-                    `shouldBe` ["ASK Stuck the fix loop repeats R1: go on, change course, or stop?"]
+                    `shouldBe` ["ASK Stuck the fix loop repeats 1.blockers.1: go on, change course, or stop?"]
 
             it "refuses a pick.loop past Balanced's 6 re-reviews, then exits by pick.final" $ \world -> do
                 let rounds =
                         concat
                             [ pass <> [Handback "fixer" ready]
                             | pass <-
-                                childRound "R1"
+                                childRound
                                     : map (`reviewRound` []) ["R2", "R3", "R4", "R5", "R6"]
                             ]
                 _ <- drive world (atReview <> rounds <> [Handback "review-lead" reviewed])
@@ -2403,7 +2403,7 @@ spec = describe "state over the doubles" $ do
             it
                 "gives a fixer only the step the run is at, and a worker no command of the lead's"
                 $ \world -> do
-                    _ <- drive world (atReview <> childRound "R1")
+                    _ <- drive world (atReview <> childRound)
 
                     fixer <- succeeded =<< state world ["brief", "fixer"]
                     workers <-
@@ -2691,7 +2691,7 @@ trivialPath =
                ]
             <> oneSlice
             <> [ Record ["skip_refactor.skip"]
-               , ChildReview [] []
+               , ChildReview [] 0 []
                , Record ["pick.final"]
                , Handback "pr-describer" ready
                , Handback "pr-visualizer" ready
@@ -2744,11 +2744,12 @@ ranProposal = planned <> [Record ["skip_refine.run"]] <> proposed
   where
     (planned, proposed) = splitAt 8 toImplement
 
-{- | The child review run's round: it judges this row, and the lead's
-pick, typing none, takes its judgement: a loop on the row.
+{- | The child review run's round: it keeps one finding, its row
+('childFindings'), and the lead's pick, typing none, takes its judgement:
+a loop on the row.
 -}
-childRound :: Text -> [Act]
-childRound label = [Commit, ChildReview [] ["--row", label], Record ["pick.loop"]]
+childRound :: [Act]
+childRound = [Commit, ChildReview [] 1 [], Record ["pick.loop"]]
 
 -- | A re-review back with its rows, and the lead's picks: a loop on this row.
 reviewRound :: Text -> [Text] -> [Act]

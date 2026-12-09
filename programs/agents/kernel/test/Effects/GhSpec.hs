@@ -4,7 +4,7 @@ PATH: it records the arguments it got and answers as the test scripts it.
 module Effects.GhSpec (spec) where
 
 import Control.Exception (bracket)
-import Data.Aeson (Value, encode, object, (.=))
+import Data.Aeson (Value (Null), encode, object, (.=))
 import Data.ByteString.Lazy.Char8 qualified as LBS
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Text (Text)
@@ -92,6 +92,45 @@ spec = describe "Effects.Gh" $ around withStubDir $ do
             got
             `shouldBe` Just "a reply that is no JSON"
 
+    it "returns a partial reply, data with errors, though gh exits 1 on it" $ \dir -> do
+        stubGh dir (answering partial <> "echo 'gh: Could not resolve' >&2\nexit 1\n")
+
+        got <-
+            runEff (runGhIO (graphql (gatherQuery (PrAddress (Repo "acme" "api") 42))))
+
+        got `shouldBe` partial
+
+    it "throws an outage with gh's stderr on a request error, which has no data" $ \dir -> do
+        stubGh
+            dir
+            ( answering
+                (object ["errors" .= [object ["message" .= ("undefinedField" :: Text)]]])
+                <> "echo 'gh: undefinedField' >&2\nexit 1\n"
+            )
+
+        got <- outageOf
+
+        got `shouldBe` Just "gh api graphql: gh: undefinedField\n"
+
+    it "throws an outage with gh's stderr when data is null" $ \dir -> do
+        stubGh
+            dir
+            ( answering
+                (object ["data" .= Null, "errors" .= [object ["message" .= ("down" :: Text)]]])
+                <> "echo 'gh: down' >&2\nexit 1\n"
+            )
+
+        got <- outageOf
+
+        got `shouldBe` Just "gh api graphql: gh: down\n"
+  where
+    outageOf =
+        either (\(GhOutage why) -> Just why) (const Nothing)
+            <$> runEff
+                ( runGhIO
+                    (try @GhOutage (graphql (gatherQuery (PrAddress (Repo "acme" "api") 42))))
+                )
+
 -- | A reply as GitHub shapes one.
 reply :: Value
 reply =
@@ -101,6 +140,22 @@ reply =
                 [ "repository"
                     .= object ["pullRequest" .= object ["body" .= ("Adds a limiter." :: Text)]]
                 ]
+        ]
+
+{- | A partial reply as gh 2.106 printed one: @data@ with the field that
+failed null, and the execution error naming it by @path@.
+-}
+partial :: Value
+partial =
+    object
+        [ "data" .= object ["repository" .= object ["pullRequest" .= Null]]
+        , "errors"
+            .= [ object
+                    [ "type" .= ("NOT_FOUND" :: Text)
+                    , "path" .= ["repository", "pullRequest" :: Text]
+                    , "message" .= ("Could not resolve" :: Text)
+                    ]
+               ]
         ]
 
 hexA, hexB :: Text

@@ -122,16 +122,17 @@ SPAWN requirement-reviewer --reviewer G1 background: no
   each reviewer's brief holds, after the shared block, the line Reviewer: <id>, the id SPAWN names: its spawn and hand-back move that reviewer
   if a hook missed: after the spawn, if state next does not count it running, run state reviewer spawned <id> once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback <role> --reviewer <id>, or echo FAILED "<why>" | state handback <role> --reviewer <id> if it died with none
   fuel: balanced
-Review: spawn the role each SPAWN names, one per locked reviewer and per requirement group, each in the foreground. The await moves on by itself once each handed back. Each reviewer's task: Review the diff for the lane or requirement group your prompt names, as your role and prompt say, and hand back your finding blocks as the bar's Return says.
+Review: spawn the role each SPAWN names, one per locked reviewer and per requirement group, each in the foreground. The await moves on by itself once each handed back. Each reviewer's task: Review the diff for the lane or requirement group your prompt names, as your role and prompt say, and hand back as the bar's Return says: `READY`, then the Coverage, Findings and Requirements block.
 
 == triage
-RUN state record triage.done [--decide <finding-id>=<decision>]... [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]...
+RUN state record triage.done [--decide <finding-id>=<decision>]... [--verdict R<number>=<met|not-met|unverified>]...
   at triage: a step you run
   next: do the task below, run the option that fits its result, then state next
+  no finding is left to decide
   options:
-    state record triage.done [--decide <finding-id>=<decision>]... [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]... - on to handback
+    state record triage.done [--decide <finding-id>=<decision>]... [--verdict R<number>=<met|not-met|unverified>]... - on to handback
   fuel: balanced
-Review: triage the reviewers' findings and judge each requirement as your role's Phase 4 says. Then run `state record triage.done` with: one `--decide` for each finding the run logged, such as an earlier review's on the PR; one `--row <label>` for each surviving row, a short slug of its finding; and one `--verdict` for each live requirement. A decision is kept with a severity or dropped with a reason: a wrong one is refused with every form. Only an earlier round's finding is dropped as fixed or refuted. A refusal names each logged finding still undecided.
+Review: triage the reviewers' findings and judge each requirement as your role's Phase 4 says. Then run `state record triage.done` with: one `--decide` for each finding the run logged, by the id `state next` lists, a reviewer's or an earlier review's on the PR; and one `--verdict` for each live requirement. The kept findings are the rows. A decision is kept with a severity or dropped with a reason: a wrong one is refused with every form. Only an earlier round's finding is dropped as fixed or refuted. A refusal names each logged finding still undecided.
 
 == handback
 RUN state record handback.done [--assessment <text>]

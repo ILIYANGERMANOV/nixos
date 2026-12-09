@@ -7,7 +7,8 @@ whose retries or successors are spent ('sendable').
 A reviewer moves Planned, Running, Done, read off its workers alone: no
 status is recorded. Its workers move by their spans, or by the lead's
 record when a hook missed one ('moved'); a move recorded twice holds.
-Done once a worker completed its live version, it is then settled.
+Done once a worker completed its live version, it is then settled; spent,
+it settles as dropped ('unsettled').
 
 The kernel's rule plants the locked reviewers, one per lane on each shard,
 and the lead's requirement groups one reviewer each, on the last shard. A
@@ -35,6 +36,7 @@ module State.Run.Work.Reviewer (
     moved,
     holds,
     sendable,
+    unsettled,
     Lifecycle (..),
     lifecycle,
     reviewerLine,
@@ -76,9 +78,11 @@ import State.Run.Event (
     ReviewerMove (..),
     SpanEnding (..),
     TokenWord (..),
+    Told (..),
  )
 import State.Run.Work (
     AsSpan (..),
+    Closed (..),
     Edit (Add),
     Ending (..),
     InFlight (..),
@@ -271,16 +275,16 @@ ended reviewer ending work = case (Work.lookupNode kind work reviewer, Work.span
     (Nothing, _) -> Right work
   where
     spanEndingOf = \case
-        WithHandback word _ -> endingOf word
+        WithHandback told _ -> endingOf told
         NoHandback -> Failed
         FinalMessage _ -> Failed
 
-{- | A reviewer's worker handed back with this token after its span ended
-on a closing message: the failure that message counted ('ended') ends as
-the hand-back says, so a @READY@ does the reviewer.
+{- | A reviewer's worker handed back so after its span ended on a closing
+message: the failure that message counted ('ended') ends as the hand-back
+says, so a @READY@ does the reviewer.
 -}
-replaced :: Slot -> TokenWord -> ReviewerWork -> ReviewerWork
-replaced reviewer word = Work.amended reviewer (endingOf word)
+replaced :: Slot -> Told -> ReviewerWork -> ReviewerWork
+replaced reviewer told = Work.amended reviewer (endingOf told)
 
 {- | The lead's record of a reviewer's worker, when a hook missed it: sent,
 or handed back with this token. Refused for a reviewer the plan lacks. A
@@ -296,7 +300,7 @@ moved ::
 moved fuel reviewer move work =
     first SpanRefused $ case move of
         ReviewerSent -> Work.sent kind fuel reviewer version work
-        ReviewerHandedBack word _ -> Work.ended kind reviewer version (endingOf word) work
+        ReviewerHandedBack told _ -> Work.ended kind reviewer version (endingOf told) work
   where
     version = Work.versionOf work reviewer
 
@@ -306,14 +310,16 @@ nothing. A reviewer the plan lacks holds nothing: the record is refused.
 holds :: Fuel -> Slot -> ReviewerMove -> ReviewerWork -> Bool
 holds fuel reviewer move work = moved fuel reviewer move work == Right work
 
--- | A hand-back's token as the work graph counts it.
-endingOf :: TokenWord -> Ending
+-- | A hand-back as the work graph counts it: a rejected one failed.
+endingOf :: Told -> Ending
 endingOf = \case
-    ReadyWord -> Completed
-    FailedWord -> Failed
-    BlockedWord -> Failed
-    NeedsDecisionWord -> HandedOver
-    AwaitWord -> HandedOver
+    Rejected _ -> Failed
+    Told word -> case word of
+        ReadyWord -> Completed
+        FailedWord -> Failed
+        BlockedWord -> Failed
+        NeedsDecisionWord -> HandedOver
+        AwaitWord -> HandedOver
 
 {- | The slots to send a worker to now, in the plan's order: none of its
 workers runs, none completed it, each slot it waits on finished, dropped or
@@ -326,15 +332,33 @@ sendable fuel work =
     trimmed
         [ placed
         | placed <- Work.readyWhen released kind [] work
-        , isNothing (closedAt (placedSlot placed))
+        , isNothing (closedAt fuel work (placedSlot placed))
         ]
   where
     -- A slot no worker takes again frees its dependents, as a finished one does.
-    released slot = Work.enabled kind work slot || isJust (closedAt slot)
-    closedAt slot = Work.closed kind fuel work slot (Work.versionOf work slot)
+    released slot = Work.enabled kind work slot || isJust (closedAt fuel work slot)
     trimmed = case kind.runsAs.inFlight of
         Unbounded -> id
         AtMost most -> take (fromIntegral most - length (Work.busy kind work))
+
+{- | The live slots the reviewers' await waits on, in the plan's order: those
+not settled ('Work.unsettled'), less each whose retries or successors are
+spent at this Fuel. A spent slot takes no worker again ('sent' refuses one),
+so it settles as dropped, with no event: its files stay uncovered. A spent
+slice does not settle so: it waits on the lead.
+-}
+unsettled :: Fuel -> ReviewerWork -> [Slot]
+unsettled fuel work = filter (not . spent) (Work.unsettled kind work)
+  where
+    spent slot = case closedAt fuel work slot of
+        Just RetriesSpent -> True
+        Just SuccessorsSpent -> True
+        Just VersionCompleted -> False
+        Nothing -> False
+
+-- | Why the slot's live version takes no worker again at this Fuel, if it is closed.
+closedAt :: Fuel -> ReviewerWork -> Slot -> Maybe Closed
+closedAt fuel work slot = Work.closed kind fuel work slot (Work.versionOf work slot)
 
 -- | Where a reviewer stands, in order.
 data Lifecycle

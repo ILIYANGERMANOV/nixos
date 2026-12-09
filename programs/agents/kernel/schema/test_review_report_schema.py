@@ -44,6 +44,27 @@ def test_an_unfinished_report_needs_no_review() -> None:
     assert valid(report)
 
 
+def test_a_finished_report_an_older_kernel_wrote_without_uncovered_validates() -> None:
+    report = golden()
+    del report["uncovered"]
+
+    assert valid(report)
+
+
+def test_uncovered_files_by_rule_id_validate() -> None:
+    report = golden()
+    report["uncovered"] = {"blockers": ["src/Api.hs", "src/Db.hs"]}
+
+    assert valid(report)
+
+
+def test_an_uncovered_file_listed_twice_is_invalid() -> None:
+    report = golden()
+    report["uncovered"] = {"blockers": ["src/Api.hs", "src/Api.hs"]}
+
+    assert not valid(report)
+
+
 def test_a_finished_report_without_its_findings_is_invalid() -> None:
     report = golden()
     del report["findings"]

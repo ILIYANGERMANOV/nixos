@@ -20,6 +20,7 @@ module State.Run.EventGen (
     genOutcomeNamed,
     outcomeNames,
     genPicks,
+    genVerdicts,
     genRunId,
     genQId,
     genQuestion,
@@ -223,9 +224,9 @@ import State.Run.Tier qualified as RunTier
 import State.Run.Trigger (Trigger (..))
 import State.Step.Artifact (
     ShellPath,
+    knownNonBlank,
     nonBlankText,
     parseEpicName,
-    parseNonBlank,
     shellPath,
  )
 import State.Step.Build (Outcome (..))
@@ -358,7 +359,7 @@ genEvent =
             <$> genSlot
             <*> Gen.choice
                 [ pure ReviewerSent
-                , ReviewerHandedBack <$> Gen.enumBounded <*> Gen.maybe genText
+                , ReviewerHandedBack <$> genTold <*> Gen.maybe genText
                 ]
         , ReviewGathered <$> Gen.enumBounded <*> genSource
         , ShardPlanned <$> genShard
@@ -368,6 +369,11 @@ genEvent =
             <$> genRaisedIn
             <*> Review.genFinding Review.genFindingId Review.genLocation
         , FindingTriaged <$> Review.genFindingId <*> Review.genDecision
+        , RequirementJudged
+            <$> genSlot
+            <*> genRequirementId
+            <*> Gen.enumBounded
+            <*> genNonBlank
         , Observed <$> genObservation
         , SelfResumed <$> genSelfResume
         ]
@@ -583,10 +589,14 @@ genGapMove =
 genSpanEnding :: Gen SpanEnding
 genSpanEnding =
     Gen.choice
-        [ WithHandback <$> Gen.enumBounded <*> genText
+        [ WithHandback <$> genTold <*> genText
         , pure NoHandback
         , FinalMessage <$> genText
         ]
+
+-- | A hand-back as told: by any token, or rejected with a reason.
+genTold :: Gen Told
+genTold = Gen.choice [Told <$> Gen.enumBounded, Rejected <$> genNonBlank]
 
 -- | Token counts, each reported or not, independently.
 genUsage :: Gen Usage
@@ -866,11 +876,11 @@ genNonBlank :: Gen NonBlank
 genNonBlank = do
     word <- Gen.text (Range.linear 1 12) Gen.alphaNum
     pad <- Gen.element ["", " "]
-    maybe (error "a word is not blank") pure (parseNonBlank (pad <> word <> pad))
+    pure (knownNonBlank (pad <> word <> pad))
 
 -- | A title for a test's task, which is not blank.
 titled :: Text -> NonBlank
-titled = fromMaybe (error "a test's title is not blank") . parseNonBlank
+titled = knownNonBlank
 
 -- | A user's correction of a test's plan, which is one line and not blank.
 corrected :: Text -> Correction
@@ -1089,7 +1099,7 @@ templates =
     , outcome (ReReviewRows (Sha ""))
     , outcome (ReviewPlanDone (Tiered (Code NotTrivial) noFacts) [])
     , outcome ReviewGroupDone
-    , outcome (TriageDone (Picks Set.empty Map.empty))
+    , outcome (TriageDone Map.empty)
     , outcome (HandBackDone Nothing)
     , outcome (DescribeDone (Sha ""))
     , outcome (VisualDone (Sha ""))
@@ -1191,7 +1201,7 @@ likeIn = \case
                 <$> (Tiered <$> genTier <*> genFacts)
                 <*> Gen.list (Range.linear 0 3) (Gen.nonEmpty (Range.linear 1 3) genRequirementId)
         ReviewGroupDone -> pure ReviewGroupDone
-        TriageDone _ -> TriageDone <$> genPicks
+        TriageDone _ -> TriageDone <$> genVerdicts
         HandBackDone _ -> HandBackDone <$> Gen.maybe genNonBlank
     ShipLayer -> \case
         DescribeDone _ -> DescribeDone <$> genSha
@@ -1228,14 +1238,12 @@ likeIn = \case
 
 -- | Few labels and requirements, so rounds share them often.
 genPicks :: Gen Picks
-genPicks =
-    Picks
-        <$> genSet (Label <$> Gen.element ["A", "B", "C"])
-        <*> ( Map.fromList
-                <$> Gen.list
-                    (Range.linear 0 2)
-                    ((,) <$> genVerdictKey <*> Gen.enumBounded)
-            )
+genPicks = Picks <$> genSet (Label <$> Gen.element ["A", "B", "C"]) <*> genVerdicts
+
+genVerdicts :: Gen (Map.Map VerdictKey Judgement)
+genVerdicts =
+    Map.fromList
+        <$> Gen.list (Range.linear 0 2) ((,) <$> genVerdictKey <*> Gen.enumBounded)
 
 -- | Keyed at R1 or R2, v1 or v2, or legacy: a log from before ids holds these.
 genVerdictKey :: Gen VerdictKey

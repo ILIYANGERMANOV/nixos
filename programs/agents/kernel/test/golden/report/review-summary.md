@@ -35,8 +35,8 @@ Read 0 changed files for 0 aspects.
 
 <details><summary>Requirements: 1 met, 1 not met</summary>
 
-- R1 Met
-- R2 Not met
+- R1 Met: it holds
+- R2 Not met: the id drops
 
 </details>
 

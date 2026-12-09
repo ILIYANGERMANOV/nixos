@@ -41,5 +41,5 @@ another owner holds.
 
 ## Output
 
-The bar's `READY` line, then its finding blocks, or `NONE`, each with the
-`trigger` and `evidence` Data model asks for.
+The bar's Return: line 1 `READY`, then its block. Each finding's why holds
+the trigger and evidence Data model asks for.

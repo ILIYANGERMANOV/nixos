@@ -2788,7 +2788,7 @@ explain g fuel at = \case
                       | rid <- toList missing
                       ]
                 )
-                `commented` "with the --row and --verdict flags it had"
+                `commented` "with the other flags it had"
             )
     Ungroupable live refusal -> case refusal of
         Requirement.NotLive ids ->
@@ -3077,7 +3077,7 @@ explain g fuel at = \case
                            ]
                     )
             )
-            `commented` "each kept with a severity or dropped with a reason, as the triage step's task says; with the --row and --verdict flags it had"
+            `commented` "each kept with a severity or dropped with a reason, as the triage step's task says; with the --verdict flags it had"
     reviewers = ("reviewers " <>) . Text.unwords . map slotText . toList
     -- A reviewer's plan is the kernel's: its fix waits on the review, but a group's reviewer is dropped.
     reviewerRefused = \case

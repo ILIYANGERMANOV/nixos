@@ -43,6 +43,7 @@ import State.Run.Event (
     Event (ReviewerDropped, ReviewerPlanted, Started),
     ReviewerMove (..),
     SpanEnding (..),
+    Told (..),
  )
 import State.Run.EventGen (
     genReviewer,
@@ -232,6 +233,34 @@ spec = describe "State.Run.Work.Reviewer" $ do
                 cover 5 "past some cap only" (or past && not (and past))
                 past === sortOn Down past
 
+    describe "the slots the await waits on" $ do
+        let alone = planting [Placed (Locked Tests) api []]
+            endedTwice ending =
+                foldM
+                    ( \work () ->
+                        Work.sent Reviewer.kind Low (Slot tests api) (Revision 1) work
+                            >>= Work.ended Reviewer.kind (Slot tests api) (Revision 1) ending
+                    )
+                    alone
+                    [(), ()]
+        it
+            "settles a slot whose retries are spent at the Fuel as dropped, and waits on one with a retry left"
+            $ ((,) <$> Reviewer.unsettled Low <*> Reviewer.unsettled Max)
+                <$> endedTwice Failed
+                `shouldBe` Right ([], [Slot tests api])
+        it "settles a slot whose successors are spent at the Fuel as dropped" $
+            ((,) <$> Reviewer.unsettled Low <*> Reviewer.unsettled Max)
+                <$> endedTwice HandedOver
+                `shouldBe` Right ([], [Slot tests api])
+        it "waits on a slot no worker was sent to, and settles one completed" $
+            ( Reviewer.unsettled Low alone
+            , Reviewer.unsettled Low
+                <$> ( Work.sent Reviewer.kind Low (Slot tests api) (Revision 1) alone
+                        >>= Work.ended Reviewer.kind (Slot tests api) (Revision 1) Completed
+                    )
+            )
+                `shouldBe` ([Slot tests api], Right [])
+
     describe "the slots to send a worker to" $ do
         it "waits on its after slots until each finished or dropped" $
             let waiting =
@@ -394,16 +423,16 @@ spec = describe "State.Run.Work.Reviewer" $ do
             fuel <- forAll Gen.enumBounded
             ops <- forAll (Gen.list (Range.linear 1 40) genOp)
             reviewer <- forAll (Gen.element (take 4 slots))
-            word <- forAll Gen.enumBounded
+            told <- forAll (Told <$> Gen.enumBounded)
             let work =
                     foldl
                         (\now (n, op) -> fromRight now (operated fuel n op now))
                         Work.empty
                         (zip [1 ..] ops)
                 spawn = Reviewer.moved fuel reviewer ReviewerSent
-                handback = Reviewer.moved fuel reviewer (ReviewerHandedBack word Nothing)
+                handback = Reviewer.moved fuel reviewer (ReviewerHandedBack told Nothing)
                 spanStart = Reviewer.sent fuel reviewer
-                spanEnd = Reviewer.ended reviewer (WithHandback word "")
+                spanEnd = Reviewer.ended reviewer (WithHandback told "")
             cover 10 "a spawn taken" (isRight (spawn work))
             cover 5 "a hand-back taken" (isRight (spawn work >>= handback))
             sameWhereReached (spawn work) (spawn work >>= spawn)

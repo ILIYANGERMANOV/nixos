@@ -18,6 +18,12 @@ module State.Review.Log (
     planHolds,
     unassigned,
     covers,
+    Remaining (..),
+    remaining,
+    uncovered,
+    freshFindingIds,
+    judged,
+    handedBack,
     shardPath,
     shardOrder,
     reviewed,
@@ -26,8 +32,10 @@ module State.Review.Log (
     Settled,
     decided,
     settled,
+    untriaged,
     reviewView,
     diffOf,
+    diffFiles,
     hunks,
     ShardRef (..),
     shardRefText,
@@ -68,6 +76,7 @@ import State.Review.Finding (
     FindingId (..),
     Path,
     Round,
+    findingNosPast,
     firstRound,
     newDecision,
     nextRound,
@@ -76,7 +85,7 @@ import State.Review.Finding (
     pathText,
  )
 import State.Review.Render (Hunk, Hunks, ReviewView (..))
-import State.Review.Reviewer (ReviewerId)
+import State.Review.Reviewer (ReviewerId (..))
 import State.Review.Slot (ShardRef (..), Slot (..), shardRefText)
 import State.Run.Id (ShardId, seamsShard)
 import State.Step.Artifact (Judgement, NonBlank, Sha)
@@ -89,7 +98,11 @@ data ReviewLog = ReviewLog
     -- ^ The shards the lead split the diff into: none when it reviews the diff whole.
     , coverage :: Map Slot (Set Path)
     -- ^ The files each reviewer read in each shard it reviewed.
+    , rejected :: Map Slot NonBlank
+    -- ^ Why the kernel rejected each slot's latest hand-back: none once a later one is taken ('handedBack').
     , found :: Map FindingId Logged
+    , judged :: Map RequirementId (Judgement, NonBlank)
+    -- ^ The latest reviewer's judgement of each requirement, and its reason.
     }
     deriving stock (Eq, Show)
 
@@ -99,7 +112,9 @@ empty =
         { sources = Map.empty
         , plan = Map.empty
         , coverage = Map.empty
+        , rejected = Map.empty
         , found = Map.empty
+        , judged = Map.empty
         }
 
 -- | A finding as raised, where it was raised, and the lead's call on it.
@@ -343,6 +358,77 @@ reviewed reviewer shard path log' =
         }
         <$ inPlan shard log'.plan
 
+{- | Whether a slot's next attempt is told the files left to read: a locked
+lane's slot on a planned shard reads every file assigned it, so a successor
+takes what its attempts left ('remaining'). A requirement group's slot and a
+lane reading the whole diff never hand over: they read what their calls
+allow, and their coverage is taken as they claim it.
+-}
+data Remaining = NeverHandsOver | Remaining (Set Path)
+    deriving stock (Eq, Show)
+
+{- | The files the slot's attempts have left to read, if it hands over
+('Remaining'): each file of the diff its shard assigns ('covers'), none
+generated nor deleted, less every file an attempt of the slot read. A slot
+on a shard the plan lacks never hands over.
+-}
+remaining :: Slot -> ReviewLog -> Remaining
+remaining slot log' = case (slot.reviewer, slot.shard) of
+    (LaneId _, Planned shard) -> case Map.lookup shard log'.plan of
+        Just planned' ->
+            Remaining
+                ( Set.fromList
+                    [ file.path
+                    | file <- diffFiles log'
+                    , not file.generated
+                    , file.change /= Deleted
+                    , any (`covers` file.path) planned'.assigned
+                    ]
+                    `Set.difference` Map.findWithDefault Set.empty slot log'.coverage
+                )
+        Nothing -> NeverHandsOver
+    (LaneId _, WholeDiff) -> NeverHandsOver
+    (GroupId _, _) -> NeverHandsOver
+
+{- | The ids this round's findings of the reviewer take next, ascending from
+one past the highest it holds in any shard or attempt: numbered in order,
+an attempt's findings keep the reviewer's numbers unique and dense.
+-}
+freshFindingIds :: ReviewerId -> ReviewLog -> [FindingId]
+freshFindingIds reviewer log' =
+    map
+        (FindingId round' reviewer)
+        ( findingNosPast
+            [ fid.n
+            | fid <- Map.keys log'.found
+            , fid.round == round'
+            , fid.reviewer == reviewer
+            ]
+        )
+  where
+    round' = currentRound log'
+
+{- | A reviewer's judgement of a requirement in its slot, and why, from here
+on: the latest wins. Refused, as a read is, in a shard the plan lacks.
+-}
+judged ::
+    Slot ->
+    RequirementId ->
+    Judgement ->
+    NonBlank ->
+    ReviewLog ->
+    Either Refusal ReviewLog
+judged slot rid judgement reason log' =
+    log' {judged = Map.insert rid (judgement, reason) log'.judged}
+        <$ inPlan slot.shard log'.plan
+
+{- | A slot's attempt ended on a hand-back, rejected for this reason, if it
+was: the slot's next attempt reads it ('State.Review.Packet.packet').
+-}
+handedBack :: Slot -> Maybe NonBlank -> ReviewLog -> ReviewLog
+handedBack slot rejection log' =
+    log' {rejected = Map.alter (const rejection) slot log'.rejected}
+
 {- | The finding joins the log untriaged: raised by a reviewer in a shard
 this round, the whole diff while none is planned or a planned one, or
 posted by an earlier round, which no shard of this one holds. The same
@@ -412,6 +498,16 @@ settled log' =
         Untriaged -> Left logged.finding.id
         Triaged call -> Right (logged.finding, call)
 
+-- | The findings with no decision yet, by id: the ones 'settled' names.
+untriaged :: ReviewLog -> [Finding FindingId]
+untriaged log' =
+    [ logged.finding
+    | logged <- Map.elems log'.found
+    , case logged.triage of
+        Untriaged -> True
+        Triaged _ -> False
+    ]
+
 {- | The entry under its key, logged once: the same again, as compared, is a
 no-op, another under the key is refused.
 -}
@@ -425,21 +521,22 @@ loggedOnce taken compared key new entries = case Map.lookup key entries of
         | otherwise -> Left taken
 
 {- | The view the posted review shows: the fuel, run, the lead's
-assessment, the requirements' verdicts and the reviewers' reasons for them,
-given, and the rest, the round too, from the log. A verdict with no reason
-shows alone. The shards and reviewers counted are those that read a file.
-Refused, as 'settled' is, while any finding is untriaged: the review shows
-a decision on each.
+assessment, the requirements' verdicts and the review's slots, given, and
+the rest, the round too, from the log. A verdict shows the reason of the
+latest reviewer that judged its requirement ('judged'), alone when none did.
+The shards and reviewers counted are those that read a file. Refused, as
+'settled' is, while any finding is untriaged: the review shows a decision on
+each.
 -}
 reviewView ::
     Fuel ->
     Text ->
     Maybe NonBlank ->
     Map RequirementId Judgement ->
-    Map RequirementId NonBlank ->
+    [Slot] ->
     ReviewLog ->
     Either Refusal ReviewView
-reviewView fuel run assessment verdicts reasons log' =
+reviewView fuel run assessment verdicts slots log' =
     ( \review ->
         ReviewView
             { round = currentRound log'
@@ -449,8 +546,10 @@ reviewView fuel run assessment verdicts reasons log' =
             , reviewers = count (Map.keysSet log'.coverage)
             , assessment
             , findings = decided review
-            , requirements = Map.mapWithKey (\rid j -> (j, Map.lookup rid reasons)) verdicts
+            , requirements =
+                Map.mapWithKey (\rid j -> (j, snd <$> Map.lookup rid log'.judged)) verdicts
             , checked
+            , uncovered = uncovered slots log'
             , skipped =
                 [ file.path
                 | file <- diffFiles log'
@@ -463,6 +562,19 @@ reviewView fuel run assessment verdicts reasons log' =
   where
     count = fromIntegral . Set.size
     checked = Map.mapKeysWith Set.union (.reviewer) log'.coverage
+
+{- | The files each aspect's slots, of those given, leave unread
+('remaining'), the packet's rule too: no aspect with none left.
+-}
+uncovered :: [Slot] -> ReviewLog -> Map ReviewerId (Set Path)
+uncovered slots log' =
+    Map.filter
+        (not . Set.null)
+        ( Map.fromListWith
+            Set.union
+            [ (slot.reviewer, files) | slot <- slots, Remaining files <- [remaining slot log']
+            ]
+        )
 
 -- | Each file's hunks in the diff the round gathered: none before it has.
 hunks :: ReviewLog -> Hunks

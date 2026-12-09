@@ -169,11 +169,11 @@ gather_incomplete
 not_this_round
   fix: state next
 not_new
-  fix: state override triage "<why>" && state record triage.done --decide 1.blockers.1="<decision>"  # each kept with a severity or dropped with a reason, as the triage step's task says; with the --row and --verdict flags it had
+  fix: state override triage "<why>" && state record triage.done --decide 1.blockers.1="<decision>"  # each kept with a severity or dropped with a reason, as the triage step's task says; with the --verdict flags it had
 findings_unsettled
-  fix: state override triage "<why>" && state record triage.done --decide 1.blockers.1="<decision>" --decide 1.G1.2="<decision>"  # each kept with a severity or dropped with a reason, as the triage step's task says; with the --row and --verdict flags it had
+  fix: state override triage "<why>" && state record triage.done --decide 1.blockers.1="<decision>" --decide 1.G1.2="<decision>"  # each kept with a severity or dropped with a reason, as the triage step's task says; with the --verdict flags it had
 requirement_unjudged
-  fix: state record pick.final --verdict R1="<verdict>"  # with the --row and --verdict flags it had
+  fix: state record pick.final --verdict R1="<verdict>"  # with the other flags it had
 grouped_not_live
   fix: state override review_plan "<why>" && state record review_plan.done "<tier>" R1,R2  # one group of every live requirement; with the switches it had
 groups_overlap
