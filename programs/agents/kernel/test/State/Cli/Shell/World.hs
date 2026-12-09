@@ -53,6 +53,7 @@ module State.Cli.Shell.World (
     storeDown,
     loggedEvents,
     loggedEventsIn,
+    reviewSources,
     headOf,
     draftPr,
     prOn,
@@ -192,6 +193,7 @@ import State.Protocol.Advice (PrView (..), PullRequest (..), Readiness (..))
 import State.Protocol.Record (Slot, fillWith)
 import State.Protocol.SlotFill (filler)
 import State.Review.Gather (GraphQl)
+import State.Review.Log qualified as Log
 import State.Review.Slot qualified as Review
 import State.Run.Codec (eventType)
 import State.Run.Event (
@@ -783,6 +785,17 @@ loggedEvents world = loggedEventsIn world notes
 -- | The event types of the log of the run started in these notes.
 loggedEventsIn :: IORef World -> FilePath -> IO [Text]
 loggedEventsIn world dir = map (eventType . (.event)) <$> loggedIn world dir
+
+-- | Each review source among these events, in order: its kind, origin and body; a diff index shows none.
+reviewSources :: [Event] -> [(Text, Log.SourceOrigin, Text)]
+reviewSources events =
+    [ (Log.sourceKindText (Log.sourceKind source), origin, bodyOf source)
+    | ReviewGathered origin source <- events
+    ]
+  where
+    bodyOf = \case
+        Log.Body _ text -> text
+        Log.DiffIndex _ -> ""
 
 prUrl :: Text
 prUrl = "https://github.com/o/r/pull/1"

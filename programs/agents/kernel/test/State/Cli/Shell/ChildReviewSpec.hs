@@ -7,7 +7,6 @@ child or by the parent's fallback, settles the await on to pick.
 module State.Cli.Shell.ChildReviewSpec (spec) where
 
 import Control.Monad ((<=<))
-import Data.Functor ((<&>))
 import Data.IORef (IORef, modifyIORef', readIORef)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
@@ -25,7 +24,7 @@ import State.Review.Log qualified as Log
 import State.Run.Event (
     Branch (..),
     Envelope (..),
-    Event (ReviewGathered),
+    Event,
     Judgement (..),
     Label (..),
     Picks (..),
@@ -670,15 +669,7 @@ baseReview world parent = do
 
 -- | The sources the review run at @/review@ logged, in order: each one's kind, origin and body.
 childSources :: IORef World -> IO [(Text, Log.SourceOrigin, Text)]
-childSources world =
-    loggedIn world "/review" <&> \envelopes ->
-        [ (Log.sourceKindText (Log.sourceKind source), origin, bodyOf source)
-        | ReviewGathered origin source <- map (.event) envelopes
-        ]
-  where
-    bodyOf = \case
-        Log.Body _ text -> text
-        Log.DiffIndex _ -> ""
+childSources world = reviewSources . map (.event) <$> loggedIn world "/review"
 
 -- | The init of a review run of the PR under this run.
 reviewInit :: Text -> [Text]
