@@ -6,7 +6,6 @@ remembering to (#360's hooks contract): the neutral hook event in
 resume    sessionStart          records session_started, and restarted for a fresh or resumed session; context: show and next
 spawn     beforeTool delegate   records span_started, and a slice's worker sent when its brief names the slice; to the lead, context: next, and a warning off the advice
 handback  beforeTool handback   records span_ended and a worker's hand-back, an implementer's for the slice its span's brief names; context: what it recorded
-                                denies a reviewer's report that does not parse, twice at most, so it rewrites it
 bind      afterTool shell       binds the agent to the run its @state init@ started or resumed; records session_started when another session bound it last
           afterTool delegate    links a subagent to its span, binds a worker to its spawner's run; records a hand-back or stop it made first
 route     beforeTool shell      denies a @state@ command aimed at another run than the agent's
@@ -30,8 +29,7 @@ says nothing at an agent's stop, as any context there keeps the agent going.
 
 Only @route@ denies: a @state@ call at another run than the one the agent is
 bound to, a lead's write before its run exists, and a lead's spawn its run
-holds ("State.Protocol.Relay"). And @handback@ a reviewer's own report that
-does not parse, so the reviewer fixes it before its span ends. None rewrites a call:
+holds ("State.Protocol.Relay"). None rewrites a call:
 what a hook says is context, a refusal or an error too (fail open and tell);
 auto mode denies a call a hook rewrote. Only the lead steers: a subagent's
 spawn or question is ignored, but a hand-back, which only a subagent makes. A child run's hand-back is its own

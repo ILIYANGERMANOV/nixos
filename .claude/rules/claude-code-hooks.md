@@ -146,14 +146,6 @@ The kernel's (`kernel/hooks.nix`, ADR 0016); what Claude gives them:
   command the reader cannot follow pass; other agents are never guarded.
   `NotebookEdit` is not guarded: naming it would grant it to every editing
   role.
-- **Self-check.** `PreToolUse` on `SubagentHandback` of a reviewer whose
-  span is open parses its report with the attempt's own parser
-  (`Attempt.reportError`). One that does not parse is denied with the parse
-  error and the `state render review-handback` fix, so the reviewer rewrites
-  it. Two denials per agent (`check-<agent id>` in its slot), then the report
-  ends the span rejected and the lead's retry follows. It is the hand-back
-  call, not `SubagentStop`: the hand-back hook logs the report before the
-  stop fires.
 - **Begin.** `SubagentStart` tells a lead role, and a review-lead at a
   review fork, its run starts at the `state init` line in its prompt. A
   worker in a run gets one job's brief: the one open span of its role no
