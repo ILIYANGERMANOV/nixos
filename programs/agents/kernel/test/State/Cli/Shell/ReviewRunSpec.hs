@@ -650,6 +650,17 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             map (payloadAt "handback_token") (ofType "span_ended" rows)
                 `shouldBe` [Just (Aeson.String "ready")]
 
+        it "denies a broken report sent after the reviewer stopped on a closing message" $ \world -> do
+            grouped world
+            spawnReviewer world "a1" "blockers"
+            _ <-
+                succeeded
+                    =<< hook world "stop" (agentStopSaying "blockers-reviewer" "a1" "READY\nOk.\n")
+            denied <-
+                hook world "handback" (handedBackBy "blockers-reviewer" "a1" "READY\nOk.\n")
+
+            isJust (denialOf denied) `shouldBe` True
+
         it "lets a report end after two denials, the lead's retry its fallback" $ \world -> do
             grouped world
             spawnReviewer world "a1" "blockers"

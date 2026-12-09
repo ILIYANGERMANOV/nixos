@@ -720,7 +720,7 @@ selfChecks :: Int
 selfChecks = 2
 
 {- | Why the caller's own report is denied as it hands back, so it rewrites
-it in place: it is a reviewer's whose span is open, its trailers or block do
+it in place: it is a reviewer's whose span a hand-back may still end, its trailers or block do
 not parse ('Attempt.reportError'), and fewer than 'selfChecks' hand-backs of
 its were denied, each counted in its slot ('checkFile'). None for any other
 hand-back, one whose span is not linked yet, or once the checks are spent.
@@ -750,12 +750,11 @@ reportDenied call message =
                         <> "` prints, then hand it back again."
                     )
   where
-    reportErrorIn run link
-        | Fold.spanOpen run.state link.spanId =
-            Fold.spanReviewer run.state link.spanId
-                >>= Attempt.attemptCtx run.state.review run.state.reviewers
-                >>= (`Attempt.reportError` message)
-        | otherwise = Nothing
+    -- 'Fold.spanReviewer' also finds a span that ended on a closing message: its hand-back still ends it.
+    reportErrorIn run link =
+        Fold.spanReviewer run.state link.spanId
+            >>= Attempt.attemptCtx run.state.review run.state.reviewers
+            >>= (`Attempt.reportError` message)
 
 {- | Why the gate denies a call of a caller bound to no run ('Route.gate'):
 none for an agent that leads nothing.
