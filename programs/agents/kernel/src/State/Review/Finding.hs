@@ -88,7 +88,7 @@ import State.Review.Reviewer (
     ruleText,
  )
 import State.Show (parsePositive, tshow)
-import State.Step.Artifact (Judgement (..), NonBlank, breaksLine, nonBlankText)
+import State.Step.Artifact (NonBlank, breaksLine, nonBlankText)
 
 -- | Ordered best to worst, like 'MergeVerdict', so the worst is the 'max'.
 data Severity = Nit | Minor | Major | Blocker
@@ -390,9 +390,9 @@ parseNewDecision = \case
     Dropped Fixed -> Nothing
     Dropped Refuted -> Nothing
 
-{- | What the kept findings and the requirement verdicts say about merging,
-best to worst. Joining takes the worse, and 'Mergeable' is the identity: no
-finding, nothing blocks.
+{- | What the kept findings say about merging, best to worst. Joining takes
+the worse, and 'Mergeable' is the identity: no finding, nothing blocks.
+Requirement verdicts never enter it.
 -}
 data MergeVerdict = Mergeable | ChangesNeeded | DontMerge
     deriving stock (Eq, Ord, Show, Enum, Bounded)
@@ -405,19 +405,9 @@ severityVerdict = \case
     Minor -> Mergeable
     Nit -> Mergeable
 
-{- | Only 'NotMet' blocks. 'Unverified' shows no defect: the reviewer could
-not settle it and says what would, for the reader to weigh.
--}
-judgementVerdict :: Judgement -> MergeVerdict
-judgementVerdict = \case
-    NotMet -> ChangesNeeded
-    Met -> Mergeable
-    Unverified -> Mergeable
-
--- | The worst verdict the kept severities and the requirement verdicts give.
-mergeVerdict ::
-    (Foldable t, Foldable u) => t Severity -> u Judgement -> MergeVerdict
-mergeVerdict kept judged = foldMap severityVerdict kept <> foldMap judgementVerdict judged
+-- | The worst verdict the kept severities give.
+mergeVerdict :: (Foldable t) => t Severity -> MergeVerdict
+mergeVerdict = foldMap severityVerdict
 
 {- | The tag that closes what a round posted, so a later round reads it back:
 a finding, by its id, or the round's summary. Each names the round that

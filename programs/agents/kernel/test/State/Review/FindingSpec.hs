@@ -66,7 +66,7 @@ import State.Review.Fixtures (
     text,
  )
 import State.Review.Reviewer (Lane (..), ReviewerId (..), ruleText)
-import State.Step.Artifact (Judgement (..), NonBlank, nonBlankText)
+import State.Step.Artifact (NonBlank, nonBlankText)
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
 
@@ -87,48 +87,26 @@ spec = describe "State.Review.Finding" $ do
             a <- forAll genMergeVerdict
             (Mergeable <> a, a <> Mergeable) === (a, a)
 
-        it "is Mergeable with nothing kept and nothing judged" $
-            mergeVerdict [] [] `shouldBe` Mergeable
+        it "is Mergeable with nothing kept" $
+            mergeVerdict [] `shouldBe` Mergeable
 
         it "is the worst kept severity's verdict" $
-            map (\severity -> mergeVerdict [severity] []) [Nit, Minor, Major, Blocker]
+            map (\severity -> mergeVerdict [severity]) [Nit, Minor, Major, Blocker]
                 `shouldBe` [Mergeable, Mergeable, ChangesNeeded, DontMerge]
-
-        it "is at least Changes needed with a requirement Not met" $
-            map
-                (\severity -> mergeVerdict [severity] [Met, NotMet])
-                [Nit, Minor, Major, Blocker]
-                `shouldBe` [ChangesNeeded, ChangesNeeded, ChangesNeeded, DontMerge]
-
-        it "takes no verdict from a requirement Met or Unverified" . hedgehog $ do
-            kept <- forAll (Gen.list (Range.linear 0 8) genSeverity)
-            judged <- forAll (Gen.list (Range.linear 0 4) (Gen.element [Met, Unverified]))
-            mergeVerdict kept judged === mergeVerdict kept []
 
         it "never gets better when a finding is kept" . hedgehog $ do
             kept <- forAll (Gen.list (Range.linear 0 8) genSeverity)
-            judged <- forAll genJudgements
             added <- forAll genSeverity
-            assert (mergeVerdict (added : kept) judged >= mergeVerdict kept judged)
-
-        it "never gets better when a requirement is judged" . hedgehog $ do
-            kept <- forAll (Gen.list (Range.linear 0 8) genSeverity)
-            judged <- forAll genJudgements
-            added <- forAll Gen.enumBounded
-            assert (mergeVerdict kept (added : judged) >= mergeVerdict kept judged)
+            assert (mergeVerdict (added : kept) >= mergeVerdict kept)
 
         it "never gets worse when a finding is dropped or demoted" . hedgehog $ do
             before <- forAll (Gen.list (Range.linear 0 4) genSeverity)
             changed <- forAll genSeverity
             after <- forAll (Gen.list (Range.linear 0 4) genSeverity)
             lower <- forAll (Gen.element [minBound .. changed])
-            judged <- forAll genJudgements
-            let verdict kept = mergeVerdict kept judged
-            assert (verdict (before <> after) <= verdict (before <> [changed] <> after))
-            assert
-                ( verdict (before <> [lower] <> after)
-                    <= verdict (before <> [changed] <> after)
-                )
+            let kept = before <> [changed] <> after
+            assert (mergeVerdict (before <> after) <= mergeVerdict kept)
+            assert (mergeVerdict (before <> [lower] <> after) <= mergeVerdict kept)
 
     describe "codecs" $ do
         it "reads a severity back in any case" . hedgehog $ do
@@ -312,9 +290,6 @@ spec = describe "State.Review.Finding" $ do
   where
     round1 = round' 1
     round2 = round' 2
-
-genJudgements :: Gen [Judgement]
-genJudgements = Gen.list (Range.linear 0 4) Gen.enumBounded
 
 -- | Another reviewer of the same rule: the lane itself, or any group.
 sameRule :: ReviewerId -> Gen ReviewerId

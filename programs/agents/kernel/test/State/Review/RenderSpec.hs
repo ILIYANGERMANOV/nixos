@@ -160,16 +160,6 @@ spec = describe "State.Review.Render" $ do
             summaryOf (render Map.empty (viewOf []))
                 `shouldNotSatisfy` Text.isInfixOf "Left unread"
 
-    describe "verdict" $ do
-        it "needs changes for a requirement Not met, with only a Minor kept" $ do
-            let view =
-                    (viewOf [(resets, Kept Minor)])
-                        { requirements =
-                            Map.fromList [(rid "R1", (NotMet, Just (text "The limit resets.")))]
-                        }
-            summaryOf (render Map.empty view)
-                `shouldSatisfy` Text.isPrefixOf "## ⚠️ Changes needed"
-
     describe "reviewer text" $ do
         it "cannot close a collapsed block nor open or close a comment" $ do
             let hostile = resets {title = text "Ends </DETAILS> <details> and <!-- hides -->"}
