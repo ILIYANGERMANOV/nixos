@@ -5,6 +5,7 @@
   opencode,
   guards,
   state,
+  fakeGh,
 }:
 let
   inherit (pkgs) lib;
@@ -38,6 +39,8 @@ let
           # test_review_report_schema.py validates the kernel's golden report.
           "review-report.v1.schema.json"
           "review-report.json"
+          # test_post.py holds post.py to the kernel's summary format.
+          "review-summary.md"
         ]
       ) root)
     ];
@@ -98,6 +101,9 @@ in
       # real kernel and guards through them.
       AGENT_HOOK_OPENCODE_MANIFEST = opencode.hookAdapter.manifest;
       STATUSLINE = lib.getExe claude.statusline;
+      # test_post.py posts reviews to it; gh.sh needs jq, which only the
+      # package brings.
+      FAKE_GH = lib.getExe fakeGh;
       PYTHON_SOURCE = pythonSource;
     }
   ) (builtins.readFile ./python-tests.sh);
