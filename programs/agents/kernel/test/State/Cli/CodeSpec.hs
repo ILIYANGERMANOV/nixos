@@ -248,6 +248,7 @@ continues =
     , "shard_id_taken"
     , "unknown_shard"
     , "mixed_shards"
+    , "shard_reviewed"
     , "shard_outside_plan"
     , "gathered_twice"
     , "gather_incomplete"
@@ -479,6 +480,7 @@ constructorSamples given =
         , ReviewRefused (Log.UnknownShard (shardId "api"))
         , ReviewRefused Log.MixedShards
         , ReviewRefused (Log.ShardNeeded (shardId "api") (shardId "seams" :| []))
+        , ReviewRefused (Log.ShardReviewed (shardId "api") (given.reviewer :| []))
         , ReviewRefused (Log.Unassigned (Review.path "src/Api.hs" :| []))
         , ReviewRefused (Log.Unmatched (Review.path "src/Gone.hs" :| []))
         , ReviewRefused

@@ -1,7 +1,8 @@
 {- | A review run's reviewers as a kind of work ("State.Run.Work"): a
 slot per node, a reviewer on a shard ("State.Review.Slot"), each a span of
 the lead's session, waiting on the slots of its shard's @after@ shards.
-Any finished or dropped slot frees the slots waiting on it.
+Any finished or dropped slot frees the slots waiting on it, and so does one
+whose retries or successors are spent ('sendable').
 
 A reviewer moves Planned, Running, Done, read off its workers alone: no
 status is recorded. Its workers move by their spans, or by the lead's
@@ -25,6 +26,7 @@ module State.Run.Work.Reviewer (
     unplanned,
     dropped,
     planting,
+    liveSlots,
     briefPrefix,
     briefSlot,
     sent,
@@ -42,7 +44,7 @@ import Data.Bifunctor (first)
 import Data.Foldable (toList)
 import Data.List (genericLength)
 import Data.List.NonEmpty (NonEmpty)
-import Data.Maybe (isNothing)
+import Data.Maybe (isJust, isNothing)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Void (Void, absurd)
@@ -204,7 +206,7 @@ planting shards locked groups work =
            , reviewer <- newOn shard
            ]
   where
-    live = map placedSlot (Work.nodesOf kind work)
+    live = liveSlots work
     kept = [slot | slot@Slot {reviewer = LaneId _} <- live]
     newOn shard =
         [ Locked reviewer
@@ -222,6 +224,10 @@ planting shards locked groups work =
         1
             + maximum
                 (0 : [n | Slot {reviewer = GroupId n} <- live <> Set.toList work.dropped])
+
+-- | The plan's slots no drop took, in its order, done ones too.
+liveSlots :: ReviewerWork -> [Slot]
+liveSlots = map placedSlot . Work.nodesOf kind
 
 -- | The line in a reviewer's brief, @Reviewer: <slot>@, names the slot it works.
 briefPrefix :: Text
@@ -310,19 +316,22 @@ endingOf = \case
     AwaitWord -> HandedOver
 
 {- | The slots to send a worker to now, in the plan's order: none of its
-workers runs, none completed it, each slot it waits on finished or
-dropped, and its retries and successors are not spent at this Fuel. No
-more than the kind's 'inFlight' less the workers running.
+workers runs, none completed it, each slot it waits on finished, dropped or
+closed to workers at this Fuel, and its own retries and successors are not
+spent at this Fuel. No more than the kind's 'inFlight' less the workers
+running.
 -}
 sendable :: Fuel -> ReviewerWork -> [Placed]
 sendable fuel work =
     trimmed
         [ placed
-        | placed <- Work.ready kind [] work
-        , let this = placedSlot placed
-        , isNothing (Work.closed kind fuel work this (Work.versionOf work this))
+        | placed <- Work.readyWhen released kind [] work
+        , isNothing (closedAt (placedSlot placed))
         ]
   where
+    -- A slot no worker takes again frees its dependents, as a finished one does.
+    released slot = Work.enabled kind work slot || isJust (closedAt slot)
+    closedAt slot = Work.closed kind fuel work slot (Work.versionOf work slot)
     trimmed = case kind.runsAs.inFlight of
         Unbounded -> id
         AtMost most -> take (fromIntegral most - length (Work.busy kind work))

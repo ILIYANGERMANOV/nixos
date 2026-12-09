@@ -125,6 +125,7 @@ module State.Run.Work (
     leave,
     unrecorded,
     ready,
+    readyWhen,
     busy,
     tries,
     retryLeft,
@@ -1303,14 +1304,19 @@ and otherwise how many run at once is the lead's call, made by the edges it
 draws.
 -}
 ready :: (Ord i) => Kind w i a s -> [RunId] -> Work i a s n -> [a]
-ready kind asking work =
+ready kind asking work = readyWhen (enabled kind work) kind asking work
+
+-- | 'ready', with each node it waits on freeing it when this holds of it.
+readyWhen ::
+    (Ord i) => (i -> Bool) -> Kind w i a s -> [RunId] -> Work i a s n -> [a]
+readyWhen released kind asking work =
     [ node
     | node <- nodesOf kind work
     , let this = kind.key node
     , not (settledAt kind work this)
     , not (awaited this && finished kind work this)
     , isRight (vacant kind asking this work)
-    , all (enabled kind work) (kind.after node)
+    , all released (kind.after node)
     ]
   where
     awaited this = case settlingAt kind work this of

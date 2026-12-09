@@ -529,6 +529,32 @@ goingOn =
                 ]
         )
     ,
+        ( "shard_reviewed"
+        , \code world -> do
+            _ <- startedIn world ["--flow", "review", "--pr", prUrl]
+            _ <-
+                succeeded
+                    =<< state world ["override", "review_plan", "the sources are gathered"]
+            addRequirements world
+            for_
+                [
+                    [ "shard"
+                    , "add"
+                    , "api"
+                    , "--title"
+                    , "the API"
+                    , "--why"
+                    , "it changes"
+                    , "--assign"
+                    , "src/Api.hs"
+                    ]
+                , ["record", "review_plan.done", "code", "R1,R2"]
+                , ["override", "review_plan", "regroup the requirements"]
+                ]
+                (succeeded <=< state world)
+            fixedAfter world code ["shard", "drop", "api"]
+        )
+    ,
         ( "unknown_finding"
         , \code world -> do
             judging world

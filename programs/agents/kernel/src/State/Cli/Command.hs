@@ -2295,7 +2295,7 @@ explainRefusal g fuel at = \case
                 <> tshow past.cap
                 <> " at the run's Fuel"
             )
-            ( ( Text.unwords ["state record review_plan.done", slot TierSlot]
+            ( ( atStep at reviewPlanDone (recordPlan [])
                     `commented` "with fewer requirement groups after it, and the switches it had"
               )
                 :| [ "state shard drop "
@@ -2707,6 +2707,16 @@ explain g fuel at = \case
                     <> shardIdText (NonEmpty.head waiting)
                         `commented` "each shard that waits on it first, then this one"
                 )
+        Log.ShardReviewed shard sitting ->
+            refused
+                (shardIdText shard)
+                ( "reviewers sit on it: "
+                    <> Text.intercalate ", " (map slotText (toList sitting))
+                    <> ". A shard its reviewers were planted on stays"
+                )
+                ( goOn
+                    `commented` "keep it: a locked reviewer is never dropped, so its shard stays"
+                )
         Log.Unassigned paths ->
             refused
                 "review_plan.done"
@@ -2808,7 +2818,7 @@ explain g fuel at = \case
         refused
             "the requirement groups"
             "a trivial diff at Low is swept alone: no group, no reviewer, you judge every requirement"
-            ( atStep reviewPlanDone (recordPlan [])
+            ( atStep at reviewPlanDone (recordPlan [])
                 `commented` "with the switches it had"
             )
     NotAtFan ->
@@ -2963,7 +2973,6 @@ explain g fuel at = \case
     -- A state's own name, or its name in a scope.
     namesState name state = state == name || ("/" <> name) `Text.isSuffixOf` state
     fanState scoped = stateNameText (qualify scoped.scope (namedState scoped.fan))
-    override state = "state override " <> state <> " " <> slot WhySlot
     -- Likeliest first: its child hands back, its agent ended without one, its child's run cannot go on.
     atWork task gone =
         choose
@@ -3048,6 +3057,7 @@ explain g fuel at = \case
     plan step records it, so a run elsewhere is moved there first. -}
     regroupFix live =
         atStep
+            at
             reviewPlanDone
             ( recordPlan
                 [ Text.intercalate "," (map Requirement.requirementIdText live) | not (null live)
@@ -3057,11 +3067,10 @@ explain g fuel at = \case
                             then "no requirement is live: no group; with the switches it had"
                             else "one group of every live requirement; with the switches it had"
                         )
-    recordPlan groups event =
-        Text.unwords (["state record", eventText event, slot TierSlot] <> groups)
     -- Every finding named decided, at the triage, so a run elsewhere is moved there first.
     decideFix fids =
         atStep
+            at
             triageDone
             ( \event ->
                 Text.unwords
@@ -3072,18 +3081,6 @@ explain g fuel at = \case
                     )
             )
             `commented` "each kept with a severity or dropped with a reason, as the triage step's task says; with the --row and --verdict flags it had"
-    {- The line that records this outcome of a review run's step, at that
-    step: a run elsewhere is moved there first. -}
-    atStep done line =
-        Text.intercalate
-            " && "
-            ([override (stateNameText event.step) | not atIt] <> [line event])
-      where
-        atIt = atStepOf done at
-        event = case at of
-            At place -> qualifyEvent place.scope done
-            Out -> done
-            Exit -> done
     reviewers = ("reviewers " <>) . Text.unwords . map slotText . toList
     -- A reviewer's plan is the kernel's: its fix waits on the review, but a group's reviewer is dropped.
     reviewerRefused = \case
@@ -3271,6 +3268,29 @@ explain g fuel at = \case
                     <> sliceIdText one `commented` "if the plan no longer needs it"
                ]
 
+{- | The line that records this outcome of a review run's step, at that
+step, scoped as the run stands: a run elsewhere is moved there first.
+-}
+atStep :: Node -> EventName -> (EventName -> Text) -> Text
+atStep at done line =
+    Text.intercalate
+        " && "
+        ([override (stateNameText event.step) | not (atStepOf done at)] <> [line event])
+  where
+    event = case at of
+        At place -> qualifyEvent place.scope done
+        Out -> done
+        Exit -> done
+
+-- | The move to this state, outside the graph's edges.
+override :: Text -> Text
+override state = "state override " <> state <> " " <> slot WhySlot
+
+-- | The record of this plan step's outcome at a tier, then its requirement groups.
+recordPlan :: [Text] -> EventName -> Text
+recordPlan groups event =
+    Text.unwords (["state record", eventText event, slot TierSlot] <> groups)
+
 -- | The fix lines, or with none @state next@, saying why.
 orNext :: Text -> [Text] -> NonEmpty Text
 orNext none = fromMaybe (pure (goOn `commented` none)) . nonEmpty
@@ -3368,6 +3388,7 @@ refusalCode =
                 Log.UnknownShard {} -> "unknown_shard"
                 Log.MixedShards -> "mixed_shards"
                 Log.ShardNeeded {} -> "shard_needed"
+                Log.ShardReviewed {} -> "shard_reviewed"
                 Log.Unassigned {} -> "unassigned_files"
                 Log.Unmatched {} -> "unmatched_paths"
                 Log.SeamsLacks {} -> "seams_lacks"

@@ -71,6 +71,7 @@ import State.Review.Log (
  )
 import State.Review.Render (Hunk (..), ReviewView (..))
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
+import State.Review.Slot (Slot (..))
 import State.Run.EventGen (Split (..), genSplitRef, shardId, splitPlan, titled)
 import State.Step.Artifact (Judgement (..), NonBlank)
 import Test.Hspec (Spec, describe, it, shouldBe)
@@ -249,15 +250,22 @@ spec = describe "State.Review.Log" $ do
 
         it "drops a shard once no shard waits on it, and one it lacks as a no-op" $
             let two = plannedAll [planShard "api" ["src"] [], planShard "seams" ["src"] ["api"]]
-             in ( shardDropped (shardId "api") two
+             in ( shardDropped [] (shardId "api") two
                 , Map.keys . (.plan)
-                    <$> (shardDropped (shardId "seams") two >>= shardDropped (shardId "api"))
-                , shardDropped (shardId "ui") two
+                    <$> (shardDropped [] (shardId "seams") two >>= shardDropped [] (shardId "api"))
+                , shardDropped [] (shardId "ui") two
                 )
                     `shouldBe` ( Left (ShardNeeded (shardId "api") (shardId "seams" :| []))
                                , Right []
                                , Right two
                                )
+
+        it "refuses to drop a shard a live reviewer's slot sits on, naming those slots" $
+            let two = plannedAll [planShard "api" ["src"] [], planShard "seams" ["src"] ["api"]]
+                onSeams = Slot (GroupId 1) (Planned (shardId "seams"))
+                onApi = Slot (GroupId 2) (Planned (shardId "api"))
+             in shardDropped [onApi, onSeams] (shardId "seams") two
+                    `shouldBe` Left (ShardReviewed (shardId "seams") (onSeams :| []))
 
         it "law Partition: refused exactly when a file is in no shard, naming each one"
             . hedgehog

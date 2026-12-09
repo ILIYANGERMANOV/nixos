@@ -70,6 +70,7 @@ shard_id_taken
 unknown_shard
 mixed_shards
 shard_needed
+shard_reviewed
 unassigned_files
 unmatched_paths
 seams_lacks

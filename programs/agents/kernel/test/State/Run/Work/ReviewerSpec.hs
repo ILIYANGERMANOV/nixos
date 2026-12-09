@@ -257,6 +257,22 @@ spec = describe "State.Run.Work.Reviewer" $ do
                                , Right [Slot tests seams]
                                )
 
+        it "frees the slots waiting on one whose retries are spent at the Fuel" $
+            let waiting =
+                    planting
+                        [Placed (Locked Tests) api [], Placed (Locked Tests) seams [Slot tests api]]
+                failedTwice =
+                    foldM
+                        ( \work () ->
+                            Work.sent Reviewer.kind Low (Slot tests api) (Revision 1) work
+                                >>= Work.ended Reviewer.kind (Slot tests api) (Revision 1) Failed
+                        )
+                        waiting
+                        [(), ()]
+                sendable fuel = map placedSlot . Reviewer.sendable fuel
+             in ((,) <$> sendable Low <*> sendable Max) <$> failedTwice
+                    `shouldBe` Right ([Slot tests seams], [Slot tests api])
+
         it "sends at most 16 at once, less those running" $
             let twenty = planted (groupsTo 20)
                 running =

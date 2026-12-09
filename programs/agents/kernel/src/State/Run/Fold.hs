@@ -1251,7 +1251,8 @@ applyArm g state n = \case
     -- A review's event is taken at any step: its steps log what their workers did.
     ReviewGathered origin source -> going (inReview (Log.gathered origin source))
     ShardPlanned shard -> going (inReview (Log.planned shard))
-    ShardDropped shard -> going (inReview (Log.shardDropped shard))
+    ShardDropped shard ->
+        going (inReview (Log.shardDropped (Reviewer.liveSlots state.reviewers) shard))
     FileReviewed reviewer shard path -> going (inReview (Log.reviewed reviewer shard path))
     FindingRaised raisedIn finding -> going (inReview (Log.raised raisedIn finding))
     FindingTriaged fid decision -> going (inReview (Log.triaged fid decision))

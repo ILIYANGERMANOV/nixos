@@ -154,6 +154,8 @@ mixed_shards
   fix: state next
 shard_needed
   fix: state shard drop seams  # each shard that waits on it first, then this one
+shard_reviewed
+  fix: state next  # keep it: a locked reviewer is never dropped, so its shard stays
 unassigned_files
   fix: state shard add "<id>" --title "<title>" --why "<why>" --assign 'src/Api.hs'  # a shard assigning them, or drop a shard and add it again with them too
 unmatched_paths
@@ -227,7 +229,7 @@ sql_error
 re_review_left
   fix: state record pick.loop --verdict R2=not-met  # with the same --row flags: a fixer fixes them, then a re_review checks the fix
 reviewers_past_cap
-  fix: state record review_plan.done "<tier>"  # with fewer requirement groups after it, and the switches it had
+  fix: state override review_plan "<why>" && state record review_plan.done "<tier>"  # with fewer requirement groups after it, and the switches it had
   fix: state shard drop "<id>"  # fewer shards, as each takes every lane; then record review_plan.done again
 shard_outside_plan
   fix: state next  # a shard planned later gets no reviewer

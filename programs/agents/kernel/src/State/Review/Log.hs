@@ -129,6 +129,10 @@ data Refusal
       UnknownShard ShardId
     | -- | A shard dropped while these shards wait on it: they are dropped first.
       ShardNeeded ShardId (NonEmpty ShardId)
+    | {- | A shard dropped while these live reviewers' slots sit on it: a
+      locked one is never dropped, so it stays.
+      -}
+      ShardReviewed ShardId (NonEmpty Slot)
     | -- | A plan that leaves these files of the diff, none generated, in no shard.
       Unassigned (NonEmpty Path)
     | -- | A plan assigning these paths, which cover no file of the diff.
@@ -192,14 +196,18 @@ planned shard log'
         any ((== WholeDiff) . (.shard)) (Map.keys log'.coverage)
             || any ((== ThisRound WholeDiff) . (.raisedIn)) log'.found
 
-{- | The shard leaves the plan, refused while another waits on it. Dropping
-one the plan lacks holds already.
+{- | The shard leaves the plan, refused while another waits on it or any of
+these live reviewers' slots sits on it. Dropping one the plan lacks holds
+already.
 -}
-shardDropped :: ShardId -> ReviewLog -> Either Refusal ReviewLog
-shardDropped shard log' =
-    case nonEmpty [other.id | other <- Map.elems log'.plan, shard `elem` other.after] of
-        Just waiting -> Left (ShardNeeded shard waiting)
-        Nothing -> Right log' {plan = Map.delete shard log'.plan}
+shardDropped :: [Slot] -> ShardId -> ReviewLog -> Either Refusal ReviewLog
+shardDropped live shard log' =
+    case ( nonEmpty [other.id | other <- Map.elems log'.plan, shard `elem` other.after]
+         , nonEmpty [slot | slot <- live, slot.shard == Planned shard]
+         ) of
+        (Just waiting, _) -> Left (ShardNeeded shard waiting)
+        (Nothing, Just sitting) -> Left (ShardReviewed shard sitting)
+        (Nothing, Nothing) -> Right log' {plan = Map.delete shard log'.plan}
 
 {- | The laws a plan of shards keeps as its reviewers are planted: every
 file of the diff in some shard, every path assigned covering a file of it,

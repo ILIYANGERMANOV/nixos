@@ -439,6 +439,21 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                ]
                            )
 
+        it "refuses, on a regroup, to drop a shard its planted reviewers sit on" $ \world -> do
+            atShards world
+            _ <- succeeded =<< planShards world
+            _ <-
+                succeeded
+                    =<< state world ["override", "review_plan", "regroup the requirements"]
+            refused <- state world ["shard", "drop", "seams"]
+
+            (refused.code, take 1 refused.err)
+                `shouldBe` ( 2
+                           ,
+                               [ "state shard: seams - reviewers sit on it: blockers@seams, G1@seams. A shard its reviewers were planted on stays"
+                               ]
+                           )
+
     describe "each reviewer's brief" $ do
         let spawn world agent reviewer =
                 hook
