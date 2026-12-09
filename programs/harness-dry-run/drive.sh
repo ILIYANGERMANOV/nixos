@@ -1,10 +1,9 @@
 # shellcheck shell=bash disable=SC2154 # run, harness, max_turns, max_wakes and the token limits are set by harness-dry-run.sh
 # The driver of a flow's root run, such as an engineer, 10x or review run.
-# It starts one `claude -p`
-# session, then, each time a session ends, wakes the run the way a person and
-# CI would, until the root run ends or the wakes run out. A `-p` session ends
-# with its turn, so nothing else would ever wake it. Each session's result JSON
-# is kept under $run/sessions, numbered in order.
+# It starts one `claude -p` session, then, each time a session ends, wakes the
+# run the way a person and CI would, until the root run ends or the wakes run
+# out. A `-p` session ends with its turn, so nothing else would ever wake it.
+# Each session's result JSON is kept under $run/sessions, numbered in order.
 #
 # `claude -p` waits for its background subagents before it exits, so a wake
 # never meets a live child. A drain during live children is forced from

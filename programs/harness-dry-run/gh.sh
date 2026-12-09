@@ -179,21 +179,28 @@ no_fake() {
   exit 1
 }
 
-# A call with a flag the fake does not know. A read of a repo other than
-# $repo answers 404 whatever its output flags, as GitHub answers a repo the
-# world lacks: a reviewer checking an action's pin makes one. A read sends
-# no method flag and no field (gh's -X, -f, -F, --input). Any other has no
-# fake.
+# A call with a flag the fake does not know. An api read answers as
+# unserved_read does, whatever its output flags. A read sends no method flag
+# and no field (gh's -X, -f, -F, --input). Any other has no fake.
 unknown_flag() {
   local word
-  [[ $1 == api && ${2-} == repos/* && $2 != "repos/$repo/"* ]] || no_fake "$@"
+  [[ $1 == api ]] || no_fake "$@"
   for word in "${@:3}"; do
     case "$word" in
       -X* | --method* | -f* | --raw-field* | -F* | --field* | --input*) no_fake "$@" ;;
       *) ;;
     esac
   done
-  http_error 404 "Not Found" '[]'
+  unserved_read "${2-}" "$@"
+}
+
+# An api read of endpoint $1 the fake serves not, then the call. A read of a
+# repo other than $repo answers 404, as GitHub answers a repo the world
+# lacks: a reviewer checking an action's pin makes one. Any other has no fake.
+unserved_read() {
+  [[ $1 != repos/* || $1 == "repos/$repo/"* ]] || http_error 404 "Not Found" '[]'
+  shift
+  no_fake "$@"
 }
 
 wrote() {
@@ -531,8 +538,7 @@ api() {
       ;;
     "GET repos/"*/*/branches) branches ;;
     "GET repos/"*/*/contents) contents ;;
-    "GET repos/$repo/"*) no_fake "$@" ;;
-    "GET repos/"*) http_error 404 "Not Found" '[]' ;;
+    "GET "*) unserved_read "$endpoint" "$@" ;;
     *) no_fake "$@" ;;
   esac
 }

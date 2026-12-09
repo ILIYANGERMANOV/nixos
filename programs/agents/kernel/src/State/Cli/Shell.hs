@@ -720,10 +720,11 @@ selfChecks :: Int
 selfChecks = 2
 
 {- | Why the caller's own report is denied as it hands back, so it rewrites
-it in place: it is a reviewer's whose span a hand-back may still end, its trailers or block do
-not parse ('Attempt.reportError'), and fewer than 'selfChecks' hand-backs of
-its were denied, each counted in its slot ('checkFile'). None for any other
-hand-back, one whose span is not linked yet, or once the checks are spent.
+it in place: it is a reviewer's whose span a hand-back may still end, its
+trailers or block do not parse ('Attempt.reportError'), and fewer than
+'selfChecks' hand-backs of its were denied, each counted in its slot
+('checkFile'). None for any other hand-back, one whose span is not linked
+yet, or once the checks are spent.
 -}
 reportDenied :: (Shell es) => Call -> Text -> Eff es (Maybe Text)
 reportDenied call message =
