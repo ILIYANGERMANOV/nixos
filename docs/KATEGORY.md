@@ -353,6 +353,10 @@ review pipeline must treat it as code under review. OpenCode can skip it with
   - A stop sends no retry waits: its `waits` is always empty.
   - The lead keeps the agent its first message ran as. Switching agents
     later in the TUI does not change its `lead_role`.
+  - A reviewer cannot check its own report. OpenCode has no hand-back tool
+    whose call a hook could deny, and a subagent's end reaches the hooks only
+    as its task result, once it has stopped. The lead's retry is the only
+    way on from a report that does not parse.
 - **`~/.opencode` is always read.** OpenCode has no switch to turn it off.
 - **A writable `.opencode/` costs an npm install.** OpenCode runs
   `npm install @opencode-ai/plugin` in every config dir it can write: a

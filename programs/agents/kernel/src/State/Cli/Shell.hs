@@ -109,7 +109,6 @@ import State.Category.Graph (Node (..), OpenGraph (..), Place (..), atStepOf)
 import State.Category.Step (StateName, stateNameText, stepName)
 import State.Cli.Command (
     Block (..),
-    blockName,
     BriefPart (..),
     Command (..),
     CommandRefusal (..),
@@ -129,6 +128,7 @@ import State.Cli.Command (
     answeredQid,
     anyEvent,
     argvText,
+    blockName,
     explain,
     explainRefusal,
     failureText,
@@ -730,11 +730,14 @@ reportDenied call message =
     slotFor call.session (keyOf call.agent) >>= \case
         Nothing -> pure Nothing
         Just at -> do
-            denied <- maybe 0 (fromMaybe 0 . readMaybe . Text.unpack) <$> FileSystem.readText (checkFile at)
+            denied <-
+                maybe 0 (fromMaybe 0 . readMaybe . Text.unpack)
+                    <$> FileSystem.readText (checkFile at)
             linked <- slotSpan (Just at)
             found <- case (denied < selfChecks, linked) of
                 (True, Just link) ->
-                    either (const Nothing) id
+                    -- A log that does not read checks nothing: the hand-back itself tells why.
+                    fromRight Nothing
                         <$> onLog (\_ run -> ([], Right (reportErrorIn run link))) link.run
                 _ -> pure Nothing
             for found $ \why -> do
@@ -3501,9 +3504,11 @@ heldAlready move =
 both: it logs nothing. A hand-back holds once no worker runs: the recorded
 one's word may differ from this one's, so it names neither. When the
 recorded one was rejected, its reason is given (the slot's latest, from
-'ReviewLog.rejected'), and the lead's way on is the retry @state next@ names.
+'ReviewLog.rejected'), and the lead's way on is the retry @state next@ names,
+told as routine: a lead that reads a kernel fault there stops.
 -}
-reviewerAlready :: Map Review.Slot NonBlank -> Review.Slot -> ReviewerMove -> Plan
+reviewerAlready ::
+    Map Review.Slot NonBlank -> Review.Slot -> ReviewerMove -> Plan
 reviewerAlready rejected reviewer move = case (move, Map.lookup reviewer rejected) of
     (ReviewerSent, _) -> heldAlready (named "spawned")
     (ReviewerHandedBack _ _, Nothing) -> heldAlready (named "has no worker running, its hand-back recorded")
@@ -3512,9 +3517,11 @@ reviewerAlready rejected reviewer move = case (move, Map.lookup reviewer rejecte
             []
             ( \_ _ ->
                 printed
-                    ( named "has no worker running, its last hand-back rejected: "
+                    ( "reviewer "
+                        <> slotText reviewer
+                        <> ": the reviewer's report did not parse; spawn the retry below: "
                         <> Artifact.nonBlankText why
-                        <> "\nspawn the retry state next names, never pipe it again: nothing written\n"
+                        <> "\na retry is routine: spawn it as state next names it, and never pipe this report again: nothing written\n"
                         <> nextLine
                     )
             )
