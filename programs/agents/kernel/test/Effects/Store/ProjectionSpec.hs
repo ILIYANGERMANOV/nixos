@@ -941,7 +941,7 @@ reviewRun =
                , raised
                     ui
                     "1.blockers.1"
-                    (Review.AtLine mainHs (Review.line 3))
+                    (Review.atLine mainHs (Review.line 3))
                     Review.Major
                , FindingTriaged (Review.findingId "1.blockers.1") (Review.Kept Review.Minor)
                , FindingTriaged (Review.findingId "1.blockers.1") (Review.Kept Review.Blocker)
@@ -969,7 +969,7 @@ earlier one, under each call the lead can make, and none.
 loggedFindings :: [Log.Logged]
 loggedFindings =
     [ Log.Logged (aFinding location) raisedIn triage
-    | location <- [Review.InFile mainHs, Review.AtLine mainHs (Review.line 3)]
+    | location <- [Review.InFile mainHs, Review.atLine mainHs (Review.line 3)]
     , raisedIn <- [Log.ThisRound Log.WholeDiff, Log.PostedIn (Review.round' 2)]
     , triage <-
         [ Log.Untriaged
@@ -1257,7 +1257,7 @@ refusals =
     findingOf =
         findingInsert run
             . Log.Logged
-                (aFinding (Review.AtLine mainHs (Review.line 3)))
+                (aFinding (Review.atLine mainHs (Review.line 3)))
                 (Log.ThisRound Log.WholeDiff)
     kept = Log.Triaged (Review.Kept Review.Minor)
     dropped = Log.Triaged (Review.Dropped Review.Fixed)

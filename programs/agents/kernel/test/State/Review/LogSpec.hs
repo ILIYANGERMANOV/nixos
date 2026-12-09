@@ -25,6 +25,7 @@ import State.Review.Finding (
     Path,
     Round,
     Severity (..),
+    atLine,
     pathText,
     roundNumber,
  )
@@ -671,7 +672,7 @@ spec = describe "State.Review.Log" $ do
     raise finding = either (error . show) id . raised (ThisRound WholeDiff) finding
     posted finding = either (error . show) id . raised (PostedIn (round' 2)) finding
     decide finding decision = either (error . show) id . triaged finding.id decision
-    resets = findingAt "1.blockers.1" (AtLine limiter (line 42)) Major
+    resets = findingAt "1.blockers.1" (atLine limiter (line 42)) Major
     leaks = findingAt "1.G1.1" (InFile (path "src/Pool.hs")) Major
     -- Two shards that both assign src/Ui.hs.
     twoShards =

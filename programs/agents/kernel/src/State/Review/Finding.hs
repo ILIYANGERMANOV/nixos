@@ -29,10 +29,19 @@ module State.Review.Finding (
     Path,
     pathText,
     parsePath,
+    Lines,
+    spanning,
+    oneLine,
+    linesStart,
+    linesEnd,
+    rangeEnd,
+    linesText,
     Location (..),
+    atLine,
     locationPath,
     locationText,
     parseLocation,
+    readLocation,
     FindingId (..),
     findingIdText,
     parseFindingId,
@@ -182,26 +191,93 @@ parsePath raw
   where
     unfit c = isSpace c || breaksLine c || c `elem` [':', '`', '<']
 
--- | Where a finding sits: a whole file, or one line of it.
-data Location = InFile Path | AtLine Path Line
+{- | The lines from a start to an end, both in: one line when the two are the
+same, as a SARIF region and a GitHub review comment's optional @start_line@
+model it. Built by 'spanning' and 'oneLine' alone, so the start is never
+past the end.
+-}
+data Lines = Lines Line Line
     deriving stock (Eq, Show)
 
--- | @path@ or @path:line@.
+-- | The lines between these two, in either order.
+spanning :: Line -> Line -> Lines
+spanning a b = Lines (min a b) (max a b)
+
+oneLine :: Line -> Lines
+oneLine line = Lines line line
+
+linesStart :: Lines -> Line
+linesStart (Lines start _) = start
+
+linesEnd :: Lines -> Line
+linesEnd (Lines _ end) = end
+
+-- | The end line when the lines are more than one, else nothing.
+rangeEnd :: Lines -> Maybe Line
+rangeEnd (Lines start end)
+    | start < end = Just end
+    | otherwise = Nothing
+
+-- | @N@, or @N-M@ for more than one line, with an ASCII hyphen as GNU's error format writes it.
+linesText :: Lines -> Text
+linesText lines' =
+    lineText (linesStart lines') <> foldMap (("-" <>) . lineText) (rangeEnd lines')
+
+-- | Where a finding sits: a whole file, or lines of it.
+data Location = InFile Path | AtLines Path Lines
+    deriving stock (Eq, Show)
+
+-- | One line of a file.
+atLine :: Path -> Line -> Location
+atLine path = AtLines path . oneLine
+
+-- | @path@, @path:line@ or @path:start-end@.
 locationText :: Location -> Text
 locationText = \case
     InFile path -> pathText path
-    AtLine path line -> pathText path <> ":" <> lineText line
+    AtLines path lines' -> pathText path <> ":" <> linesText lines'
 
--- | The file a finding sits in, whether at a line or not.
+-- | The file a finding sits in, whether at lines or not.
 locationPath :: Location -> Path
 locationPath = \case
     InFile path -> path
-    AtLine path _ -> path
+    AtLines path _ -> path
 
+{- | Strict, as the log stores a location: @path@ or @path:line@, one line.
+'readLocation' reads what a reviewer writes.
+-}
 parseLocation :: Text -> Maybe Location
 parseLocation raw = case Text.breakOnEnd ":" raw of
     ("", _) -> InFile <$> parsePath raw
-    (pathColon, line) -> AtLine <$> parsePath (Text.dropEnd 1 pathColon) <*> parseLine line
+    (pathColon, line) -> atLine <$> parsePath (Text.dropEnd 1 pathColon) <*> parseLine line
+
+{- | Lenient, as reviewers cite a place: @path:N@, @path:N-M@, @path:N–M@ (an
+en dash), GitHub's @path#LN@ and @path#LN-LM@, in backticks or not, the
+ends in either order. A path with lines it cannot read, @path:0@ or
+@path:12:5@, still reads as the whole file, so a finding is never lost to
+its lines: only text with no path reads as nothing.
+-}
+readLocation :: Text -> Maybe Location
+readLocation raw = case Text.breakOn ":" bare of
+    (written, "") -> anchored written
+    (written, colonLines) -> do
+        path <- parsePath written
+        pure (maybe (InFile path) (AtLines path) (readLines (Text.drop 1 colonLines)))
+  where
+    bare = Text.dropAround (== '`') (Text.strip raw)
+    -- A @#@ is legal in a path, so only lines GitHub's way after it split one off.
+    anchored written = case Text.breakOnEnd "#L" written of
+        ("", _) -> InFile <$> parsePath written
+        (pathAnchor, anchor) -> case readLines (Text.replace "-L" "-" anchor) of
+            Just lines' -> (`AtLines` lines') <$> parsePath (Text.dropEnd 2 pathAnchor)
+            Nothing -> InFile <$> parsePath written
+
+-- | @N@, or two ends joined by a hyphen or an en dash, in either order.
+readLines :: Text -> Maybe Lines
+readLines raw = case Text.split (`elem` ['-', '–']) raw of
+    [one] -> oneLine <$> parseLine one
+    [a, b] -> spanning <$> parseLine a <*> parseLine b
+    _ -> Nothing
 
 {- | A finding's id across the whole review: the round it was raised in, its
 reviewer and its number there. Spelled @<round>.<reviewer>.<n>@, @2.blockers.1@.

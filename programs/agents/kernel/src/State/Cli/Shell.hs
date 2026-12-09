@@ -400,7 +400,7 @@ import State.Run.Fold (
     replay,
  )
 import State.Run.Fold qualified as Fold
-import State.Run.Gap (Evidence (..), GapArea (..))
+import State.Run.Gap (Evidence (..))
 import State.Run.Gap qualified as Gap
 import State.Run.Id (
     EventRef (..),
@@ -960,8 +960,8 @@ ends that reviewer's worker as the kernel settles it ('reviewerTold'), with
 the events its block adds first, and keeps the text on the event. One the
 hook or the lead recorded already logs nothing.
 -}
-reviewerHandback :: Stamp -> Loaded -> Review.Slot -> Text -> Plan
-reviewerHandback stamp run reviewer message
+reviewerHandback :: Stamp -> Loaded -> AgentRole -> Review.Slot -> Text -> Plan
+reviewerHandback stamp run role reviewer message
     | Reviewer.holds (Fold.fuelOf run.state) reviewer move run.state.reviewers =
         reviewerAlready reviewer move
     | otherwise =
@@ -969,22 +969,27 @@ reviewerHandback stamp run reviewer message
             (added <> [ReviewerMoved reviewer move])
             (\_ new -> printed (recordedLines new))
   where
-    (added, told') = reviewerTold stamp run reviewer message
+    (added, told') = reviewerTold stamp run role reviewer message
     move = ReviewerHandedBack told' (Just message)
 
-{- | What a reviewer's hand-back tells, and the events its block adds, which
-the run takes ('Attempt.settleAttempt'): rejected, adding none, when it is
-malformed or the run refuses its events. A slot the plan lacks is told by
-its token, as any hand-back is: the work graph refuses or ignores its end.
+{- | What a reviewer's hand-back tells, and the events it adds, which the run
+takes ('Attempt.settleAttempt'): its block's, less the finding bullets it
+could not read, which the told keeps; none when it is malformed or the run
+refuses its events, so rejected. Its @Gap:@ lines log however it settles,
+met at the step the run is at. A slot the plan lacks is told by its token,
+as any hand-back is: the work graph refuses or ignores its end.
 -}
-reviewerTold :: Stamp -> Loaded -> Review.Slot -> Text -> ([Event], Event.Told)
-reviewerTold stamp run reviewer message =
+reviewerTold ::
+    Stamp -> Loaded -> AgentRole -> Review.Slot -> Text -> ([Event], Event.Told)
+reviewerTold stamp run role reviewer message =
     case Attempt.attemptCtx run.state.review run.state.reviewers reviewer of
         Nothing -> ([], Event.Told (handbackWord (tokenOf message)))
-        Just ctx -> case Attempt.settleAttempt ctx refusal message of
-            Attempt.Accepted added word -> (added, Event.Told word)
-            Attempt.Refused why -> ([], Event.Rejected why)
+        Just ctx -> case Attempt.settleAttempt ctx here role refusal message of
+            (gaps, Attempt.Accepted added word dropped) ->
+                (added <> gaps, maybe (Event.Told word) (Event.Trimmed word) (nonEmpty dropped))
+            (gaps, Attempt.Refused why) -> (gaps, Event.Rejected why)
   where
+    here = Handback.stepArea (askedAt run.state)
     refusal added = case commit stamp run (map (Cli,) added) of
         Right _ -> Nothing
         Left refused' ->
@@ -1686,7 +1691,7 @@ runAnswer steps call found want = case want of
                 -- A reviewer's hand-back is settled first ('reviewerTold'), any other's told by its token.
                 (added, spanEnding) = case ownLink >>= Fold.spanReviewer run.state . (.spanId) of
                     Just slot ->
-                        (`WithHandback` message) <$> reviewerTold stamp run slot message
+                        (`WithHandback` message) <$> reviewerTold stamp run role slot message
                     Nothing -> ([], endingOf message)
                 -- Its span ends with its hand-back, in one write: a refused hand-back ends none.
                 ended =
@@ -2031,7 +2036,7 @@ execute steps = \case
                                 run
                                 ( unlogged $ case worked of
                                     Just (WorkedReviewer reviewer) ->
-                                        Right (reviewerHandback stamp run reviewer message)
+                                        Right (reviewerHandback stamp run role reviewer message)
                                     Just (WorkedSlice slice) -> workerHandback (Just slice)
                                     Nothing -> workerHandback Nothing
                                 )
@@ -3941,7 +3946,7 @@ namedEvent g state reviewed judged worktreeHead n = \case
         Right
             ( Gapped
                 ( Gap.filed
-                    (GapArea (Ask.flattened (stateNameText (askedAt state))))
+                    (Handback.stepArea (askedAt state))
                     (Role.role (runFlowName state.start.flow)).name
                     gap
                 )

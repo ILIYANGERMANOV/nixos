@@ -52,12 +52,13 @@ import State.Review.Finding (
     Severity,
     lane,
     lineNumber,
+    linesEnd,
     locationText,
     mergeVerdict,
     origin,
-    parseLocation,
     parseMarker,
     pathText,
+    readLocation,
     renderMarker,
     roundText,
     severityText,
@@ -159,8 +160,8 @@ GitHub refuse the whole review.
 -}
 placement :: Hunks -> Round -> Finding FindingId -> Placement
 placement hunks current finding = case (origin current finding.id, finding.location) of
-    (ThisRound, AtLine path line)
-        | inHunks hunks path line -> Inline path line
+    (ThisRound, AtLines path lines')
+        | inHunks hunks path (linesEnd lines') -> Inline path (linesEnd lines')
     _ -> InSummary
 
 inHunks :: Hunks -> Path -> Line -> Bool
@@ -298,7 +299,7 @@ parseBullet fid posted line = do
     let (spaced, at) = Text.breakOnEnd " `" shown
     titled <- Text.stripSuffix " `" spaced >>= again
     title <- unescapeReviewerText titled
-    location <- parseLocation at
+    location <- readLocation at
     pure PostedBullet {id = fid, posted, severity, title, location}
   where
     again = case origin posted fid of

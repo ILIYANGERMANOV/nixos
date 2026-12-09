@@ -54,8 +54,13 @@ review_group:  lane@api     lane@ui     (waits)       <- in parallel
   its Coverage, Findings and Requirements blocks. The kernel parses them
   into the files it read, its findings and its requirement verdicts
   ([`Review/Handback.hs`](../../programs/agents/kernel/src/State/Review/Handback.hs)).
-  A block that does not parse fails the attempt, which is retried. A slot
-  that left files unread gets a successor told which ones.
+  A finding's place reads leniently: `path:N`, a range `path:N-M`, a
+  GitHub anchor or backticks, and a path whose lines do not read is the
+  whole file. A finding bullet that still reads as none is dropped and
+  kept as written on the attempt's end; the others stand. A block whose
+  structure does not parse fails the attempt, which is retried. Its `Gap:`
+  lines are logged however it settles. A slot that left files unread gets
+  a successor told which ones.
 - **One risk block.** The engineer's `derisk` and the review's gather share
   [`risk`](../../programs/agents/kernel/src/State/Flow/Block.hs): a
   skeptic's pre-mortem first, then researchers, at half the gathering's
@@ -83,6 +88,7 @@ review_group:  lane@api     lane@ui     (waits)       <- in parallel
 | Locked | no sequence of operations drops a locked reviewer once planted | `ReviewerSpec.hs` |
 | Pure packet | the same log gives a seams slot the same packet | golden `test/State/Review/PacketSpec.hs` |
 | Verdict | the merge verdict is a join: the worst kept severity sets it | `test/State/Review/FindingSpec.hs` |
+| Partial accept | every finding bullet is kept as a finding or dropped as written, never both, never lost | `test/State/Review/HandbackSpec.hs` |
 | Antichain | slots with no edge run at once; seams starts after they end | the end-to-end test in `programs/pr-review/test_post.py` |
 
 Test paths are under `programs/agents/kernel/` unless named in full.
@@ -103,6 +109,9 @@ Test paths are under `programs/agents/kernel/` unless named in full.
   file.
 - **The lead logs findings from the hand-backs.** Rejected: it spends the
   lead's tokens and can drift from what was handed back.
+- **Refuse the whole hand-back for one bad finding.** Rejected: one bad
+  citation lost every finding of the attempt, and its retry redid the
+  whole slot.
 - **Read hooks as coverage proof.** Rejected for now: a subagent's hooks
   may not fire, and a shell read bypasses them. Coverage is the
   reviewer's claim.

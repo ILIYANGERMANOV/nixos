@@ -41,6 +41,7 @@ import State.Review.Finding (
     findingIdText,
     lane,
     lineNumber,
+    linesStart,
     pathText,
     roundNumber,
     severityName,
@@ -117,7 +118,8 @@ findingInsert run logged =
         PostedIn round' -> (Nothing, Just round')
     (path, line) = case finding.location of
         InFile p -> (p, Nothing)
-        AtLine p l -> (p, Just l)
+        -- The start line alone: a derived store, and nothing reads a range's end from it.
+        AtLines p ls -> (p, Just (linesStart ls))
     (decision, kept, dropped) = case logged.triage of
         Untriaged -> (Nothing, Nothing, Nothing)
         Triaged d@(Kept severity) -> (Just d, Just severity, Nothing)

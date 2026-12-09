@@ -1,6 +1,7 @@
 -- | The review domain's laws: the merge verdict's join and the text codecs' round trips.
 module State.Review.FindingSpec (spec) where
 
+import Data.Maybe (isNothing)
 import Data.Text qualified as Text
 import Hedgehog (Gen, assert, forAll, tripping, (===))
 import Hedgehog.Gen qualified as Gen
@@ -14,9 +15,13 @@ import State.Review.Finding (
     Origin (..),
     Path,
     Severity (..),
+    atLine,
     findingIdText,
     fingerprint,
     fingerprintText,
+    lineText,
+    linesEnd,
+    linesStart,
     locationPath,
     locationText,
     mergeVerdict,
@@ -30,14 +35,18 @@ import State.Review.Finding (
     parseRound,
     parseSeverity,
     pathText,
+    rangeEnd,
+    readLocation,
     renderMarker,
     roundFrom,
     roundText,
     severityText,
+    spanning,
  )
 import State.Review.FindingGen (
     genFinding,
     genFindingId,
+    genLine,
     genLocation,
     genMarker,
     genMergeVerdict,
@@ -120,12 +129,65 @@ spec = describe "State.Review.Finding" $ do
             map parseFindingNo ["0", "01"] `shouldBe` [Nothing, Nothing]
             map parseLine ["0", "01"] `shouldBe` [Nothing, Nothing]
 
-        it "reads a location back" . hedgehog $ do
+        it "reads a location back leniently, a range included" . hedgehog $ do
             location <- forAll genLocation
+            tripping location locationText readLocation
+
+        it "reads a location of one line or none back strictly" . hedgehog $ do
+            location <- forAll (Gen.filter oneLineAtMost genLocation)
             tripping location locationText parseLocation
 
         it "reads a path with no line as the whole file" $
             fmap locationText (parseLocation "src/a.ts") `shouldBe` Just "src/a.ts"
+
+        it "spans the same lines whichever end comes first" . hedgehog $ do
+            (a, b) <- forAll ((,) <$> genLine <*> genLine)
+            spanning a b === spanning b a
+
+        it "reads each way a reviewer spells a place as the one it means" . hedgehog $ do
+            location <- forAll genLocation
+            spelled <- forAll (Gen.element (spellings location))
+            readLocation spelled === Just location
+
+        it "reads a reviewer's place leniently" $
+            map
+                (fmap locationText . readLocation)
+                [ "a.ts:64-72"
+                , "a.ts:72-64"
+                , "a.ts:4-4"
+                , "a.ts:64–72"
+                , "a.ts#L64-L72"
+                , "a.ts#L64-72"
+                , "a.ts#L7"
+                , "`a.ts:7`"
+                , "a#b.ts"
+                , "a.ts:0"
+                , "a.ts:x"
+                , "a.ts:12:5"
+                , "a.ts:3-"
+                , "a.ts:"
+                ]
+                `shouldBe` map
+                    Just
+                    [ "a.ts:64-72"
+                    , "a.ts:64-72"
+                    , "a.ts:4"
+                    , "a.ts:64-72"
+                    , "a.ts:64-72"
+                    , "a.ts:64-72"
+                    , "a.ts:7"
+                    , "a.ts:7"
+                    , "a#b.ts"
+                    , "a.ts"
+                    , "a.ts"
+                    , "a.ts"
+                    , "a.ts"
+                    , "a.ts"
+                    ]
+
+        it "reads no place from text with no path" $
+            map readLocation [":3", "", "``", "#L3", "a b:3"]
+                `shouldBe` [Nothing, Nothing, Nothing, Nothing, Nothing]
 
         it "refuses a path that is empty or holds a space or a colon" $
             map (fmap pathText . parsePath) ["", "a b", "a:b", "a\x2028"]
@@ -213,7 +275,7 @@ spec = describe "State.Review.Finding" $ do
         it "is the SHA-256 of path, rule and folded title joined by NUL, frozen as v1" $
             fingerprintText
                 ( fingerprint
-                    (findingAt "2.G3.1" (AtLine (path "src/a.ts") (line 4)) Major)
+                    (findingAt "2.G3.1" (atLine (path "src/a.ts") (line 4)) Major)
                         { title = text "  Leaks   the KEY "
                         }
                 )
@@ -252,4 +314,30 @@ respelled title = do
 atPath :: Path -> Location -> Location
 atPath to = \case
     InFile _ -> InFile to
-    AtLine _ n -> AtLine to n
+    AtLines _ lines' -> AtLines to lines'
+
+-- | A whole file, or one line of it: what the strict reader takes.
+oneLineAtMost :: Location -> Bool
+oneLineAtMost = \case
+    InFile _ -> True
+    AtLines _ lines' -> isNothing (rangeEnd lines')
+
+{- | The ways a reviewer writes a place: as the kernel spells it, in
+backticks, with an en dash, the ends swapped, or as a GitHub anchor.
+-}
+spellings :: Location -> [Text.Text]
+spellings location = case location of
+    InFile path' -> [pathText path', "`" <> pathText path' <> "`"]
+    AtLines path' lines' ->
+        [ locationText location
+        , "`" <> locationText location <> "`"
+        , pathText path' <> ":" <> joined "–" start end
+        , pathText path' <> ":" <> joined "-" end start
+        , pathText path' <> "#L" <> joined "-L" start end
+        ]
+      where
+        start = lineText (linesStart lines')
+        end = lineText (linesEnd lines')
+        joined dash a b
+            | a == b = a
+            | otherwise = a <> dash <> b
