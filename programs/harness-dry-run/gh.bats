@@ -575,6 +575,31 @@ origin() {
   [ "$output" = "$(origin rev-parse a~1)"$'\ta\n'"$(origin rev-parse a)"$'\tmore a' ]
 }
 
+@test "api pulls files lists the PR's files from its base in GitHub's REST shape, a read" {
+  echo old >b.txt
+  git add b.txt
+  git commit -q -m b
+  pr_adding a
+  git rm -q b.txt
+  git commit -q -m "drop b"
+  git push -q origin a
+  : >"$HARNESS_DRY_RUN_GH_STATE/writes.log"
+
+  run gh api repos/harness-dry-run/toy/pulls/1/files --paginate \
+    --jq '.[] | [.filename, .status, .additions, .deletions, .changes, .patch] | @json'
+
+  [ "$status" -eq 0 ]
+  [ "$output" = '["a.txt","added",1,0,1,"@@ -0,0 +1 @@\n+a"]'$'\n''["b.txt","removed",0,1,1,"@@ -1 +0,0 @@\n-old"]' ]
+  [ ! -s "$HARNESS_DRY_RUN_GH_STATE/writes.log" ]
+}
+
+@test "api pulls files of an unknown PR is not found, as gh words it" {
+  run --separate-stderr gh api 'repos/harness-dry-run/toy/pulls/9/files?per_page=100'
+
+  [ "$status" -eq 1 ]
+  [ "$stderr" = 'gh: Not Found (HTTP 404)' ]
+}
+
 @test "api check-runs on the base's head has one green run" {
   git push -q origin HEAD:main
 

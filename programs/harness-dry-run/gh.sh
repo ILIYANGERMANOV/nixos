@@ -16,7 +16,7 @@
 # origin.git as GitHub does. `pr review --approve` is refused, as GitHub
 # refuses an author's self-approval, unless HARNESS_DRY_RUN_AS_OWNER=1 says
 # the repo's owner calls. `api` answers a compare, a commit's check-runs, a
-# PR's commits, the branches and the default branch's root contents, all GET.
+# PR's commits and files, the branches and the default branch's root contents, all GET.
 # It also lists a PR's reviews, and creates one by a POST of the JSON body
 # --input names, as github-actions[bot]: a create-review's comments become
 # review threads. A seeded file review-422 in the state dir fails the next
@@ -527,6 +527,10 @@ api() {
       resolve_pr
       pr_commits
       ;;
+    "GET repos/"*/*/pulls/*/files | "GET repos/"*/*/pulls/*/files\?*)
+      rest_pr "${endpoint%%\?*}" /files
+      pr_files
+      ;;
     "GET repos/"*/*/pulls/*/reviews)
       rest_pr "$endpoint" /reviews
       reviews
@@ -764,6 +768,31 @@ pr_commits() {
   done
   commits=$(jq -s -c . <<<"${out[*]-}")
   print "$commits"
+}
+
+# PR $pr's files from the merge base of its base and its head, as GitHub's
+# REST lists them: each path, its status, its line counts and its hunks. A
+# rename lists as a removal and an addition: the fake detects none.
+pr_files() {
+  local base oid range changed status path counts added deleted patch files out=()
+  base=$(jq -r .baseRefName "$pr")
+  oid=$(pr_head "$pr")
+  range="refs/heads/$base...$oid"
+  changed=$(git --git-dir="$origin" diff --no-renames --name-status "$range")
+  while IFS=$'\t' read -r status path; do
+    # An empty diff reads as one empty line.
+    [[ -n $path ]] || continue
+    counts=$(git --git-dir="$origin" diff --no-renames --numstat "$range" -- "$path")
+    read -r added deleted _ <<<"$counts"
+    patch=$(git --git-dir="$origin" diff --no-renames "$range" -- "$path" | sed -n '/^@@/,$p')
+    out+=("$(jq -n -c --arg f "$path" --arg s "$status" --arg a "$added" --arg d "$deleted" --arg p "$patch" \
+      '{A: "added", D: "removed", M: "modified", T: "changed"} as $word
+        # A binary file counts "-" lines, as git does: GitHub counts it 0.
+        | ($a | tonumber? // 0) as $a | ($d | tonumber? // 0) as $d
+        | {filename: $f, status: $word[$s], additions: $a, deletions: $d, changes: ($a + $d), patch: $p}')")
+  done <<<"$changed"
+  files=$(jq -s -c . <<<"${out[*]-}")
+  print "$files"
 }
 
 # The root of main, as GitHub lists a directory: blobs are files, trees dirs.
