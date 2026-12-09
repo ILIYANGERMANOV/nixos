@@ -19,6 +19,7 @@ import Data.List (isSuffixOf, sort)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust, mapMaybe)
 import Data.Payload.Upcast (shipped)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8)
@@ -3341,7 +3342,10 @@ spec = describe "the state binary" $ do
 
             it "prints a reviewer's hand-back block the kernel reads back" $ \repo -> do
                 block <- succeeded =<< state bin repo ["render", "review-handback"]
-                parseBlock (Map.keysSet exampleBlock.requirements) (Text.unlines block)
+                parseBlock
+                    (Set.fromList exampleBlock.coverage)
+                    (Map.keysSet exampleBlock.requirements)
+                    (Text.unlines block)
                     `shouldBe` Right exampleBlock
 
             it "ends an engineer's brief with the line that starts its run under this one" $ \repo -> do

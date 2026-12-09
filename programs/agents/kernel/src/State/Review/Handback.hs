@@ -7,12 +7,15 @@ module State.Review.Handback (
     BlockError (..),
     Section (..),
     parseBlock,
+    renderBlockError,
     renderBlock,
     renderFinding,
     exampleBlock,
 ) where
 
-import Data.Char (isDigit, isSpace)
+import Control.Monad (guard)
+import Data.Char (isAlphaNum, isDigit, isLetter, isSpace)
+import Data.List (find)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
@@ -36,6 +39,7 @@ import State.Review.Finding (
     findingNoFrom,
     findingNoText,
     lineFrom,
+    locationPath,
     locationText,
     parseFindingNo,
     parseLocation,
@@ -80,31 +84,64 @@ data BlockError
 data Section = Coverage | Findings | Requirements
     deriving stock (Eq, Show, Enum, Bounded)
 
-{- | The block in a hand-back, given the requirements the reviewer's slot
-lists. It tolerates what reviewers write around it:
+{- | The block in a hand-back, given the diff's files and the requirements
+the reviewer's slot lists. It tolerates what reviewers write around it:
 
 * Lines before @## Coverage@, line 1 and an opening code fence among them,
   are skipped, and so are blank lines.
+* A code fence line under Findings is skipped, so @## Requirements@ after
+  a closing fence still reads.
+* A finding header may be a CommonMark bullet, @- F1@, @* F1@ or @+ F1@, or
+  bold, @**F1**@.
+* A path loses git's @a/@ or @b/@ diff prefix, unless the path as written
+  is a diff file.
 * Under Findings or Requirements, an unindented line that opens with no
-  @F<k>@ or @R<n>@ ends the block: a closing code fence, or the trailers,
-  which so never join a finding.
+  @F<k>@ or @R<n>@ ends the block: the trailers, which so never join a
+  finding. A line after it that still looks like a finding header,
+  @1. F2@ or @### F2@, is refused, so no finding drops silently.
 * @none@, or no line at all, under Findings is a clean review.
 * With no requirement listed, the Requirements section is ignored, present
   or not. With some listed, each must have its verdict, and no other may.
 -}
-parseBlock :: Set RequirementId -> Text -> Either BlockError ReviewBlock
-parseBlock listed raw = do
+parseBlock ::
+    Set Path -> Set RequirementId -> Text -> Either BlockError ReviewBlock
+parseBlock diffFiles listed raw = do
     afterCoverage <- under Coverage (map Text.stripEnd (Text.lines raw))
     let (coverageLines, atFindings) = break (heading Findings) afterCoverage
     afterFindings <- under Findings atFindings
     coverage <- traverse coveragePath (filter (not . Text.null) coverageLines)
-    (findings, afterList) <- findingsIn afterFindings
+    (written, afterList) <- findingsIn afterFindings
+    maybe
+        (Right ())
+        (Left . MalformedLine Findings)
+        (find looksLikeFinding afterList)
+    let findings = map (\f -> f {location = onPath (unprefixed diffFiles) f.location}) written
     maybe (Right ()) (Left . RepeatedFinding) (firstRepeated (map (.id) findings))
     maybe (Right ()) Left (listToMaybe (mapMaybe (outside coverage) findings))
     requirements <- requirementsIn listed afterList
     pure ReviewBlock {coverage, findings, requirements}
   where
-    coveragePath line = maybe (Left (MalformedLine Coverage line)) Right (parsePath line)
+    coveragePath line =
+        maybe
+            (Left (MalformedLine Coverage line))
+            (Right . unprefixed diffFiles)
+            (parsePath line)
+    onPath f = \case
+        InFile file -> InFile (f file)
+        AtLine file line -> AtLine (f file) line
+
+{- | The path without git's @a/@ or @b/@ diff prefix, unless the path as
+written is a diff file. Two traps: a file under a real top-level @a/@ or
+@b/@ directory that is not in the diff still loses its first directory, and
+the prefixes git writes under @diff.mnemonicPrefix@ (@i/@, @w/@, @c/@, @o/@)
+or a custom @diff.srcPrefix@ are kept. A @diff.noPrefix@ path needs no strip.
+-}
+unprefixed :: Set Path -> Path -> Path
+unprefixed diffFiles written
+    | Set.member written diffFiles = written
+    | otherwise = fromMaybe written (listToMaybe (mapMaybe stripped ["a/", "b/"]))
+  where
+    stripped prefix = Text.stripPrefix prefix (pathText written) >>= parsePath
 
 -- | The lines after a section's first heading.
 under :: Section -> [Text] -> Either BlockError [Text]
@@ -127,31 +164,55 @@ outside coverage finding
     | path `elem` coverage = Nothing
     | otherwise = Just (OutsideCoverage finding.id path)
   where
-    path = case finding.location of
-        InFile file -> file
-        AtLine file _ -> file
+    path = locationPath finding.location
 
 -- | The findings up to the first line that is not one, and the lines after them.
 findingsIn :: [Text] -> Either BlockError ([Finding FindingNo], [Text])
 findingsIn = \case
     [] -> Right ([], [])
     line : rest
-        | Text.null line || isNone line -> findingsIn rest
+        | Text.null line || isNone line || fence line -> findingsIn rest
         | indented line -> Left (MalformedLine Findings line)
-        | numbered 'F' line -> do
+        | Just header <- findingHeader line -> do
             let (body, after) = span (\l -> Text.null l || indented l) rest
-            finding <- findingOf line (filter (not . Text.null) (map Text.strip body))
+            finding <-
+                findingOf line header (filter (not . Text.null) (map Text.strip body))
             (others, left) <- findingsIn after
             pure (finding : others, left)
         | otherwise -> Right ([], line : rest)
 
+{- | The header as @F<k> ...@, from @F1@, a CommonMark bullet (@- F1@,
+@* F1@, @+ F1@) or bold (@**F1**@).
+-}
+findingHeader :: Text -> Maybe Text
+findingHeader line = do
+    let unbulleted =
+            maybe
+                line
+                Text.stripStart
+                (listToMaybe (mapMaybe (`Text.stripPrefix` line) ["- ", "* ", "+ "]))
+        (k, afterK) = word unbulleted
+        header =
+            maybe unbulleted (<> afterK) (Text.stripPrefix "**" k >>= Text.stripSuffix "**")
+    guard (numbered 'F' header)
+    pure header
+
+{- | A line a reviewer meant as a finding header: its first word with a
+letter, markup around it trimmed, is @F<k>@ in any case. @1. F1@, @### F1@,
+@`F1`@ and @f1@ all are.
+-}
+looksLikeFinding :: Text -> Bool
+looksLikeFinding line = case filter (Text.any isLetter) (Text.words line) of
+    first : _ -> numbered 'F' (Text.toUpper (Text.dropAround (not . isAlphaNum) first))
+    [] -> False
+
 {- | One finding from its header, @F<k> <place> <Severity> <title>@, and its
 indented lines: the why, then the @Fix:@ line. A further line goes on with
-the one above it.
+the one above it. The line as written goes into a refusal.
 -}
-findingOf :: Text -> [Text] -> Either BlockError (Finding FindingNo)
-findingOf header body = case headerOf of
-    Nothing -> Left (MalformedLine Findings header)
+findingOf :: Text -> Text -> [Text] -> Either BlockError (Finding FindingNo)
+findingOf written header body = case headerOf of
+    Nothing -> Left (MalformedLine Findings written)
     Just (no, location, severity, title) -> maybe (Left (IncompleteFinding no)) Right $ do
         why <- joined whyLines
         fix <- case fixLines of
@@ -240,6 +301,10 @@ numbered letter line = case Text.uncons (fst (word line)) of
 indented :: Text -> Bool
 indented = maybe False (isSpace . fst) . Text.uncons
 
+-- | A CommonMark code fence line, opening or closing: three backticks or tildes.
+fence :: Text -> Bool
+fence line = any (`Text.isPrefixOf` line) ["```", "~~~"]
+
 isNone :: Text -> Bool
 isNone line = Text.toLower line == "none"
 
@@ -251,6 +316,56 @@ firstRepeated = go Set.empty
         x : rest
             | Set.member x seen -> Just x
             | otherwise -> go (Set.insert x seen) rest
+
+-- | What a reviewer reads on its retry: what is wrong, then the shape to write.
+renderBlockError :: BlockError -> Text
+renderBlockError = \case
+    MissingSection section ->
+        "The block has no " <> code (headingText section) <> " line. " <> shape section
+    MalformedLine section line ->
+        "This line under "
+            <> code (headingText section)
+            <> " does not fit: \""
+            <> line
+            <> "\". "
+            <> shape section
+    IncompleteFinding no ->
+        "Finding "
+            <> localId no
+            <> " has no why or no `Fix:` line. Indent both under its header, the why first."
+    RepeatedFinding no ->
+        "Two findings are numbered "
+            <> localId no
+            <> ". Number each finding once: F1, F2, F3."
+    OutsideCoverage no path ->
+        "Finding "
+            <> localId no
+            <> " is in "
+            <> code (pathText path)
+            <> ", which `## Coverage` does not list. List every file you read there."
+    RepeatedRequirement rid ->
+        requirementIdText rid <> " has two verdicts. Give each listed requirement one."
+    UnlistedRequirement rid ->
+        requirementIdText rid
+            <> " is not a requirement your slot lists. Judge only the listed ones."
+    MissingRequirements missing ->
+        "No verdict on "
+            <> Text.intercalate ", " (map requirementIdText (Set.toList missing))
+            <> ". "
+            <> shape Requirements
+  where
+    code text = "`" <> text <> "`"
+    shape = \case
+        Coverage ->
+            "Under `## Coverage`, write each file you read as its repo path, one per line, with no bullet or backticks."
+        Findings ->
+            "Under `## Findings`, write each finding as `F<k> <path>[:<line>] <Severity> <title>`, Severity one of "
+                <> Text.intercalate ", " (map severityText [minBound .. maxBound])
+                <> ", then its why and its `Fix:` line indented. Write `none` for no finding. Keep every finding in that one list."
+        Requirements ->
+            "Under `## Requirements`, write one line per listed requirement: `R<n> "
+                <> Text.intercalate "|" (map judgementLabel [minBound .. maxBound])
+                <> " <reason>`."
 
 {- | The block as 'parseBlock' reads it back. A clean review writes @none@;
 the Requirements section is left out when it holds no verdict.
@@ -267,13 +382,17 @@ renderBlock block =
   where
     findingLines = case block.findings of
         [] -> ["none"]
-        findings -> concatMap (renderFinding (("F" <>) . findingNoText)) findings
+        findings -> concatMap (renderFinding localId) findings
     requirementLines
         | Map.null block.requirements = []
         | otherwise =
             headingText Requirements : map renderVerdict (Map.toList block.requirements)
     renderVerdict (rid, (judgement, why)) =
         Text.unwords [requirementIdText rid, judgementLabel judgement, nonBlankText why]
+
+-- | A finding's number as its hand-back spells it: @F2@.
+localId :: FindingNo -> Text
+localId = ("F" <>) . findingNoText
 
 {- | The header, its id as the given renderer spells it, then the why and
 the fix indented three spaces.
