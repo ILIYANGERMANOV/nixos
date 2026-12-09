@@ -48,6 +48,7 @@ PYTHON_MODULES = {
     "bash_commands": "programs/agents/hooks/guards/shared/bash_commands.py",
     "cache_check": "just/cache-check/cache_check.py",
     "disk_plan": "programs/software-factory/disk_plan.py",
+    "post": "programs/pr-review/post.py",
 }
 # What those tests import or read, by the scratch directory it goes to.
 PYTHON_TEST_SUPPORT = {

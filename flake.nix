@@ -306,6 +306,12 @@
               qa-sepolia-key = "/run/secrets/qa-sepolia-key";
             };
           };
+          # Only its fake gh, which needs no Claude Code.
+          fakeGh =
+            (import ./adapters/harness-dry-run.nix {
+              inherit inputs pkgs;
+              root = self;
+            }).gh;
           inherit
             (import ./adapters/agents.nix {
               inherit inputs pkgs;

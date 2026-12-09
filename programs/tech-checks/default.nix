@@ -15,6 +15,8 @@
   kernelDev,
   # The installed `state`, which python-tests builds a real run store with.
   state,
+  # The fake GitHub, which python-tests posts reviews to.
+  fakeGh,
 }:
 import ./shell.nix {
   inherit
@@ -31,6 +33,7 @@ import ./shell.nix {
     opencode
     guards
     state
+    fakeGh
     ;
 }
 // import ./lua.nix { inherit pkgs; }
