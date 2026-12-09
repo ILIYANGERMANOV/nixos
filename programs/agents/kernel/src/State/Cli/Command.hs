@@ -154,6 +154,7 @@ import State.Protocol.Record (
     recordGone,
     recordables,
     reviewPlanDone,
+    shardDropCommand,
     slot,
     slotName,
     spawnChildOption,
@@ -2298,9 +2299,8 @@ explainRefusal g fuel at = \case
             ( ( atStep at reviewPlanDone (recordPlan [])
                     `commented` "with fewer requirement groups after it, and the switches it had"
               )
-                :| [ "state shard drop "
-                        <> slot IdSlot
-                            `commented` "fewer shards, as each takes every lane; then record review_plan.done again"
+                :| [ shardDropCommand (slot IdSlot)
+                        `commented` "fewer shards, as each takes every lane; then record review_plan.done again"
                    ]
             )
     ShardOutsidePlan ->
@@ -2703,9 +2703,8 @@ explain g fuel at = \case
                     <> shardIds waiting
                     <> ". A shard is dropped once none waits on it"
                 )
-                ( "state shard drop "
-                    <> shardIdText (NonEmpty.head waiting)
-                        `commented` "each shard that waits on it first, then this one"
+                ( shardDropCommand (shardIdText (NonEmpty.head waiting))
+                    `commented` "each shard that waits on it first, then this one"
                 )
         Log.ShardReviewed shard sitting ->
             refused
@@ -2730,9 +2729,8 @@ explain g fuel at = \case
             refused
                 "review_plan.done"
                 ("these assigned paths cover no file of the diff: " <> pathList paths)
-                ( "state shard drop "
-                    <> slot IdSlot
-                        `commented` "the shard assigning one, then add it again with paths the diff index lists"
+                ( shardDropCommand (slot IdSlot)
+                    `commented` "the shard assigning one, then add it again with paths the diff index lists"
                 )
         Log.SeamsLacks lacking others ->
             refused
@@ -2742,11 +2740,10 @@ explain g fuel at = \case
                     <> ", after every other one, and it does not wait on: "
                     <> shardIds lacking
                 )
-                ( "state shard drop "
-                    <> shardIdText seamsShard
-                        `commented` ( "a drop of none writes nothing; then add it again, assigning the files where shards meet, with --after "
-                                        <> Text.intercalate "," (map shardIdText (toList others))
-                                    )
+                ( shardDropCommand (shardIdText seamsShard)
+                    `commented` ( "a drop of none writes nothing; then add it again, assigning the files where shards meet, with --after "
+                                    <> Text.intercalate "," (map shardIdText (toList others))
+                                )
                 )
         Log.GatheredTwice kind ->
             refused
