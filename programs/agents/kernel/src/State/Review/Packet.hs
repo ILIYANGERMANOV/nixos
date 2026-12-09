@@ -18,6 +18,7 @@ import State.Review.Finding (findingIdText, pathText)
 import State.Review.Handback (renderFinding)
 import State.Review.Log (
     Change (..),
+    Diff (..),
     DiffFile (..),
     Logged (..),
     RaisedIn (..),
@@ -144,7 +145,7 @@ framed kind text
 
 sourceText :: Source -> Text
 sourceText = \case
-    DiffIndex files -> Text.unlines (map diffLine files)
+    DiffIndex diff -> Text.unlines (map diffLine diff.files)
     Body _ text -> text
 
 -- | A file's path, its change, whether a tool generated it and its hunks' new sides.

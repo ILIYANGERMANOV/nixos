@@ -782,7 +782,13 @@ atShardsAt fuel world = do
         ( appendEvent
             ( ReviewGathered
                 Log.Gathered
-                (Log.DiffIndex (map changed ["src/Api.hs", "src/Ui.hs", "src/Wire.hs"]))
+                ( Log.DiffIndex
+                    Log.Diff
+                        { headSha = Nothing
+                        , lastPosted = Nothing
+                        , files = map changed ["src/Api.hs", "src/Ui.hs", "src/Wire.hs"]
+                        }
+                )
             )
         )
     for_

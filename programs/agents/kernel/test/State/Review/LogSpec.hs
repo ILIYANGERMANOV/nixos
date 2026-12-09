@@ -73,7 +73,7 @@ import State.Review.Render (Hunk (..), ReviewView (..))
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
 import State.Review.Slot (Slot (..))
 import State.Run.EventGen (Split (..), genSplitRef, shardId, splitPlan, titled)
-import State.Step.Artifact (Judgement (..), NonBlank)
+import State.Step.Artifact (Judgement (..))
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
 
@@ -535,7 +535,14 @@ plannedAll = either (error . show) id . foldM (flip planned) empty
 -- | The log with the diff index of these files gathered.
 withIndex :: ReviewLog -> [DiffFile] -> ReviewLog
 withIndex log' files =
-    either (error . show) id (gathered Gathered (DiffIndex Diff {headSha = Nothing, lastPosted = Nothing, files}) log')
+    either
+        (error . show)
+        id
+        ( gathered
+            Gathered
+            (DiffIndex Diff {headSha = Nothing, lastPosted = Nothing, files})
+            log'
+        )
 
 changed :: Text -> DiffFile
 changed file = DiffFile (path file) Modified False []
