@@ -5,7 +5,7 @@ import Data.List (nubBy)
 import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust)
+import Data.Maybe (isJust, mapMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -244,7 +244,7 @@ spec = describe "State.Review.Log" $ do
 
     describe "a plan's shards" $ do
         it "plans a shard only after shards planned already" $
-            (planned (planShard "api" ["src/Api.hs"] ["ui"]) empty)
+            planned (planShard "api" ["src/Api.hs"] ["ui"]) empty
                 `shouldBe` Left (UnknownShard (shardId "ui"))
 
         it "drops a shard once no shard waits on it, and one it lacks as a no-op" $
@@ -589,7 +589,7 @@ isAssigned assignment file = case assignment of
 they overlap; two or more end with seams, after every other.
 -}
 shardsOf :: Bool -> NonEmpty Path -> [Shard]
-shardsOf overlap entries = case [part | Just part <- map nonEmpty parts] of
+shardsOf overlap entries = case mapMaybe nonEmpty parts of
     [one] -> [shardOver "s0" one []]
     several ->
         zipWith (\one part -> shardOver one part []) ids several

@@ -232,7 +232,7 @@ unassigned files shards =
     [ file.path
     | file <- files
     , not file.generated
-    , not (any (`covers` file.path) (concatMap (toList . (.assigned)) shards))
+    , not (any (any (`covers` file.path) . (.assigned)) shards)
     ]
 
 -- | The paths assigned that cover no file of the diff, generated or not.

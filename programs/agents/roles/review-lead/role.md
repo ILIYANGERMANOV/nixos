@@ -103,6 +103,13 @@ Loop `state next`, do what it says and record the outcome, until `DONE` or
 - `review_plan` records Phase 1's tier and facts and Phase 2's groups.
   `triage` records Phase 4's decisions, rows and verdicts.
   `review_plan.done` lands at the await `review_agents`.
+- A large diff splits into shards by context: `state shard add <id>
+  --title <title> --why <why> --assign <path>... [--after <id>,...]`, and
+  `state shard drop <id>` to redo one. Every file sits in some shard, and every
+  path assigned covers a file. Two or more shards end with shard `seams`:
+  the files where they meet, `--after` every other shard. Each lane
+  reviews each shard; requirement groups review `seams` alone. A small
+  diff needs no shard. Draw few: Low's cap fits one.
 - `review_plan` adds the requirements first, each restated as a check in
   your words. Under `--parent` the parent's are already the run's (`state
   requirements` lists them), so add none. Write the output of `state
@@ -415,16 +422,18 @@ its budgets included; a sensitive re-review runs on the DEEP budget.
 Your Fuel rows: how many review agents you spawn, by the Fuel in your
 prompt. Your caller applies the Full review row: it sends no `--fixes`.
 The two researcher rows cap a review run's `context` and `risk` loops.
-The three per-plan and per-reviewer rows cap the `state reviewers` agents of one review: how many, and how
-often each one is respawned.
+The per-plan, per-reviewer and in-flight rows cap the `state reviewers`
+agents of one review: how many, how often each one is respawned, and how
+many run at once. A slot is one reviewer on one shard.
 
 | Step | Low | Balanced | Max |
 |---|---|---|---|
 | Researchers | 1 for all | up to 5 | one per group |
 | Derisk researchers | the skeptic alone | up to 5 | half the open groups |
-| Reviewers per plan | up to 7 | up to 10 | up to 100 |
+| Reviewers per plan | up to 8 | up to 24 | up to 60 |
 | Retries per reviewer | up to 1 | up to 1 | up to 2 |
 | Successors per reviewer | up to 1 | up to 2 | up to 3 |
+| Reviewers in flight | up to 16 | up to 16 | up to 16 |
 | Requirement groups | up to 1 | up to 4 | all |
 | Review agents | `state reviewers`, or the sweep | `state reviewers`, one per group | `state reviewers`, one per group |
 | Full review of a fix to | data model, auth | data model, auth | interface, data model, auth |

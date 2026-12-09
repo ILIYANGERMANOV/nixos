@@ -814,7 +814,8 @@ refusedPlan world = refusedPlanOf world []
 -- | 'refusedPlan' of a @review_plan.done@ with these switches too.
 refusedPlanOf :: IORef World -> [Text] -> Text -> IO ()
 refusedPlanOf world switches line = do
-    refused <- state world (["record", "review_plan.done", "code", "R1,R2"] <> switches)
+    refused <-
+        state world (["record", "review_plan.done", "code", "R1,R2"] <> switches)
     events <- loggedEvents world
 
     (refused.code, take 1 refused.err) `shouldBe` (2, [line])
