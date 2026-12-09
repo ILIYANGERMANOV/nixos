@@ -74,6 +74,7 @@ import State.Review.Log (
     shardPath,
     triaged,
     unassigned,
+    uncovered,
  )
 import State.Review.Render (Hunk (..), ReviewView (..))
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
@@ -538,6 +539,7 @@ spec = describe "State.Review.Log" $ do
                                 [ (LaneId BlockersLane, Set.fromList [limiter, api])
                                 , (GroupId 1, Set.singleton limiter)
                                 ]
+                        , uncovered = Map.empty
                         , skipped = [lockfile]
                         }
 
@@ -560,16 +562,34 @@ spec = describe "State.Review.Log" $ do
                 (view (decide resets (Kept Minor) (raise resets empty)))
                 `shouldBe` Right [(Major, Kept Minor)]
 
-        it "shows each verdict with the reviewers' reason, alone when they gave none" $
-            fmap
+        it
+            "shows each verdict with the latest reviewer's reason, alone when none judged it"
+            $ fmap
                 (.requirements)
                 ( reviewView
                     Balanced
                     "r7f2"
                     Nothing
                     (Map.fromList [(rid "R1", Met), (rid "R2", NotMet)])
-                    (Map.fromList [(rid "R1", text "each client has its own count")])
-                    empty
+                    []
+                    ( either (error . show) id $
+                        judged
+                            (Slot (GroupId 1) WholeDiff)
+                            (rid "R1")
+                            NotMet
+                            (text "a restart resets it")
+                            empty
+                            >>= judged
+                                (Slot (GroupId 2) WholeDiff)
+                                (rid "R1")
+                                Met
+                                (text "each client has its own count")
+                            >>= judged
+                                (Slot (GroupId 1) WholeDiff)
+                                (rid "R3")
+                                Met
+                                (text "no verdict asks for it")
+                    )
                 )
                 `shouldBe` Right
                     ( Map.fromList
@@ -577,6 +597,63 @@ spec = describe "State.Review.Log" $ do
                         , (rid "R2", (NotMet, Nothing))
                         ]
                     )
+
+        it "shows the files each aspect's slots left unread, no aspect that read all" $
+            fmap
+                (.uncovered)
+                ( reviewView
+                    Balanced
+                    "r7f2"
+                    Nothing
+                    Map.empty
+                    [ Slot (LaneId TestsLane) (Planned (shardId "api"))
+                    , Slot (LaneId TestsLane) (Planned (shardId "ui"))
+                    , Slot (LaneId BlockersLane) (Planned (shardId "api"))
+                    , Slot (GroupId 1) (Planned (shardId "api"))
+                    ]
+                    ( either (error . show) id $
+                        reviewed
+                            (LaneId BlockersLane)
+                            (Planned (shardId "api"))
+                            (path "src/Api.hs")
+                            twoShards
+                            >>= reviewed (LaneId BlockersLane) (Planned (shardId "api")) (path "src/Ui.hs")
+                            >>= reviewed (LaneId TestsLane) (Planned (shardId "ui")) (path "docs/Guide.md")
+                    )
+                )
+                `shouldBe` Right
+                    ( Map.singleton
+                        (LaneId TestsLane)
+                        (Set.fromList [path "src/Api.hs", path "src/Ui.hs"])
+                    )
+
+        it
+            "law: the files left unread of a review's slots are the union of each slot's, however the slots split"
+            . hedgehog
+            $ do
+                let slots =
+                        [ Slot reviewer (Planned (shardId shard))
+                        | reviewer <- [LaneId TestsLane, LaneId BlockersLane, GroupId 1]
+                        , shard <- ["api", "ui"]
+                        ]
+                reads' <-
+                    forAll
+                        ( Gen.list
+                            (Range.linear 0 8)
+                            ((,) <$> Gen.element slots <*> Gen.element (map (.path) twoShardFiles))
+                        )
+                (left, right) <-
+                    forAll (Gen.shuffle slots <&> \s -> splitAt (length s `div` 2) s)
+                let log' =
+                        either (error . show) id $
+                            foldM
+                                (\l (slot, file) -> reviewed slot.reviewer slot.shard file l)
+                                twoShards
+                                reads'
+                cover 10 "an aspect left files in both halves" $
+                    not (Map.null (Map.intersection (uncovered left log') (uncovered right log')))
+                uncovered (left <> right) log'
+                    === Map.unionWith Set.union (uncovered left log') (uncovered right log')
 
         it "is refused, naming them, while findings are untriaged" $
             fmap
@@ -590,12 +667,17 @@ spec = describe "State.Review.Log" $ do
             "r7f2"
             (Just (text "the limiter is sound"))
             Map.empty
-            Map.empty
+            []
     raise finding = either (error . show) id . raised (ThisRound WholeDiff) finding
     posted finding = either (error . show) id . raised (PostedIn (round' 2)) finding
     decide finding decision = either (error . show) id . triaged finding.id decision
     resets = findingAt "1.blockers.1" (AtLine limiter (line 42)) Major
     leaks = findingAt "1.G1.1" (InFile (path "src/Pool.hs")) Major
+    -- Two shards that both assign src/Ui.hs.
+    twoShards =
+        plannedAll [planShard "api" ["src"] [], planShard "ui" ["src/Ui.hs", "docs"] []]
+            `withIndex` twoShardFiles
+    twoShardFiles = map changed ["src/Api.hs", "src/Ui.hs", "docs/Guide.md"]
 
 -- | The reads, logged after the split's plan.
 readAll :: Split -> [(ReviewerId, ShardRef, Path)] -> Either Refusal ReviewLog

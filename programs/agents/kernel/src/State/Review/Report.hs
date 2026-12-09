@@ -22,7 +22,10 @@ module State.Review.Report (
 
 import Data.Aeson (Value, object, (.=))
 import Data.Aeson qualified as Aeson
+import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Set (Set)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import State.Requirement.Id (RequirementId, requirementIdText)
@@ -34,6 +37,7 @@ import State.Review.Finding (
     Location (..),
     MergeVerdict (..),
     Origin (..),
+    Path,
     Round,
     Severity (..),
     dropReasonText,
@@ -60,10 +64,11 @@ import State.Review.Render (
     render,
     verdictOf,
  )
-import State.Review.Reviewer (aspectText, ruleText)
+import State.Review.Reviewer (ReviewerId, aspectText, ruleText)
 import State.Run.Fold (RunState (..), Standing (..), fuelOf, standingOf)
 import State.Run.Id (RunId, runIdText)
 import State.Run.Lifecycle (StatusCase (..), statusName)
+import State.Run.Work.Reviewer qualified as Reviewer
 import State.Show (jsonText, tshow)
 import State.Step.Artifact (
     Judgement,
@@ -114,13 +119,12 @@ reviewReport pr state =
             RunStopped _ -> Right (Unfinished Stopped)
             RunFinished ->
                 Finished (Log.hunks state.review)
-                    -- k6 gives the reviewers' reasons; until then each verdict shows alone.
                     <$> Log.reviewView
                         (fuelOf state)
                         (runIdText state.run)
                         state.assessment
                         verdicts
-                        Map.empty
+                        (Reviewer.liveSlots state.reviewers)
                         state.review
   where
     verdicts =
@@ -174,8 +178,8 @@ plainText report =
                     ]
 
 {- | The report as @review-report.v1.schema.json@ states it. A finished run
-adds its review: the verdict, the lead's assessment, the requirements, what
-the review posts and each finding.
+adds its review: the verdict, the lead's assessment, the requirements, the
+files left unread, what the review posts and each finding.
 -}
 json :: ReviewReport -> Value
 json report =
@@ -199,6 +203,7 @@ reviewJson hunks view =
     [ "verdict" .= verdictName (verdictOf view)
     , "assessment" .= fmap nonBlankText view.assessment
     , "requirements" .= map requirementJson (Map.toList view.requirements)
+    , "uncovered" .= uncoveredJson view.uncovered
     , "rendered"
         .= object
             [ "summary" .= markdownText rendered.summary
@@ -219,6 +224,13 @@ requirementJson (rid, (judgement, reason)) =
         , "verdict" .= judgementName judgement
         ]
             <> foldMap (\why -> ["reason" .= nonBlankText why]) reason
+
+{- | Each aspect's unread files by its rule id, written even when none is
+left, so an absent field means only an older kernel wrote the report.
+-}
+uncoveredJson :: Map ReviewerId (Set Path) -> Map Text [Text]
+uncoveredJson =
+    fmap (map pathText . Set.toAscList) . Map.mapKeysWith Set.union ruleText
 
 inlineJson :: InlineComment -> Value
 inlineJson comment =

@@ -99,6 +99,8 @@ data ReviewView = ReviewView
     -- ^ Each requirement's verdict, and the reviewers' reason for it when they gave one.
     , checked :: Map ReviewerId (Set Path)
     -- ^ The files each aspect's reviewers read.
+    , uncovered :: Map ReviewerId (Set Path)
+    -- ^ The files each aspect's reviewers were assigned and left unread: no aspect with none.
     , skipped :: [Path]
     -- ^ The generated files no reviewer read.
     }
@@ -177,6 +179,7 @@ summaryOf view comments listed =
         (verdictHeading verdict : map reviewerText (toList view.assessment))
             <> findingsPart
             <> [coverageLine view]
+            <> [uncoveredLine view.uncovered | not (Map.null view.uncovered)]
             <> concat
                 [ [collapsed "What I checked" (map checkedLine (Map.toList view.checked))]
                 , [ collapsed
@@ -340,6 +343,17 @@ coverageLine view =
                 " Skipped "
                     <> counted (length skipped) "generated file" "generated files"
                     <> "."
+
+-- | @Left unread: 2 files for blockers, 1 file for tests.@
+uncoveredLine :: Map ReviewerId (Set Path) -> Text
+uncoveredLine uncovered =
+    "Left unread: "
+        <> Text.intercalate
+            ", "
+            [ counted (Set.size files) "file" "files" <> " for " <> aspectText aspect
+            | (aspect, files) <- Map.toList uncovered
+            ]
+        <> "."
 
 checkedLine :: (ReviewerId, Set Path) -> Text
 checkedLine (aspect, files) =

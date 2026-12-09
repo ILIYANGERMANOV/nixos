@@ -115,6 +115,23 @@ spec = describe "State.Review.Render" $ do
             summaryOf review
                 `shouldSatisfy` Text.isInfixOf "<summary>2 more findings</summary>"
 
+        it "says how many files each aspect left unread, after the coverage line" $ do
+            let view =
+                    (viewOf [])
+                        { uncovered =
+                            Map.fromList
+                                [ (LaneId BlockersLane, Set.fromList [limiter, apiTest])
+                                , (LaneId TestsLane, Set.singleton apiTest)
+                                ]
+                        }
+            summaryOf (render Map.empty view)
+                `shouldSatisfy` Text.isInfixOf
+                    "aspects.\n\nLeft unread: 2 files for blockers, 1 file for tests.\n\n"
+
+        it "says nothing of unread files when every aspect read its own" $
+            summaryOf (render Map.empty (viewOf []))
+                `shouldNotSatisfy` Text.isInfixOf "Left unread"
+
     describe "reviewer text" $ do
         it "cannot close a collapsed block nor open or close a comment" $ do
             let hostile = resets {title = text "Ends </DETAILS> <details> and <!-- hides -->"}
@@ -297,6 +314,7 @@ viewWith current findings =
                 [ (LaneId lane', Set.fromList [limiter, apiTest])
                 | lane' <- [minBound .. maxBound]
                 ]
+        , uncovered = Map.empty
         , skipped = []
         }
 

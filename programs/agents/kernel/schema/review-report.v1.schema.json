@@ -45,6 +45,17 @@
         }
       }
     },
+    "uncovered": {
+      "description": "The files each aspect was assigned and left unread, by its `ruleId`: repo-relative paths, as `artifactLocation.uri` holds them. An aspect with none left is absent; a finished run writes `{}` when every file was read. Absent only in a report an older kernel wrote.",
+      "type": "object",
+      "propertyNames": { "pattern": "^[^/]+$" },
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": { "type": "string", "minLength": 1 }
+      }
+    },
     "rendered": {
       "description": "What the review posts: its summary and its inline comments.",
       "type": "object",

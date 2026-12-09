@@ -20,6 +20,7 @@ module State.Review.Log (
     covers,
     Handover (..),
     remaining,
+    uncovered,
     freshFindingIds,
     judged,
     shardPath,
@@ -497,21 +498,22 @@ loggedOnce taken compared key new entries = case Map.lookup key entries of
         | otherwise -> Left taken
 
 {- | The view the posted review shows: the fuel, run, the lead's
-assessment, the requirements' verdicts and the reviewers' reasons for them,
-given, and the rest, the round too, from the log. A verdict with no reason
-shows alone. The shards and reviewers counted are those that read a file.
-Refused, as 'settled' is, while any finding is untriaged: the review shows
-a decision on each.
+assessment, the requirements' verdicts and the review's slots, given, and
+the rest, the round too, from the log. A verdict shows the reason of the
+latest reviewer that judged its requirement ('judged'), alone when none did.
+The shards and reviewers counted are those that read a file. Refused, as
+'settled' is, while any finding is untriaged: the review shows a decision on
+each.
 -}
 reviewView ::
     Fuel ->
     Text ->
     Maybe NonBlank ->
     Map RequirementId Judgement ->
-    Map RequirementId NonBlank ->
+    [Slot] ->
     ReviewLog ->
     Either Refusal ReviewView
-reviewView fuel run assessment verdicts reasons log' =
+reviewView fuel run assessment verdicts slots log' =
     ( \review ->
         ReviewView
             { round = currentRound log'
@@ -521,8 +523,10 @@ reviewView fuel run assessment verdicts reasons log' =
             , reviewers = count (Map.keysSet log'.coverage)
             , assessment
             , findings = decided review
-            , requirements = Map.mapWithKey (\rid j -> (j, Map.lookup rid reasons)) verdicts
+            , requirements =
+                Map.mapWithKey (\rid j -> (j, snd <$> Map.lookup rid log'.judged)) verdicts
             , checked
+            , uncovered = uncovered slots log'
             , skipped =
                 [ file.path
                 | file <- diffFiles log'
@@ -535,6 +539,19 @@ reviewView fuel run assessment verdicts reasons log' =
   where
     count = fromIntegral . Set.size
     checked = Map.mapKeysWith Set.union (.reviewer) log'.coverage
+
+{- | The files each aspect's slots, of those given, leave unread
+('remaining'), the packet's rule too: no aspect with none left.
+-}
+uncovered :: [Slot] -> ReviewLog -> Map ReviewerId (Set Path)
+uncovered slots log' =
+    Map.filter
+        (not . Set.null)
+        ( Map.fromListWith
+            Set.union
+            [ (slot.reviewer, files) | slot <- slots, Remaining files <- [remaining slot log']
+            ]
+        )
 
 -- | Each file's hunks in the diff the round gathered: none before it has.
 hunks :: ReviewLog -> Hunks
