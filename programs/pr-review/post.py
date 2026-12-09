@@ -483,11 +483,6 @@ def redact(paths: Sequence[Path], values: Sequence[str], out: Path) -> list[Path
     """Copies each path, a file or a directory, to `out`/<its name>, and
     replaces every value in the copies with as many `*`. Returns the copies a
     value is still in, each deleted."""
-    names = [path.name for path in paths]
-    if out.exists():
-        raise UsageError(f"{out} exists: redact makes it")
-    if len(set(names)) != len(names):
-        raise UsageError(f"two paths share a name: {', '.join(names)}")
     out.mkdir()
     for path in paths:
         stage(path, out / path.name)

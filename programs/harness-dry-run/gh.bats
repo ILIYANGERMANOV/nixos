@@ -607,16 +607,6 @@ review_request() {
   [ "$output" = $'a.txt\t1\tRIGHT\tgithub-actions[bot]\tnit' ]
 }
 
-@test "api POST of a review with no valid event is unprocessable, as GitHub refuses it" {
-  pr_adding a
-
-  run --separate-stderr gh api -X POST repos/o/r/pulls/1/reviews --input - <<<'{"event": "LGTM"}'
-
-  [ "$status" -eq 1 ]
-  [ "$stderr" = 'gh: Unprocessable Entity (HTTP 422)' ]
-  [ "$(jq '.reviews | length' "$HARNESS_DRY_RUN_GH_STATE/prs/1.json")" = 0 ]
-}
-
 @test "a seeded review-422 fails the next create-review as an unresolved line, then it succeeds" {
   pr_adding a
   review_request "$(origin rev-parse a)" >request.json

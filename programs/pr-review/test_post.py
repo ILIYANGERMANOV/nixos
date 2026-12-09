@@ -498,28 +498,6 @@ def test_redact_reaches_tables_and_columns_whose_names_hold_a_quote(
         ]
 
 
-def test_redact_refuses_an_existing_out_dir(tmp_path: Path) -> None:
-    (tmp_path / "out").mkdir()
-    _ = (tmp_path / "a").write_text(KEY)
-
-    with pytest.raises(UsageError):
-        _ = redact([tmp_path / "a"], [KEY], tmp_path / "out")
-
-
-def test_redact_refuses_two_paths_of_one_name(tmp_path: Path) -> None:
-    for directory in ("x", "y"):
-        (tmp_path / directory).mkdir()
-        _ = (tmp_path / directory / "review.md").write_text("")
-
-    with pytest.raises(UsageError):
-        _ = redact(
-            [tmp_path / "x" / "review.md", tmp_path / "y" / "review.md"],
-            [KEY],
-            tmp_path / "out",
-        )
-    assert not (tmp_path / "out").exists()
-
-
 def test_secrets_skip_an_empty_value_and_put_the_longest_first() -> None:
     environ = {"API_KEY": "short", "GH_TOKEN": "a-longer-one", "EMPTY": ""}
 

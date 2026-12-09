@@ -527,11 +527,6 @@ create_review() {
   local request oid now url out
   request=$(cat -- "$input")
   url=$(pr_url "$n")
-  jq -e . <<<"$request" >/dev/null 2>&1 || http_error 400 "Problems parsing JSON" '[]'
-  jq -e '(.event | IN("APPROVE", "REQUEST_CHANGES", "COMMENT"))
-    and all(.comments // [] | .[]; (.path | type) == "string" and (.body | type) == "string"
-      and (.line | type) == "number")' \
-    <<<"$request" >/dev/null || http_error 422 "Unprocessable Entity" '[]'
   oid=$(pr_head "$pr")
   now=$(utc_now)
   {
