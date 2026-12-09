@@ -223,7 +223,7 @@ Seven state hooks, each `state-hook <name>`
 | `state-route` | before a shell, edit, write or spawn | **denies** the calls listed below | `parentlessInit`, `route`, `gate` | deny |
 | `state-begin-*` | an agent starts, a skill is typed or called | tells the agent how its work begins | `beginText` | best effort |
 | `state-stop`, `state-stop-call` | an agent stops, or a lead stops one | records a child run whose agent ended with no hand-back, and a slice's implementer that stopped | `agentsEnded` | best effort |
-| `state-context` | after every tool | records a lead's context crossing its warn limit and its hard stop (`AGENT_CONTEXT_LIMITS`): from the warn limit its run drains for a self-resume; at the hard stop the lead is told again to hand over and relay. Under a `state` call, and at a crossing before its notice, the lead sees `context 189k · stop 400k · room 211k` | `crossings` | best effort |
+| `state-context` | after every tool | records a lead's context crossing its warn limit and its hard stop (`AGENT_CONTEXT_LIMITS`): from the warn limit its run drains for a self-resume; at the hard stop the lead is told again to hand over and relay. Under a `state` call, and at a crossing before its notice, the lead sees `context 189k · handover 300k · room 111k` below its warn limit and `context 310k · draining · hard stop 600k` at or past it | `crossings` | best effort |
 
 `state-route` is the only state hook that denies
 ([`Route.hs`](../../programs/agents/kernel/src/State/Cli/Route.hs)). It denies:
@@ -258,7 +258,7 @@ command that writes the same event, and hook plus lead append it once:
 |---|---|---|
 | [secret](../../programs/agents/hooks/guards/secret-guard/secret-guard.py) | before a shell call, on a host with secret files | a command that names a secret file or its directory, expands a secret variable, or runs `printenv`/`env` inside a substitution |
 | [read](../../programs/agents/hooks/guards/read-guard/read-guard.py) | before a shell call or a read | `cat` or `git show` over the read limit to the screen, or an unlimited read of a text file over it; skills and instruction files are exempt. Also a `sed -n`, `head` or `tail` of a git-tracked file to the screen: the hint gives the Read call, since Edit needs a Read |
-| [wait](../../programs/agents/hooks/guards/wait-guard/wait-guard.py) | before a shell or delegate call | a foreground sleep of 10 s or more, a sleep loop, `tail -f`; in a subagent also CI watches, repeated status reads and a background spawn |
+| [wait](../../programs/agents/hooks/guards/wait-guard/wait-guard.py) | before a shell or delegate call | a foreground sleep of 10 s or more, a sleep loop, `tail -f`; in a subagent also CI watches, repeated status reads and a spawn whose `run_in_background` is not `false` |
 | [context](../../programs/agents/hooks/guards/context-guard/context-guard.py) | after every tool | nothing: it only tells the agent its context size |
 
 Guards stop common accidents before a tool runs

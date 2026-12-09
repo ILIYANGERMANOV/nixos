@@ -1,11 +1,12 @@
 module State.Protocol.RelaySpec (spec) where
 
 import Control.Applicative ((<|>))
+import Control.Monad ((<=<))
 import Data.Foldable (for_)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust, isNothing, mapMaybe)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Hedgehog (Gen, annotateShow, assert, cover, failure, forAll, (===))
@@ -51,6 +52,7 @@ import State.Run.Trigger (Trigger (..))
 import State.Step.Artifact (parseNonBlank)
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
+import Text.Read (readMaybe)
 
 spec :: Spec
 spec = describe "State.Protocol.Relay" $ do
@@ -302,32 +304,61 @@ spec = describe "State.Protocol.Relay" $ do
                 ]
                 $ \(role, expected) -> limitsFor table role `shouldBe` expected
     describe "contextLine" $ do
-        it "shows a context below the warn limit and its room" $
-            contextLine (Tokens 400000) (Tokens 189000)
-                `shouldBe` "context 189k · stop 400k · room 211k\n"
-        it "shows no room past the hard stop" $
-            contextLine (Tokens 300000) (Tokens 312400)
-                `shouldBe` "context 312k · stop 300k · room 0k\n"
-        it "floors each number to whole k, so the three add up" $
-            contextLine (Tokens 350999) (Tokens 189999)
-                `shouldBe` "context 189k · stop 350k · room 161k\n"
+        let mainLimits = Limits (Tokens 300000) (Tokens 600000)
+        it "shows a main lead its room to the handover limit" $
+            contextLine mainLimits (Tokens 77000)
+                `shouldBe` "context 77k · handover 300k · room 223k\n"
+        it "floors the context to whole k, so context and room add up to the handover" $
+            contextLine mainLimits (Tokens 189999)
+                `shouldBe` "context 189k · handover 300k · room 111k\n"
+        it "shows the drain and the hard stop, no room, at the handover limit" $
+            contextLine mainLimits (Tokens 300000)
+                `shouldBe` "context 300k · draining · hard stop 600k\n"
+        it "shows the drain past the hard stop" $
+            contextLine mainLimits (Tokens 612400)
+                `shouldBe` "context 612k · draining · hard stop 600k\n"
         it
-            "shows each size within 1k below it, and room that fills the context up to the stop"
+            "shows below the handover limit the context within 1k below it, and room of at least 1k that fills it up to the handover"
             . hedgehog
             $ do
-                stop <- forAll (Gen.integral (Range.linear 0 700000))
-                context <- forAll (Gen.integral (Range.linear 0 700000))
-                case shownK (contextLine (Tokens stop) (Tokens context)) of
-                    [contextK, stopK, room] -> do
-                        cover 10 "past the stop" (stopK <= contextK)
+                limits <- forAll genWholeKLimits
+                context <- forAll (Gen.integral (Range.linear 0 (count limits.warn - 1)))
+                case shown (contextLine limits (Tokens context)) of
+                    ShownRoom contextK handoverK room -> do
                         assert (contextK * 1000 <= context && context < contextK * 1000 + 1000)
-                        assert (stopK * 1000 <= stop && stop < stopK * 1000 + 1000)
-                        contextK + room === max stopK contextK
-                    shown -> annotateShow shown >> failure
+                        handoverK * 1000 === count limits.warn
+                        contextK + room === handoverK
+                        assert (room >= 1)
+                    other -> annotateShow other >> failure
+        it "shows the drain form exactly when the context reached the handover limit"
+            . hedgehog
+            $ do
+                limits <- forAll genWholeKLimits
+                context <- forAll (Tokens <$> Gen.integral (Range.linear 0 900000))
+                let crossed = WarnCrossed `elem` reached limits context
+                cover 10 "crossed" crossed
+                cover 10 "below" (not crossed)
+                case shown (contextLine limits context) of
+                    ShownDrain contextK hardStopK -> do
+                        assert crossed
+                        contextK === count context `div` 1000
+                        hardStopK * 1000 === count limits.stop
+                    ShownRoom {} -> assert (not crossed)
+                    other -> annotateShow other >> failure
+        it "never leaves the drain and never grows the room as the context grows"
+            . hedgehog
+            $ do
+                limits <- forAll genWholeKLimits
+                smaller <- forAll (Gen.integral (Range.linear 0 900000))
+                larger <- forAll (Gen.integral (Range.linear smaller 900000))
+                let at = shown . contextLine limits . Tokens
+                case (at smaller, at larger) of
+                    (ShownRoom _ _ before, ShownRoom _ _ after) -> assert (after <= before)
+                    (ShownRoom {}, ShownDrain {}) -> pure ()
+                    (ShownDrain {}, ShownDrain {}) -> pure ()
+                    other -> annotateShow other >> failure
   where
-    -- The numbers a context line shows, in order, each in k.
-    shownK :: Text -> [Natural]
-    shownK = mapMaybe (fmap (read . Text.unpack) . Text.stripSuffix "k") . Text.words
+    count (Tokens tokens) = tokens
     granted = \case
         Relay _ -> True
         Refuse _ -> False
@@ -341,6 +372,32 @@ genSessions =
     Gen.list
         (Range.linear 0 6)
         (Gen.frequency [(3, startedIn <$> Gen.maybe genAbsPath), (1, genEvent)])
+
+-- | Limits in whole k, as @hooks/context.json@ sets them: the hard stop at or past the handover.
+genWholeKLimits :: Gen Limits
+genWholeKLimits = do
+    warnK <- Gen.integral (Range.linear 1 700)
+    stopK <- Gen.integral (Range.linear warnK 800)
+    pure (Limits (Tokens (warnK * 1000)) (Tokens (stopK * 1000)))
+
+-- | A context line as its reader takes it, each number in k.
+data Shown
+    = -- | The context, the handover limit and the room left to it.
+      ShownRoom Natural Natural Natural
+    | -- | The context and the hard stop.
+      ShownDrain Natural Natural
+    | ShownOther Text
+    deriving stock (Show)
+
+shown :: Text -> Shown
+shown said = fromMaybe (ShownOther said) $ case Text.words said of
+    ["context", context, "·", "handover", handover, "·", "room", room] ->
+        ShownRoom <$> k context <*> k handover <*> k room
+    ["context", context, "·", "draining", "·", "hard", "stop", hardStop] ->
+        ShownDrain <$> k context <*> k hardStop
+    _ -> Nothing
+  where
+    k = readMaybe . Text.unpack <=< Text.stripSuffix "k"
 
 -- | A Claude Code session started by @state init@, launched here.
 startedIn :: Maybe AbsPath -> Event

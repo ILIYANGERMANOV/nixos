@@ -150,6 +150,12 @@ def test_a_subagents_foreground_task_is_allowed(tmp_path: Path) -> None:
     assert "deny" not in told
 
 
+def test_a_subagents_task_with_no_background_key_is_allowed(tmp_path: Path) -> None:
+    told = answer(in_child(spawn(tmp_path, background=None)))
+
+    assert "deny" not in told
+
+
 def test_the_leads_background_task_is_allowed(tmp_path: Path) -> None:
     assert "deny" not in answer(spawn(tmp_path, background=True))
 
@@ -183,14 +189,15 @@ def shell(
     return before("bash", {"command": command}, history or [], directory)
 
 
-def spawn(directory: Path, *, background: bool) -> JsonObject:
-    """A task call, OpenCode naming its background flag `background`."""
+def spawn(directory: Path, *, background: bool | None) -> JsonObject:
+    """A task call, OpenCode naming its background flag `background`. A
+    `background` of None omits the key."""
+    flag: JsonObject = {} if background is None else {"background": background}
     args: JsonObject = {
         "description": "d",
         "prompt": "p",
         "subagent_type": "implementer",
-        "background": background,
-    }
+    } | flag
     return before("task", args, directory=directory)
 
 

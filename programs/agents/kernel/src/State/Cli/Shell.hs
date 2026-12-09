@@ -1759,7 +1759,7 @@ runAnswer steps call found want = case want of
             Right Nothing -> grownAt toolCall called tokens Nothing
             Right (Just limits) ->
                 let own = Relay.limitsFor limits ((.role) =<< call.agent)
-                    line = Relay.contextLine own.stop tokens
+                    line = Relay.contextLine own tokens
                     shown = if calledState called then line else ""
                  in case Relay.reached own tokens of
                         [] -> (shown <>) <$> grownAt toolCall called tokens Nothing
@@ -2888,7 +2888,7 @@ agents are at work: exit 2. Nothing drains yet, so the lead leads on.
 leadsWhileAtWork :: NonEmpty Relay.AtWork -> Failure
 leadsWhileAtWork agents =
     stillAtWork
-        "a fresh session would lose them, and the context is under its warn limit"
+        "a fresh session would lose them, and the context is under its handover limit"
         ( "hand over only at the context guard's warning; keep leading. At work: "
             <> agentsNamed agents
         )
@@ -4512,7 +4512,7 @@ heldInHandover mode event = case (mode, event) of
             ( Failure
                 BadInput
                 ("spawning " <> taskIdText ref.task)
-                "the lead hands its run over, its context past its warn limit: it spawns no new task"
+                "the lead hands its run over, its context past its handover limit: it spawns no new task"
                 (pure Relay.drainFix)
             )
     (Relay.HandsOver _, _) -> Right ()

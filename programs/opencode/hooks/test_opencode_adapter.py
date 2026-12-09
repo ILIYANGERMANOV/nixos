@@ -394,7 +394,7 @@ def test_a_finished_task_hands_its_last_reply_back_then_stops_then_binds() -> No
             CWD,
             BUILD_LEAD,
             Tool.DELEGATE,
-            SPAWN_ARGS,
+            SPAWN_ARGS | {"run_in_background": False},
             {"agentId": CHILD},
             harness=HARNESS,
             call=CALLED,
@@ -986,9 +986,13 @@ def test_a_rewrite_reaches_opencode_as_the_input_the_hooks_wrote(
     args = verdict_to_opencode(Allow(None, rewritten), TOOLS[tool])["args"]
 
     event = parse_opencode(before(tool, cast("JsonObject", args)), TOOLS)
+    # A task the hooks wrote no flag for runs in the foreground.
+    foreground: JsonObject = (
+        {"run_in_background": False} if TOOLS[tool] is Tool.DELEGATE else {}
+    )
 
     assert isinstance(event, BeforeTool)
-    assert event.input == rewritten
+    assert event.input == foreground | rewritten
 
 
 # ---- The built adapter ---------------------------------------------------------------------

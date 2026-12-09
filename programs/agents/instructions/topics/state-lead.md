@@ -17,8 +17,9 @@ lead's part of that log.
 
 ## Handover
 
-- Hand over for context only at the context guard's warning: before it,
-  keep leading and never run `state handover --reason context`.
+- Your handover limit is the context guard's warning. Hand over for context
+  only there: before it, keep leading and never run `state handover --reason
+  context`. The hard stop is only the ceiling, never your budget.
 - From the warning you are in handover mode. A `state handover` refused
   while agents are at work is expected, not a gap: follow the drain line
   `state next` prints, let the agents at work hand back and record them,
