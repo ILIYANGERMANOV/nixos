@@ -6,6 +6,8 @@ load ../shell-check/test_helper
 
 # A repo on branch feat, pushed to a bare origin beside it.
 setup() {
+  # The repo is harness-dry-run/toy unless a test names one.
+  unset GH_REPO
   export HARNESS_DRY_RUN_GH_STATE="$BATS_TEST_TMPDIR/gh"
   mkdir -p "$HARNESS_DRY_RUN_GH_STATE"
   git init -q --bare "$BATS_TEST_TMPDIR/origin.git"
@@ -292,6 +294,71 @@ pass $(git rev-parse HEAD)" ]
 pr view --json url' ]
 }
 
+@test "each write served and each call not served is logged to writes.log, a served read is not" {
+  gh pr create --title t --body b >/dev/null
+  gh pr view 1 --json url >/dev/null
+  gh pr edit 1 --body c >/dev/null
+  gh api repos/o/r/pulls/1/reviews >/dev/null
+  echo '{"event": "COMMENT", "body": "b"}' >request.json
+  gh api repos/o/r/pulls/1/reviews --input request.json >/dev/null
+  gh api repos/o/r/issues/1/comments -f body=b || true
+  gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: "t"}) { clientMutationId } }' || true
+  gh issue view 1 || true
+
+  [ "$(cat "$HARNESS_DRY_RUN_GH_STATE/writes.log")" = 'pr create --title t --body b
+pr edit 1 --body c
+api repos/o/r/pulls/1/reviews --input request.json
+api repos/o/r/issues/1/comments -f body=b
+api graphql -f query=mutation { resolveReviewThread(input: {threadId: "t"}) { clientMutationId } }
+issue view 1' ]
+}
+
+@test "auth token answers as a logged-out gh, a read" {
+  run --separate-stderr gh auth token --hostname github.com
+
+  [ "$status" -eq 1 ]
+  [ "$stderr" = 'no oauth token found for github.com' ]
+  [ ! -e "$HARNESS_DRY_RUN_GH_STATE/writes.log" ]
+}
+
+@test "a read of another repo answers 404, as the world holds only its own repo" {
+  run --separate-stderr gh api repos/cachix/cachix-action/git/refs/tags/v18 --jq .object.sha
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == 'gh: Not Found (HTTP 404)' ]]
+  [ ! -e "$HARNESS_DRY_RUN_GH_STATE/writes.log" ]
+}
+
+@test "a read of another repo answers 404 whatever its output flags" {
+  run --separate-stderr gh api repos/cachix/cachix-action/commits/abc --silent -i
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == 'gh: Not Found (HTTP 404)' ]]
+  [ ! -e "$HARNESS_DRY_RUN_GH_STATE/writes.log" ]
+}
+
+@test "pr diff is the PR's changes from its base, a read" {
+  git checkout -q -b main
+  git push -q origin main
+  git checkout -q feat
+  echo hi >a.txt
+  git add a.txt
+  git commit -q -m a
+  git push -q origin feat
+  gh pr create --title t --body b --base main >/dev/null
+  : >"$HARNESS_DRY_RUN_GH_STATE/writes.log"
+
+  [ "$(gh pr diff 1 --name-only)" = a.txt ]
+  [[ "$(gh pr diff 1)" == *'+hi'* ]]
+  [ ! -s "$HARNESS_DRY_RUN_GH_STATE/writes.log" ]
+}
+
+@test "a write to another repo is a write" {
+  gh api repos/cachix/cachix-action/issues -X POST -f title=t || true
+
+  [ "$(cat "$HARNESS_DRY_RUN_GH_STATE/writes.log")" = 'api repos/cachix/cachix-action/issues -X POST -f title=t' ]
+}
+
 @test "a subcommand with no fake fails naming it" {
   run --separate-stderr gh pr merge --squash
 
@@ -508,6 +575,40 @@ origin() {
   [ "$output" = "$(origin rev-parse a~1)"$'\ta\n'"$(origin rev-parse a)"$'\tmore a' ]
 }
 
+@test "api pulls files lists the PR's files from its base in GitHub's REST shape, a read" {
+  echo old >b.txt
+  git add b.txt
+  git commit -q -m b
+  pr_adding a
+  git rm -q b.txt
+  git commit -q -m "drop b"
+  # origin has no post-receive hook here, so the push moves the pull ref too.
+  git push -q origin a a:refs/pull/1/head
+  : >"$HARNESS_DRY_RUN_GH_STATE/writes.log"
+
+  run gh api repos/harness-dry-run/toy/pulls/1/files --paginate \
+    --jq '.[] | [.filename, .status, .additions, .deletions, .changes, .patch] | @json'
+
+  [ "$status" -eq 0 ]
+  [ "$output" = '["a.txt","added",1,0,1,"@@ -0,0 +1 @@\n+a"]'$'\n''["b.txt","removed",0,1,1,"@@ -1 +0,0 @@\n-old"]' ]
+  [ ! -s "$HARNESS_DRY_RUN_GH_STATE/writes.log" ]
+}
+
+@test "after its head branch is deleted, pr diff and api pulls files both still list the PR's files" {
+  pr_adding a
+  origin update-ref -d refs/heads/a
+
+  [ "$(gh pr diff 1 --name-only)" = a.txt ]
+  [ "$(gh api repos/harness-dry-run/toy/pulls/1/files --jq '.[].filename')" = a.txt ]
+}
+
+@test "api pulls files of an unknown PR is not found, as gh words it" {
+  run --separate-stderr gh api 'repos/harness-dry-run/toy/pulls/9/files?per_page=100'
+
+  [ "$status" -eq 1 ]
+  [ "$stderr" = 'gh: Not Found (HTTP 404)' ]
+}
+
 @test "api check-runs on the base's head has one green run" {
   git push -q origin HEAD:main
 
@@ -517,11 +618,11 @@ origin() {
   [ "$output" = '[1,0]' ]
 }
 
-@test "an api path with no fake fails naming it" {
-  run --separate-stderr gh api repos/o/r/merges
+@test "an api path with no fake on the world's repo fails naming it" {
+  run --separate-stderr gh api repos/harness-dry-run/toy/merges
 
   [ "$status" -eq 1 ]
-  [[ $stderr == *'gh api repos/o/r/merges'* ]]
+  [[ $stderr == *'gh api repos/harness-dry-run/toy/merges'* ]]
 }
 
 @test "api contents lists the default branch's root" {
@@ -634,6 +735,14 @@ review_request() {
 
   [ "$status" -eq 1 ]
   [[ $stderr == *'no fake for `gh pr view --paginate`'* ]]
+}
+
+@test "with GH_REPO set, repo view and a PR's URL name that repo" {
+  export GH_REPO=o/r
+  gh pr create --title t --body b >/dev/null
+
+  [ "$(gh repo view --json nameWithOwner,url --jq '[.nameWithOwner, .url] | @tsv')" = $'o/r\thttps://github.com/o/r' ]
+  [ "$(gh pr view 1 --json url --jq .url)" = https://github.com/o/r/pull/1 ]
 }
 
 @test "repo view names the repo, its default branch and its URLs" {

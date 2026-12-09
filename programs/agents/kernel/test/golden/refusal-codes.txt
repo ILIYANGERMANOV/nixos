@@ -56,6 +56,7 @@ version_done
 out_of_retries
 out_of_successors
 never_sent
+ended_already
 no_slice
 unknown_requirement
 requirement_dropped

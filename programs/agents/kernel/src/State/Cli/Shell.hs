@@ -984,7 +984,7 @@ hook or the lead recorded already logs nothing.
 reviewerHandback :: Stamp -> Loaded -> AgentRole -> Review.Slot -> Text -> Plan
 reviewerHandback stamp run role reviewer message
     | Reviewer.holds (Fold.fuelOf run.state) reviewer move run.state.reviewers =
-        reviewerAlready reviewer move
+        reviewerAlready run.state.review.rejected reviewer move
     | otherwise =
         Plan
             (added <> [ReviewerMoved reviewer move])
@@ -3446,14 +3446,30 @@ heldAlready :: Text -> Plan
 heldAlready move =
     Plan [] (\_ _ -> printed (move <> " already: nothing written\n" <> nextLine))
 
--- | A reviewer's move that holds already, recorded by a hook and the lead both: it logs nothing.
-reviewerAlready :: Review.Slot -> ReviewerMove -> Plan
-reviewerAlready reviewer move =
-    heldAlready ("reviewer " <> slotText reviewer <> " " <> moveText)
+{- | A reviewer's move that holds already, recorded by a hook and the lead
+both: it logs nothing. A hand-back holds once no worker runs: the recorded
+one's word may differ from this one's, so it names neither. When the
+recorded one was rejected, its reason is given (the slot's latest, from
+'ReviewLog.rejected'), and the lead's way on is the retry @state next@ names.
+-}
+reviewerAlready ::
+    Map Review.Slot NonBlank -> Review.Slot -> ReviewerMove -> Plan
+reviewerAlready rejected reviewer move = case (move, Map.lookup reviewer rejected) of
+    (ReviewerSent, _) -> heldAlready (named "spawned")
+    (ReviewerHandedBack _ _, Nothing) -> heldAlready (named "has no worker running, its hand-back recorded")
+    (ReviewerHandedBack _ _, Just why) ->
+        Plan
+            []
+            ( \_ _ ->
+                printed
+                    ( named "has no worker running, its last hand-back rejected: "
+                        <> Artifact.nonBlankText why
+                        <> "\nspawn the retry state next names, never pipe it again: nothing written\n"
+                        <> nextLine
+                    )
+            )
   where
-    moveText = case move of
-        ReviewerSent -> "spawned"
-        ReviewerHandedBack told _ -> "handed back " <> Codec.tokenWordName (Event.toldWord told)
+    named what = "reviewer " <> slotText reviewer <> " " <> what
 
 {- | Why a @review_plan.done@ planting these reviewers is refused: its plan
 of shards breaks a law ('ReviewLog.planHolds'), or its plants leave more
@@ -3538,7 +3554,7 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
             Right (sliceAlready slice moved)
     Record (Plain (ReviewerMoved reviewer move))
         | Reviewer.holds (Fold.fuelOf state) reviewer move state.reviewers ->
-            Right (reviewerAlready reviewer move)
+            Right (reviewerAlready state.review.rejected reviewer move)
     -- A requirement's edit whose goal holds, so it leaves the requirements as they are: logged never.
     Record (Plain (RequirementChanged rid text))
         | Requirement.changed rid text state.requirements == Right state.requirements ->

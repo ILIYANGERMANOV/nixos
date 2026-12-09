@@ -474,6 +474,130 @@ architect_finished() {
   [[ $output == *"FAIL the doc doc.written names is not empty"* ]]
 }
 
+# A review world as harness-dry-run.sh seeds it: PR #7 of o/r, open on the
+# fake gh, its head branch feat one file ahead of main, refs/pull/7/head on
+# it; and a root review run of it, alone in a fresh store, started as the
+# workflow's prompt starts it and past the gather of the PR's diff. Sets url.
+pr_review_started() {
+  rm -rf "$dir/state"
+  script_on_path gh "$BATS_TEST_DIRNAME/gh.sh"
+  # ctx indexes the diff the review gathers.
+  export HARNESS_DRY_RUN_GH_STATE="$dir/gh" GH_REPO=o/r CTX_STORE="$dir/ctx"
+  url=https://github.com/o/r/pull/7
+  git checkout -q -b feat
+  echo a >a.txt
+  git add a.txt
+  git commit -q -m a
+  git push -q origin feat feat:refs/pull/7/head
+  mkdir -p "$dir/gh/prs"
+  printf '{"number": 7, "url": "%s", "baseRefName": "main", "headRefName": "feat", "isDraft": false, "state": "OPEN",
+    "title": "t", "body": "b", "comments": [], "reviews": [], "commits": []}\n' "$url" >"$dir/gh/prs/7.json"
+  root=$(state init --notes "$dir/notes" --flow review --pr "$url" | sed -n 's/^run //p')
+  step fuel.set balanced
+  step context.enough
+}
+
+# The lead's loop: `state next`, then its record.
+step() {
+  state next >/dev/null
+  state record "$@" >/dev/null
+}
+
+# The lead's plan: one shard holding a.txt, its reviewers planted.
+pr_review_planned() {
+  step context/notes.done
+  step risk.enough
+  step risk/notes.done
+  state requirement add --source pr_body "a is a" >/dev/null
+  state shard add s --title s --why s --assign a.txt >/dev/null
+  step review_plan.done code R1
+}
+
+pr_review_ended() {
+  state override handback "the test skips the review" >/dev/null
+  state record handback.done --assessment "a is new" >/dev/null
+}
+
+# $1 sessions the driver ran.
+sessions_ran() {
+  mkdir -p "$dir/sessions"
+  for n in $(seq "$1"); do echo '{}' >"$dir/sessions/$n.json"; done
+}
+
+@test "a finished review run of the PR's head with a report, no gh write and 2 sessions passes, and names its shards" {
+  pr_review_started
+  pr_review_ended
+  sessions_ran 2
+
+  run --separate-stderr verify --review "$dir"
+
+  [ "$status" -eq 0 ] || fail "exit $status: $output $stderr"
+  [[ $output != *FAIL* ]]
+  [ "$(grep -c '^PASS' <<<"$output")" -eq 10 ]
+  [[ $output == *"INFO shards planned, seams included: 0"* ]]
+}
+
+@test "a review run still active fails the finished and report checks" {
+  pr_review_started
+  sessions_ran 1
+
+  run --separate-stderr verify --review "$dir"
+
+  [ "$status" -eq 1 ]
+  [[ $output == *"FAIL root run $root finished"* ]]
+  [[ $output == *"FAIL state report review --pr $url exits 0"* ]]
+}
+
+@test "a review of another head than the PR's pull ref fails the headSha check" {
+  pr_review_started
+  pr_review_ended
+  sessions_ran 1
+  git commit -q --allow-empty -m later
+  git push -q -f origin HEAD:refs/pull/7/head
+
+  run --separate-stderr verify --review "$dir"
+
+  [ "$status" -eq 1 ]
+  [[ $output == *"FAIL the report's headSha is the PR's head $(git rev-parse HEAD)"* ]]
+}
+
+@test "a review whose planned shard's file no reviewer read fails the coverage check, and counts the shard" {
+  pr_review_started
+  pr_review_planned
+  pr_review_ended
+  sessions_ran 1
+
+  run --separate-stderr verify --review "$dir"
+
+  [ "$status" -eq 1 ]
+  [[ $output == *"FAIL the report leaves no file uncovered"* ]]
+  [[ $output == *"INFO shards planned, seams included: 1"* ]]
+}
+
+@test "a review run that wrote to GitHub or made a call the fake gh does not serve fails, naming each call" {
+  pr_review_started
+  pr_review_ended
+  sessions_ran 1
+  gh api repos/o/r/issues/7/comments -f body=hi || true
+  gh api graphql -f query='mutation { minimizeComment(input: {}) { clientMutationId } }' || true
+
+  run --separate-stderr verify --review "$dir"
+
+  [ "$status" -eq 1 ]
+  [[ $output == *"FAIL gh wrote nothing to GitHub and served every call: api repos/o/r/issues/7/comments -f body=hi; api graphql -f query=mutation { minimizeComment(input: {}) { clientMutationId } }"* ]]
+}
+
+@test "a review run that took 4 sessions fails the session check" {
+  pr_review_started
+  pr_review_ended
+  sessions_ran 4
+
+  run --separate-stderr verify --review "$dir"
+
+  [ "$status" -eq 1 ]
+  [[ $output == *"FAIL the run took at most 3 sessions: 4"* ]]
+}
+
 @test "a store with no run fails, naming the root run it lacks" {
   rm -rf "$dir/state"
   mkdir "$dir/state"
@@ -492,6 +616,8 @@ architect_finished() {
   run --separate-stderr verify --10x
   [ "$status" -eq 2 ]
   run --separate-stderr verify --10x --architect "$dir"
+  [ "$status" -eq 2 ]
+  run --separate-stderr verify --review --10x "$dir"
   [ "$status" -eq 2 ]
   run --separate-stderr verify "$BATS_TEST_TMPDIR/nowhere"
   [ "$status" -eq 2 ]

@@ -16,8 +16,9 @@
 # origin.git as GitHub does. `pr review --approve` is refused, as GitHub
 # refuses an author's self-approval, unless HARNESS_DRY_RUN_AS_OWNER=1 says
 # the repo's owner calls. `api` answers a compare, a commit's check-runs, a
-# PR's commits, the branches and the default branch's root contents, all GET.
-# It also lists a PR's reviews, and creates one by a POST of the JSON body
+# PR's commits and files, the branches and the default branch's root
+# contents, all GET. It also lists a PR's reviews, and creates one by a POST
+# of the JSON body
 # --input names, as github-actions[bot]: a create-review's comments become
 # review threads. A seeded file review-422 in the state dir fails the next
 # create-review as GitHub refuses an unresolvable line, HTTP 422, and is
@@ -41,6 +42,10 @@
 #
 # Any other call or flag fails loudly: a flow that needs it has to teach it
 # here, never get a silent success.
+#
+# The repo is $GH_REPO, as gh reads it, else harness-dry-run/toy. Each write
+# served here, and each call not served, is also logged to writes.log, so a
+# flow that must not write can be checked: only a served read is known safe.
 
 dir=${HARNESS_DRY_RUN_GH_STATE:?"fake gh: HARNESS_DRY_RUN_GH_STATE is not set"}
 printf '%s\n' "$*" >>"$dir/calls.log"
@@ -49,7 +54,8 @@ prs="$dir/prs"
 # tab separated, the id being the line's number.
 runs="$dir/ci/runs.tsv"
 origin="$dir/../origin.git"
-repo=harness-dry-run/toy
+# gh's own variable for the repo a call means, OWNER/REPO.
+repo=${GH_REPO:-harness-dry-run/toy}
 runs_url="https://github.com/$repo/actions/runs"
 # The user, the repo's owner, as a review's author.
 owner=harness-dry-run
@@ -61,8 +67,14 @@ main() {
       resolve_pr
       view
       ;;
+    "pr diff")
+      parse_flags "$@"
+      resolve_pr
+      diff_pr
+      ;;
     "pr create")
       parse_flags "$@"
+      wrote "$@"
       create
       ;;
     "pr list")
@@ -83,6 +95,7 @@ main() {
       parse_flags "$@"
       # Only a body edit is faked: no flow edits anything else yet.
       [[ -n $body && -z $title$base ]] || no_fake "$@"
+      wrote "$@"
       resolve_pr
       # shellcheck disable=SC2016 # a jq filter, $body is jq's
       update '.body = $body' --arg body "$body"
@@ -90,6 +103,7 @@ main() {
       ;;
     "pr ready")
       parse_flags "$@"
+      wrote "$@"
       resolve_pr
       update '.isDraft = false'
       ;;
@@ -97,12 +111,14 @@ main() {
       parse_flags "$@"
       # Only a squash pinned to the head read is faked, as the merge loop runs it.
       [[ $squash == true && -n $match ]] || no_fake "$@"
+      wrote "$@"
       resolve_pr
       merge
       ;;
     "pr review")
       parse_flags "$@"
       [[ $approve == true ]] || no_fake "$@"
+      wrote "$@"
       resolve_pr
       approve
       ;;
@@ -129,6 +145,7 @@ main() {
       ;;
     "run rerun")
       parse_flags "$@"
+      wrote "$@"
       resolve_run
       touch "$dir/ci/$id.rerun"
       echo "Requested rerun of run $id"
@@ -136,9 +153,15 @@ main() {
     "issue create")
       parse_flags "$@"
       [[ -z $target ]] || no_fake "$@"
+      wrote "$@"
       # No flow reads a created issue back, so none is stored: every one
       # is #1. The issues a Gather reads are seeded in issues/.
       echo "https://github.com/$repo/issues/1"
+      ;;
+    # Claude Code asks at start. The world's gh is logged out, as gh words it.
+    "auth token")
+      echo "no oauth token found for github.com" >&2
+      exit 1
       ;;
     # Before `api *`: its -f and -F are fields, not parse_flags' body file.
     "api graphql") graphql "$@" ;;
@@ -152,14 +175,44 @@ main() {
 }
 
 no_fake() {
+  wrote "$@"
   echo "fake gh: no fake for \`gh $*\`: teach programs/harness-dry-run/gh.sh" >&2
   exit 1
 }
 
+# A call with a flag the fake does not know. An api read answers as
+# unserved_read does, whatever its output flags. A read sends no method flag
+# and no field (gh's -X, -f, -F, --input). Any other has no fake.
+unknown_flag() {
+  local word
+  [[ $1 == api ]] || no_fake "$@"
+  for word in "${@:3}"; do
+    case "$word" in
+      -X* | --method* | -f* | --raw-field* | -F* | --field* | --input*) no_fake "$@" ;;
+      *) ;;
+    esac
+  done
+  unserved_read "${2-}" "$@"
+}
+
+# An api read of endpoint $1 the fake serves not, then the call. A read of a
+# repo other than $repo answers 404, as GitHub answers a repo the world
+# lacks: a reviewer checking an action's pin makes one. Any other has no fake.
+unserved_read() {
+  [[ $1 != repos/* || $1 == "repos/$repo/"* ]] || http_error 404 "Not Found" '[]'
+  shift
+  no_fake "$@"
+}
+
+wrote() {
+  printf '%s\n' "$*" >>"$dir/writes.log"
+}
+
 # Sets target, fields, jq_filter, title, body, base, head, draft, log, squash,
-# match, approve, on_branch, on_commit, limit, method and input from the flags
-# the faked calls share, after the words naming the call. A flag none of
-# them knows, or an api-only flag on another call, is no fake.
+# match, approve, name_only, on_branch, on_commit, limit, method and input
+# from the flags the faked calls share, after the words naming the call. A
+# flag none of them knows goes to unknown_flag. An api-only flag on another
+# call is no fake.
 parse_flags() {
   local call=("$@")
   # api's one positional word, its endpoint, may come after its flags, so
@@ -167,7 +220,7 @@ parse_flags() {
   if [[ $1 == api ]]; then shift; else shift 2; fi
   target="" fields="" jq_filter="" title="" body="" base="" head="" match=""
   on_branch="" on_commit="" limit=20 method="" input=""
-  draft=false log=false squash=false approve=false paginate=false
+  draft=false log=false squash=false approve=false paginate=false name_only=false
   while (($# > 0)); do
     # A flag with a value takes two words, the rest one.
     case "$1" in
@@ -197,7 +250,8 @@ parse_flags() {
       --squash | -s) squash=true && shift && continue ;;
       --approve | -a) approve=true && shift && continue ;;
       --watch | --failed) shift && continue ;;
-      -*) no_fake "${call[@]}" ;;
+      --name-only) name_only=true && shift && continue ;;
+      -*) unknown_flag "${call[@]}" ;;
       *) target=$1 && shift && continue ;;
     esac
     shift 2
@@ -356,6 +410,22 @@ create() {
   echo "$url"
 }
 
+# PR $n's changes as gh prints them: from the merge base of its base branch
+# and its pushed head, whole or, with --name-only, the paths alone.
+diff_pr() {
+  local range flags=()
+  range=$(pr_range "$pr")
+  [[ $name_only == false ]] || flags=(--name-only)
+  git --git-dir="$origin" diff "${flags[@]}" "$range"
+}
+
+# The base...head range of the PR stored in file $1, on its pull ref: GitHub
+# keeps refs/pull/<n>/head after the head branch is deleted, so the PR's
+# changes outlive its branch.
+pr_range() {
+  jq -r '"refs/heads/\(.baseRefName)...refs/pull/\(.number)/head"' "$1"
+}
+
 # GitHub makes refs/pull/<n>/head when the PR opens, at its head's commit;
 # origin's post-receive hook moves it on each later push. A head not pushed
 # yet has no commit, so no ref.
@@ -466,16 +536,22 @@ api() {
       resolve_pr
       pr_commits
       ;;
+    "GET repos/"*/*/pulls/*/files | "GET repos/"*/*/pulls/*/files\?*)
+      rest_pr "${endpoint%%\?*}" /files
+      pr_files
+      ;;
     "GET repos/"*/*/pulls/*/reviews)
       rest_pr "$endpoint" /reviews
       reviews
       ;;
     "POST repos/"*/*/pulls/*/reviews)
+      wrote "$@"
       rest_pr "$endpoint" /reviews
       create_review
       ;;
     "GET repos/"*/*/branches) branches ;;
     "GET repos/"*/*/contents) contents ;;
+    "GET "*) unserved_read "$endpoint" "$@" ;;
     *) no_fake "$@" ;;
   esac
 }
@@ -701,6 +777,30 @@ pr_commits() {
   done
   commits=$(jq -s -c . <<<"${out[*]-}")
   print "$commits"
+}
+
+# PR $pr's files from the merge base of its base and its head, as GitHub's
+# REST lists them: each path, its status, its line counts and its hunks. A
+# rename lists as a removal and an addition: the fake detects none.
+pr_files() {
+  local range changed status path counts added deleted patch files out=()
+  range=$(pr_range "$pr")
+  changed=$(git --git-dir="$origin" diff --no-renames --name-status "$range")
+  while IFS=$'\t' read -r status path; do
+    # An empty diff reads as one empty line.
+    [[ -n $path ]] || continue
+    counts=$(git --git-dir="$origin" diff --no-renames --numstat "$range" -- "$path")
+    read -r added deleted _ <<<"$counts"
+    patch=$(git --git-dir="$origin" diff --no-renames "$range" -- "$path")
+    patch=$(sed -n '/^@@/,$p' <<<"$patch")
+    out+=("$(jq -n -c --arg f "$path" --arg s "$status" --arg a "$added" --arg d "$deleted" --arg p "$patch" \
+      '{A: "added", D: "removed", M: "modified", T: "changed"} as $word
+        # A binary file counts "-" lines, as git does: GitHub counts it 0.
+        | ($a | tonumber? // 0) as $a | ($d | tonumber? // 0) as $d
+        | {filename: $f, status: $word[$s], additions: $a, deletions: $d, changes: ($a + $d), patch: $p}')")
+  done <<<"$changed"
+  files=$(jq -s -c . <<<"${out[*]-}")
+  print "$files"
 }
 
 # The root of main, as GitHub lists a directory: blobs are files, trees dirs.

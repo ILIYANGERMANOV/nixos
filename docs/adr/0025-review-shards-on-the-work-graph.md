@@ -98,7 +98,7 @@ review_group:  lane@api     lane@ui     (waits)       <- in parallel
 | In flight | never more workers in flight than the in-flight cap | `ReviewerSpec.hs` |
 | Locked | no sequence of operations drops a locked reviewer once planted | `ReviewerSpec.hs` |
 | Pure packet | the same log gives a seams slot the same packet | golden `test/State/Review/PacketSpec.hs` |
-| Verdict | the merge verdict is a join: the worst kept severity sets it | `test/State/Review/FindingSpec.hs` |
+| Verdict | the merge verdict is a join: the worst kept severity sets it, and a Not met requirement makes it at least Changes needed | `test/State/Review/FindingSpec.hs` |
 | Partial accept | every finding bullet is kept as a finding or dropped as written, never both, never lost | `test/State/Review/HandbackSpec.hs` |
 | Antichain | slots with no edge run at once; seams starts after they end | the end-to-end test in `programs/pr-review/test_post.py` |
 
@@ -139,6 +139,10 @@ Test paths are under `programs/agents/kernel/` unless named in full.
   `fuel` input to `balanced`, the cheaper run. A caller passes
   `fuel: max` for more lanes and slots. The kernel's own default, for a
   run that never sets its Fuel, stays Max.
+- **Deviation from the design:** #774 says "MergeVerdict ignores
+  requirement verdicts". A dry run posted Mergeable with a requirement
+  Not met, so a Not met requirement now makes the verdict at least
+  Changes needed. Don't merge stays Don't merge. Unverified sets nothing.
 - Known gaps:
   - Low Fuel's slot cap leaves little room for shards: every locked lane
     reviews every shard, so a big pull request at Low gets few shards.
