@@ -605,6 +605,23 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             briefs <- traverse (briefOf world) ["blockers", "G1"]
             [first, second] `shouldBe` map Just briefs
 
+        it "gives a lane reviewer, spawned as its own role, its reviewer's brief" $ \world -> do
+            grouped world
+            _ <-
+                hook
+                    world
+                    "spawn"
+                    (spawnedWith "blockers-reviewer" "r1" "Reviewer: blockers\nReview it.\n")
+            said <-
+                contextOf <$> hook world "begin" (agentStartedAs "blockers-reviewer" "r1")
+
+            brief <-
+                Text.unlines
+                    <$> ( succeeded
+                            =<< state world ["brief", "blockers-reviewer", "--reviewer", "blockers"]
+                        )
+            said `shouldBe` Just brief
+
         it
             "gives a reviewer started while two reviewers' spans are open the line naming state brief --self"
             $ \world -> do

@@ -668,6 +668,10 @@ spec = describe "the hooks" $ do
                     , SpawnedWorker (AgentRole "review-lead")
                     ]
 
+        it "begins a role of a step runner's family as its worker, a lane reviewer" $
+            startOf (Just "tests-reviewer")
+                `shouldBe` Right (Just (Begins (SpawnedWorker (AgentRole "tests-reviewer"))))
+
         it "says nothing to an agent the flows do not spawn, or one with no role" $
             map startOf [Just "checker", Just "Explore", Nothing]
                 `shouldBe` replicate 3 (Right Nothing)
