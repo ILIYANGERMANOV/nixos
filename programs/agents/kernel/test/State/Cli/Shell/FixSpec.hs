@@ -745,6 +745,17 @@ goingOn =
             reviewerEnded world 3 "AWAIT ci\nWaiting.\n"
             fixedAfter world code ["reviewer", "spawned", "G1"]
         )
+    ,
+        ( "ended_already"
+        , \code world -> do
+            grouped world
+            reviewerEnded world 1 "FAILED\nIt broke.\n"
+            fixedAfterIn
+                world
+                code
+                "AWAIT ci\nWaiting.\n"
+                ["handback", "requirement-reviewer", "--reviewer", "G1"]
+        )
     ]
 
 -- | The codes of 'continues' a section above runs, each with the value or worktree its fix needs.
