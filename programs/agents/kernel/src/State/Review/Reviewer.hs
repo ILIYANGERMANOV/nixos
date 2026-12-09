@@ -17,6 +17,8 @@ module State.Review.Reviewer (
     ReviewerId (..),
     reviewerId,
     reviewerIdText,
+    aspectText,
+    ruleText,
     parseReviewerId,
     originText,
 ) where
@@ -25,12 +27,11 @@ import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Text.Read (decimal)
 import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole (..))
 import State.Category.Fuel (parseByName)
 import State.Requirement.Id (RequirementId, requirementIdText)
-import State.Show (tshow)
+import State.Show (parsePositive, tshow)
 
 -- | A reviewer node: seeded by the kernel's rule, or one requirement group's.
 data Reviewer
@@ -122,13 +123,28 @@ reviewerIdText = \case
     LaneId lane -> laneText lane
     GroupId n -> "G" <> tshow n
 
+{- | The aspect a reviewer checks, as the posted review and the store's
+coverage name it: its id, a group's too. A group's number is this round's
+alone: 'ruleText' names the aspect across rounds.
+-}
+aspectText :: ReviewerId -> Text
+aspectText = reviewerIdText
+
+{- | The rule a reviewer's findings break, the same in every round, as a
+finding's fingerprint and a SARIF @ruleId@ name it: a lane's name, and
+@requirements@ for any group, since groups are numbered anew each round.
+No value holds a @/@ (SARIF 2.1.0 §3.27.5 reserves it for a sub-rule).
+-}
+ruleText :: ReviewerId -> Text
+ruleText = \case
+    LaneId lane -> laneText lane
+    GroupId _ -> "requirements"
+
 -- | A lane's name, or @G@ and a number from 1 with no leading zero: one id has one spelling.
 parseReviewerId :: Text -> Maybe ReviewerId
-parseReviewerId raw = case (parseByName laneText raw, decimal <$> Text.stripPrefix "G" raw) of
-    (Just lane, _) -> Just (LaneId lane)
-    (Nothing, Just (Right (n, "")))
-        | n > 0, reviewerIdText (GroupId n) == raw -> Just (GroupId n)
-    (Nothing, _) -> Nothing
+parseReviewerId raw = case parseByName laneText raw of
+    Just lane -> Just (LaneId lane)
+    Nothing -> GroupId <$> (Text.stripPrefix "G" raw >>= parsePositive)
 
 -- | Where the reviewer comes from, in words: @locked, deep@, @group of R1 R3@.
 originText :: Reviewer -> Text

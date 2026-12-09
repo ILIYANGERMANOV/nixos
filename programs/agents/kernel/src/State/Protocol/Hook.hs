@@ -41,6 +41,7 @@ module State.Protocol.Hook (
     hookPurpose,
     HookEvent (..),
     Call (..),
+    Caller (..),
     callOf,
     ToolCallId (..),
     Spawn (..),
@@ -110,6 +111,7 @@ import Data.Aeson (
     object,
     withObject,
     (.:),
+    (.:?),
     (.=),
  )
 import Data.Aeson.Key qualified as Key
@@ -122,6 +124,7 @@ import Data.List.NonEmpty (NonEmpty, nonEmpty, toList)
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import GHC.Records (HasField (..))
 import Numeric.Natural (Natural)
 import State.Artifact (AbsPath, absPath)
 import State.Category.Flow (ScopePath, namedState)
@@ -145,7 +148,7 @@ import State.Protocol.Binding (
  )
 import State.Protocol.Relay (AtWork (..), Drain (..), childLeadTasks)
 import State.Role (drawnOutcomes, leads)
-import State.Run.Codec (ijsonNatural, usageOf, watchdogWaitOf)
+import State.Run.Codec (ijsonNatural, modelOf, usageOf, watchdogWaitOf)
 import State.Run.Event (
     AgentRole (..),
     Branch,
@@ -153,6 +156,8 @@ import State.Run.Event (
     Envelope (..),
     Event (HandedOver, Restarted, SessionStarted, Took),
     Harness,
+    Model (..),
+    Provider (..),
     RunId,
     Session (..),
     SessionId,
@@ -161,6 +166,7 @@ import State.Run.Event (
     SpanStart (..),
     Usage (..),
     Verbatim,
+    namedModel,
     parseHarness,
     parseSessionId,
     parseVerbatim,
@@ -244,8 +250,11 @@ hand-back and a stop the tokens the agent's own requests used.
 -}
 data HookEvent
     = SessionStart Call Opened
-    | -- | The tool's call, its input, and the tokens of a hand-back ('unreported' for any other tool).
-      BeforeTool Call Tool (Maybe ToolCallId) Object Usage
+    | {- | The tool's call, its input, a spawn's model and its provider
+      ('spawnModel'), and the tokens of a hand-back ('unreported' for any
+      other tool).
+      -}
+      BeforeTool Call Tool (Maybe ToolCallId) Object (Maybe Model) Usage
     | {- | The tool's call, its input, its output as the client gave it, and
       the context the agent's newest model call sent, when the client knows it.
       -}
@@ -282,17 +291,30 @@ launched in, each when the harness names one.
 data Call = Call
     { session :: Maybe SessionId
     , cwd :: FilePath
-    , agent :: Maybe Agent
+    , caller :: Caller
     , harness :: Harness
     , transcript :: Maybe AbsPath
     , launchDir :: Maybe AbsPath
     }
     deriving stock (Eq, Show)
 
+{- | Who makes a hook's call: the lead's root session, by the role it was
+started as (@claude --agent review-lead@, the wire's @lead_role@) if any, or
+a spawned subagent. One field, so no subagent names a lead's role.
+-}
+data Caller = Root (Maybe AgentRole) | SpawnedAgent Agent
+    deriving stock (Eq, Show)
+
+-- | The subagent making the call; the lead is none.
+instance HasField "agent" Call (Maybe Agent) where
+    getField call = case call.caller of
+        Root _ -> Nothing
+        SpawnedAgent agent -> Just agent
+
 callOf :: HookEvent -> Call
 callOf = \case
     SessionStart call _ -> call
-    BeforeTool call _ _ _ _ -> call
+    BeforeTool call _ _ _ _ _ -> call
     AfterTool call _ _ _ _ _ -> call
     AgentStart call -> call
     PromptExpansion call _ _ -> call
@@ -325,7 +347,7 @@ data Tool
     deriving stock (Eq, Show, Enum, Bounded)
 
 -- | What a session start tells beside its caller: why it started, and the model it asked for.
-data Opened = Opened {source :: StartSource, model :: Maybe Text}
+data Opened = Opened {source :: StartSource, model :: Maybe Model}
     deriving stock (Eq, Show)
 
 -- | The session as its run keeps it ('SessionStarted').
@@ -340,12 +362,14 @@ sessionOf call opened =
         }
 
 {- | The session a bind by @state init@ starts on its run: the caller's, by
-its own facts, unless the caller names no session or the run's latest bind
-is the caller's already ('latestClaim'). A bind after another session's
-takes the run over from it, so it is logged again.
+its own facts and the model its session started with, unless the caller
+names no session or the run's latest bind is the caller's already
+('latestClaim'). A bind after another session's takes the run over from it,
+so it is logged again.
 -}
-initSession :: (Foldable t) => Call -> t Envelope -> Maybe Session
-initSession call logged = case call.session of
+initSession ::
+    (Foldable t) => Call -> Maybe Model -> t Envelope -> Maybe Session
+initSession call model logged = case call.session of
     Just session
         | ((.session) <$> latestClaim logged) /= Just session ->
             Just
@@ -354,7 +378,7 @@ initSession call logged = case call.session of
                     , transcript = call.transcript
                     , launchDir = call.launchDir
                     , trigger = ByInit
-                    , model = Nothing
+                    , model
                     }
     _ -> Nothing
 
@@ -409,7 +433,7 @@ parseHookEvent input = either (Left . Text.pack) Right $ do
             Call . parseSessionId
                 <$> o .: "session"
                 <*> o .: "cwd"
-                <*> (o .: "agent" >>= agentOf)
+                <*> (callerOf =<< ((,) <$> o .: "agent" <*> o .: "lead_role"))
                 <*> (o .: "harness" >>= harnessOf)
                 <*> (o .: "transcript_path" >>= traverse (absolute "transcript_path"))
                 <*> (o .: "launch_dir" >>= traverse (absolute "launch_dir"))
@@ -418,14 +442,17 @@ parseHookEvent input = either (Left . Text.pack) Right $ do
                 SessionStart call
                     <$> ( Opened
                             <$> (o .: "source" >>= named "source" startSourceName)
-                            <*> o .: "request_model"
+                            -- The key is required, as @agent_hook.py@ sends it; null is none.
+                            <*> ((o .: "request_model" :: Parser (Maybe Text)) *> modelOf o)
                         )
             "beforeTool" -> do
                 _ <- o .: "history" :: Parser [Text]
+                toolInput <- o .: "input"
                 BeforeTool call
                     <$> tool o
                     <*> toolCall o
-                    <*> o .: "input"
+                    <*> pure toolInput
+                    <*> spawnModel o toolInput
                     <*> usage o
             "afterTool" ->
                 AfterTool call
@@ -462,16 +489,18 @@ parseHookEvent input = either (Left . Text.pack) Right $ do
     toolCall o = fmap ToolCallId <$> o .: "call"
     -- A usage left out, or a count left out of it, is not reported, never 0.
     usage o = o .: "usage" >>= maybe (pure unreported) (withObject "usage" usageOf)
-    agentOf = \case
-        Null -> pure Nothing
-        value ->
+    -- Both keys are required, as @agent_hook.py@ sends them; null is none.
+    callerOf = \case
+        (Null, role) -> pure (Root (AgentRole <$> role))
+        (value, Nothing) ->
             withObject
                 "agent"
                 ( \a ->
-                    Just
+                    SpawnedAgent
                         <$> (Agent . fmap AgentId <$> a .: "id" <*> (fmap AgentRole <$> a .: "role"))
                 )
                 value
+        (_, Just _) -> fail "lead_role names the lead's role: a subagent's event names none"
     harnessOf raw = maybe (fail "no harness: empty") pure (parseHarness raw)
     -- Not absolute is no path the contract allows: refused, as an unknown source is.
     absolute key raw =
@@ -485,6 +514,18 @@ parseHookEvent input = either (Left . Text.pack) Right $ do
             (fail ("no " <> what <> " " <> Text.unpack raw))
             pure
             (lookup raw [(name x, x) | x <- [minBound .. maxBound]])
+
+{- | A beforeTool's spawn model: its @input.model@, and its @provider_name@,
+a key left out or @null@ none. A provider with no model is refused
+('namedModel'), as @agent_hook.py@'s @parse_spawn_provider@ does.
+-}
+spawnModel :: Object -> Object -> Parser (Maybe Model)
+spawnModel o input = do
+    provider <- o .:? "provider_name"
+    case namedModel (textAt "model" input) (Provider <$> provider) of
+        Right model -> pure model
+        Left (Provider alone) ->
+            fail ("provider_name " <> Text.unpack alone <> " names no input.model")
 
 toolName :: Tool -> Text
 toolName = \case
@@ -550,7 +591,7 @@ data Spawn = Spawn
     { toolCall :: ToolCallId
     , role :: AgentRole
     , brief :: Text
-    , model :: Maybe Text
+    , model :: Maybe Model
     }
     deriving stock (Eq, Show)
 
@@ -614,7 +655,7 @@ wants steps hook event = case hook of
         SessionEnded {} -> undeclared
     -- Every spawn in a run starts a span; only the lead's is a step of its flow.
     SpawnHook -> case event of
-        BeforeTool call _ toolCall input _ ->
+        BeforeTool call _ toolCall input model _ ->
             Right $ case lead call (SpawnRole role spawn) of
                 Just job -> Just job
                 Nothing -> Asks . StartsSpan <$> spawn
@@ -625,7 +666,7 @@ wants steps hook event = case hook of
                     <$> toolCall
                     <*> role
                     <*> textAt "prompt" input
-                    <*> pure (textAt "model" input)
+                    <*> pure model
         SessionStart {} -> undeclared
         AfterTool {} -> undeclared
         AgentStart _ -> undeclared
@@ -635,7 +676,7 @@ wants steps hook event = case hook of
         SessionEnded {} -> undeclared
     -- Every subagent's hand-back ends its span; a step runner's is also its run's ('trackedRole').
     HandbackHook -> case event of
-        BeforeTool call _ _ input usage -> Right $ case (call.agent, textAt "message" input) of
+        BeforeTool call _ _ input _ usage -> Right $ case (call.agent, textAt "message" input) of
             (Just agent, Just message) -> Just . Asks $ case trackedRole steps agent of
                 Just role -> HandedBack message agent role usage
                 Nothing -> SpanHandback message usage
@@ -657,7 +698,7 @@ wants steps hook event = case hook of
         AgentError {} -> undeclared
         SessionEnded {} -> undeclared
     RouteHook -> case event of
-        BeforeTool call tool toolCall input _ ->
+        BeforeTool call tool toolCall input _ _ ->
             Right $
                 Routes <$> case tool of
                     Shell -> RunsShell <$> textAt "command" input
@@ -684,7 +725,7 @@ wants steps hook event = case hook of
                 ( (\typedLead -> Begins (TypedSkill typedLead (typedOf =<< args)))
                     <$> leadSkill skill
                 )
-        BeforeTool _ tool _ input _ ->
+        BeforeTool _ tool _ input _ _ ->
             Right
                 ( Begins . CalledSkill
                     <$> (guard (tool == Skill) *> textAt "skill" input >>= leadSkill)

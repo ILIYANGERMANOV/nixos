@@ -33,6 +33,7 @@ module State.Step.Artifact (
     epicNameText,
     NonBlank,
     parseNonBlank,
+    knownNonBlank,
     nonBlankText,
     breaksLine,
     Shape (..),
@@ -43,6 +44,8 @@ module State.Step.Artifact (
     Repo (..),
     parseRepo,
     parsePrUrl,
+    PrAddress (..),
+    prAddress,
     prUrlRule,
     ShellPath,
     Topic (..),
@@ -65,6 +68,7 @@ module State.Step.Artifact (
     topicText,
     judgementText,
     judgementName,
+    judgementLabel,
     areaText,
     areaName,
     planName,
@@ -73,6 +77,7 @@ module State.Step.Artifact (
     draftData,
     commitData,
     picksData,
+    verdictsData,
     requirementGroupData,
     tasksData,
     breakdownTasksData,
@@ -85,6 +90,7 @@ module State.Step.Artifact (
     draftOf,
     commitOf,
     picksOf,
+    verdictsOf,
     requirementGroupOf,
     breakdownOf,
     breakdownTasksOf,
@@ -131,6 +137,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Lazy qualified as Lazy
 import Data.Text.Lazy.Encoding qualified as Lazy
+import Numeric.Natural (Natural)
 import State.Category.Fuel (Area (..), Fuel, fuelName, parseByName, parseFuel)
 import State.FlowName (
     FlowName (ReviewFlow),
@@ -147,6 +154,7 @@ import State.Requirement.Id (
     parseRequirementId,
     requirementIdText,
  )
+import State.Show (parsePositive)
 import System.FilePath (isAbsolute)
 
 -- | The draft PR, synced from GitHub.
@@ -177,7 +185,7 @@ verdictKeyText = \case
     Legacy text -> text
 
 data Judgement = Met | NotMet | Unverified
-    deriving stock (Eq, Show, Enum, Bounded)
+    deriving stock (Eq, Ord, Show, Enum, Bounded)
 
 newtype Sha = Sha Text
     deriving stock (Eq, Show)
@@ -357,6 +365,15 @@ parseNonBlank raw
     | Text.all isSpace raw || Text.any breaksLine raw = Nothing
     | otherwise = Just (NonBlank raw)
 
+{- | Text the caller built so it is one non-blank line, such as a sentence the
+kernel writes. A blank or broken line is a bug in that caller, so it throws.
+-}
+knownNonBlank :: Text -> NonBlank
+knownNonBlank raw =
+    fromMaybe
+        (error ("not one non-blank line: " <> show raw))
+        (parseNonBlank raw)
+
 nonBlankText :: NonBlank -> Text
 nonBlankText (NonBlank text) = text
 
@@ -386,13 +403,22 @@ repoText repo = repo.owner <> "/" <> repo.name
 from 1, with no leading zero, so one PR has one spelling.
 -}
 parsePrUrl :: Text -> Maybe Url
-parsePrUrl raw = case Text.splitOn "/" <$> Text.stripPrefix "https://github.com/" raw of
-    Just [owner, name, "pull", number]
-        | Just _ <- parseRepo (owner <> "/" <> name)
-        , Just (lead, _) <- Text.uncons number
-        , lead /= '0'
-        , Text.all isDigit number ->
-            Just (Url raw)
+parsePrUrl raw = Url raw <$ parsePrAddress raw
+
+-- | A pull request as GitHub's API addresses it: its repository and number.
+data PrAddress = PrAddress {repo :: Repo, number :: Natural}
+    deriving stock (Eq, Show)
+
+{- | The address a 'parsePrUrl' URL names. Nothing for any other URL: 'Url'
+holds every URL a step reports, not PR URLs alone.
+-}
+prAddress :: Url -> Maybe PrAddress
+prAddress (Url raw) = parsePrAddress raw
+
+parsePrAddress :: Text -> Maybe PrAddress
+parsePrAddress raw = case Text.splitOn "/" <$> Text.stripPrefix "https://github.com/" raw of
+    Just [owner, name, "pull", number] ->
+        PrAddress <$> parseRepo (owner <> "/" <> name) <*> parsePositive number
     _ -> Nothing
 
 -- | What 'parsePrUrl' accepts, as a refusal names it.
@@ -549,6 +575,13 @@ judgementName = \case
     NotMet -> "not_met"
     Unverified -> "unverified"
 
+-- | As a reviewer's hand-back and the posted review spell it, for people.
+judgementLabel :: Judgement -> Text
+judgementLabel = \case
+    Met -> "Met"
+    NotMet -> "Not met"
+    Unverified -> "Unverified"
+
 -- | As the CLI and a hand-back spell it.
 areaText :: Area -> Text
 areaText = \case
@@ -587,7 +620,11 @@ commitData commit = headData commit.head <> "touches" .= map areaName (Set.toLis
 picksData :: Picks -> Series
 picksData picks =
     "rows" .= map (\(Label label) -> label) (Set.toList picks.rows)
-        <> pair "verdicts" (list verdictEncoding (Map.toList picks.verdicts))
+        <> verdictsData picks.verdicts
+
+-- | The verdicts under @verdicts@, each keyed by its requirement's version or its legacy text.
+verdictsData :: Map VerdictKey Judgement -> Series
+verdictsData verdicts = pair "verdicts" (list verdictEncoding (Map.toList verdicts))
   where
     verdictEncoding (key, judgement) =
         pairs (keyData key <> "outcome" .= judgementName judgement)
@@ -673,10 +710,14 @@ picksOf :: Object -> Parser Picks
 picksOf obj =
     Picks
         <$> (obj .: "rows" >>= distinct "row" . map Label)
-        <*> ( obj .: "verdicts"
-                >>= traverse (withObject "verdict" verdictOf)
-                >>= keyed "requirement"
-            )
+        <*> verdictsOf obj
+
+-- | The verdicts 'verdictsData' writes: one per key.
+verdictsOf :: Object -> Parser (Map VerdictKey Judgement)
+verdictsOf obj =
+    obj .: "verdicts"
+        >>= traverse (withObject "verdict" verdictOf)
+        >>= keyed "requirement"
   where
     verdictOf verdict =
         (,)

@@ -22,7 +22,9 @@ A StopFailure is the neutral `agentError`, Claude's `error` mapped to a
 neutral kind, and a SessionEnd `sessionEnded`: Claude ignores what either
 prints.
 
-Every event names the session's launch dir, Claude's CLAUDE_PROJECT_DIR.
+Every event names the session's launch dir, Claude's CLAUDE_PROJECT_DIR. Each
+of the lead's names the role it was started as, its `agent_type` under
+`--agent`, as its `Root` caller's role.
 
 A session's start appends `export STATE_SESSION=<session id>` to the file
 Claude names in CLAUDE_ENV_FILE, which Claude sources before each shell
@@ -50,6 +52,7 @@ from agent_hook import (
     AgentStop,
     Allow,
     BeforeTool,
+    Caller,
     CallId,
     ContextSize,
     Deny,
@@ -60,15 +63,19 @@ from agent_hook import (
     Json,
     JsonObject,
     Manifest,
+    Model,
+    ModelId,
     Note,
     Observed,
     PromptExpansion,
     Role,
+    Root,
     SessionEnded,
     SessionId,
     SessionStart,
     SkillName,
     Source,
+    Spawned,
     Tool,
     Usage,
     Verdict,
@@ -205,7 +212,7 @@ def parse_claude(  # noqa: C901, PLR0911, PLR0912 - one case per Claude event
             return SessionStart(
                 SessionId(session),
                 Path(cwd),
-                parse_agent(payload),
+                parse_caller(payload),
                 Source(source),
                 HARNESS,
                 session_transcript,
@@ -218,16 +225,16 @@ def parse_claude(  # noqa: C901, PLR0911, PLR0912 - one case per Claude event
             "tool_name": str(name),
             "tool_input": dict() as tool_input,
         }:
-            agent = parse_agent(payload)
+            caller = parse_caller(payload)
             tool = vendor_free(tools, name)
             return BeforeTool(
                 SessionId(session),
                 Path(cwd),
-                agent,
+                caller,
                 tool,
                 tool_input,
                 shell_history(
-                    transcript(payload.get("transcript_path"), agent, read.tail),
+                    transcript(payload.get("transcript_path"), caller, read.tail),
                     tools,
                     skip=payload.get("tool_use_id"),
                 )
@@ -236,7 +243,7 @@ def parse_claude(  # noqa: C901, PLR0911, PLR0912 - one case per Claude event
                 harness=HARNESS,
                 transcript=session_transcript,
                 call=parse_call(payload.get("tool_use_id")),
-                usage=subagent_usage(payload.get("transcript_path"), agent, read.whole)
+                usage=subagent_usage(payload.get("transcript_path"), caller, read.whole)
                 if tool == Tool.HANDBACK
                 else None,
             )
@@ -248,16 +255,16 @@ def parse_claude(  # noqa: C901, PLR0911, PLR0912 - one case per Claude event
             "tool_input": dict() as tool_input,
             "tool_response": output,
         }:
-            agent = parse_agent(payload)
+            caller = parse_caller(payload)
             return AfterTool(
                 SessionId(session),
                 Path(cwd),
-                agent,
+                caller,
                 vendor_free(tools, name),
                 tool_input,
                 output,
                 context_size(
-                    transcript(payload.get("transcript_path"), agent, read.tail)
+                    transcript(payload.get("transcript_path"), caller, read.tail)
                 ),
                 harness=HARNESS,
                 transcript=session_transcript,
@@ -268,8 +275,8 @@ def parse_claude(  # noqa: C901, PLR0911, PLR0912 - one case per Claude event
             "session_id": str(session),
             "cwd": str(cwd),
         }:
-            match parse_agent(payload):
-                case Agent() as agent:
+            match parse_caller(payload):
+                case Spawned(agent=agent):
                     return AgentStart(
                         SessionId(session),
                         Path(cwd),
@@ -277,7 +284,7 @@ def parse_claude(  # noqa: C901, PLR0911, PLR0912 - one case per Claude event
                         harness=HARNESS,
                         transcript=session_transcript,
                     )
-                case None:
+                case Root():
                     raise ValueError("a SubagentStart names no agent_id")
         case {
             "hook_event_name": "UserPromptExpansion",
@@ -288,7 +295,7 @@ def parse_claude(  # noqa: C901, PLR0911, PLR0912 - one case per Claude event
             return PromptExpansion(
                 SessionId(session),
                 Path(cwd),
-                parse_agent(payload),
+                parse_caller(payload),
                 SkillName(skill),
                 typed_args(payload),
                 harness=HARNESS,
@@ -299,17 +306,21 @@ def parse_claude(  # noqa: C901, PLR0911, PLR0912 - one case per Claude event
             "session_id": str(session),
             "cwd": str(cwd),
         }:
-            agent = parse_agent(payload)
+            caller = parse_caller(payload)
             return AgentStop(
                 SessionId(session),
                 Path(cwd),
-                agent,
+                caller,
                 running_agents(payload.get("background_tasks")),
                 harness=HARNESS,
                 transcript=session_transcript,
-                usage=subagent_usage(payload.get("transcript_path"), agent, read.whole),
-                final_message=closing_message(payload, agent, read.tail),
-                waits=lead_waits(payload.get("transcript_path"), agent, read.backwards),
+                usage=subagent_usage(
+                    payload.get("transcript_path"), caller, read.whole
+                ),
+                final_message=closing_message(payload, caller, read.tail),
+                waits=lead_waits(
+                    payload.get("transcript_path"), caller, read.backwards
+                ),
             )
         case {
             "hook_event_name": "StopFailure",
@@ -319,7 +330,7 @@ def parse_claude(  # noqa: C901, PLR0911, PLR0912 - one case per Claude event
             return AgentError(
                 SessionId(session),
                 Path(cwd),
-                parse_agent(payload),
+                parse_caller(payload),
                 error_kind(payload.get("error")),
                 error_detail(payload),
                 harness=HARNESS,
@@ -337,7 +348,8 @@ def parse_claude(  # noqa: C901, PLR0911, PLR0912 - one case per Claude event
                 harness=HARNESS,
                 transcript=session_transcript,
                 context_peak=context_peak(
-                    transcript(payload.get("transcript_path"), None, read.whole)
+                    # The main agent's: its role picks no transcript.
+                    transcript(payload.get("transcript_path"), Root(None), read.whole)
                 ),
             )
         case _:
@@ -400,11 +412,14 @@ def error_detail(payload: JsonObject) -> str:
             return ""
 
 
-def parse_model(model: Json) -> str | None:
-    """The model a session start names; Claude leaves it out at some starts."""
+def parse_model(model: Json) -> Model | None:
+    """The model a session start names; Claude leaves it out at some starts.
+    Claude names no provider."""
     match model:
-        case None | str():
-            return model
+        case None:
+            return None
+        case str(name):
+            return Model(ModelId(name), None)
         case _:
             raise ValueError(f"model {model!r} is not a string")
 
@@ -429,26 +444,31 @@ def typed_args(payload: JsonObject) -> str | None:
             return None
 
 
-def parse_agent(payload: JsonObject) -> Agent | None:
-    """Claude names a subagent by `agent_id` and its type; the lead has neither.
-    A lead started with --agent has a type but no id: it is still the lead. A
+def parse_caller(payload: JsonObject) -> Caller:
+    """Claude names a subagent by `agent_id` and its type, `agent_type`. The
+    lead has no `agent_id`: under `--agent` (or settings' `agent`) its
+    `agent_type` is the role it was started as, and it is still the lead. A
     subagent whose type is null or missing is one with no role, and one whose
     id is null has neither id nor role."""
     match payload:
         case {"agent_id": str(agent_id)}:
-            match payload.get("agent_type"):
-                case str(role):
-                    return Agent(AgentId(agent_id), Role(role))
-                case None:
-                    return Agent(AgentId(agent_id), None)
-                case role:
-                    raise ValueError(f"agent_type {role!r} is not a string")
+            return Spawned(Agent(AgentId(agent_id), agent_type(payload)))
         case {"agent_id": None}:
-            return Agent(None, None)
+            return Spawned(Agent(None, None))
         case {"agent_id": agent_id}:
             raise ValueError(f"agent_id {agent_id!r} is not a string")
         case _:
+            return Root(agent_type(payload))
+
+
+def agent_type(payload: JsonObject) -> Role | None:
+    match payload.get("agent_type"):
+        case str(role):
+            return Role(role)
+        case None:
             return None
+        case role:
+            raise ValueError(f"agent_type {role!r} is not a string")
 
 
 def running_agents(tasks: Json) -> tuple[AgentId, ...]:
@@ -498,19 +518,19 @@ class ModelLine:
     texts: list[str]
 
 
-def transcript(path: Json, agent: Agent | None, read: ReadLines) -> list[ModelLine]:
+def transcript(path: Json, caller: Caller, read: ReadLines) -> list[ModelLine]:
     """The model calls in the tail of the transcript of the agent that called.
 
     `transcript_path` always names the main session's. A subagent's, at any
     depth, sits under the session's own directory, named after its `agent_id`;
     one with no id has none to find.
     """
-    match path, agent:
-        case str(main), None:
+    match path, caller:
+        case str(main), Root():
             own = Path(main)
-        case _, Agent(id=None):
+        case _, Spawned(agent=Agent(id=None)):
             return []
-        case str(main), Agent(id=str(agent_id)):
+        case str(main), Spawned(agent=Agent(id=str(agent_id))):
             own = Path(main).with_suffix("") / "subagents" / f"agent-{agent_id}.jsonl"
         case _:
             return []
@@ -562,19 +582,17 @@ def whole_lines(path: Path) -> list[bytes]:
         return []
 
 
-def subagent_usage(path: Json, agent: Agent | None, read: ReadLines) -> Usage | None:
+def subagent_usage(path: Json, caller: Caller, read: ReadLines) -> Usage | None:
     """The tokens a subagent's own requests used, from its whole transcript:
     its subagents write their own. The lead runs no span, so it has none."""
-    match agent:
-        case None:
+    match caller:
+        case Root():
             return None
-        case Agent():
-            return agent_usage(transcript(path, agent, read))
+        case Spawned():
+            return agent_usage(transcript(path, caller, read))
 
 
-def closing_message(
-    payload: JsonObject, agent: Agent | None, read: ReadLines
-) -> str | None:
+def closing_message(payload: JsonObject, caller: Caller, read: ReadLines) -> str | None:
     """The stopping agent's closing text, None when it left none. Claude sends
     `last_assistant_message` only when the agent's last block is text, and
     older clients never: then the last text of its own transcript stands in.
@@ -584,18 +602,18 @@ def closing_message(
         case str(said) if said.strip():
             return said
         case None | str():
-            return last_text(transcript(payload.get("transcript_path"), agent, read))
+            return last_text(transcript(payload.get("transcript_path"), caller, read))
         case said:
             raise ValueError(f"last_assistant_message {said!r} is not a string")
 
 
 def lead_waits(
-    path: Json, agent: Agent | None, read: ReadBackwards
+    path: Json, caller: Caller, read: ReadBackwards
 ) -> tuple[WatchdogWait, ...]:
     """The watchdog's waits in the lead's last turn. A subagent's are not on
     disk: its stop carries none."""
-    match path, agent:
-        case str(main), None:
+    match path, caller:
+        case str(main), Root():
             return turn_waits(read(Path(main)))
         case _:
             return ()

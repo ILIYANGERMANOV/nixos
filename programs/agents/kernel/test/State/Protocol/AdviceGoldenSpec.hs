@@ -50,6 +50,7 @@ import State.Review.Seed (
     Tiered (..),
     Triviality (..),
  )
+import State.Review.Slot (wholeDiff)
 import State.Run.Ask (Kind (..), QId (..), Question (..))
 import State.Run.Event (
     AgentRole (..),
@@ -113,7 +114,7 @@ import State.Step.Artifact (
  )
 import State.Step.Build (Outcome (SliceDone))
 import State.Step.Catalog (outcome)
-import State.Step.ReviewRun (Outcome (TierDone))
+import State.Step.ReviewRun (Outcome (ReviewPlanDone))
 import State.Table (Steps)
 import Test.Hspec (Spec, describe, it, runIO, shouldBe)
 
@@ -140,7 +141,7 @@ spec = describe "the advice at every state" $ do
     it "of the engineer's slices, at slice and their await, is as pinned" $
         golden "advice/slices.txt" (Text.unlines (map block slices))
     it
-        "of a review run, its blockers and one group planted, none sent, is as pinned"
+        "of a review run, its house-rules, blockers and one group planted, none sent, is as pinned"
         $ golden "advice/review.txt" (blocks review)
     it "of the architect, at each Fuel, is as main printed it" $
         golden "advice/architect.txt" (Text.unlines (map blocks architect))
@@ -194,7 +195,7 @@ spec = describe "the advice at every state" $ do
           ]
             `shouldBe` []
   where
-    -- A Balanced review of a diff from main, tiered code: blockers and a group of R1 planted.
+    -- A Balanced review of a diff from main, planned at code: house-rules, blockers and a group of R1 planted.
     reviewAt =
         either
             (error . show)
@@ -212,11 +213,15 @@ spec = describe "the advice at every state" $ do
                             Nothing
                         )
                         :| [ fuelSet Balanced
+                           , Overridden (StateName "review_plan") "the sources are gathered"
+                           , ReviewerPlanted (wholeDiff (Locked HouseRules))
+                           , ReviewerPlanted (wholeDiff (Locked (Blockers Standard)))
+                           , ReviewerPlanted (wholeDiff (Grouped 1 (requirementId 1 :| [])))
                            , Took
                                 mempty
-                                (outcome (TierDone (Tiered (Code NotTrivial) (DiffFacts False False))))
-                           , ReviewerPlanted (Locked (Blockers Standard))
-                           , ReviewerPlanted (Grouped 1 (requirementId 1 :| []))
+                                ( outcome
+                                    (ReviewPlanDone (Tiered (Code NotTrivial) (DiffFacts False False)) [])
+                                )
                            ]
                     )
                 )

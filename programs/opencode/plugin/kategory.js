@@ -20,8 +20,8 @@
 // every mapping to the neutral contract. This file keeps only what an
 // envelope needs from earlier calls: each session's parent and agent, whether
 // it was created and has had a message, its bash commands, its model calls'
-// tokens, the background children running, and the context waiting for its
-// place.
+// tokens and newest model, each agent's configured model, the background
+// children running, and the context waiting for its place.
 //
 // The adapter runs synchronously, with the user's XDG dirs as a shell gets
 // them and XDG_STATE_HOME moved, so the hooks' `state` shares the shells'
@@ -42,6 +42,8 @@
 // - No agentError and no sessionEnded: no hook runs when a request fails
 //   for good or a session ends.
 // - No retry waits: an agentStop's waits is always empty.
+// - The lead keeps the agent its first message ran as: a TUI switch to
+//   another agent later is not seen.
 import { spawnSync } from "node:child_process";
 
 // Parsed once, at load: the wrapper always sets it, so a missing or broken
@@ -72,6 +74,10 @@ export const Kategory = async ({ directory }) => {
   // id -> Map(message -> tokens): each of its model calls' newest tokens,
   // oldest call first. OpenCode updates a call's message as it streams.
   const calls = new Map();
+  // id -> {providerID, modelID} of its newest model call.
+  const models = new Map();
+  // agent name -> its configured `provider/model`, from the config hook.
+  let agentModels = {};
   // The background children started and not yet idle.
   const running = new Set();
   // callID -> a before-hook's context, for the call's output.
@@ -109,6 +115,16 @@ export const Kategory = async ({ directory }) => {
   };
 
   return {
+    // The config as loaded, the agents' markdown files and
+    // OPENCODE_CONFIG_CONTENT merged in.
+    config: async (config) => {
+      agentModels = Object.fromEntries(
+        Object.entries(config.agent ?? {})
+          .filter(([, agent]) => agent?.model !== undefined)
+          .map(([name, agent]) => [name, agent.model]),
+      );
+    },
+
     "shell.env": async ({ sessionID }, output) => {
       Object.assign(output.env, userXdg);
       if (sessionID !== undefined) {
@@ -122,6 +138,8 @@ export const Kategory = async ({ directory }) => {
         args: output.args,
         callID,
         history: commands.get(sessionID) ?? [],
+        model: models.get(sessionID) ?? null,
+        agentModels,
       });
       if (shellTools.has(tool)) {
         commands.set(
@@ -165,17 +183,23 @@ export const Kategory = async ({ directory }) => {
       }
     },
 
-    "chat.message": async ({ sessionID, agent }, output) => {
+    "chat.message": async ({ sessionID }, output) => {
       const known = sessions.get(sessionID) ?? { created: false };
       sessions.set(sessionID, {
         ...known,
-        agent: known.agent ?? agent ?? null,
+        // A child's agent comes from session.created; the root has none
+        // there, so its first message's resolved agent names it: `run
+        // --agent`'s, else the default one.
+        agent: known.agent ?? output.message.agent ?? null,
         started: true,
       });
       const said = ask(sessionID, "message", {
         first: !known.started,
         created: known.created,
         parts: output.parts,
+        // The resolved model: chat.message's own input.model is unset unless
+        // the prompt named one, as `opencode run` without --model does not.
+        model: output.message.model ?? null,
         agents: agentsOf(sessions),
         running: runningUnder(sessionID),
         spent: spentUnder(sessionID),
@@ -217,6 +241,10 @@ export const Kategory = async ({ directory }) => {
                 info.tokens,
               ),
             );
+            models.set(info.sessionID, {
+              providerID: info.providerID,
+              modelID: info.modelID,
+            });
           }
           break;
         }

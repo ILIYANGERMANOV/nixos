@@ -1,0 +1,70 @@
+-- | The review domain's values from a test's literals, which always parse.
+module State.Review.Fixtures (
+    path,
+    line,
+    no,
+    round',
+    findingId,
+    rid,
+    text,
+    findingAt,
+    known,
+) where
+
+import Data.Maybe (fromMaybe)
+import Data.Text (Text)
+import Numeric.Natural (Natural)
+import State.Requirement.Id (RequirementId, parseRequirementId)
+import State.Review.Finding (
+    Finding (..),
+    FindingId,
+    FindingNo,
+    Line,
+    Location,
+    Path,
+    Round,
+    Severity,
+    findingNoFrom,
+    lineFrom,
+    parseFindingId,
+    parsePath,
+    roundFrom,
+ )
+import State.Step.Artifact (NonBlank, knownNonBlank)
+
+path :: Text -> Path
+path = known . parsePath
+
+line :: Natural -> Line
+line = known . lineFrom
+
+no :: Natural -> FindingNo
+no = known . findingNoFrom
+
+round' :: Natural -> Round
+round' = known . roundFrom
+
+findingId :: Text -> FindingId
+findingId = known . parseFindingId
+
+rid :: Text -> RequirementId
+rid = known . parseRequirementId
+
+text :: Text -> NonBlank
+text = knownNonBlank
+
+{- | A finding with the id, at the location, of the severity. Its texts match
+the golden payload's, @test/golden/payload/finding.json@.
+-}
+findingAt :: Text -> Location -> Severity -> Finding FindingId
+findingAt fid location severity =
+    Finding
+        (findingId fid)
+        location
+        severity
+        (text "the limiter resets on restart")
+        (text "its count lives in memory")
+        (text "keep the count in the store")
+
+known :: Maybe a -> a
+known = fromMaybe (error "a test's literal parses")

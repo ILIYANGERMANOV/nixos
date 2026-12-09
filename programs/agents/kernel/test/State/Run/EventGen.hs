@@ -20,6 +20,7 @@ module State.Run.EventGen (
     genOutcomeNamed,
     outcomeNames,
     genPicks,
+    genVerdicts,
     genRunId,
     genQId,
     genQuestion,
@@ -44,9 +45,23 @@ module State.Run.EventGen (
     genTaskRef,
     genSliceId,
     genSlice,
+    genShardId,
+    genShardRef,
+    genRaisedIn,
+    Split (..),
+    splitPlan,
+    genSplitRef,
+    genShard,
+    genSource,
+    genSourceOf,
+    shardId,
+    shardIds,
+    plannedShard,
     genRequirementId,
     genRequirement,
     genReviewer,
+    genSlot,
+    genPlaced,
     requirementId,
     sliceId,
     sliceOf,
@@ -80,6 +95,7 @@ module State.Run.EventGen (
     genArtifact,
     genSpanEnding,
     genUsage,
+    genModel,
     genObservation,
     genWakeDecision,
     aWait,
@@ -137,6 +153,10 @@ import State.Protocol.Advice qualified as Advice
 import State.Protocol.Record (Option, commandOption)
 import State.Requirement (Version (..))
 import State.Requirement qualified as Requirement
+import State.Review.FindingGen qualified as Review
+import State.Review.Fixtures qualified as ReviewFixture
+import State.Review.Log qualified as Log
+import State.Review.Render (Hunk (..))
 import State.Review.Reviewer (LockedReviewer (..), Reviewer (..), reviewerId)
 import State.Review.Seed (
     DiffFacts (..),
@@ -145,6 +165,7 @@ import State.Review.Seed (
     Triviality (NotTrivial),
     noFacts,
  )
+import State.Review.Slot (Placed (..), Slot (..))
 import State.Role (drawnOutcomes)
 import State.Run.Ask (
     Above (..),
@@ -176,7 +197,9 @@ import State.Run.IJson (IJson, ijsonOf, parseIJson)
 import State.Run.Id (
     EventRef (..),
     Key (..),
+    ShardId,
     breaksLine,
+    newShardId,
     newSliceId,
     parseEventId,
  )
@@ -201,9 +224,9 @@ import State.Run.Tier qualified as RunTier
 import State.Run.Trigger (Trigger (..))
 import State.Step.Artifact (
     ShellPath,
+    knownNonBlank,
     nonBlankText,
     parseEpicName,
-    parseNonBlank,
     shellPath,
  )
 import State.Step.Build (Outcome (..))
@@ -282,7 +305,7 @@ genEvent =
                     <*> Gen.maybe genAbsPath
                     <*> Gen.maybe genAbsPath
                     <*> Gen.choice [pure ByInit, ByHarness <$> Gen.enumBounded]
-                    <*> Gen.maybe genText
+                    <*> Gen.maybe genModel
                 )
         , GapMoved <$> genIJsonNatural <*> genGapMove
         , GapSourced <$> genIJsonNatural <*> Gen.enumBounded
@@ -295,7 +318,7 @@ genEvent =
                         <$> Gen.mapMaybe parseHarness genText
                         <*> genText
                         <*> Gen.maybe (SpanId <$> genIJsonNatural)
-                        <*> Gen.maybe genText
+                        <*> Gen.maybe genModel
                     )
         , SpanEnded . SpanId <$> genIJsonNatural <*> genSpanEnding <*> genUsage
         , EpicMoved <$> genEpicName <*> genEpicMove
@@ -330,11 +353,27 @@ genEvent =
         , RequirementChanged <$> genRequirementId <*> genNonBlank
         , RequirementDropped <$> genRequirementId
         , FedBack <$> Gen.enumBounded <*> genNonBlank
-        , ReviewerPlanted <$> genReviewer
-        , ReviewerDropped . reviewerId <$> genReviewer
-        , ReviewerMoved . reviewerId
-            <$> genReviewer
-            <*> Gen.choice [pure ReviewerSent, ReviewerHandedBack <$> Gen.enumBounded]
+        , ReviewerPlanted <$> genPlaced
+        , ReviewerDropped <$> genSlot
+        , ReviewerMoved
+            <$> genSlot
+            <*> Gen.choice
+                [ pure ReviewerSent
+                , ReviewerHandedBack <$> genTold <*> Gen.maybe genText
+                ]
+        , ReviewGathered <$> Gen.enumBounded <*> genSource
+        , ShardPlanned <$> genShard
+        , ShardDropped <$> genShardId
+        , FileReviewed <$> Review.genReviewerId <*> genShardRef <*> Review.genPath
+        , FindingRaised
+            <$> genRaisedIn
+            <*> Review.genFinding Review.genFindingId Review.genLocation
+        , FindingTriaged <$> Review.genFindingId <*> Review.genDecision
+        , RequirementJudged
+            <$> genSlot
+            <*> genRequirementId
+            <*> Gen.enumBounded
+            <*> genNonBlank
         , Observed <$> genObservation
         , SelfResumed <$> genSelfResume
         ]
@@ -550,10 +589,14 @@ genGapMove =
 genSpanEnding :: Gen SpanEnding
 genSpanEnding =
     Gen.choice
-        [ WithHandback <$> Gen.enumBounded <*> genText
+        [ WithHandback <$> genTold <*> genText
         , pure NoHandback
         , FinalMessage <$> genText
         ]
+
+-- | A hand-back as told: by any token, or rejected with a reason.
+genTold :: Gen Told
+genTold = Gen.choice [Told <$> Gen.enumBounded, Rejected <$> genNonBlank]
 
 -- | Token counts, each reported or not, independently.
 genUsage :: Gen Usage
@@ -564,6 +607,10 @@ genUsage =
         <*> Gen.maybe genIJsonNatural
         <*> Gen.maybe genIJsonNatural
         <*> Gen.maybe genIJsonNatural
+
+-- | A model, its provider told or not.
+genModel :: Gen Model
+genModel = Model <$> genText <*> Gen.maybe (Provider <$> genText)
 
 -- | Any epic move: an open on a repo and branch, a ready with its PR, a merge.
 genEpicMove :: Gen EpicMove
@@ -675,6 +722,91 @@ genSlice :: Gen Slice
 genSlice =
     Slice <$> genSliceId <*> Gen.list (Range.linear 0 3) genSliceId <*> genNonBlank
 
+genShardId :: Gen ShardId
+genShardId = Gen.element shardIds
+
+-- | Every id 'genShardId' draws.
+shardIds :: [ShardId]
+shardIds = map shardId ["api", "ui", "db", "docs"]
+
+-- | A shard planned under the id: one file, after none.
+plannedShard :: ShardId -> Log.Shard
+plannedShard shard =
+    Log.Shard
+        shard
+        (titled "a part of the diff")
+        (titled "its files change together")
+        (ReviewFixture.path "src/Main.hs" :| [])
+        []
+        []
+
+shardId :: Text -> ShardId
+shardId = either (error . show) id . newShardId
+
+genShardRef :: Gen Log.ShardRef
+genShardRef = Gen.choice [pure Log.WholeDiff, Log.Planned <$> genShardId]
+
+genRaisedIn :: Gen Log.RaisedIn
+genRaisedIn = Gen.choice [Log.ThisRound <$> genShardRef, Log.PostedIn <$> Review.genRound]
+
+-- | How a review reads the diff: whole, or in the shards the lead plans.
+data Split = Whole | Sharded
+    deriving stock (Show, Enum, Bounded)
+
+-- | The shards a review of the split plans: none, or every one 'genShardId' draws.
+splitPlan :: Split -> [Log.Shard]
+splitPlan = \case
+    Whole -> []
+    Sharded -> map plannedShard shardIds
+
+-- | A shard a review of the split reads a file or raises a finding in.
+genSplitRef :: Split -> Gen Log.ShardRef
+genSplitRef = \case
+    Whole -> pure Log.WholeDiff
+    Sharded -> Log.Planned <$> genShardId
+
+-- | A shard of one to three files, reading a few more, after none to a few others.
+genShard :: Gen Log.Shard
+genShard =
+    Log.Shard
+        <$> genShardId
+        <*> genNonBlank
+        <*> genNonBlank
+        <*> Gen.nonEmpty (Range.linear 1 3) Review.genPath
+        <*> Gen.list (Range.linear 0 2) Review.genPath
+        <*> Gen.list (Range.linear 0 2) genShardId
+
+-- | The diff's index of a few files, or a text of any kind, empty too.
+genSource :: Gen Log.Source
+genSource = Gen.enumBounded >>= genSourceOf
+
+-- | A source of the kind: the diff's index of a few files, or a text, empty too.
+genSourceOf :: Log.SourceKind -> Gen Log.Source
+genSourceOf = \case
+    Log.DiffIndexKind ->
+        Log.DiffIndex
+            <$> ( Log.Diff
+                    <$> Gen.maybe genSha
+                    <*> Gen.maybe Review.genRound
+                    <*> Gen.list (Range.linear 0 3) genDiffFile
+                )
+    Log.BodyOf kind -> Log.Body kind <$> genText
+
+genDiffFile :: Gen Log.DiffFile
+genDiffFile =
+    Log.DiffFile
+        <$> Review.genPath
+        <*> Gen.choice
+            [ pure Log.Added
+            , pure Log.Modified
+            , pure Log.Deleted
+            , Log.Renamed <$> Review.genPath
+            , Log.Copied <$> Review.genPath
+            , pure Log.TypeChanged
+            ]
+        <*> Gen.bool
+        <*> Gen.list (Range.linear 0 3) (Hunk <$> genIJsonNatural <*> genIJsonNatural)
+
 -- | The slice of this id waiting on these, briefed to build it.
 sliceOf :: Text -> [Text] -> Slice
 sliceOf slice deps = Slice (sliceId slice) (map sliceId deps) (titled ("build " <> slice))
@@ -703,6 +835,15 @@ genReviewer =
             <$> Gen.integral (Range.linear 1 20)
             <*> Gen.nonEmpty (Range.linear 1 3) genRequirementId
         ]
+
+-- | A reviewer on the whole diff or a planned shard.
+genSlot :: Gen Slot
+genSlot = Slot . reviewerId <$> genReviewer <*> genShardRef
+
+-- | A reviewer planted on a shard, waiting on none to a few slots.
+genPlaced :: Gen Placed
+genPlaced =
+    Placed <$> genReviewer <*> genShardRef <*> Gen.list (Range.linear 0 2) genSlot
 
 -- | A requirement from any source, its text one line.
 genRequirement :: Gen Requirement.Requirement
@@ -735,11 +876,11 @@ genNonBlank :: Gen NonBlank
 genNonBlank = do
     word <- Gen.text (Range.linear 1 12) Gen.alphaNum
     pad <- Gen.element ["", " "]
-    maybe (error "a word is not blank") pure (parseNonBlank (pad <> word <> pad))
+    pure (knownNonBlank (pad <> word <> pad))
 
 -- | A title for a test's task, which is not blank.
 titled :: Text -> NonBlank
-titled = fromMaybe (error "a test's title is not blank") . parseNonBlank
+titled = knownNonBlank
 
 -- | A user's correction of a test's plan, which is one line and not blank.
 corrected :: Text -> Correction
@@ -956,11 +1097,10 @@ templates =
     , outcome (FixDone (Commit (Sha "") Set.empty))
     , outcome (ReReviewClean (Sha ""))
     , outcome (ReReviewRows (Sha ""))
-    , outcome (TierDone (Tiered (Code NotTrivial) noFacts))
-    , outcome (GroupDone [])
+    , outcome (ReviewPlanDone (Tiered (Code NotTrivial) noFacts) [])
     , outcome ReviewGroupDone
-    , outcome (JudgeDone (Picks Set.empty Map.empty))
-    , outcome HandBackDone
+    , outcome (TriageDone Map.empty)
+    , outcome (HandBackDone Nothing)
     , outcome (DescribeDone (Sha ""))
     , outcome (VisualDone (Sha ""))
     , outcome (SimplifyPrDone (Sha ""))
@@ -1055,15 +1195,14 @@ likeIn = \case
         ReReviewClean _ -> ReReviewClean <$> genSha
         ReReviewRows _ -> ReReviewRows <$> genSha
     ReviewRunLayer -> \case
-        TierDone _ ->
-            fmap TierDone $
-                Tiered <$> genTier <*> genFacts
-        GroupDone _ ->
-            GroupDone
-                <$> Gen.list (Range.linear 0 3) (Gen.nonEmpty (Range.linear 1 3) genRequirementId)
+        GatherSourcesDone -> pure GatherSourcesDone
+        ReviewPlanDone _ _ ->
+            ReviewPlanDone
+                <$> (Tiered <$> genTier <*> genFacts)
+                <*> Gen.list (Range.linear 0 3) (Gen.nonEmpty (Range.linear 1 3) genRequirementId)
         ReviewGroupDone -> pure ReviewGroupDone
-        JudgeDone _ -> JudgeDone <$> genPicks
-        HandBackDone -> pure HandBackDone
+        TriageDone _ -> TriageDone <$> genVerdicts
+        HandBackDone _ -> HandBackDone <$> Gen.maybe genNonBlank
     ShipLayer -> \case
         DescribeDone _ -> DescribeDone <$> genSha
         VisualDone _ -> VisualDone <$> genSha
@@ -1099,14 +1238,12 @@ likeIn = \case
 
 -- | Few labels and requirements, so rounds share them often.
 genPicks :: Gen Picks
-genPicks =
-    Picks
-        <$> genSet (Label <$> Gen.element ["A", "B", "C"])
-        <*> ( Map.fromList
-                <$> Gen.list
-                    (Range.linear 0 2)
-                    ((,) <$> genVerdictKey <*> Gen.enumBounded)
-            )
+genPicks = Picks <$> genSet (Label <$> Gen.element ["A", "B", "C"]) <*> genVerdicts
+
+genVerdicts :: Gen (Map.Map VerdictKey Judgement)
+genVerdicts =
+    Map.fromList
+        <$> Gen.list (Range.linear 0 2) ((,) <$> genVerdictKey <*> Gen.enumBounded)
 
 -- | Keyed at R1 or R2, v1 or v2, or legacy: a log from before ids holds these.
 genVerdictKey :: Gen VerdictKey

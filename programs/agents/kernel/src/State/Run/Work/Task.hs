@@ -105,6 +105,7 @@ import State.Run.Work (
     Edit (..),
     Heard (..),
     Kind (..),
+    Releases (..),
     Revision (..),
     Settling (..),
     Stamp,
@@ -191,6 +192,7 @@ kind =
         , settles = settling
         , finishedAs = OnceIdle
         , enables = isMerged
+        , releases = OnDone
         , seed = []
         , retries = always 1
         }

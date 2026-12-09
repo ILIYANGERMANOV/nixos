@@ -147,6 +147,8 @@ import State.Protocol.Record (
     goneCommand,
     recordCommand,
     recordOption,
+    shardAddUsage,
+    shardDropUsage,
     sliceAddUsage,
     slotName,
     spawnChildOption,
@@ -154,18 +156,18 @@ import State.Protocol.Record (
 import State.Protocol.Relay (childLeadRoom)
 import State.Protocol.Relay qualified as Relay
 import State.Requirement.Id (requirementIdText)
-import State.Review.Reviewer (
-    ReviewerId,
-    reviewerId,
-    reviewerIdText,
- )
+import State.Review.BodyKind (bodyKindText)
+import State.Review.Finding (findingIdText)
+import State.Review.Handback (renderFinding)
+import State.Review.Log (ReviewLog)
+import State.Review.Log qualified as Log
 import State.Review.Seed (
-    GroupCount (..),
-    Tiered (..),
-    lockedNames,
-    lockedReviewers,
-    sweptAlone,
+    Tier (Code),
+    Triviality (Trivial),
+    takesNoGroup,
  )
+import State.Review.Slot (placedSlot, slotText)
+import State.Review.Slot qualified as Slot
 import State.Role (
     RoleDef (..),
     SkipHere (..),
@@ -268,7 +270,7 @@ import State.Run.Fold (
     upward,
     usedUp,
  )
-import State.Run.Id (sliceIdText)
+import State.Run.Id (seamsShard, shardIdText, sliceIdText)
 import State.Run.Work (ChildRun (..), Work (..))
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer (ReviewerWork)
@@ -303,7 +305,12 @@ import State.Step.Plan (
     Sing (Adopt, Confirm, PlanS, Present),
     correctionText,
  )
-import State.Step.ReviewRun (Sing (GroupS, ReviewGroup, TierS))
+import State.Step.ReviewRun (
+    Sing (ReviewGroup, ReviewPlanS, TriageS),
+    contextLoop,
+    loopSource,
+    riskLoop,
+ )
 import State.Step.Ship (Outcome (..), Sing (Ready))
 import State.Table (
     Row (notifies, runner, task),
@@ -363,6 +370,7 @@ known facts state = \case
     SlugSlot -> Nothing
     PathSlot -> Nothing
     TierSlot -> Nothing
+    DecisionSlot -> Nothing
     CheckSlot -> Nothing
     -- A ticket's url is recorded once, by the step that writes it.
     UrlSlot -> Nothing
@@ -568,7 +576,7 @@ ciWaitCommand :: Text
 ciWaitCommand = "pr-ci-wait"
 
 -- | What a spawned worker takes: a task of the 10x's breakdown, or a slice of the engineer's plan.
-data Assignment = ForTask TaskId | ForSlice SliceId | ForReviewer ReviewerId
+data Assignment = ForTask TaskId | ForSlice SliceId | ForReviewer Slot.Slot
     deriving stock (Eq, Show)
 
 -- | What a run names at its end, by its flow: 'endRefs' renders it.
@@ -580,7 +588,7 @@ data End
     | -- | The url of what the run's flow ends in, when the run keeps one.
       OutputEnd (Maybe Url)
     | {- | A review run's judgement, its one hand-back: a verdict per
-      requirement id, then the findings it keeps. None before @judge@.
+      requirement id, then the findings it keeps. None before @triage@.
       -}
       ReviewEnd (Maybe Picks)
     deriving stock (Eq, Show)
@@ -1384,29 +1392,23 @@ reviewersAwait = namedState reviewAgents
 
 {- | At @review_agents@, the reviewers' await: send a worker to each
 reviewer that takes one, all at once ('reviewersAtOnce'); else end the turn
-while one runs. A reviewer spent and not done leaves only by a drop, which
-a locked one refuses: the lead stops the run then. With none left, a
+while one runs. A spent reviewer settles as dropped
+('Reviewer.unsettled'), and frees the reviewers waiting on it, so every
+other unsettled one takes a worker. With none to send and none running, a
 reviewer briefed for no reviewer of the plan still runs: the await is left
 by itself once it hands back.
 -}
 atReviewers :: Category.Fuel -> ReviewerWork -> Action
 atReviewers fuel work = case reviewersAtOnce fuel work of
     first : _ -> first
-    [] -> case (Work.busy Reviewer.kind work, Work.unsettled Reviewer.kind work) of
-        (_ : _, _) ->
+    [] -> case Work.busy Reviewer.kind work of
+        _ : _ ->
             Run
                 ( one
                     "wait for each reviewer"
                     "you spawned them in the foreground: each hand-back is recorded as it returns, then state next"
                 )
-        ([], _ : _) ->
-            Run
-                ( commandOption
-                    "state reviewer drop <id>"
-                    "a spent group's reviewer leaves the plan; a locked one never does, so stop the run"
-                    :| []
-                )
-        ([], []) ->
+        [] ->
             Run
                 ( one
                     "wait for the running reviewer"
@@ -1416,9 +1418,8 @@ atReviewers fuel work = case reviewersAtOnce fuel work of
 -- | A spawn of each reviewer that takes a worker now, in the plan's order: parallel spans.
 reviewersAtOnce :: Category.Fuel -> ReviewerWork -> [Action]
 reviewersAtOnce fuel work =
-    [ Spawn (Reviewer.roleOf id') (Just (ForReviewer id'))
-    | reviewer <- Reviewer.sendable fuel work
-    , let id' = reviewerId reviewer
+    [ Spawn (Reviewer.roleOf slot.reviewer) (Just (ForReviewer slot))
+    | slot <- map placedSlot (Reviewer.sendable fuel work)
     ]
 
 {- | What the lead does at once at the slices' await, in the plan's order: pipe
@@ -1940,7 +1941,7 @@ assignmentId :: Assignment -> Text
 assignmentId = \case
     ForTask task -> taskIdText task
     ForSlice slice -> sliceIdText slice
-    ForReviewer reviewer -> reviewerIdText reviewer
+    ForReviewer slot -> slotText slot
 
 {- | Whether a spawn may run in the background where the interface can. A
 reviewer runs in the foreground: its review-lead is often a subagent, and a
@@ -1968,7 +1969,7 @@ handbackCommand :: AgentRole -> WorkerNode -> Text
 handbackCommand role node =
     "state handback " <> roleText role <> case node of
         OnSlice slice -> " --slice " <> sliceIdText slice
-        OnReviewer reviewer -> " --reviewer " <> reviewerIdText reviewer
+        OnReviewer slot -> " --reviewer " <> slotText slot
         OnNoNode -> ""
 
 -- | A worker as the advice names it: its role, then 'workerName'.
@@ -1982,7 +1983,7 @@ knows no agent id.
 workerName :: Worker -> Text
 workerName worker = case worker.node of
     OnSlice slice -> "on slice " <> sliceIdText slice
-    OnReviewer reviewer -> "for reviewer " <> reviewerIdText reviewer
+    OnReviewer slot -> "for reviewer " <> slotText slot
     OnNoNode -> "(spawned at event " <> tshow worker.spawnedAt <> ")"
 
 {- | The advice as its first line, for this principal and interface: the only
@@ -2347,14 +2348,16 @@ atLine steps g state action more = case state.at of
                             (spawnedId (roleText Slice.kind.worker <> " --slice "))
                        ]
     At place
-        | place.name == stepName TierS ->
-            stepLines place (reviewsLines state.start.flow)
-        | place.name == stepName GroupS ->
-            stepLines place (seededLines (fuelOf state) state.tiered)
+        | place.name == stepName ReviewPlanS ->
+            stepLines
+                place
+                (reviewsLines state.start.flow <> seededLines (fuelOf state) <> shardsLines)
+        | place.name == stepName TriageS -> stepLines place (triageLines state.review)
         | place.name == reviewersAwait ->
             atPlace
                 place
-                ( tshow (length reviewers - length (Work.unsettled Reviewer.kind state.reviewers))
+                ( tshow
+                    (length reviewers - length (Reviewer.unsettled (fuelOf state) state.reviewers))
                     <> " of "
                     <> tshow (length reviewers)
                     <> " reviewers done"
@@ -2371,7 +2374,7 @@ atLine steps g state action more = case state.at of
                         (Just (spawnedId "state reviewer spawned "))
                         (spawnedRole <> " --reviewer " <> spawnedId "")
                    ]
-    At place -> stepLines place []
+    At place -> stepLines place (inheritedLines state.review.sources place.name)
     Out -> "at the end: the flow is done" :| []
     Exit -> "at the end: the flow is done" :| []
   where
@@ -2464,28 +2467,62 @@ reviewsLines = \case
     Reviews (ReviewsFrom (Branch base)) -> ["it reviews the diff from " <> base <> " to HEAD"]
     Leads _ -> []
 
-{- | The locked reviewers the kernel seeds at @group@, by its one rule
-("State.Review.Seed"): those any grouping gets, then those only a run with
-no requirement group gets. A diff swept alone takes no group at all.
+{- | The locked reviewers the kernel seeds at @review_plan@, by its one rule
+("State.Review.Seed"), from the tier and facts the lead records there: @state
+reviewers@ names them first. A trivial diff at Low takes no group at all.
 -}
-seededLines :: Fuel -> Maybe Tiered -> [Text]
-seededLines fuel = \case
-    Nothing ->
-        [ "no tier recorded: the locked reviewers follow from the tier state record tier.done records"
-        ]
-    Just tiered
-        | sweptAlone fuel tiered.tier ->
-            [ "a trivial diff at Low is swept alone: run state record group.done with no group; no reviewer runs and you judge every requirement"
+seededLines :: Fuel -> [Text]
+seededLines fuel =
+    "the tier and facts you record seed the locked reviewers, never dropped: state reviewers with the same --tier and switches names them first"
+        : [ "a trivial diff at Low takes no group: record none; house-rules reviews it alone and you judge every requirement"
+          | takesNoGroup fuel (Code Trivial)
+          ]
+
+{- | At the pick of a review's research loop, a line when the source it
+gathers was inherited from the parent engineer run ('Fold.inheritedSources'):
+its notes write nothing then, so a researcher's work would be dropped.
+-}
+inheritedLines ::
+    Map Log.SourceKind (Log.SourceOrigin, Log.Source) -> StateName -> [Text]
+inheritedLines sources name =
+    [ line
+    | loop <- [contextLoop, riskLoop]
+    , namedState loop == name
+    , Just kind <- [loopSource loop]
+    , line <- case Map.lookup (Log.BodyOf kind) sources of
+        Just (Log.Inherited, _) ->
+            [ bodyKindText kind
+                <> " is inherited from the parent engineer run's research: take enough and spawn no researcher"
             ]
-    Just tiered ->
-        ("locked reviewers the kernel seeds, never dropped: " <> lockedNames grouped)
-            : [ "with no requirement group, also " <> lockedNames alone
-              | let alone = filter (`notElem` grouped) (seeded 0)
-              , not (null alone)
-              ]
-      where
-        seeded = lockedReviewers fuel tiered.tier tiered.facts . GroupCount
-        grouped = seeded 1
+        Just (Log.Gathered, _) -> []
+        Nothing -> []
+    ]
+
+{- | The findings the triage still decides, each by the id its @--decide@
+names; the reviewers' hand-backs logged them ('Log.raised').
+-}
+triageLines :: ReviewLog -> [Text]
+triageLines review = case Log.untriaged review of
+    [] -> ["no finding is left to decide"]
+    findings ->
+        "decide each finding below with --decide <finding-id>=<decision>"
+            : concatMap (renderFinding findingIdText) findings
+
+{- | How a review splits its diff, at @review_plan@, and the laws its plan
+keeps ("State.Review.Log.planHolds").
+-}
+shardsLines :: [Text]
+shardsLines =
+    [ "shard the diff by context: " <> shardAddUsage
+    , "no shard reviews it whole; every picked lane reviews every shard; every changed file but a generated one is in a shard"
+    , "two or more shards hold shard "
+        <> shardIdText seamsShard
+        <> ", with no --after: it waits on every other; at most "
+        <> tshow Log.maxShardFiles
+        <> " files of the diff a shard; "
+        <> shardDropUsage
+        <> " takes one back"
+    ]
 
 {- | The one line that says how to record by hand what a hook missed: the
 worker's spawn when the step names the command that records it, then its

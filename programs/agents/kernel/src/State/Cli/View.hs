@@ -80,7 +80,9 @@ import State.Protocol.Hook (
     hookName,
     opensChild,
  )
-import State.Review.Reviewer (ReviewerId, originText, reviewerIdText)
+import State.Review.Packet (packet)
+import State.Review.Reviewer (originText)
+import State.Review.Slot (Placed (..), Slot (..), slotText)
 import State.Role (leads, ledBy, runnerRole)
 import State.Run.Ask (
     ChildTask (..),
@@ -436,7 +438,7 @@ briefPart ::
 briefPart steps g state worktree agent = \case
     Whole task -> brief steps g state worktree agent task
     OfSlice slice -> sliceBrief steps g state agent slice
-    OfReviewer reviewer -> reviewerBrief steps g state agent reviewer
+    OfReviewer slot -> reviewerBrief steps g state agent slot
     Section name -> Bifunctor.first (NoSuchSection name) (briefSection steps agent name)
 
 {- | The @state brief@ line that prints this part of a role's brief, as a
@@ -447,7 +449,7 @@ briefCommand agent part =
     "state brief " <> roleText agent <> case part of
         Whole task -> foldMap ((" --task " <>) . taskIdText) task
         OfSlice slice -> " --slice " <> sliceIdText slice
-        OfReviewer reviewer -> " --reviewer " <> reviewerIdText reviewer
+        OfReviewer slot -> " --reviewer " <> slotText slot
         Section name -> " --section " <> stateNameText name
 
 {- | A role's brief skeleton: its 'stepBrief'; then the rule its hand-back
@@ -515,28 +517,32 @@ sliceBrief steps g state agent slice =
     version = Slice.liveVersion state.slices slice
 
 {- | A reviewer's brief for a reviewer of the plan: the @Reviewer:@ line its
-spawn and hand-back hooks read, what it reviews, then the step's where the
-run is. Refused for a reviewer the plan lacks.
+spawn and hand-back hooks read, what it reviews, its slot's packet, then the
+step's where the run is. Refused for a reviewer the plan lacks.
 -}
 reviewerBrief ::
     Steps ->
     OpenGraph ->
     RunState ->
     AgentRole ->
-    ReviewerId ->
+    Slot ->
     Either BriefRefusal Text
-reviewerBrief steps g state agent reviewer =
-    ( \found ->
-        Text.unlines
-            [ Reviewer.briefPrefix <> " " <> reviewerIdText reviewer
-            , "Reviews: " <> originText found
+reviewerBrief steps g state agent slot = do
+    found <-
+        Bifunctor.first
+            (NoNode . Fold.ReviewerRefused . Reviewer.SpanRefused . Work.SpanGraph)
+            (Work.known Reviewer.kind slot state.reviewers)
+    packed <-
+        Bifunctor.first (NoNode . Fold.ReviewRefused) (packet state.review slot)
+    pure
+        ( Text.unlines
+            [ Reviewer.briefPrefix <> " " <> slotText slot
+            , "Reviews: " <> originText found.reviewer
             , ""
             ]
+            <> packed
             <> fold (stepBrief steps g state agent)
-    )
-        <$> Bifunctor.first
-            (NoNode . Fold.ReviewerRefused . Reviewer.SpanRefused . Work.SpanGraph)
-            (Work.known Reviewer.kind reviewer state.reviewers)
+        )
 
 {- | A brief for a child that takes no task, to fill in: the fields a task
 would give it, the request in the user's words, the plan it carries out and

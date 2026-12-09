@@ -377,7 +377,10 @@
       "delegate"
     ];
     skills = [ ];
-    operations = [ "spawn:reviewer" ];
+    operations = [
+      "spawn:researcher"
+      "spawn:reviewer"
+    ];
     prose = [
       "shared/bar.md"
       "shared/blockers.md"

@@ -36,6 +36,7 @@ filler = \case
     BaseSlot -> "main"
     FuelSlot -> "balanced"
     TierSlot -> "code"
+    DecisionSlot -> "kept:minor"
     CheckSlot -> "ci / build"
     UrlSlot -> "https://github.com/o/r/issues/1"
     VerdictSlot -> "met"

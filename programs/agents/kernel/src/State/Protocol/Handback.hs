@@ -21,6 +21,8 @@ module State.Protocol.Handback (
     stopLine,
     Typed (..),
     typeHandback,
+    stepArea,
+    handbackGaps,
     handbackEnding,
     handbackWord,
     typeDirectHandback,
@@ -111,6 +113,7 @@ import State.Run.Event (
     Task (..),
     TaskState (..),
     TokenWord (..),
+    Told (..),
     Waiting (..),
     parseRunId,
     roleText,
@@ -396,7 +399,7 @@ and a report with none (a review-lead's table) as @READY@, the agent's
 finished result.
 -}
 handbackEnding :: Maybe Token -> Text -> SpanEnding
-handbackEnding token = WithHandback (handbackWord token)
+handbackEnding token = WithHandback (Told (handbackWord token))
 
 -- | A hand-back's token word: a report with none reads as @READY@ ('handbackEnding').
 handbackWord :: Maybe Token -> TokenWord
@@ -458,23 +461,24 @@ typeHandback steps g state worktreeHead next agent agentId slice message handbac
             Right
                 (closed (ended <> maybeToList (returnOf state agent agentId slice ending)) typed)
   where
+    -- The gaps last, so a question's line keeps the qid counted for it.
     closed more typed = typed {events = typed.events <> more <> gaps}
     ending = handbackEnding handback.token message
-    -- Last, so a question's line keeps the qid counted for it.
     gaps =
-        map
-            ( Gapped
-                . lineGap
-                    ( GapArea
-                        ( flattened
-                            ( stateNameText
-                                (maybe (askedAt state) (placeName . fst) (stepHere steps g state agent))
-                            )
-                        )
-                    )
-                    agent
+        handbackGaps
+            ( stepArea
+                (maybe (askedAt state) (placeName . fst) (stepHere steps g state agent))
             )
-            handback.gaps
+            agent
+            handback
+
+-- | Where a gap was met: the step's name, on one line.
+stepArea :: StateName -> GapArea
+stepArea = GapArea . flattened . stateNameText
+
+-- | The gaps a hand-back's @Gap:@ lines log, in order, met here by the worker that sent it.
+handbackGaps :: GapArea -> AgentRole -> Handback -> [Event]
+handbackGaps here agent handback = map (Gapped . lineGap here agent) handback.gaps
 
 {- | The slice's worker ended by its hand-back, at the version its @Brief:@
 line names, else the one its latest running worker was briefed at: @READY@
@@ -756,9 +760,9 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
         ReviewRunLayer -> case s of
             -- A forked child: a hand-back ends its reviewer's worker alone, and the reviewers' await moves on by itself.
             ReviewRun.ReviewGroup -> reported (Right [])
-            ReviewRun.TierS -> inline s
-            ReviewRun.GroupS -> inline s
-            ReviewRun.Judge -> inline s
+            ReviewRun.GatherSources -> inline s
+            ReviewRun.ReviewPlanS -> inline s
+            ReviewRun.TriageS -> inline s
             ReviewRun.HandBack -> inline s
         ShipLayer -> case s of
             Ship.Describe -> tokened (took . DescribeDone =<< atHead)

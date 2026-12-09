@@ -1,9 +1,10 @@
-Usage: state requirement add --source plan|decision|security <text>
+Usage: state requirement add --source plan|decision|security|pr_body|linked_issue
+                             <text>
 
   Add a requirement at any step, under the next id the run never used
 
 Available options:
-  --source plan|decision|security
-                           where it comes from: the plan, a decision or a
-                           security topic
+  --source plan|decision|security|pr_body|linked_issue
+                           where it comes from: the plan, a decision, a security
+                           topic, or the reviewed PR's body or linked issue
   -h,--help                Show this help text

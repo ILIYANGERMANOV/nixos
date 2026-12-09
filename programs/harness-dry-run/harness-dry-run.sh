@@ -12,7 +12,10 @@
 # on a toy design in the engineer's world, pre-authorized to end on a doc, and
 # verifies that doc. first gives Haiku one short turn per case of the kernel's
 # arms golden, an advice line or a start, and judges its first call against
-# the call the kernel expects there.
+# the call the kernel expects there. review and review-large drive a review
+# lead, as the pr-review workflow starts it, over a real PR of this repo from
+# its fixture under prs/, and verify its report and that it wrote nothing to
+# GitHub.
 
 usage() {
   cat >&2 <<'EOF'
@@ -21,7 +24,7 @@ usage: harness-dry-run <flow> <fuel>            run a flow on the current checko
        harness-dry-run wait <run-dir>           wait up to 580 s on a detached run: exits its status,
                                                 124 while it still runs (rerun to wait on)
        harness-dry-run login                    log in once, for every later run
-flows: smoke | happy | unhappy | 10x | 10x-unhappy | architect | first
+flows: smoke | happy | unhappy | 10x | 10x-unhappy | architect | first | review | review-large
 fuel:  Low | Balanced | Max (a 10x's tasks': the 10x itself runs at Max)
 EOF
   exit 2
@@ -124,9 +127,7 @@ in_world() {
 # origin as the sibling of its state dir, so it stays at $run/origin.git.
 make_repo() {
   local repo=$1
-  in_world git init -q --bare --initial-branch=main "$run/origin.git"
-  pull_ref_hook >"$run/origin.git/hooks/post-receive"
-  chmod +x "$run/origin.git/hooks/post-receive"
+  make_origin main
   in_world git init -q --initial-branch=main "$repo"
   in_world git -C "$repo" config user.name harness-dry-run
   in_world git -C "$repo" config user.email harness-dry-run@example.invalid
@@ -137,14 +138,63 @@ make_repo() {
   in_world git -C "$repo" push -q -u origin main
 }
 
-# The 10x world's git: the run's git identity for every repo the 10x makes,
-# its notes dir and worktrees too, and the toy's GitHub SSH URL fetched from
-# and pushed to $run/origin.git. So the clone's origin names the toy's owner
-# as on GitHub, while nothing leaves the run dir.
-tenx_git_config() {
+# The bare $run/origin.git, its HEAD on branch $1, with the pull-ref hook.
+make_origin() {
+  in_world git init -q --bare --initial-branch="$1" "$run/origin.git"
+  pull_ref_hook >"$run/origin.git/hooks/post-receive"
+  chmod +x "$run/origin.git/hooks/post-receive"
+}
+
+# The world's git: the run's git identity for every repo a run makes, its
+# notes dir and worktrees too, and the repo's GitHub URL $1 fetched from and
+# pushed to $run/origin.git. So a clone's origin names the repo as on GitHub,
+# while nothing leaves the run dir.
+world_git_config() {
   in_world git config --global user.name harness-dry-run
   in_world git config --global user.email harness-dry-run@example.invalid
-  in_world git config --global "url.$run/origin.git.insteadOf" "$toy_ssh_url"
+  in_world git config --global "url.$run/origin.git.insteadOf" "$1"
+}
+
+# A review flow's world, as CI meets PR fixture $1 at head $2: the fake gh
+# serves the PR, open, as GitHub does in GH_REPO; origin holds its base branch
+# at the head's parent and its head branch at the head, pushed from the
+# checkout, and refs/pull/<n>/head with it; $run/repo is a clone of the
+# repo's GitHub URL checked out at the head.
+review_world() {
+  local fixture=$1 head=$2 number repo_url base_ref head_ref
+  number=$(jq -r .number "$fixture")
+  repo_url=$(jq -r '.url | sub("/pull/[0-9]+$"; "")' "$fixture")
+  base_ref=$(jq -r .baseRefName "$fixture")
+  head_ref=$(jq -r .headRefName "$fixture")
+  world+=("GH_REPO=${repo_url#https://github.com/}")
+  world_git_config "$repo_url"
+  make_origin "$base_ref"
+  # First, so the push's hook finds the PR open. An open PR has no merge
+  # commit yet.
+  mkdir -p "$run/gh/prs"
+  jq 'del(.mergeCommit)' "$fixture" >"$run/gh/prs/$number.json"
+  # --no-verify: the checkout's own pre-push hooks are not the world's.
+  in_world git -C "$toplevel" push -q --no-verify "$run/origin.git" \
+    "$head^:refs/heads/$base_ref" "$head:refs/heads/$head_ref"
+  in_world git clone -q "$repo_url" "$run/repo"
+  in_world git -C "$run/repo" checkout -q --detach "$head"
+}
+
+# Fails, before any world is made, unless the checkout holds commit $1 and
+# its parent: a review world's head and base. A fixture's commit leaves the
+# history once its branch is squash-merged, so a later checkout fetches it.
+need_commits() {
+  if ! git -C "$toplevel" rev-parse -q --verify "$1^{commit}" >/dev/null ||
+    ! git -C "$toplevel" rev-parse -q --verify "$1^^{commit}" >/dev/null; then
+    echo "harness-dry-run: the checkout lacks commit $1 or its parent. Fetch it: git fetch origin $1" >&2
+    exit 1
+  fi
+}
+
+# The review lead's prompt for PR URL $1 at Fuel $2, as the pr-review
+# workflow words it, its notes dir in the run dir.
+review_prompt() {
+  printf 'state init --notes "%s" --flow review --pr "%s"\nFuel: %s' "$run/notes" "$1" "$2"
 }
 
 # The toy repo's CLAUDE.md for an engineer run: the dummy task needs no build
@@ -493,6 +543,10 @@ case "$#:${1-}" in
   2:first) max_turns=4 ;;
   2:happy | 2:unhappy | 2:architect) max_wakes=20 max_turns=80 ;;
   2:10x | 2:10x-unhappy) max_wakes=60 max_turns=200 ;;
+  # review: a small CI change; review-large: yml, Python and docs, enough for
+  # the lead to plan shards.
+  2:review) max_wakes=20 max_turns=80 review_pr=797 ;;
+  2:review-large) max_wakes=20 max_turns=80 review_pr=791 ;;
   *) usage ;;
 esac
 flow=$1
@@ -507,9 +561,16 @@ if [[ ! -f "$config/.credentials.json" ]]; then
   echo "harness-dry-run: no login in $config. Run \`harness-dry-run login\` once." >&2
   exit 1
 fi
+toplevel=$(git rev-parse --show-toplevel)
+if [[ -n ${review_pr-} ]]; then
+  # gh's record of the PR, open, its mergeCommit the squash commit that is
+  # its head here.
+  fixture=$toplevel/programs/harness-dry-run/prs/$review_pr.json
+  head_sha=$(jq -r .mergeCommit.oid "$fixture")
+  need_commits "$head_sha"
+fi
 if $detached; then detach "$flow" "$fuel"; fi
 
-toplevel=$(git rev-parse --show-toplevel)
 lock_config
 harness=$(nix build --no-link --print-out-paths "$toplevel#harness-dry-run-harness")
 # The harness's own runtime, its kernel among it, goes ahead: the driver, the
@@ -518,8 +579,13 @@ runtime_path=$(nix eval --raw "$toplevel#harness-dry-run-harness.runtimePath")
 make_world "$runtime_path:$PATH"
 case $flow in
   10x | 10x-unhappy)
-    tenx_git_config
+    world_git_config "$toy_ssh_url"
     make_repo "$run/home/repos/toy" "$toy_ssh_url" tenx_toy_instructions
+    write_limits "$unreachable_tokens" "$unreachable_tokens"
+    ;;
+  # A root review run gets no relay successor, so it must never hand over.
+  review | review-large)
+    review_world "$fixture" "$head_sha"
     write_limits "$unreachable_tokens" "$unreachable_tokens"
     ;;
   *)
@@ -569,6 +635,13 @@ case $flow in
     goal=$(architect_goal "$fuel" "$run/repo/docs/design.md")
     drive "$run/repo" "$goal" false
     in_world harness-dry-run-verify --architect "$run"
+    ;;
+  review | review-large)
+    agent=(--agent review-lead)
+    review_url=$(jq -r .url "$fixture")
+    goal=$(review_prompt "$review_url" "$fuel")
+    drive "$run/repo" "$goal" false
+    in_world harness-dry-run-verify --review "$run"
     ;;
   first)
     first_flow "$toplevel/programs/agents/kernel/test/golden/advice/arms.txt" "$toplevel/programs/agents/roles"

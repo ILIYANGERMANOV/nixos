@@ -8,6 +8,7 @@ import Data.Char (isAsciiLower)
 import Data.Foldable (toList)
 import Data.List (nub)
 import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -30,7 +31,10 @@ import State.Golden (golden)
 import State.Protocol.Record (slotName)
 import State.Protocol.SlotFill (fill)
 import State.Requirement qualified as Requirement
+import State.Review.Fixtures qualified as Review
+import State.Review.Log qualified as Log
 import State.Review.Reviewer (Lane (BlockersLane), ReviewerId (LaneId))
+import State.Review.Slot (ShardRef (WholeDiff), Slot (..))
 import State.Role (Rung (..))
 import State.Run.Ask (Above (..), Kind (..), QId (..), Reply (..), qidText)
 import State.Run.Ask qualified as Ask
@@ -55,7 +59,9 @@ import State.Run.EventGen (
     oneLine,
     requirementId,
     runId,
+    shardId,
     sliceId,
+    titled,
     uri,
  )
 import State.Run.Fold (Barred (..), Break (..), Refusal (..), RunState (..))
@@ -203,7 +209,9 @@ linesProblems steps refusal fixes =
 {- | Where the remedy is to go on with the run or wait for a worker: its fix
 is @state next@ (D3), and only these codes' may be. A wrong child's or
 reviewer's id gets it too: the refusal holds only the id given, and @next@
-names the run's own. A gap or need to close gets it only when the run has
+names the run's own. So does a review event's that no command writes yet:
+a shard, a read or a finding; a triage's decisions are refused with
+their own fix. A gap or need to close gets it only when the run has
 none open; an event refused, only at a state that records none; a void,
 only of the run's started line.
 -}
@@ -233,10 +241,21 @@ continues =
     , "version_done"
     , "out_of_retries"
     , "out_of_successors"
+    , "ended_already"
     , "reviewer_locked"
     , "unknown_reviewer"
     , "reviewer_exists"
     , "reviewer_dropped"
+    , "unknown_finding"
+    , "finding_id_taken"
+    , "shard_id_taken"
+    , "unknown_shard"
+    , "mixed_shards"
+    , "shard_reviewed"
+    , "shard_outside_plan"
+    , "gathered_twice"
+    , "gather_incomplete"
+    , "not_this_round"
     , "not_at_fan"
     , "void_breaks"
     , "span_not_open"
@@ -314,7 +333,7 @@ data Ids = Ids
     , qid :: QId
     , task :: TaskId
     , slice :: SliceId
-    , reviewer :: ReviewerId
+    , reviewer :: Slot
     }
     deriving stock (Show)
 
@@ -325,7 +344,7 @@ ids =
         (QId (runId "r7f2") 2)
         (TaskId "t1")
         (sliceId "s1")
-        (LaneId BlockersLane)
+        (Slot (LaneId BlockersLane) WholeDiff)
 
 {- | Ids as the kernel mints them. A run id from a hand-edited log may hold
 any text but a colon or a line break; a fix naming such a one is not quoted.
@@ -337,7 +356,7 @@ genIds = do
     Ids run (QId run seq')
         <$> genTaskId
         <*> genSliceId
-        <*> pure (LaneId BlockersLane)
+        <*> pure (Slot (LaneId BlockersLane) WholeDiff)
 
 {- | Every refusal: one per constructor, then the reviewer's of the codes a
 slice shares, then those with nothing open to name.
@@ -379,6 +398,8 @@ constructorSamples given =
            , SqlRefused SqlNotOneStatement
            , SqlRefused (SqlError "no such table: nope")
            , ReReviewLeft (requirementId 2 :| [])
+           , ReviewersPastCap (Reviewer.PastCap 9 8)
+           , ShardOutsidePlan
            ]
   where
     task = given.task
@@ -445,6 +466,7 @@ constructorSamples given =
         , SliceRefused (Work.OutOfRetries slice (Work.Revision 1))
         , SliceRefused (Work.OutOfSuccessors slice (Work.Revision 1))
         , SliceRefused (Work.NeverSent slice (Work.Revision 1))
+        , SliceRefused (Work.EndedAlready slice (Work.Revision 1))
         , NoSlice
         , RequirementRefused (Requirement.Unknown requirement)
         , RequirementRefused (Requirement.Dropped requirement)
@@ -456,6 +478,34 @@ constructorSamples given =
             (Reviewer.SpanRefused (Work.SpanGraph (Work.Exists given.reviewer)))
         , ReviewerRefused
             (Reviewer.SpanRefused (Work.SpanGraph (Work.Dropped given.reviewer)))
+        , ReviewRefused (Log.UnknownFinding (Review.findingId "1.blockers.1"))
+        , ReviewRefused (Log.FindingTaken (Review.findingId "1.blockers.1"))
+        , ReviewRefused (Log.ShardTaken (shardId "api"))
+        , ReviewRefused (Log.UnknownShard (shardId "api"))
+        , ReviewRefused Log.MixedShards
+        , ReviewRefused (Log.ShardNeeded (shardId "api") (shardId "seams" :| []))
+        , ReviewRefused (Log.ShardReviewed (shardId "api") (given.reviewer :| []))
+        , ReviewRefused (Log.Unassigned (Review.path "src/Api.hs" :| []))
+        , ReviewRefused (Log.Unmatched (Review.path "src/Gone.hs" :| []))
+        , ReviewRefused
+            ( Log.SeamsMissing
+                (shardOf "api" ["src/Api.hs"] [] :| [shardOf "ui" ["src/Ui.hs"] []])
+            )
+        , ReviewRefused (Log.SeamsAfter (shardOf "seams" ["src/Wire.hs"] ["api", "ui"]))
+        , ReviewRefused (Log.AfterSeams (shardOf "ui" ["src/Ui.hs"] ["api", "seams"]))
+        , ReviewRefused
+            ( Log.ShardTooLarge
+                (shardOf "api" ["src"] [])
+                ( Review.path "src/F1.hs"
+                    :| [Review.path ("src/F" <> Text.pack (show n) <> ".hs") | n <- [2 .. 13 :: Int]]
+                )
+            )
+        , ReviewRefused (Log.GatheredTwice (Log.BodyOf Log.Risk))
+        , ReviewRefused (Log.GatherIncomplete (Log.DiffIndexKind :| []))
+        , ReviewRefused (Log.NotThisRound (Review.findingId "2.blockers.1"))
+        , ReviewRefused (Log.NotNew (Review.findingId "1.blockers.1"))
+        , ReviewRefused
+            (Log.Unsettled (Review.findingId "1.blockers.1" :| [Review.findingId "1.G1.2"]))
         , Unjudged
             (EventName (StateName "pick") (OutcomeName "final"))
             (requirement :| [])
@@ -463,7 +513,7 @@ constructorSamples given =
         , Ungroupable live (Requirement.Overlapping (requirement :| []))
         , Ungroupable live (Requirement.Ungrouped (requirement :| []))
         , Ungroupable live (Requirement.TooManyGroups 2 1)
-        , SweptAlone
+        , GroupsOnTrivial
         , NotAtFan
         , NotVoidable 4
         , VoidBreaks 4 (BreaksAt 5 StartedTwice)
@@ -500,6 +550,7 @@ reviewerVariants given =
         , Work.OutOfRetries given.reviewer (Work.Revision 1)
         , Work.OutOfSuccessors given.reviewer (Work.Revision 1)
         , Work.NeverSent given.reviewer (Work.Revision 1)
+        , Work.EndedAlready given.reviewer (Work.Revision 1)
         ]
 
 -- | The refusals that name what is open, with none open.
@@ -518,3 +569,14 @@ requirement = requirementId 1
 
 epic :: EpicName
 epic = epicNamed "auth"
+
+-- | A shard under this id, assigning these paths, after these shards.
+shardOf :: Text -> [Text] -> [Text] -> Log.Shard
+shardOf id' assigned after =
+    Log.Shard
+        (shardId id')
+        (titled ("the " <> id'))
+        (titled "its files change together")
+        (Review.path <$> NonEmpty.fromList assigned)
+        []
+        (map shardId after)

@@ -35,6 +35,9 @@ module State.Cli.Shell.World (
     reviewerRole,
     childJudged,
     plantedReviewers,
+    cleanHandback,
+    childHandback,
+    keeping,
     delegating,
     untaskedChild,
     atWorktree,
@@ -50,6 +53,7 @@ module State.Cli.Shell.World (
     storeDown,
     loggedEvents,
     loggedEventsIn,
+    reviewSources,
     headOf,
     draftPr,
     prOn,
@@ -156,6 +160,7 @@ import Data.Time (NominalDiffTime, UTCTime (..), addUTCTime, fromGregorian)
 import Data.Word (Word8)
 import Doubles.Clock (runClockFixed)
 import Doubles.Console (Streams (..), runConsoleCaptured)
+import Doubles.Ctx (runCtxScripted)
 import Doubles.Environment (runEnvironmentGiven)
 import Doubles.FileSystem (Disk (..), runFileSystemInMemory)
 import Doubles.Gh (printedPr, runGhScripted)
@@ -178,6 +183,7 @@ import Doubles.Random (runRandomFixed)
 import Effectful (Eff, runPureEff)
 import Effectful.Error.Static (runErrorNoCallStack)
 import Effectful.State.Static.Local (runState)
+import Effects.Ctx (CtxDiff)
 import Effects.Store.Connection (OpenRefusal)
 import Numeric.Natural (Natural)
 import State.Category.Flow (roleText)
@@ -186,7 +192,9 @@ import State.Cli.Shell qualified as Shell
 import State.Protocol.Advice (PrView (..), PullRequest (..), Readiness (..))
 import State.Protocol.Record (Slot, fillWith)
 import State.Protocol.SlotFill (filler)
-import State.Review.Reviewer (parseReviewerId)
+import State.Review.Gather (GraphQl)
+import State.Review.Log qualified as Log
+import State.Review.Slot qualified as Review
 import State.Run.Codec (eventType)
 import State.Run.Event (
     AgentRole (..),
@@ -229,6 +237,14 @@ data World = World
     , branch :: Maybe Branch
     , commits :: Int
     , pr :: PrView
+    , graphql :: [(GraphQl, Value)]
+    -- ^ GitHub's reply to each GraphQL query; any other is an outage.
+    , originShas :: [Sha]
+    -- ^ The commits origin serves by sha that the repo lacks.
+    , originPulls :: [(Natural, Sha)]
+    -- ^ Origin's @pull/<n>/head@ refs, each at its PR's head.
+    , ctxDiffs :: [((Branch, Sha), CtxDiff)]
+    -- ^ What @ctx diff <base> <head>@ writes for each pair; any other fails.
     , clock :: UTCTime
     , entropy :: [Word8]
     }
@@ -259,6 +275,10 @@ newWorld = do
             , branch = Just (Branch "feat")
             , commits = 0
             , pr = PrViewFailed "no pull requests found for branch \"feat\"\n"
+            , graphql = []
+            , originShas = []
+            , originPulls = []
+            , ctxDiffs = []
             , clock = UTCTime (fromGregorian 2026 11 13) 0
             , entropy = cycle [0 .. 255]
             }
@@ -340,7 +360,8 @@ withDoubles input program w =
                 . runState w.disk
                 . runState (OtherTops w.others)
                 . runFileSystemInMemory
-                . runGhScripted w.branch w.pr
+                . runCtxScripted w.ctxDiffs
+                . runGhScripted w.branch w.pr w.graphql
                 . (if w.gitOnPath then runGitScripted (worktreeOf w) else runGitMissing)
                 . runErrorNoCallStack @OpenRefusal
                 . runState w.runs
@@ -364,6 +385,9 @@ worktreeOf w =
                 )
             ]
         , origin = w.origin
+        , history = map headOf [0 .. w.commits - 1]
+        , onOrigin = w.originShas
+        , pullHeads = w.originPulls
         }
 
 -- | HEAD after this many commits on @feat@; 0 is @main@'s.
@@ -528,13 +552,14 @@ childRun world parent dir task = do
     startedIn world ["--notes", Text.pack dir, "--parent", parent, "--task", task]
 
 {- | A child review run of this run, at its review fork, of the PR, with
-no hook, judged with these @judge.done@ arguments ('childJudged'), then
+no hook, its blockers reviewer raising this many findings, the triage
+keeping each, with these @triage.done@ arguments too ('childJudged'), then
 handed back by the child's lead, which settles the parent's await. Later calls run in the
 parent's worktree again. The child's id.
 -}
-childReview :: IORef World -> Text -> [Text] -> [Text] -> IO Text
-childReview world parent groups judgement = do
-    child <- childJudged world parent groups judgement
+childReview :: IORef World -> Text -> [Text] -> Int -> [Text] -> IO Text
+childReview world parent groups kept judgement = do
+    child <- childJudged world parent groups kept judgement
     -- The child's @state next@ past its hand_back is what hands it back.
     mapM_ (succeeded <=< state world) [["record", "handback.done"], ["next"]]
     atWorktree world "/work"
@@ -542,12 +567,14 @@ childReview world parent groups judgement = do
 
 {- | A child review run of this run, of the PR, with no hook: started in
 the parent's worktree, it works in one of its own, where later calls run,
-at Low on a code tier, these requirement groups recorded, each reviewer it
-plants sent and handed back by the lead's records, then judged with these
-@judge.done@ arguments. The child's id.
+moved past its gather, at Low on a code tier, these requirement groups
+recorded, each reviewer it plants sent and handed back by the lead's
+records, its blockers reviewer raising this many findings
+('childHandback'), then triaged with these @triage.done@ arguments, each
+finding kept. The child's id.
 -}
-childJudged :: IORef World -> Text -> [Text] -> [Text] -> IO Text
-childJudged world parent groups judgement = do
+childJudged :: IORef World -> Text -> [Text] -> Int -> [Text] -> IO Text
+childJudged world parent groups kept judgement = do
     -- A finished run's notes dir starts no other: a later child takes the next one free.
     taken <- (.disk.dirs) <$> readIORef world
     let fresh =
@@ -572,10 +599,11 @@ childJudged world parent groups judgement = do
     mapM_
         (succeeded <=< state world)
         [ ["record", "fuel.set", "low"]
-        , ["record", "tier.done", "code"]
-        , ["record", "group.done"] <> groups
+        , ["override", "review_plan", "the sources are gathered"]
+        , ["record", "review_plan.done", "code"] <> groups
         ]
-    reviewers <- plantedReviewers <$> (succeeded =<< state world ["tasks"])
+    tasks <- succeeded =<< state world ["tasks"]
+    let reviewers = plantedReviewers tasks
     mapM_
         (\reviewer -> succeeded =<< state world ["reviewer", "spawned", reviewer])
         reviewers
@@ -584,12 +612,25 @@ childJudged world parent groups judgement = do
             succeeded
                 =<< stateIn
                     world
-                    "READY\nReviewed.\n"
+                    (encodeUtf8 (childHandback kept tasks reviewer))
                     ["handback", reviewerRole reviewer, "--reviewer", reviewer]
         )
         reviewers
-    _ <- succeeded =<< state world (["record", "judge.done"] <> judgement)
+    _ <-
+        succeeded
+            =<< state world (["record", "triage.done"] <> keeping kept <> judgement)
     pure child
+
+{- | The ids the kernel gives the findings a child review's blockers
+reviewer raises when it raises this many ('childHandback'): a child
+review's first round, numbered from 1. Each is a row of its judgement.
+-}
+childFindings :: Int -> [Text]
+childFindings kept = ["1.blockers." <> Text.pack (show k) | k <- [1 .. kept]]
+
+-- | The @triage.done@ arguments keeping each of 'childFindings'.
+keeping :: Int -> [Text]
+keeping = concatMap (\fid -> ["--decide", fid <> "=kept:major"]) . childFindings
 
 -- | The ids of @state tasks@' @reviewer <id> (...): planned@ lines.
 plantedReviewers :: [Text] -> [Text]
@@ -597,13 +638,52 @@ plantedReviewers = concatMap $ \line -> case Text.words line of
     "reviewer" : reviewer : _ -> [reviewer]
     _ -> []
 
--- | The role a reviewer of this id runs as, as its SPAWN names it.
+{- | A clean review's hand-back by this reviewer, planted as these @state
+tasks@ lines list it: it read no file, found nothing, and judges met each
+requirement its group lists. Enough on a diff reviewed whole, where no slot
+hands over.
+-}
+cleanHandback :: [Text] -> Text -> Text
+cleanHandback = childHandback 0
+
+{- | 'cleanHandback', but the blockers reviewer raises this many findings,
+each on the file it lists read: the ones 'childFindings' names.
+-}
+childHandback :: Int -> [Text] -> Text -> Text
+childHandback kept tasks reviewer =
+    Text.unlines
+        (["READY", "## Coverage"] <> read' <> ["## Findings"] <> findings <> verdicts)
+  where
+    (read', findings) = case (reviewer, kept) of
+        ("blockers", n) | n > 0 -> (["src/Lib.hs"], concatMap finding [1 .. n])
+        _ -> ([], ["none"])
+    finding k =
+        [ "F"
+            <> Text.pack (show k)
+            <> " src/Lib.hs:"
+            <> Text.pack (show k)
+            <> " Major the check is gone"
+        , "   a blank input reaches the write"
+        , "   Fix: check the input again"
+        ]
+    verdicts = case concatMap grouped tasks of
+        [] -> []
+        listed -> "## Requirements" : [requirement <> " Met it holds" | requirement <- listed]
+    -- @reviewer G1 (group of R1 R2): planned@
+    grouped line = case Text.words line of
+        "reviewer" : named : "(group" : "of" : rest
+            | named == reviewer ->
+                let (before, closing) = break (Text.isSuffixOf "):") rest
+                 in before <> map (Text.dropEnd 2) (take 1 closing)
+        _ -> []
+
+-- | The role a reviewer of this slot runs as, as its SPAWN names it.
 reviewerRole :: Text -> Text
-reviewerRole reviewer =
+reviewerRole slot =
     maybe
-        (error ("no reviewer id: " <> Text.unpack reviewer))
-        (roleText . Reviewer.roleOf)
-        (parseReviewerId reviewer)
+        (error ("no reviewer slot: " <> Text.unpack slot))
+        (\parsed -> roleText (Reviewer.roleOf parsed.reviewer))
+        (Review.parseSlot slot)
 
 -- | An architect run whose engineer's prompt hands the work to a child engineer: at the fork that spawns it.
 delegating :: IORef World -> IO Text
@@ -705,6 +785,17 @@ loggedEvents world = loggedEventsIn world notes
 -- | The event types of the log of the run started in these notes.
 loggedEventsIn :: IORef World -> FilePath -> IO [Text]
 loggedEventsIn world dir = map (eventType . (.event)) <$> loggedIn world dir
+
+-- | Each review source among these events, in order: its kind, origin and body; a diff index shows none.
+reviewSources :: [Event] -> [(Text, Log.SourceOrigin, Text)]
+reviewSources events =
+    [ (Log.sourceKindText (Log.sourceKind source), origin, bodyOf source)
+    | ReviewGathered origin source <- events
+    ]
+  where
+    bodyOf = \case
+        Log.Body _ text -> text
+        Log.DiffIndex _ -> ""
 
 prUrl :: Text
 prUrl = "https://github.com/o/r/pull/1"
@@ -827,6 +918,7 @@ hookEventIn cwd agent fields =
             ( [ "session" .= String "s1"
               , "cwd" .= cwd
               , "agent" .= agent
+              , "lead_role" .= Null
               , "harness" .= String "claude-code"
               , "transcript_path" .= transcriptFile
               , "launch_dir" .= cwd
@@ -1158,9 +1250,10 @@ data Act
     | -- | The lead merged this slice's branch: @state slice merged@ at the worktree's HEAD.
       Merged Text
     | {- | A child review run of the run, with no hook: its requirement
-      groups, then its judge's rows and verdicts ('childReview').
+      groups, the findings it keeps, then its triage's other arguments
+      ('childReview').
       -}
-      ChildReview [Text] [Text]
+      ChildReview [Text] Int [Text]
 
 {- | Starts the run, then each act and a @state next@ after it, every call
 exiting 0. The @recorded@ lines they print, without their sequence numbers.
@@ -1202,9 +1295,9 @@ driveOn world = traverse (\act -> (<>) <$> perform act <*> next)
         Merged slice -> do
             Sha sha <- headOf . (.commits) <$> readIORef world
             succeeded =<< state world ["slice", "merged", slice, sha]
-        ChildReview groups judgement -> do
+        ChildReview groups kept judgement -> do
             parent <- runOf world
-            [] <$ childReview world parent groups judgement
+            [] <$ childReview world parent groups kept judgement
     plan = notes </> "plan.md"
 
 -- | The @recorded <seq> <event> -> <state>@ lines of an output, without their sequence numbers.
@@ -1231,7 +1324,7 @@ toSimplifyPr :: [Act]
 toSimplifyPr =
     Record ["fuel.set", "balanced"]
         : toImplement
-            <> [ ChildReview [] []
+            <> [ ChildReview [] 0 []
                , Record ["pick.final"]
                , Handback "pr-describer" ready
                , Handback "pr-visualizer" ready

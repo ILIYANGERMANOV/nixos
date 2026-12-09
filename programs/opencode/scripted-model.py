@@ -1,16 +1,25 @@
 """A scripted stand-in for an OpenAI-compatible chat completions API, so
-check-headless.sh runs opencode-kategory-headless offline and the same way
+check-headless.sh runs opencode-kategory-review offline and the same way
 every run.
 
 It answers `POST .../chat/completions` with one streamed turn
 (https://platform.openai.com/docs/api-reference/chat-streaming), picked by
-the request: a title request gets a title, the run's first turn one shell
-call running <command>, the turn after its result <final-text>. A
-request it has no turn for gets a 400 naming it, which OpenCode reports and
-exits 1 on, where a 500 would be retried.
+the request. A title request gets a title. Any other is the lead's or the
+worker's, told apart by the request's `model`:
 
-Usage: scripted-model.py <port-file> <command> <final-text>. It listens on a free loopback port and
-writes the port to <port-file> once it accepts connections.
+    lead    first turn: a task call spawning one reviewer
+            after its result: <final-text>
+    worker  first turn: one shell call running <command>
+            after its result: its hand-back
+
+It appends the model of each request but a title one to <models-file>, one per
+line, so the check sees which models ran. A request it has no turn for gets a
+400 naming it, which OpenCode reports and exits 1 on, where a 500 would be
+retried.
+
+Usage: scripted-model.py <port-file> <models-file> <lead-model> <worker-model>
+<command> <final-text>. Each model is a bare model id. It listens on a free
+loopback port and writes the port to <port-file> once it accepts connections.
 """
 
 import json
@@ -31,12 +40,15 @@ class Text:
 
 
 @dataclass(frozen=True, slots=True)
-class ShellCall:
-    command: str
+class ToolCall:
+    name: str
+    arguments: Payload
 
 
 @dataclass(frozen=True, slots=True)
 class Script:
+    lead: str
+    worker: str
     command: str
     final_text: str
 
@@ -46,48 +58,67 @@ class Unscripted:
     why: str
 
 
-type Turn = Text | ShellCall | Unscripted
+type Turn = Text | ToolCall | Unscripted
 
 
 def turn(script: Script, request: Payload) -> Turn:
-    """The reply to one request. OpenCode asks for a session title with no
-    tools and a system prompt about titles; the run itself sends its tools."""
-    messages = [m for m in as_list(request.get("messages")) if isinstance(m, dict)]
-    tool_results = sum(1 for m in messages if m.get("role") == "tool")
-    system = " ".join(
-        str(m.get("content")) for m in messages if m.get("role") == "system"
-    )
-    match (bool(request.get("tools")), tool_results):
-        case (False, _) if "title" in system.lower():
+    """The reply to one request."""
+    tool_results = sum(1 for m in messages(request) if m.get("role") == "tool")
+    match (is_title(request), request.get("model"), tool_results):
+        case (True, _, _):
             return Text("Headless check")
-        case (True, 0):
-            return ShellCall(script.command)
-        case (True, 1):
+        case (False, script.lead, 0):
+            return ToolCall(
+                "task",
+                {
+                    "description": "the scripted review",
+                    "prompt": "Run the scripted command.",
+                    "subagent_type": "reviewer",
+                },
+            )
+        case (False, script.lead, 1):
             return Text(script.final_text)
-        case (tools, results):
-            return Unscripted(f"no turn for tools={tools} tool_results={results}")
+        case (False, script.worker, 0):
+            return ToolCall(
+                "bash",
+                {"command": script.command, "description": "the scripted command"},
+            )
+        case (False, script.worker, 1):
+            return Text("The scripted command ran.")
+        case (_, model, results):
+            return Unscripted(f"no turn for model={model} tool_results={results}")
 
 
-def as_list(value: Json) -> list[Json]:
-    return value if isinstance(value, list) else []
+def is_title(request: Payload) -> bool:
+    """OpenCode asks for a session title with no tools and a system prompt
+    about titles; a lead or a worker sends its tools."""
+    system = " ".join(
+        str(m.get("content")) for m in messages(request) if m.get("role") == "system"
+    )
+    return not request.get("tools") and "title" in system.lower()
 
 
-def stream(reply: Text | ShellCall) -> bytes:
+def messages(request: Payload) -> list[Payload]:
+    match request.get("messages"):
+        case list() as listed:
+            return [m for m in listed if isinstance(m, dict)]
+        case _:
+            return []
+
+
+def stream(reply: Text | ToolCall) -> bytes:
     """The turn as server-sent events, ending with OpenAI's [DONE]."""
     delta: Payload
     match reply:
         case Text(text):
             delta = {"role": "assistant", "content": text}
             finish = "stop"
-        case ShellCall(command):
-            arguments = json.dumps(
-                {"command": command, "description": "the scripted command"}
-            )
+        case ToolCall(name, arguments):
             call: Payload = {
                 "index": 0,
-                "id": "call_1",
+                "id": f"call_{name}",
                 "type": "function",
-                "function": {"name": "bash", "arguments": arguments},
+                "function": {"name": name, "arguments": json.dumps(arguments)},
             }
             delta = {"role": "assistant", "content": None, "tool_calls": [call]}
             finish = "tool_calls"
@@ -107,18 +138,21 @@ def chunk(delta: Payload, finish: str | None) -> str:
     )
 
 
-def handler(script: Script) -> type[BaseHTTPRequestHandler]:
+def handler(script: Script, models_file: Path) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
             request = cast(
                 "Payload",
                 json.loads(self.rfile.read(int(self.headers["Content-Length"]))),
             )
+            if not is_title(request):
+                with models_file.open("a") as models:
+                    _ = models.write(f"{request.get('model')}\n")
             match turn(script, request):
                 case Unscripted(why):
                     error = {"error": {"message": why, "type": "invalid_request_error"}}
                     self.send(400, "application/json", json.dumps(error).encode())
-                case Text() | ShellCall() as reply:
+                case Text() | ToolCall() as reply:
                     self.send(200, "text/event-stream", stream(reply))
 
         def send(self, status: int, content_type: str, body: bytes) -> None:
@@ -136,11 +170,11 @@ def handler(script: Script) -> type[BaseHTTPRequestHandler]:
 
 
 def main() -> None:
-    script = Script(command=sys.argv[2], final_text=sys.argv[3])
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler(script))
+    port_file, models_file, lead, worker, command, final_text = sys.argv[1:]
+    script = Script(lead, worker, command, final_text)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler(script, Path(models_file)))
     # Written whole, then renamed, so a reader never sees half a port.
-    port_file = Path(sys.argv[1])
-    partial = port_file.with_suffix(".partial")
+    partial = Path(port_file).with_suffix(".partial")
     _ = partial.write_text(str(server.server_address[1]))
     _ = partial.replace(port_file)
     server.serve_forever()

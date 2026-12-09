@@ -160,6 +160,11 @@ agentSupplied =
         , "docs-only|code|sensitive"
         , "harness|code|setup"
         , "met|not-met|unverified"
+        , "finding-id"
+        , "decision"
+        , -- A decision's parts, as `kept:<severity>` and `dropped:<reason>`.
+          "severity"
+        , "reason"
         , "Design|Scope"
         ]
 

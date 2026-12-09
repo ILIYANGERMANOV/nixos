@@ -1,5 +1,5 @@
-{- | The worktrees a child run gets, on a real repo, and the double the shell
-specs run on answering as git does.
+{- | The worktrees a child run gets and the commits a review fetches, on a
+real repo, and the double the shell specs run on answering as git does.
 -}
 module Effects.GitSpec (spec) where
 
@@ -17,7 +17,9 @@ import Effects.FileSystem (
     runFileSystemIO,
  )
 import Effects.Git (
+    Fetch (..),
     Git,
+    fetchCommit,
     headBranch,
     headSha,
     runGitIO,
@@ -26,7 +28,9 @@ import Effects.Git (
     worktreePrune,
     worktreeRemove,
  )
+import Effects.TempRepo (commitIn, gitIn, headIn)
 import State.Run.Event (Branch (..), Sha (..))
+import State.Step.Artifact (shaText)
 import System.Directory (
     canonicalizePath,
     doesDirectoryExist,
@@ -34,11 +38,65 @@ import System.Directory (
  )
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
-import System.Process qualified as Process
-import Test.Hspec (Spec, around, describe, it, shouldBe, shouldReturn)
+import Test.Hspec (
+    Spec,
+    SpecWith,
+    around,
+    describe,
+    it,
+    shouldBe,
+    shouldReturn,
+ )
 
 spec :: Spec
-spec = describe "Effects.Git" $ around withRepo $ do
+spec = describe "Effects.Git" $ do
+    worktrees
+    around withOrigin fetches
+
+fetches :: SpecWith Cloned
+fetches = describe "fetchCommit" $ do
+    it "brings a PR's head from origin's pull ref into the repo" $ \cloned -> do
+        fetched <- inRepo cloned.repo (fetchCommit cloned.prHead (PullHead 7))
+
+        fetched `shouldBe` Right ()
+        gitIn cloned.repo.work ["cat-file", "-t", Text.unpack (shaText cloned.prHead)]
+            `shouldReturn` "commit\n"
+
+    it
+        "answers as git does: a commit here, one origin has, a missing pull ref, a pull ref past the commit, an unknown sha"
+        $ \cloned -> do
+            let missing = Sha (Text.replicate 40 "f")
+                program :: (Git :> es) => Eff es [Outcome]
+                program =
+                    traverse
+                        (fmap outcome . uncurry fetchCommit)
+                        [ (cloned.repo.head, ShaOnOrigin)
+                        , (cloned.onBase, ShaOnOrigin)
+                        , (cloned.prHead, PullHead 8)
+                        , (cloned.prHead, PullHead 7)
+                        , (missing, PullHead 7)
+                        , (missing, ShaOnOrigin)
+                        ]
+
+            real <- inRepo cloned.repo program
+
+            real
+                `shouldBe` inDoubleOn
+                    Worktree
+                        { gitDir = Right "/work/.git"
+                        , head = Just cloned.repo.head
+                        , branch = Just (Branch "main")
+                        , numstats = []
+                        , origin = Just "/origin"
+                        , history = []
+                        , onOrigin = [cloned.onBase]
+                        , pullHeads = [(7, cloned.prHead)]
+                        }
+                    program
+            real `shouldBe` [Done, Done, Refused, Done, Refused, Refused]
+
+worktrees :: Spec
+worktrees = around withRepo $ do
     it
         "adds a worktree detached at the commit, its missing parents made, git's top inside it"
         $ \repo -> do
@@ -93,8 +151,10 @@ lifecycle child sha = do
             , removed = outcome removed
             , removedAgain = outcome gone
             }
-  where
-    outcome = either (const Refused) (const Done)
+
+-- | Git's answer, a refusal kept as refused alone.
+outcome :: Either a () -> Outcome
+outcome = either (const Refused) (const Done)
 
 data Lifecycle = Lifecycle
     { added :: Outcome
@@ -117,22 +177,34 @@ withRepo test = withSystemTempDirectory "state-git" $ \raw -> do
     root <- canonicalizePath raw
     let work = root </> "work"
     _ <- gitIn root ["init", "--quiet", work]
+    sha <- commitIn work [] "first"
+    test Repo {work, home = root </> "state", head = sha}
+
+{- | The repo cloned from an origin that then gained a commit on its branch
+and a PR's head past it, at @refs/pull/7/head@ as on GitHub.
+-}
+data Cloned = Cloned {repo :: Repo, onBase :: Sha, prHead :: Sha}
+
+withOrigin :: (Cloned -> IO ()) -> IO ()
+withOrigin test = withSystemTempDirectory "state-git" $ \raw -> do
+    root <- canonicalizePath raw
+    let origin = root </> "origin"
+        work = root </> "work"
+    _ <- gitIn root ["init", "--quiet", origin]
+    _ <- commitIn origin [] "first"
+    _ <- gitIn root ["clone", "--quiet", origin, work]
+    sha <- headIn work
+    onBase <- commitIn origin [] "on base"
+    _ <- gitIn origin ["switch", "--quiet", "--detach"]
+    prHead <- commitIn origin [] "pr"
     _ <-
-        gitIn work (identity <> ["commit", "--quiet", "--allow-empty", "-m", "first"])
-    sha <- gitIn work ["rev-parse", "HEAD"]
+        gitIn origin ["update-ref", "refs/pull/7/head", Text.unpack (shaText prHead)]
     test
-        Repo {work, home = root </> "state", head = Sha (Text.strip (Text.pack sha))}
-  where
-    identity =
-        [ "-c"
-        , "user.name=t"
-        , "-c"
-        , "user.email=t@example.com"
-        , "-c"
-        , "commit.gpgsign=false"
-        ]
-    gitIn dir args =
-        Process.readCreateProcess (Process.proc "git" args) {Process.cwd = Just dir} ""
+        Cloned
+            { repo = Repo {work, home = root </> "state", head = sha}
+            , onBase
+            , prHead
+            }
 
 -- | The program on the real git, run in the repo's main worktree.
 inRepo :: Repo -> Eff '[Git, WrFileSystem, RoFileSystem, IOE] a -> IO a
@@ -142,6 +214,24 @@ inRepo repo = runEff . runFileSystemIO . runGitIO . inDirectory repo.work
 inDouble ::
     Eff '[Git, WrFileSystem, RoFileSystem, State OtherTops, State Disk] a -> a
 inDouble =
+    inDoubleOn
+        Worktree
+            { gitDir = Right "/work/.git"
+            , head = Nothing
+            , branch = Just (Branch "main")
+            , numstats = []
+            , origin = Nothing
+            , history = []
+            , onOrigin = []
+            , pullHeads = []
+            }
+
+-- | The program on the double of this worktree, run in it at @/work@.
+inDoubleOn ::
+    Worktree ->
+    Eff '[Git, WrFileSystem, RoFileSystem, State OtherTops, State Disk] a ->
+    a
+inDoubleOn worktree =
     runPureEff
         . evalState
             Disk
@@ -151,11 +241,4 @@ inDouble =
                 }
         . evalState (OtherTops [])
         . runFileSystemInMemory
-        . runGitScripted
-            Worktree
-                { gitDir = Right "/work/.git"
-                , head = Nothing
-                , branch = Just (Branch "main")
-                , numstats = []
-                , origin = Nothing
-                }
+        . runGitScripted worktree

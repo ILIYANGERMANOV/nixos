@@ -87,7 +87,8 @@ let
 in
 {
   # Lints .github/workflows, and through nixpkgs' wrapped shellcheck every
-  # `run:` block in them.
+  # `run:` block in them. The sandbox has no `.git`, so actionlint cannot find
+  # its config by itself.
   shell-actionlint =
     pkgs.runCommand "shell-actionlint"
       {
@@ -95,7 +96,7 @@ in
       }
       ''
         cd ${githubSource}
-        actionlint .github/workflows/*.yml
+        actionlint -config-file .github/actionlint.yaml .github/workflows/*.yml
         touch "$out"
       '';
 

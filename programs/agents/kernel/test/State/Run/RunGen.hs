@@ -96,12 +96,11 @@ import State.Category.Step (
     stateNameText,
  )
 import State.Category.Ty (NotSum, TyOf (..))
-import State.Flow.Block (review)
+import State.Flow.Block (review, reviewRun)
 import State.Flow.Collect (Sing (Collect))
 import State.Flow.Combinator (parallel)
 import State.Flow.Role.Architect (architect)
 import State.Flow.Role.Engineer (engineer)
-import State.Flow.Role.Review (reviewRun)
 import State.Flow.Role.TenX (tenX)
 import State.Role (drawnOutcomes)
 import State.Run.Ask (Above (..), Kind (Confirm), QId (..), Question (..))

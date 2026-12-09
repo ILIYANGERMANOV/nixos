@@ -82,7 +82,7 @@ import State.Step.Gather (GatherStep)
 import State.Step.Pick (PickStep, Sing (Pick), pickOutcomes)
 import State.Step.Plan (PlanStep)
 import State.Step.Review (ReviewStep, Sing (Review))
-import State.Step.ReviewRun (ReviewRunStep)
+import State.Step.ReviewRun (ReviewRunStep, Sing (GatherSources))
 import State.Step.Ship (ShipStep)
 import State.Step.Ticket (TicketStep)
 
@@ -214,7 +214,8 @@ historicalSteps =
     ]
 
 {- | The step outcomes no lead records: a forked child's done, which its
-worker's hand-back carries, and a pure join's, which passes at once.
+worker's hand-back carries, a pure join's, which passes at once, and a
+review's gather's, which @state next@ logs with the sources it reads.
 -}
 unrecordedEvents :: [EventName]
 unrecordedEvents =
@@ -222,6 +223,9 @@ unrecordedEvents =
     | AnyStep _ (SomeStep s) <- allSteps
     , name <- unrecorded (outcomes s)
     ]
+        <> [ EventName (stepName GatherSources) name
+           | name <- Step.outcomeNames (outcomes GatherSources)
+           ]
   where
     unrecorded :: Step.Outcomes e o -> [Step.OutcomeName]
     unrecorded = \case

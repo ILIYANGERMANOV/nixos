@@ -19,6 +19,7 @@ import Data.List (isSuffixOf, sort)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust, mapMaybe)
 import Data.Payload.Upcast (shipped)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8)
@@ -35,6 +36,8 @@ import State.Category.Fuel (Fuel (Low))
 import State.Category.Graph (Node (At), OpenGraph (..), Place (..), placeName)
 import State.Category.Step (stateNameText)
 import State.Cli.Shell.World (
+    childHandback,
+    keeping,
     nextIn,
     oneSliceTranscript,
     ownWorktreeNamed,
@@ -45,6 +48,7 @@ import State.Cli.Shell.World (
  )
 import State.Cli.View qualified as View
 import State.Golden (golden)
+import State.Review.Handback (ReviewBlock (..), exampleBlock, parseBlock)
 import State.Role (flowText, graphOf, roleText, runnerRole)
 import State.Run.Event (Base (OnEpic), FlowName (..), Task (..))
 import State.Run.Event qualified as Event
@@ -1110,6 +1114,22 @@ spec = describe "the state binary" $ do
             tasks <- state bin repo ["tasks"]
             (tasks.code, tasks.err) `shouldBe` (0, [])
 
+        it
+            "reads a store holding a review run of the retired tier, group and judge steps: report and dump work"
+            $ \repo -> do
+                _ <- drive bin repo []
+                -- The rows ReplaySpec folds: resume's refusal of them is pinned there.
+                rows <- Text.lines <$> Text.readFile "test/golden/replay/review-judged.jsonl"
+                SQLite.withConnection (storeOf repo) $ \c ->
+                    SQLite.execute_
+                        c
+                        "INSERT INTO runs (id, flow, notes_dir, created_at) VALUES ('old-review', 'review', '/elsewhere/old-review','2026-11-13T00:00:00.000Z')"
+                for_ (zip [1 ..] rows) (uncurry (appendByHand repo "old-review") . fmap olderOf)
+                reports <- traverse (\name -> state bin repo ["report", name]) ["runs", "steps"]
+                [(ran.code, ran.err) | ran <- reports] `shouldBe` replicate 2 (0, [])
+                oldRows <- dumpOf bin repo "old-review"
+                length oldRows `shouldBe` length rows
+
         it "keeps kernel.db byte for byte, its runs written to kernel-v2.db" $ \repo -> do
             let old = takeDirectory (storeOf repo) </> "kernel.db"
                 bytes = "SQLite format 3\NULan older kernel's store"
@@ -1558,13 +1578,13 @@ spec = describe "the state binary" $ do
                         bin
                         repo
                         ( atReview
-                            <> childRound "R1"
+                            <> childRound
                             <> [Handback "fixer" ready]
-                            <> reviewRound "R1" []
+                            <> reviewRound "1.blockers.1" []
                         )
                 advice <- succeeded =<< state bin repo ["next"]
                 take 1 advice
-                    `shouldBe` ["ASK Stuck the fix loop repeats R1: go on, change course, or stop?"]
+                    `shouldBe` ["ASK Stuck the fix loop repeats 1.blockers.1: go on, change course, or stop?"]
 
             it
                 "offers a stuck loop's exit once Stuck was asked, and takes it to describe with no override"
@@ -1574,16 +1594,17 @@ spec = describe "the state binary" $ do
                             bin
                             repo
                             ( atReview
-                                <> childRound "R1"
+                                <> childRound
                                 <> [Handback "fixer" ready]
-                                <> reviewRound "R1" []
+                                <> reviewRound "1.blockers.1" []
                                 <> [AskUser "Stuck" ["stop?"]]
                             )
                     advice <- succeeded =<< state bin repo ["next"]
                     filter ("pick.final" `Text.isInfixOf`) advice
                         `shouldBe` [ "    state record pick.final [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]... - on to describe"
                                    ]
-                    exited <- succeeded =<< state bin repo ["record", "pick.final", "--row", "R1"]
+                    exited <-
+                        succeeded =<< state bin repo ["record", "pick.final", "--row", "1.blockers.1"]
                     recorded exited `shouldBe` ["pick.final -> describe"]
 
             it "refuses a pick.loop past Balanced's 6 re-reviews, then exits by pick.final" $ \repo -> do
@@ -1591,7 +1612,7 @@ spec = describe "the state binary" $ do
                         concat
                             [ pass <> [Handback "fixer" ready]
                             | pass <-
-                                childRound "R1"
+                                childRound
                                     : map (`reviewRound` []) ["R2", "R3", "R4", "R5", "R6"]
                             ]
                 _ <- drive bin repo (atReview <> rounds <> [Handback "review-lead" reviewed])
@@ -3230,7 +3251,7 @@ spec = describe "the state binary" $ do
                             ["brief", "review-lead"]
                             repo {work = repo.root}
                             (repo.root </> "review-notes")
-                    done <- reviewedIn bin lead ["R1"] ["--verdict", "R1=met"]
+                    done <- reviewedIn bin lead ["R1"] 0 ["--verdict", "R1=met"]
                     take 2 done `shouldBe` ["HANDBACK READY R1=met findings: none", "Run: " <> run]
                     doesDirectoryExist lead.work `shouldReturn` False
 
@@ -3255,7 +3276,7 @@ spec = describe "the state binary" $ do
                             ["brief", "review-lead"]
                             repo
                             (repo.root </> "review-notes")
-                    done <- reviewedIn bin lead [] []
+                    done <- reviewedIn bin lead [] 0 []
                     shown <- succeeded =<< state bin engineer ["show"]
                     take 2 done `shouldBe` ["HANDBACK READY findings: none", "Run: " <> run]
                     doesDirectoryExist lead.work `shouldReturn` False
@@ -3267,7 +3288,7 @@ spec = describe "the state binary" $ do
                 $ \repo -> do
                     _ <-
                         startedIn bin repo ["--notes", repo.notes, "--flow", "review", "--base", "main"]
-                    done <- reviewedIn bin repo [] []
+                    done <- reviewedIn bin repo [] 0 []
                     take 1 done `shouldBe` ["DONE findings: none"]
                     doesDirectoryExist repo.work `shouldReturn` True
 
@@ -3298,7 +3319,7 @@ spec = describe "the state binary" $ do
                         drive
                             bin
                             repo
-                            (atReview <> childRound "R1")
+                            (atReview <> childRound)
                     fixer <- succeeded =<< state bin repo ["brief", "fixer"]
                     filter ("## " `Text.isPrefixOf`) fixer `shouldBe` ["## fix"]
                     for_
@@ -3321,6 +3342,14 @@ spec = describe "the state binary" $ do
                         =<< state bin repo ["brief", "review-lead", "--section", "review_code"]
                 brief `shouldSatisfy` (planWrong `isSuffixOf`)
                 brief `shouldSatisfy` (not . any (`elem` stopRule))
+
+            it "prints a reviewer's hand-back block the kernel reads back" $ \repo -> do
+                block <- succeeded =<< state bin repo ["render", "review-handback"]
+                parseBlock
+                    (Set.fromList exampleBlock.coverage)
+                    (Map.keysSet exampleBlock.requirements)
+                    (Text.unlines block)
+                    `shouldBe` Right exampleBlock
 
             it "ends an engineer's brief with the line that starts its run under this one" $ \repo -> do
                 run <- tenXAtFanOut bin repo
@@ -3898,6 +3927,87 @@ spec = describe "the state binary" $ do
                             `shouldReturn` ["status_code\tsaid", "ok\t1"]
 
                 it
+                    "keep each worker's model and provider on its span, and the lead's in its session"
+                    $ \repo -> do
+                        _ <- initBound bin hookBin repo Null repo ["--notes", repo.notes]
+                        _ <-
+                            succeeded
+                                =<< hook
+                                    hookBin
+                                    repo
+                                    "resume"
+                                    ( hookEvent
+                                        repo
+                                        Null
+                                        [ "event" .= String "sessionStart"
+                                        , "source" .= String "compact"
+                                        , "request_model" .= String "claude-opus-5-5"
+                                        , "provider_name" .= String "anthropic"
+                                        ]
+                                    )
+                        let spawn child provider =
+                                succeeded
+                                    =<< hook
+                                        hookBin
+                                        repo
+                                        "spawn"
+                                        ( hookEvent
+                                            repo
+                                            Null
+                                            ( [ "event" .= String "beforeTool"
+                                              , "tool" .= String "delegate"
+                                              , "call" .= spawnCall child
+                                              , "input"
+                                                    .= object
+                                                        [ "subagent_type" .= String "Explore"
+                                                        , "prompt" .= String "state brief"
+                                                        , "model" .= String "deepseek-v4"
+                                                        ]
+                                              , "history" .= ([] :: [Text])
+                                              , "usage" .= Null
+                                              ]
+                                                <> provider
+                                            )
+                                        )
+                        _ <- spawn "e1" ["provider_name" .= String "deepseek"]
+                        _ <- spawn "e2" ["provider_name" .= Null]
+                        _ <- spawn "e3" []
+                        let sql query = succeeded =<< state bin repo ["sql", query]
+                        sql "SELECT request_model, provider_name FROM spans ORDER BY id"
+                            `shouldReturn` [ "request_model\tprovider_name"
+                                           , "deepseek-v4\tdeepseek"
+                                           , "deepseek-v4\t\\N"
+                                           , "deepseek-v4\t\\N"
+                                           ]
+                        sql "SELECT request_model, provider_name FROM v_sessions"
+                            `shouldReturn` ["request_model\tprovider_name", "claude-opus-5-5\tanthropic"]
+
+                it
+                    "keep the model the lead's session started with before its run in its session"
+                    $ \repo -> do
+                        _ <-
+                            succeeded
+                                =<< hook
+                                    hookBin
+                                    repo
+                                    "resume"
+                                    ( hookEvent
+                                        repo
+                                        Null
+                                        [ "event" .= String "sessionStart"
+                                        , "source" .= String "startup"
+                                        , "request_model" .= String "deepseek-v4-pro"
+                                        , "provider_name" .= String "deepseek"
+                                        ]
+                                    )
+                        _ <- initBound bin hookBin repo Null repo ["--notes", repo.notes]
+
+                        ( succeeded
+                                =<< state bin repo ["sql", "SELECT request_model, provider_name FROM v_sessions"]
+                            )
+                            `shouldReturn` ["request_model\tprovider_name", "deepseek-v4-pro\tdeepseek"]
+
+                it
                     "records failed agents' errors in their session's run, ending their spans, a foreground one's at its bind, then the session's end"
                     $ \repo -> do
                         run <- initBound bin hookBin repo Null repo ["--notes", repo.notes]
@@ -4397,6 +4507,45 @@ spec = describe "the state binary" $ do
                         replyField "decision" said `shouldBe` Just "deny"
                         replyField "reason" said
                             `shouldSatisfy` maybe False ("fix: state init --notes \"$PWD\" --flow 10x" `Text.isInfixOf`)
+
+                it
+                    "deny the edit of a root session started as review-lead before its state init, naming the review's init"
+                    $ \repo -> do
+                        said <-
+                            succeeded
+                                =<< hook hookBin repo "route" (startedAs "review-lead" (edited repo Null))
+
+                        replyField "decision" said `shouldBe` Just "deny"
+                        replyField "reason" said
+                            `shouldSatisfy` maybe
+                                False
+                                ( "fix: state init --notes \"/tmp/review-<owner>-<repo>-<slug>/\" --flow review --pr \"<pr-url>\"\n"
+                                    `Text.isSuffixOf`
+                                )
+
+                it "let a root review-lead edit once its state init bound it" $ \repo -> do
+                    _ <-
+                        initBound
+                            bin
+                            hookBin
+                            repo
+                            Null
+                            repo
+                            ["--notes", repo.notes, "--flow", "review", "--base", "main"]
+
+                    said <-
+                        succeeded
+                            =<< hook hookBin repo "route" (startedAs "review-lead" (edited repo Null))
+
+                    said `shouldBe` []
+
+                it
+                    "let a root session started as a role that leads no flow edit, as OpenCode's build"
+                    $ \repo -> do
+                        said <-
+                            succeeded =<< hook hookBin repo "route" (startedAs "build" (edited repo Null))
+
+                        said `shouldBe` []
 
                 it "log the goal typed with /engineer as its run's goal, which the packet shows" $ \repo -> do
                     _ <-
@@ -5038,6 +5187,16 @@ storedRows repo run = SQLite.withConnection (storeOf repo) $ \c ->
 -- | An event row's payload version, type and data.
 data OlderEvent = OlderEvent Int Text Text
 
+-- | The version, type and data of a @state dump@ line.
+olderOf :: Text -> OlderEvent
+olderOf line = case Aeson.decodeStrictText line of
+    Just (Object row)
+        | Just (Number version) <- KeyMap.lookup "schema_version" row
+        , Just (String kind) <- KeyMap.lookup "type" row
+        , Just payload <- KeyMap.lookup "data" row ->
+            OlderEvent (round version) kind (decodeUtf8 (LBS8.toStrict (encode payload)))
+    _ -> error ("not a dump line: " <> Text.unpack line)
+
 -- | An event of payload version 2, which this kernel does not read.
 olderEvent :: OlderEvent
 olderEvent = OlderEvent 2 "fuel" "{}"
@@ -5086,6 +5245,14 @@ edited repo agent =
         , "usage" .= Null
         ]
 
+-- | The lead's event, its root session started as this role (@claude --agent <role>@): its @lead_role@.
+startedAs :: Text -> String -> String
+startedAs role event = case Aeson.decodeStrictText (Text.pack event) of
+    Just (Object fields) ->
+        Text.unpack . decodeUtf8 . LBS8.toStrict . encode $
+            Object (KeyMap.insert "lead_role" (String role) fields)
+    _ -> error ("no hook event: " <> event)
+
 -- | This subagent starting, its hook firing in the repo's worktree.
 agentStarted :: Repo -> Value -> String
 agentStarted repo agent = hookEvent repo agent ["event" .= String "agentStart"]
@@ -5115,6 +5282,7 @@ hookEventIn session repo agent fields =
             ( [ "session" .= String session
               , "cwd" .= repo.work
               , "agent" .= agent
+              , "lead_role" .= Null
               , "harness" .= String "claude-code"
               , "transcript_path" .= transcriptOf repo
               , "launch_dir" .= repo.work
@@ -5540,9 +5708,10 @@ data Act
     | -- | The lead merged this slice's branch: @state slice merged@ at the worktree's HEAD.
       Merged String
     | {- | A child review run of the run, with no hook: its requirement
-      groups, then its judge's rows and verdicts ('childReview').
+      groups, the findings it keeps, then its triage's other arguments
+      ('childReview').
       -}
-      ChildReview [String] [String]
+      ChildReview [String] Int [String]
 
 -- | An architect's engineer prompt picked to spawn on and written to the notes dir: the run is at the fork, no confirm.
 spawnsOnPrompt :: Repo -> [Act]
@@ -5603,7 +5772,7 @@ driveOn bin repo acts = do
         Merged slice -> do
             sha <- Text.strip . Text.pack <$> gitOut repo ["rev-parse", "HEAD"]
             succeeded =<< state bin repo ["slice", "merged", slice, Text.unpack sha]
-        ChildReview groups judgement -> [] <$ childReview bin repo groups judgement
+        ChildReview groups kept judgement -> [] <$ childReview bin repo groups kept judgement
     -- The context a hook replies with, line by line, as the CLI prints it.
     hooked name event = do
         hookBin <- getEnv "STATE_HOOK_BIN"
@@ -5621,8 +5790,8 @@ worktree, then reviewed ('reviewedIn') in the worktree of its own that
 init names. Its @state next@ past @handback@ hands it back, which settles
 the parent's await, and removes that worktree.
 -}
-childReview :: FilePath -> Repo -> [String] -> [String] -> IO ()
-childReview bin repo groups judgement = do
+childReview :: FilePath -> Repo -> [String] -> Int -> [String] -> IO ()
+childReview bin repo groups kept judgement = do
     (_, lead) <-
         briefedChild
             bin
@@ -5630,24 +5799,27 @@ childReview bin repo groups judgement = do
             ["brief", "review-lead"]
             repo
             (repo.root </> "review-notes")
-    _ <- reviewedIn bin lead groups judgement
+    _ <- reviewedIn bin lead groups kept judgement
     doesDirectoryExist lead.work `shouldReturn` False
 
-{- | The review run here, past its start: at Low on a code tier, these
-requirement groups recorded, each reviewer it plants sent and handed back by
-the lead's records, judged with these @judge.done@ arguments, then
-@handback.done@; what its @state next@ then prints.
+{- | The review run here, past its start: at Low, moved past its gather,
+on a code tier, these requirement groups recorded, each reviewer it plants
+sent and handed back by the lead's records, its blockers reviewer raising
+this many findings ('childHandback'), triaged with these @triage.done@
+arguments, each finding kept, then @handback.done@; what its @state next@
+then prints.
 -}
-reviewedIn :: FilePath -> Repo -> [String] -> [String] -> IO [Text]
-reviewedIn bin lead groups judgement = do
+reviewedIn :: FilePath -> Repo -> [String] -> Int -> [String] -> IO [Text]
+reviewedIn bin lead groups kept judgement = do
     let run = succeeded <=< state bin lead
     mapM_
         run
         [ ["record", "fuel.set", "low"]
-        , ["record", "tier.done", "code"]
-        , ["record", "group.done"] <> groups
+        , ["override", "review_plan", "the sources are gathered"]
+        , ["record", "review_plan.done", "code"] <> groups
         ]
-    reviewers <- plantedReviewers <$> run ["tasks"]
+    tasks <- run ["tasks"]
+    let reviewers = plantedReviewers tasks
     mapM_ (\reviewer -> run ["reviewer", "spawned", reviewer]) reviewers
     mapM_
         ( \reviewer ->
@@ -5655,7 +5827,7 @@ reviewedIn bin lead groups judgement = do
                 =<< stateIn
                     bin
                     lead
-                    "READY\nReviewed.\n"
+                    (Text.unpack (childHandback kept tasks (Text.pack reviewer)))
                     [ "handback"
                     , Text.unpack (reviewerRole (Text.pack reviewer))
                     , "--reviewer"
@@ -5663,7 +5835,11 @@ reviewedIn bin lead groups judgement = do
                     ]
         )
         reviewers
-    mapM_ run [["record", "judge.done"] <> judgement, ["record", "handback.done"]]
+    mapM_
+        run
+        [ ["record", "triage.done"] <> map Text.unpack (keeping kept) <> judgement
+        , ["record", "handback.done"]
+        ]
     run ["next"]
   where
     -- The ids of @state tasks@' @reviewer <id> (...): planned@ lines.
@@ -5777,7 +5953,7 @@ toSimplifyPr :: [Act]
 toSimplifyPr =
     Record ["fuel.set", "balanced"]
         : toImplement
-            <> [ ChildReview [] ["--row", "B1"]
+            <> [ ChildReview [] 1 []
                , Record ["pick.final"]
                , Handback "pr-describer" ready
                , Handback "pr-visualizer" ready
@@ -5824,7 +6000,7 @@ cleanPath :: [Act]
 cleanPath =
     Record ["fuel.set", "balanced"]
         : toImplement
-            <> [ ChildReview [] []
+            <> [ ChildReview [] 0 []
                , Record ["pick.final"]
                , Handback "pr-describer" ready
                , Handback "pr-visualizer" ready
@@ -5875,7 +6051,7 @@ trivialPath =
                ]
             <> oneSlice
             <> [ Record ["skip_refactor.skip"]
-               , ChildReview [] []
+               , ChildReview [] 0 []
                , Record ["pick.final"]
                , Handback "pr-describer" ready
                , Handback "pr-visualizer" ready
@@ -5926,11 +6102,12 @@ roundUrlString = "https://github.com/o/r/pull/7"
 atReview :: [Act]
 atReview = [Record ["fuel.set", "balanced"], Override "spawn_review"]
 
-{- | The child review run's round: it judges this row, and the lead's
-pick, typing none, takes its judgement: a loop on the row.
+{- | The child review run's round: it keeps one finding, its row
+('childFindings'), and the lead's pick, typing none, takes its judgement:
+a loop on the row.
 -}
-childRound :: String -> [Act]
-childRound label = [Commit, ChildReview [] ["--row", label], Record ["pick.loop"]]
+childRound :: [Act]
+childRound = [Commit, ChildReview [] 1 [], Record ["pick.loop"]]
 
 -- | A re-review back with its rows, and the lead's picks: a loop on this row.
 reviewRound :: String -> [String] -> [Act]
@@ -6002,6 +6179,8 @@ withRepo test = withSystemTempDirectory "state-e2e" $ \root -> do
             , ("GIT_AUTHOR_EMAIL", "e2e@example.com")
             , ("GIT_COMMITTER_NAME", "e2e")
             , ("GIT_COMMITTER_EMAIL", "e2e@example.com")
+            , -- ctx's store, own to the test: a darwin build shares /tmp.
+              ("CTX_STORE", root </> "ctx")
             ]
         -- An agent session running the suite exports these; a test needing
         -- one sets it with `exporting`.

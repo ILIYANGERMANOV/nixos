@@ -1,0 +1,969 @@
+module State.Review.LogSpec (spec) where
+
+import Control.Monad (foldM, void)
+import Data.Foldable (for_)
+import Data.Functor ((<&>))
+import Data.List (nubBy)
+import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
+import Data.List.NonEmpty qualified as NonEmpty
+import Data.Map.Strict qualified as Map
+import Data.Maybe (isJust, mapMaybe)
+import Data.Set qualified as Set
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Hedgehog (Gen, annotateShow, assert, cover, failure, forAll, (===))
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
+import State.Category.Fuel (Fuel (..))
+import State.Review.Finding (
+    Decision (..),
+    DropReason (..),
+    Finding (..),
+    FindingId (..),
+    Location (..),
+    NewReason (..),
+    Path,
+    Round,
+    Severity (..),
+    atLine,
+    pathText,
+    roundNumber,
+ )
+import State.Review.FindingGen (
+    genDecision,
+    genFinding,
+    genFindingId,
+    genLocation,
+    genPath,
+    genReviewerId,
+    genRound,
+ )
+import State.Review.Fixtures (findingAt, line, path, rid, round', text)
+import State.Review.Log (
+    BodyKind (..),
+    Change (..),
+    Diff (..),
+    DiffFile (..),
+    Logged (..),
+    RaisedIn (..),
+    Refusal (..),
+    Remaining (..),
+    ReviewLog (..),
+    Shard (Shard),
+    ShardRef (..),
+    Source (..),
+    SourceKind (..),
+    SourceOrigin (..),
+    Triage (..),
+    covers,
+    currentRound,
+    decided,
+    empty,
+    freshFindingIds,
+    gatherComplete,
+    gathered,
+    hunks,
+    judged,
+    maxShardFiles,
+    planHolds,
+    plannable,
+    planned,
+    raised,
+    remaining,
+    reviewView,
+    reviewed,
+    settled,
+    shardDropped,
+    shardOrder,
+    shardPath,
+    triaged,
+    unassigned,
+    uncovered,
+ )
+import State.Review.Render (Hunk (..), ReviewView (..))
+import State.Review.Reviewer (Lane (..), ReviewerId (..))
+import State.Review.Slot (Slot (..))
+import State.Run.EventGen (Split (..), genSplitRef, shardId, splitPlan, titled)
+import State.Step.Artifact (Judgement (..))
+import Test.Hspec (Spec, describe, it, shouldBe)
+import Test.Hspec.Hedgehog (hedgehog)
+
+spec :: Spec
+spec = describe "State.Review.Log" $ do
+    describe "the fold" $ do
+        it
+            "law Coverage: a slot covers the union of the files its attempts read, whatever their order or repeats"
+            . hedgehog
+            $ do
+                split <- forAll Gen.enumBounded
+                reads' <-
+                    forAll
+                        ( Gen.list
+                            (Range.linear 0 12)
+                            ((,,) <$> genReviewerId <*> genSplitRef split <*> genPath)
+                        )
+                repeats <- forAll (Gen.subsequence reads')
+                reordered <- forAll (Gen.shuffle (reads' <> repeats))
+                cover 10 "a file read twice" (not (null repeats))
+                ((.coverage) <$> readAll split reordered)
+                    === Right
+                        ( Map.fromListWith
+                            Set.union
+                            [(Slot reviewer shard, Set.singleton file) | (reviewer, shard, file) <- reads']
+                        )
+
+        it
+            "folds findings of distinct ids the same in any order, the earlier rounds' gathered first"
+            . hedgehog
+            $ do
+                split <- forAll Gen.enumBounded
+                (earlier, ours) <- forAll (genRaises split)
+                earlier' <- forAll (Gen.shuffle earlier)
+                ours' <- forAll (Gen.shuffle ours)
+                raiseAll split (earlier' <> ours') === raiseAll split (earlier <> ours)
+
+        it "keeps the last of any decisions on an earlier round's finding" . hedgehog $ do
+            finding <- forAll (genFinding genFindingId genLocation)
+            decisions <- forAll (Gen.nonEmpty (Range.linear 1 6) genDecision)
+            let decided' =
+                    raised (PostedIn (round' 1)) finding empty
+                        >>= \start -> foldM (flip (triaged finding.id)) start decisions
+            (fmap (.triage) . Map.lookup finding.id . (.found) <$> decided')
+                === Right (Just (Triaged (NonEmpty.last decisions)))
+
+        it "refuses a finding raised this round under another round's id" $
+            raised (ThisRound WholeDiff) (findingAt "2.G1.1" (InFile api) Minor) empty
+                `shouldBe` Left (NotThisRound (findingAt "2.G1.1" (InFile api) Minor).id)
+
+        it
+            "keeps or rejects a finding raised this round, and refuses it fixed or refuted"
+            . hedgehog
+            $ do
+                finding <- forAll (thisRound (round' 1) <$> genFinding genFindingId genLocation)
+                decision <- forAll genDecision
+                let new = case decision of
+                        Kept _ -> True
+                        Dropped (Rejected _) -> True
+                        Dropped Fixed -> False
+                        Dropped Refuted -> False
+                cover 10 "fixed or refuted" (not new)
+                ( fmap (.triage) . Map.lookup finding.id . (.found)
+                        <$> (raised (ThisRound WholeDiff) finding empty >>= triaged finding.id decision)
+                    )
+                    === if new then Right (Just (Triaged decision)) else Left (NotNew finding.id)
+
+    describe "the files a slot has left" $ do
+        let onApi = Slot (LaneId TestsLane) (Planned (shardId "api"))
+            apiPlan = plannedAll [planShard "api" ["src"] []]
+        it
+            "leaves each file its shard assigns, none generated nor deleted, less those an attempt read"
+            $ let log' =
+                    apiPlan
+                        `withIndex` [ changed "src/Api.hs"
+                                    , changed "src/Db.hs"
+                                    , changed "docs/Guide.md"
+                                    , DiffFile (path "src/Gen.hs") Modified True []
+                                    , DiffFile (path "src/Old.hs") Deleted False []
+                                    ]
+               in remaining onApi <$> reviewed onApi.reviewer onApi.shard (path "src/Api.hs") log'
+                    `shouldBe` Right (Remaining (Set.fromList [path "src/Db.hs"]))
+
+        it
+            "never hands over a group's slot, a lane reading the whole diff, or a shard the plan lacks"
+            $ let log' = apiPlan `withIndex` [changed "src/Api.hs"]
+               in map
+                    (`remaining` log')
+                    [ Slot (GroupId 1) (Planned (shardId "api"))
+                    , Slot (LaneId TestsLane) WholeDiff
+                    , Slot (LaneId TestsLane) (Planned (shardId "ui"))
+                    ]
+                    `shouldBe` replicate 3 NeverHandsOver
+
+        it "law: a read never grows the files a slot has left, and none left was read"
+            . hedgehog
+            $ do
+                names <- forAll (Gen.set (Range.linear 1 8) genSegment)
+                files <-
+                    forAll
+                        ( traverse
+                            ( \name ->
+                                DiffFile (path ("src/" <> name))
+                                    <$> Gen.element [Added, Modified, Deleted]
+                                    <*> Gen.bool
+                                    <*> pure []
+                            )
+                            (Set.toList names)
+                        )
+                reads' <- forAll (Gen.list (Range.linear 0 8) (Gen.element (map (.path) files)))
+                let logs =
+                        scanl
+                            ( \log' file -> either (error . show) id (reviewed onApi.reviewer onApi.shard file log')
+                            )
+                            (apiPlan `withIndex` files)
+                            reads'
+                    left log' = case remaining onApi log' of
+                        Remaining files' -> files'
+                        NeverHandsOver -> error "a lane's slot on a planned shard hands over"
+                    read' log' = Map.findWithDefault Set.empty onApi log'.coverage
+                cover
+                    10
+                    "a read narrowed what is left"
+                    (or (zipWith (/=) (map left logs) (drop 1 (map left logs))))
+                assert (and (zipWith Set.isSubsetOf (drop 1 (map left logs)) (map left logs)))
+                assert (all (\log' -> Set.disjoint (left log') (read' log')) logs)
+
+    describe "the ids a reviewer's findings take" $ do
+        it
+            "law: numbers a reviewer's findings of the round 1, 2, ... across its attempts and shards"
+            . hedgehog
+            $ do
+                split <- forAll Gen.enumBounded
+                attempts <-
+                    forAll
+                        ( Gen.list
+                            (Range.linear 0 6)
+                            ( (,,)
+                                <$> Gen.element [LaneId TestsLane, GroupId 1]
+                                <*> genSplitRef split
+                                <*> Gen.list (Range.linear 0 4) (genFinding genFindingId genLocation)
+                            )
+                        )
+                let attempted log' (reviewer, shard, findings) =
+                        foldM
+                            (\now (fid, finding) -> raised (ThisRound shard) finding {id = fid} now)
+                            log'
+                            (zip (freshFindingIds reviewer log') findings)
+                    raisedBy reviewer = sum [length findings | (who, _, findings) <- attempts, who == reviewer]
+                    numbered log' reviewer =
+                        Set.fromList [fid | fid <- Map.keys log'.found, fid.reviewer == reviewer]
+                cover 10 "a reviewer raised in two attempts" (length attempts > 2)
+                case foldM attempted (plannedFor split) attempts of
+                    Left refusal -> annotateShow refusal >> failure
+                    Right log' ->
+                        for_ [LaneId TestsLane, GroupId 1] $ \reviewer ->
+                            numbered log' reviewer
+                                === Set.fromList
+                                    (take (raisedBy reviewer) (freshFindingIds reviewer (plannedFor split)))
+
+        it "starts past the highest number the reviewer holds this round" $
+            take 1 . freshFindingIds (GroupId 1)
+                <$> raised (ThisRound WholeDiff) (findingAt "1.G1.4" (InFile api) Minor) empty
+                `shouldBe` Right [(findingAt "1.G1.5" (InFile api) Minor).id]
+
+    describe "a requirement's judgement" $ do
+        it "keeps the latest judgement of each requirement, and its reason" $
+            ( foldM
+                ( \log' (rid', judgement, reason) -> judged (Slot (GroupId 1) WholeDiff) (rid rid') judgement (text reason) log'
+                )
+                empty
+                [ ("R1", Met, "the guard checks it")
+                , ("R2", Unverified, "no test runs it")
+                , ("R1", NotMet, "the retry skips it")
+                ]
+                <&> (.judged)
+            )
+                `shouldBe` Right
+                    ( Map.fromList
+                        [ (rid "R1", (NotMet, text "the retry skips it"))
+                        , (rid "R2", (Unverified, text "no test runs it"))
+                        ]
+                    )
+
+        it "is refused in a shard the plan lacks" $
+            judged
+                (Slot (GroupId 1) (Planned (shardId "ui")))
+                (rid "R1")
+                Met
+                (text "ok")
+                empty
+                `shouldBe` Left (UnknownShard (shardId "ui"))
+
+    describe "settled" $ do
+        it "stays settled after any decision added" . hedgehog $ do
+            split <- forAll Gen.enumBounded
+            (earlier, ours) <- forAll (genRaises split)
+            let raises = earlier <> ours
+            decisions <- forAll (traverse (\(_, f) -> (f.id,) <$> genNewDecision) raises)
+            again <-
+                forAll
+                    ( (,)
+                        <$> Gen.element (Nothing : map (Just . (.id) . snd) raises)
+                        <*> genNewDecision
+                    )
+            let once = raiseAll split raises >>= decideAll decisions
+                more = case again of
+                    (Just fid, d) -> triaged fid d
+                    (Nothing, _) -> Right
+            cover 10 "some finding" (not (null decisions))
+            void (once >>= settled) === Right ()
+            void (once >>= more >>= settled) === Right ()
+
+        it "refuses a finding raised undecided, naming it" . hedgehog $ do
+            split <- forAll Gen.enumBounded
+            (earlier, ours) <- forAll (genRaises split)
+            let raises = earlier <> ours
+            decisions <- forAll (traverse (\(_, f) -> (f.id,) <$> genNewDecision) raises)
+            undecided <-
+                forAll
+                    ( Gen.filter
+                        ((`notElem` map ((.id) . snd) raises) . (.id))
+                        (genFinding genFindingId genLocation)
+                    )
+            ( raiseAll split raises
+                    >>= decideAll decisions
+                    >>= raised (PostedIn (round' 1)) undecided
+                    >>= settled
+                )
+                === Left (Unsettled (undecided.id :| []))
+
+        it "holds each finding with its latest decision" $
+            ( decided
+                <$> settled
+                    (decide resets (Kept Nit) (decide resets (Kept Minor) (raise resets empty)))
+            )
+                `shouldBe` Right [(resets, Kept Nit)]
+
+    describe "the round" $ do
+        let postedIn n fid = raised (PostedIn (round' n)) (findingAt fid (InFile api) Minor)
+        it "is the first while no earlier round posted a finding" $
+            ( currentRound
+                <$> raised (ThisRound WholeDiff) (findingAt "1.G1.1" (InFile api) Minor) empty
+            )
+                `shouldBe` Right (round' 1)
+        it "is one past the latest round that posted a finding" $
+            (currentRound <$> (postedIn 3 "1.tests.1" empty >>= postedIn 1 "1.G1.1"))
+                `shouldBe` Right (round' 4)
+        it "is one past the latest posted round, whatever this round raised" . hedgehog $ do
+            split <- forAll Gen.enumBounded
+            (earlier, ours) <- forAll (genRaises split)
+            let findings = earlier <> ours
+                rounds = [roundNumber r | (PostedIn r, _) <- findings]
+            cover 10 "an earlier round posted one" (not (null rounds))
+            (roundNumber . currentRound <$> raiseAll split findings)
+                === Right (if null rounds then 1 else 1 + maximum rounds)
+        it "is one past a round that posted its summary alone" $
+            (currentRound <$> gathered Gathered (diffPosted (Just (round' 2))) empty)
+                `shouldBe` Right (round' 3)
+        it "is one past the latest round its summary or a finding names" . hedgehog $ do
+            summary <- forAll (Gen.maybe genRound)
+            earlier <-
+                forAll
+                    (distinct <$> Gen.list (Range.linear 0 4) (genFinding genFindingId genLocation))
+            rounds <- forAll (traverse (const genRound) earlier)
+            let logged =
+                    gathered Gathered (diffPosted summary) empty
+                        >>= \log' -> foldM (\l (r, f) -> raised (PostedIn r) f l) log' (zip rounds earlier)
+                named = map roundNumber (maybe rounds (: rounds) summary)
+            cover 10 "a summary posted" (isJust summary)
+            (roundNumber . currentRound <$> logged)
+                === Right (if null named then 1 else 1 + maximum named)
+
+    describe "shards"
+        $ it
+            "never mixes an earlier round's findings with this round's shards, in any order"
+            . hedgehog
+        $ do
+            split <- forAll Gen.enumBounded
+            earlier <-
+                forAll
+                    (distinct <$> Gen.list (Range.linear 1 4) (genFinding genFindingId genLocation))
+            ours <-
+                forAll
+                    ( traverse (\f -> (,thisRound (round' 2) f) <$> genSplitRef split)
+                        . filter (\f -> f.id `notElem` map (.id) earlier)
+                        . distinct
+                        =<< Gen.list (Range.linear 0 4) (genFinding genFindingId genLocation)
+                    )
+            steps <-
+                forAll
+                    ( Gen.shuffle
+                        (map Left (splitPlan split) <> map Right earlier)
+                    )
+            let step log' = either (`planned` log') (\f -> raised (PostedIn (round' 1)) f log')
+                logged =
+                    foldM step empty steps
+                        >>= \log' -> foldM (\l (shard, f) -> raised (ThisRound shard) f l) log' ours
+            (Map.keysSet . (.found) <$> logged)
+                === Right (Set.fromList (map (.id) earlier <> map ((.id) . snd) ours))
+
+    describe "a plan's shards" $ do
+        it "plans a shard only after shards planned already" $
+            planned (planShard "api" ["src/Api.hs"] ["ui"]) empty
+                `shouldBe` Left (UnknownShard (shardId "ui"))
+
+        it
+            "drops a shard once no shard but seams waits on it, and one it lacks as a no-op"
+            $ let three =
+                    plannedAll
+                        [ planShard "api" ["src"] []
+                        , planShard "ui" ["ui"] ["api"]
+                        , planShard "seams" ["src"] ["api", "ui"]
+                        ]
+               in ( shardDropped [] (shardId "api") three
+                  , Map.keys . (.plan) <$> shardDropped [] (shardId "ui") three
+                  , shardDropped [] (shardId "docs") three
+                  )
+                    `shouldBe` ( Left (ShardNeeded (shardId "api") (shardId "ui" :| []))
+                               , Right [shardId "api", shardId "seams"]
+                               , Right three
+                               )
+
+        it "refuses to drop a shard a live reviewer's slot sits on, naming those slots" $
+            let two = plannedAll [planShard "api" ["src"] [], planShard "seams" ["src"] ["api"]]
+                onSeams = Slot (GroupId 1) (Planned (shardId "seams"))
+                onApi = Slot (GroupId 2) (Planned (shardId "api"))
+             in shardDropped [onApi, onSeams] (shardId "seams") two
+                    `shouldBe` Left (ShardReviewed (shardId "seams") (onSeams :| []))
+
+        it "law Partition: refused exactly when a file is in no shard, naming each one"
+            . hedgehog
+            $ do
+                areas <- forAll genAreas
+                overlap <- forAll Gen.bool
+                let files = concatMap (.files) areas
+                    entries = NonEmpty.fromList (concatMap assignedIn areas)
+                    -- The files the generator left in no shard, in the index's order.
+                    left =
+                        [ file.path
+                        | area <- areas
+                        , file <- area.files
+                        , not file.generated
+                        , not (isAssigned area.assignment file.path)
+                        ]
+                    shards = shardsOf overlap entries
+                cover 10 "a file left out" (not (null left))
+                cover 10 "every file in a shard" (null left)
+                cover 5 "a left area's name extends an assigned one" (prefixTrap areas)
+                unassigned files shards === left
+                planHolds (plannedAll shards `withIndex` files)
+                    === maybe (Right ()) (Left . Unassigned) (nonEmpty left)
+
+        it "refuses an assigned path that covers no file of the diff" $
+            planHolds
+                ( plannedAll [planShard "api" ["src/Api.hs", "src/Gone.hs"] []]
+                    `withIndex` [changed "src/Api.hs"]
+                )
+                `shouldBe` Left (Unmatched (path "src/Gone.hs" :| []))
+
+        it "holds with no shard, or with no diff index to cover" $
+            ( planHolds (empty `withIndex` [changed "src/Api.hs"])
+            , planHolds (plannedAll [planShard "api" ["src/Gone.hs"] []])
+            )
+                `shouldBe` (Right (), Right ())
+
+        it
+            "law Seams: two or more shards hold seams, planned anywhere and with any after an older kernel stored"
+            $ let index = [changed "src/Api.hs", changed "ui/App.tsx"]
+                  holds = planHolds . (`withIndex` index) . plannedAll
+                  api' = planShard "api" ["src"] []
+                  ui = planShard "ui" ["ui"] []
+               in map
+                    holds
+                    [ [planShard "api" ["src", "ui"] []]
+                    , [api', ui]
+                    , [planShard "seams" ["src"] [], api', ui]
+                    , [api', ui, planShard "seams" ["src"] ["api"]]
+                    ]
+                    `shouldBe` [ Right ()
+                               , Left (SeamsMissing (api' :| [ui]))
+                               , Right ()
+                               , Right ()
+                               ]
+
+        it
+            "law: seams waits on every other shard and comes last, however the plan is built"
+            . hedgehog
+            $ do
+                count <- forAll (Gen.int (Range.linear 1 5))
+                at <- forAll (Gen.int (Range.linear 0 count))
+                let ids = ["s" <> Text.pack (show n) | n <- [1 .. count]]
+                    (before, after) = splitAt at [planShard id' ["src"] [] | id' <- ids]
+                    log' = plannedAll (before <> [planShard "seams" ["src"] []] <> after)
+                    order = NonEmpty.toList (shardOrder log')
+                fst (last order) === Planned (shardId "seams")
+                fmap Set.fromList (lookup (Planned (shardId "seams")) order)
+                    === Just (Set.fromList (map (Planned . shardId) ids))
+
+        it "law: dropping any shard but seams keeps a plan that holds" . hedgehog $ do
+            count <- forAll (Gen.int (Range.linear 2 5))
+            dropped <- forAll (Gen.int (Range.linear 1 count))
+            let ids = ["s" <> Text.pack (show n) | n <- [1 .. count]]
+                log' =
+                    plannedAll
+                        ([planShard id' ["src"] [] | id' <- ids] <> [planShard "seams" ["src"] []])
+            (shardDropped [] (shardId ("s" <> Text.pack (show dropped))) log' >>= planHolds)
+                === Right ()
+
+        describe "a shard state shard add plans" $ do
+            let index =
+                    [ changed ("src/F" <> Text.pack (show n) <> ".hs")
+                    | n <- [1 .. maxShardFiles + 1 :: Int]
+                    ]
+                many' =
+                    (empty `withIndex` index)
+                        { plan = (plannedAll [planShard "api" ["lib"] []]).plan
+                        }
+            it "refuses seams after named shards: it waits on every other already" $
+                plannable (planShard "seams" ["src/F1.hs"] ["api"]) many'
+                    `shouldBe` Left (SeamsAfter (planShard "seams" ["src/F1.hs"] ["api"]))
+
+            it "refuses a shard after seams, which would wait on it" $
+                plannable (planShard "ui" ["src/F1.hs"] ["api", "seams"]) many'
+                    `shouldBe` Left (AfterSeams (planShard "ui" ["src/F1.hs"] ["api", "seams"]))
+
+            it "refuses a shard covering more files of the diff than its cap, naming them" $
+                plannable (planShard "ui" ["src"] []) many'
+                    `shouldBe` Left
+                        ( ShardTooLarge
+                            (planShard "ui" ["src"] [])
+                            (NonEmpty.fromList (map (.path) index))
+                        )
+
+            it "takes a shard at its cap, a generated file left out of the count" $
+                let generated = case index of
+                        file : rest -> file {generated = True} : rest
+                        [] -> []
+                 in ( plannable (planShard "ui" ["src"] []) (empty `withIndex` generated)
+                    , plannable (planShard "ui" ["src"] []) empty
+                    )
+                        `shouldBe` (Right (), Right ())
+
+        it
+            "law: a path normalises a trailing slash and refuses an empty, . or .. segment"
+            . hedgehog
+            $ do
+                segments <- forAll (Gen.list (Range.linear 1 4) genSegment)
+                trailing <- forAll Gen.bool
+                bad <- forAll (Gen.element ["", ".", ".."])
+                at <- forAll (Gen.int (Range.linear 0 (length segments - 1)))
+                let joined = Text.intercalate "/" segments
+                    (before, after) = splitAt at segments
+                cover 10 "a trailing slash" trailing
+                (pathText <$> shardPath (joined <> if trailing then "/" else ""))
+                    === Just joined
+                shardPath (Text.intercalate "/" (before <> [bad] <> after)) === Nothing
+
+        it "law: a path covers itself and what is under it, at a / boundary only"
+            . hedgehog
+            $ do
+                dir <- forAll (Gen.list (Range.linear 1 3) genSegment)
+                under <- forAll (Gen.list (Range.linear 1 3) genSegment)
+                let joined = path . Text.intercalate "/"
+                    sibling = init dir <> [last dir <> "x"]
+                ( covers (joined dir) (joined dir)
+                    , covers (joined dir) (joined (dir <> under))
+                    , covers (joined dir) (joined (sibling <> under))
+                    , covers (joined (dir <> under)) (joined dir)
+                    )
+                    === (True, True, False, False)
+
+    describe "the gather" $ do
+        let index = diffPosted Nothing
+            pr = Body PrBody "adds a limiter"
+        it "refuses another source of a kind gathered already, though inherited" $
+            (gathered Gathered pr empty >>= gathered Inherited (Body PrBody "older"))
+                `shouldBe` Left (GatheredTwice (BodyOf PrBody))
+        it "is incomplete, naming each kind missing in order" $
+            (gathered Gathered index empty >>= gathered Gathered pr >>= gatherComplete)
+                `shouldBe` Left
+                    ( GatherIncomplete
+                        ( BodyOf LinkedIssue
+                            :| map BodyOf [RepoRules, SimilarPrs, EarlierThreads, CodeContext, Risk]
+                        )
+                    )
+        it "gives each file's hunks of the diff it gathered, none before" $ do
+            hunks empty `shouldBe` Map.empty
+            (hunks <$> gathered Gathered (DiffIndex limiterDiff) empty)
+                `shouldBe` Right
+                    (Map.fromList [(limiter, [Hunk 30 20]), (api, [Hunk 1 40]), (lockfile, [])])
+
+    describe "the view" $ do
+        it
+            "shows the facts given, the files each reviewer read, and the shards and reviewers that read one"
+            $ view
+                ( either (error . show) id $
+                    readAll
+                        Sharded
+                        [ (LaneId BlockersLane, Planned (shardId "db"), limiter)
+                        , (LaneId BlockersLane, Planned (shardId "api"), api)
+                        , (GroupId 1, Planned (shardId "db"), limiter)
+                        ]
+                        >>= gathered Gathered (DiffIndex limiterDiff)
+                )
+                `shouldBe` Right
+                    ReviewView
+                        { round = round' 1
+                        , fuel = Balanced
+                        , run = "r7f2"
+                        , shards = 2
+                        , reviewers = 3
+                        , assessment = Just (text "the limiter is sound")
+                        , findings = []
+                        , requirements = Map.empty
+                        , checked =
+                            Map.fromList
+                                [ (LaneId BlockersLane, Set.fromList [limiter, api])
+                                , (GroupId 1, Set.singleton limiter)
+                                ]
+                        , uncovered = Map.empty
+                        , skipped = [lockfile]
+                        }
+
+        it "shows a file read for context, outside the diff, as no file checked" $
+            fmap
+                (.checked)
+                ( view
+                    ( either (error . show) id $
+                        readAll
+                            Sharded
+                            [ (LaneId BlockersLane, Planned (shardId "db"), limiter)
+                            , (LaneId BlockersLane, Planned (shardId "db"), path "src/Context.hs")
+                            ]
+                            >>= gathered Gathered (DiffIndex limiterDiff)
+                    )
+                )
+                `shouldBe` Right (Map.singleton (LaneId BlockersLane) (Set.singleton limiter))
+
+        it "shows the round after the latest that posted a finding" $
+            fmap
+                (.round)
+                (view (decide resets (Kept Major) (posted resets empty)))
+                `shouldBe` Right (round' 3)
+
+        it "shows each finding with the lead's decision" $
+            fmap
+                (.findings)
+                (view (decide resets (Dropped (Rejected OutOfScope)) (raise resets empty)))
+                `shouldBe` Right [(resets, Dropped (Rejected OutOfScope))]
+
+        it
+            "shows a finding demoted at triage with the reviewer's severity beside the triage's"
+            $ fmap
+                (map (\(finding, decision) -> (finding.severity, decision)) . (.findings))
+                (view (decide resets (Kept Minor) (raise resets empty)))
+                `shouldBe` Right [(Major, Kept Minor)]
+
+        it
+            "shows each verdict with the latest reviewer's reason, alone when none judged it"
+            $ fmap
+                (.requirements)
+                ( reviewView
+                    Balanced
+                    "r7f2"
+                    Nothing
+                    (Map.fromList [(rid "R1", Met), (rid "R2", NotMet)])
+                    []
+                    ( either (error . show) id $
+                        judged
+                            (Slot (GroupId 1) WholeDiff)
+                            (rid "R1")
+                            NotMet
+                            (text "a restart resets it")
+                            empty
+                            >>= judged
+                                (Slot (GroupId 2) WholeDiff)
+                                (rid "R1")
+                                Met
+                                (text "each client has its own count")
+                            >>= judged
+                                (Slot (GroupId 1) WholeDiff)
+                                (rid "R3")
+                                Met
+                                (text "no verdict asks for it")
+                    )
+                )
+                `shouldBe` Right
+                    ( Map.fromList
+                        [ (rid "R1", (Met, Just (text "each client has its own count")))
+                        , (rid "R2", (NotMet, Nothing))
+                        ]
+                    )
+
+        it "shows the files each aspect's slots left unread, no aspect that read all" $
+            fmap
+                (.uncovered)
+                ( reviewView
+                    Balanced
+                    "r7f2"
+                    Nothing
+                    Map.empty
+                    [ Slot (LaneId TestsLane) (Planned (shardId "api"))
+                    , Slot (LaneId TestsLane) (Planned (shardId "ui"))
+                    , Slot (LaneId BlockersLane) (Planned (shardId "api"))
+                    , Slot (GroupId 1) (Planned (shardId "api"))
+                    ]
+                    ( either (error . show) id $
+                        reviewed
+                            (LaneId BlockersLane)
+                            (Planned (shardId "api"))
+                            (path "src/Api.hs")
+                            twoShards
+                            >>= reviewed (LaneId BlockersLane) (Planned (shardId "api")) (path "src/Ui.hs")
+                            >>= reviewed (LaneId TestsLane) (Planned (shardId "ui")) (path "docs/Guide.md")
+                    )
+                )
+                `shouldBe` Right
+                    ( Map.singleton
+                        (LaneId TestsLane)
+                        (Set.fromList [path "src/Api.hs", path "src/Ui.hs"])
+                    )
+
+        it
+            "law: the files left unread of a review's slots are the union of each slot's, however the slots split"
+            . hedgehog
+            $ do
+                let slots =
+                        [ Slot reviewer (Planned (shardId shard))
+                        | reviewer <- [LaneId TestsLane, LaneId BlockersLane, GroupId 1]
+                        , shard <- ["api", "ui"]
+                        ]
+                reads' <-
+                    forAll
+                        ( Gen.list
+                            (Range.linear 0 8)
+                            ((,) <$> Gen.element slots <*> Gen.element (map (.path) twoShardFiles))
+                        )
+                (left, right) <-
+                    forAll (Gen.shuffle slots <&> \s -> splitAt (length s `div` 2) s)
+                let log' =
+                        either (error . show) id $
+                            foldM
+                                (\l (slot, file) -> reviewed slot.reviewer slot.shard file l)
+                                twoShards
+                                reads'
+                cover 10 "an aspect left files in both halves" $
+                    not (Map.null (Map.intersection (uncovered left log') (uncovered right log')))
+                uncovered (left <> right) log'
+                    === Map.unionWith Set.union (uncovered left log') (uncovered right log')
+
+        it "is refused, naming them, while findings are untriaged" $
+            fmap
+                (.findings)
+                (view (raise leaks (decide resets (Kept Major) (raise resets empty))))
+                `shouldBe` Left (Unsettled (leaks.id :| []))
+  where
+    view =
+        reviewView
+            Balanced
+            "r7f2"
+            (Just (text "the limiter is sound"))
+            Map.empty
+            []
+    raise finding = either (error . show) id . raised (ThisRound WholeDiff) finding
+    posted finding = either (error . show) id . raised (PostedIn (round' 2)) finding
+    decide finding decision = either (error . show) id . triaged finding.id decision
+    resets = findingAt "1.blockers.1" (atLine limiter (line 42)) Major
+    leaks = findingAt "1.G1.1" (InFile (path "src/Pool.hs")) Major
+    -- Two shards that both assign src/Ui.hs.
+    twoShards =
+        plannedAll [planShard "api" ["src"] [], planShard "ui" ["src/Ui.hs", "docs"] []]
+            `withIndex` twoShardFiles
+    twoShardFiles = map changed ["src/Api.hs", "src/Ui.hs", "docs/Guide.md"]
+
+-- | The reads, logged after the split's plan.
+readAll :: Split -> [(ReviewerId, ShardRef, Path)] -> Either Refusal ReviewLog
+readAll split =
+    foldM
+        (\log' (reviewer, shard, file) -> reviewed reviewer shard file log')
+        (plannedFor split)
+
+-- | The raises, logged after the split's plan.
+raiseAll :: Split -> [(RaisedIn, Finding FindingId)] -> Either Refusal ReviewLog
+raiseAll split =
+    foldM
+        (\log' (raisedIn, finding) -> raised raisedIn finding log')
+        (plannedFor split)
+
+-- | The decisions, logged in order.
+decideAll :: [(FindingId, Decision)] -> ReviewLog -> Either Refusal ReviewLog
+decideAll decisions log' = foldM (\l (fid, d) -> triaged fid d l) log' decisions
+
+{- | The raises of a review of the split, distinct by id: the earlier
+rounds' findings it gathered, then this round's, each in a shard of it
+and under an id of the round past the latest earlier one.
+-}
+genRaises ::
+    Split -> Gen ([(RaisedIn, Finding FindingId)], [(RaisedIn, Finding FindingId)])
+genRaises split = do
+    findings <-
+        distinct <$> Gen.list (Range.linear 0 8) (genFinding genFindingId genLocation)
+    raisedIns <-
+        traverse
+            (const (Gen.choice [Left <$> genSplitRef split, Right <$> genRound]))
+            findings
+    let earlier = [(PostedIn r, f) | (Right r, f) <- zip raisedIns findings]
+        current = currentRound (either (error . show) id (raiseAll Whole earlier))
+        ours =
+            [ (ThisRound shard, thisRound current f)
+            | (Left shard, f) <- zip raisedIns findings
+            ]
+    pure (earlier, distinctRaises (map snd earlier) ours)
+  where
+    -- Findings moved to this round may take one id: the first, or an earlier round's, keeps it.
+    distinctRaises earlier =
+        filter (\(_, f) -> f.id `notElem` map (.id) earlier)
+            . nubBy (\(_, a) (_, b) -> a.id == b.id)
+
+-- | The finding under its id in this round.
+thisRound :: Round -> Finding FindingId -> Finding FindingId
+thisRound r f = f {id = FindingId r f.id.reviewer f.id.n}
+
+-- | A decision the lead may take on any finding, of this round or an earlier one.
+genNewDecision :: Gen Decision
+genNewDecision = Gen.choice [Kept <$> Gen.enumBounded, Dropped . Rejected <$> Gen.enumBounded]
+
+-- | The findings, the first of each id.
+distinct :: [Finding FindingId] -> [Finding FindingId]
+distinct = nubBy (\a b -> a.id == b.id)
+
+-- | A shard planned under this id, assigning these paths, after these shards.
+planShard :: Text -> [Text] -> [Text] -> Shard
+planShard id' assigned = shardOver id' (path <$> NonEmpty.fromList assigned)
+
+shardOver :: Text -> NonEmpty Path -> [Text] -> Shard
+shardOver id' assigned after =
+    Shard
+        (shardId id')
+        (titled "a part of the diff")
+        (titled "its files change together")
+        assigned
+        []
+        (map shardId after)
+
+plannedAll :: [Shard] -> ReviewLog
+plannedAll = either (error . show) id . foldM (flip planned) empty
+
+-- | The log with the diff index of these files gathered.
+withIndex :: ReviewLog -> [DiffFile] -> ReviewLog
+withIndex log' files =
+    either
+        (error . show)
+        id
+        ( gathered
+            Gathered
+            (DiffIndex Diff {headSha = Nothing, lastPosted = Nothing, files})
+            log'
+        )
+
+changed :: Text -> DiffFile
+changed file = DiffFile (path file) Modified False []
+
+{- | A directory of the diff and what the plan assigns of it: the directory,
+some of its files, or nothing.
+-}
+data Area = Area {name :: Text, files :: [DiffFile], assignment :: Assignment}
+    deriving stock (Show)
+
+data Assignment = WholeDir | SomeFiles [Path] | Left'
+    deriving stock (Show)
+
+{- | One to four areas under distinct names, some a prefix of another
+(@src@, @src2@), each of one to three files, some generated: the first area
+is always assigned whole, so every plan has a shard.
+-}
+genAreas :: Gen [Area]
+genAreas = do
+    names <- Gen.subsequence ["srcx", "src2", "lib", "lib-old"]
+    traverse area (zip (True : map (const False) names) ("src" : names))
+  where
+    area (first', name) = do
+        count <- Gen.int (Range.linear 1 3)
+        files <-
+            traverse
+                ( \n ->
+                    DiffFile (path (name <> "/f" <> Text.pack (show n) <> ".hs")) Modified
+                        <$> Gen.bool
+                        <*> pure []
+                )
+                [1 .. count]
+        assignment <-
+            if first'
+                then pure WholeDir
+                else
+                    Gen.choice
+                        [ pure WholeDir
+                        , SomeFiles . map (.path) <$> Gen.filter (not . null) (Gen.subsequence files)
+                        , pure Left'
+                        ]
+        pure (Area name files assignment)
+
+-- | The paths the plan assigns of the area.
+assignedIn :: Area -> [Path]
+assignedIn area = case area.assignment of
+    WholeDir -> [path area.name]
+    SomeFiles paths -> paths
+    Left' -> []
+
+-- | Whether the generator put the file in a shard, by what it drew: no cover rule recomputed.
+isAssigned :: Assignment -> Path -> Bool
+isAssigned assignment file = case assignment of
+    WholeDir -> True
+    SomeFiles paths -> file `elem` paths
+    Left' -> False
+
+{- | The entries split over one to three shards, the first entry in two when
+they overlap; two or more end with seams, which waits on every other.
+-}
+shardsOf :: Bool -> NonEmpty Path -> [Shard]
+shardsOf overlap entries = case mapMaybe nonEmpty parts of
+    [one] -> [shardOver "s0" one []]
+    several ->
+        zipWith (\one part -> shardOver one part []) ids several
+            <> [shardOver "seams" (NonEmpty.head entries :| []) []]
+  where
+    ids = ["s" <> Text.pack (show n) | n <- [0 :: Int ..]]
+    parts =
+        [ [ entry
+          | (i, entry) <- zip [0 :: Int ..] (NonEmpty.toList entries)
+          , i `mod` 3 == k
+          ]
+            <> [NonEmpty.head entries | overlap, k == 1]
+        | k <- [0 .. 2]
+        ]
+
+-- | Whether a left area's name has an assigned directory's name as its prefix.
+prefixTrap :: [Area] -> Bool
+prefixTrap areas =
+    or
+        [ dir.name `Text.isPrefixOf` left.name
+        | dir@Area {assignment = WholeDir} <- areas
+        , left@Area {assignment = Left'} <- areas
+        , dir.name /= left.name
+        ]
+
+-- | A path's segment: never empty, @.@ or @..@.
+genSegment :: Gen Text
+genSegment = Gen.text (Range.linear 1 6) Gen.alphaNum
+
+plannedFor :: Split -> ReviewLog
+plannedFor split =
+    either (error . show) id (foldM (flip planned) empty (splitPlan split))
+
+-- | A diff with no files, after the round given posted, if any.
+diffPosted :: Maybe Round -> Source
+diffPosted lastPosted = DiffIndex Diff {headSha = Nothing, lastPosted, files = []}
+
+{- | The limiter's diff: its code, and two generated files, one a reviewer
+reads and one none does.
+-}
+limiterDiff :: Diff
+limiterDiff =
+    Diff
+        { headSha = Nothing
+        , lastPosted = Nothing
+        , files =
+            [ DiffFile
+                { path = limiter
+                , change = Modified
+                , generated = False
+                , hunks = [Hunk 30 20]
+                }
+            , DiffFile {path = api, change = Added, generated = True, hunks = [Hunk 1 40]}
+            , DiffFile {path = lockfile, change = Modified, generated = True, hunks = []}
+            ]
+        }
+
+limiter, api, lockfile :: Path
+limiter = path "src/Limiter.hs"
+api = path "src/Api.hs"
+lockfile = path "package-lock.json"

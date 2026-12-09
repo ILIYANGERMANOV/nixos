@@ -1,22 +1,29 @@
 {-# LANGUAGE TypeData #-}
 
-{- | The steps of a review run ("State.Flow.Role.Review"): the review-lead
-tiers the diff, groups the requirements, a reviewer reviews each group,
-the lead judges their findings and hands back once.
+{- | The steps of a review run ("State.Flow.Block"'s 'State.Flow.Block.reviewRun'):
+the shell gathers the sources, the review-lead plans the review (the diff's
+tier and the requirement groups), a reviewer reviews each group, the lead
+triages their findings and hands back once.
 -}
 module State.Step.ReviewRun (
     ReviewRunStep (..),
     Sing (..),
     Outcome (..),
+    contextLoop,
+    riskLoop,
+    loopSource,
 ) where
 
-import Data.Aeson (Object, (.:), (.=))
+import Data.Aeson (Object, (.:), (.:?), (.=))
 import Data.Aeson.Types (Parser)
 import Data.Bool (bool)
 import Data.List.NonEmpty (NonEmpty)
+import Data.Map.Strict (Map)
+import State.Category.Flow (Name)
 import State.Category.Step
 import State.Category.Ty (TyOf (..))
 import State.Requirement.Id (RequirementId)
+import State.Review.BodyKind (BodyKind (..))
 import State.Review.Seed (
     DiffFacts (..),
     Sweep (..),
@@ -28,123 +35,166 @@ import State.Review.Seed (
     triviality,
  )
 import State.Step.Artifact (
-    Picks,
-    picksData,
-    picksOf,
+    Judgement,
+    NonBlank,
+    VerdictKey,
+    nonBlankText,
+    parseNonBlank,
     requirementGroupData,
     requirementGroupOf,
+    verdictsData,
+    verdictsOf,
  )
 
-type data ReviewRunStep = TierS | GroupS | ReviewGroup | Judge | HandBack
+type data ReviewRunStep = GatherSources | ReviewPlanS | ReviewGroup | TriageS | HandBack
 
 instance StepSet ReviewRunStep where
     type Raises s = '[]
 
-    type Sig TierS = '( 'Ctx, 'Nothing, 'Diff)
-    type Sig GroupS = '( 'Diff, 'Nothing, 'List 'Diff)
+    type Sig GatherSources = '( 'Ctx, 'Nothing, 'Ctx)
+    type Sig ReviewPlanS = '( 'Ctx, 'Nothing, 'List 'Diff)
     type Sig ReviewGroup = '( 'Diff, 'Nothing, 'Findings)
-    type Sig Judge = '( 'List 'Findings, 'Nothing, 'Findings)
+    type Sig TriageS = '( 'List 'Findings, 'Nothing, 'Findings)
     type Sig HandBack = '( 'Findings, 'Nothing, 'Findings)
 
     data Sing s where
-        TierS :: Sing TierS
-        GroupS :: Sing GroupS
+        GatherSources :: Sing GatherSources
+        ReviewPlanS :: Sing ReviewPlanS
         ReviewGroup :: Sing ReviewGroup
-        Judge :: Sing Judge
+        TriageS :: Sing TriageS
         HandBack :: Sing HandBack
 
     data Outcome s l where
-        -- \| The diff's tier and the facts the seed rule reads ("State.Review.Seed").
-        TierDone :: Tiered -> Outcome TierS 'Continued
-        {- \| The requirement groups the lead drew, each one reviewer's: they
-        partition the live requirements ("State.Requirement").
+        {- \| Every source the shell reads is logged, in the same write
+        ("State.Review.Gather"): @state next@ takes it, no lead records it.
         -}
-        GroupDone :: [NonEmpty RequirementId] -> Outcome GroupS 'Continued
+        GatherSourcesDone :: Outcome GatherSources 'Continued
+        {- \| The diff's tier and the facts the seed rule reads
+        ("State.Review.Seed"), and the requirement groups the lead drew, each
+        one reviewer's: they partition the live requirements
+        ("State.Requirement"). The kernel plants the reviewers in its write.
+        -}
+        ReviewPlanDone ::
+            Tiered -> [NonEmpty RequirementId] -> Outcome ReviewPlanS 'Continued
         -- \| A reviewer handed back its findings: the forked child's own done, which no parent records.
         ReviewGroupDone :: Outcome ReviewGroup 'Continued
-        -- \| The findings the lead keeps, as rows, and a verdict per live requirement.
-        JudgeDone :: Picks -> Outcome Judge 'Continued
-        HandBackDone :: Outcome HandBack 'Continued
+        {- \| Every finding decided, by the @triaged@ events logged in the same
+        write, and a verdict per live requirement. The judgement's rows are
+        the log's kept findings ('State.Run.Fold.picksFrom').
+        -}
+        TriageDone :: Map VerdictKey Judgement -> Outcome TriageS 'Continued
+        -- \| The hand-back, with the lead's assessment the posted review shows, when given.
+        HandBackDone :: Maybe NonBlank -> Outcome HandBack 'Continued
 
     layerSteps =
-        [ SomeStep TierS
-        , SomeStep GroupS
+        [ SomeStep GatherSources
+        , SomeStep ReviewPlanS
         , SomeStep ReviewGroup
-        , SomeStep Judge
+        , SomeStep TriageS
         , SomeStep HandBack
         ]
       where
         _listsEvery :: Sing (s :: ReviewRunStep) -> ()
         _listsEvery = \case
-            TierS -> ()
-            GroupS -> ()
+            GatherSources -> ()
+            ReviewPlanS -> ()
             ReviewGroup -> ()
-            Judge -> ()
+            TriageS -> ()
             HandBack -> ()
 
     stepName =
         StateName . \case
-            TierS -> "tier"
-            GroupS -> "group"
+            GatherSources -> "gather"
+            -- Not @plan@, the engineer's step, nor @review@, the engineer's historical one.
+            ReviewPlanS -> "review_plan"
             ReviewGroup -> "review_group"
-            Judge -> "judge"
+            TriageS -> "triage"
             HandBack -> "handback"
 
     outcomes = \case
-        TierS -> Continues (OutcomeName "done")
-        GroupS -> Continues (OutcomeName "done")
+        GatherSources -> Continues (OutcomeName "done")
+        ReviewPlanS -> Continues (OutcomeName "done")
         ReviewGroup -> ChildDone (OutcomeName "done")
-        Judge -> Continues (OutcomeName "done")
+        TriageS -> Continues (OutcomeName "done")
         HandBack -> Continues (OutcomeName "done")
 
     pack = \case
-        o@(TierDone _) -> packed TierS o
-        o@(GroupDone _) -> packed GroupS o
+        o@GatherSourcesDone -> packed GatherSources o
+        o@(ReviewPlanDone _ _) -> packed ReviewPlanS o
         o@ReviewGroupDone -> packed ReviewGroup o
-        o@(JudgeDone _) -> packed Judge o
-        o@HandBackDone -> packed HandBack o
+        o@(TriageDone _) -> packed TriageS o
+        o@(HandBackDone _) -> packed HandBack o
 
     encodeOutcome = \case
-        TierDone (Tiered tier facts) ->
+        GatherSourcesDone -> mempty
+        ReviewPlanDone (Tiered tier facts) groups ->
             "tier" .= tierText tier
                 <> "changes_model" .= facts.changesModel
                 <> "changes_tests" .= facts.changesTests
                 <> "sweep_hit" .= (sweepOf tier == SweepHit)
                 <> "trivial" .= (triviality tier == Trivial)
-        GroupDone groups -> "groups" .= map requirementGroupData groups
+                <> "groups" .= map requirementGroupData groups
         ReviewGroupDone -> mempty
-        JudgeDone picks -> picksData picks
-        HandBackDone -> mempty
+        TriageDone verdicts -> verdictsData verdicts
+        HandBackDone assessment -> foldMap (("assessment" .=) . nonBlankText) assessment
 
     decoders =
-        [ Decoder TierS tierOf
-        , Decoder GroupS groupsOf
+        [ Decoder GatherSources (const (pure GatherSourcesDone))
+        , Decoder ReviewPlanS reviewPlanOf
         , Decoder ReviewGroup (const (pure ReviewGroupDone))
-        , Decoder Judge (fmap JudgeDone . picksOf)
-        , Decoder HandBack (const (pure HandBackDone))
+        , Decoder TriageS (fmap TriageDone . verdictsOf)
+        , Decoder HandBack handBackOf
         ]
 
-groupsOf :: Object -> Parser (Outcome GroupS 'Continued)
-groupsOf o = o .: "groups" >>= fmap GroupDone . traverse requirementGroupOf
+reviewPlanOf :: Object -> Parser (Outcome ReviewPlanS 'Continued)
+reviewPlanOf o =
+    ReviewPlanDone
+        <$> tierOf o
+        <*> (o .: "groups" >>= traverse requirementGroupOf)
 
-{- | The keys as before 'Sweep' and 'Triviality' moved into the tier, so
-no upcaster: a tier drops the @sweep_hit@ or @trivial@ it cannot carry
-('tierNamed').
+{- | A tier drops the @sweep_hit@ or @trivial@ it cannot carry
+('tierNamed'), as the retired @tier.done@ did.
 -}
-tierOf :: Object -> Parser (Outcome TierS 'Continued)
+tierOf :: Object -> Parser Tiered
 tierOf o =
-    fmap TierDone $
-        Tiered
-            <$> ( tierNamed . bool SweepClean SweepHit
-                    <$> o .: "sweep_hit"
-                    <*> (bool NotTrivial Trivial <$> o .: "trivial")
-                    <*> o .: "tier"
-                    >>= maybe (fail "no such tier") pure
-                )
-            <*> ( DiffFacts
-                    <$> o .: "changes_model"
-                    <*> o .: "changes_tests"
-                )
+    Tiered
+        <$> ( tierNamed . bool SweepClean SweepHit
+                <$> o .: "sweep_hit"
+                <*> (bool NotTrivial Trivial <$> o .: "trivial")
+                <*> o .: "tier"
+                >>= maybe (fail "no such tier") pure
+            )
+        <*> ( DiffFacts
+                <$> o .: "changes_model"
+                <*> o .: "changes_tests"
+            )
+
+handBackOf :: Object -> Parser (Outcome HandBack 'Continued)
+handBackOf o =
+    HandBackDone
+        <$> ( o .:? "assessment"
+                >>= traverse
+                    (maybe (fail "an assessment is one line, not blank") pure . parseNonBlank)
+            )
+
+{- | The research loop of a review's gather whose researchers read the code
+around the change: their hand-backs become its @code_context@.
+-}
+contextLoop :: Name
+contextLoop = "context"
+
+{- | The pre-mortem loop of a review's gather, its last: the skeptic's and
+its researchers' hand-backs become its @risk@, and its notes end the gather.
+-}
+riskLoop :: Name
+riskLoop = "risk"
+
+-- | The source a loop of a review's gather writes from its researchers' hand-backs.
+loopSource :: Name -> Maybe BodyKind
+loopSource loop
+    | loop == contextLoop = Just CodeContext
+    | loop == riskLoop = Just Risk
+    | otherwise = Nothing
 
 deriving stock instance Show (Sing (s :: ReviewRunStep))
 deriving stock instance Show (Outcome (s :: ReviewRunStep) l)

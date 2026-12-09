@@ -24,6 +24,7 @@ module Effects.Log (
     activeAt,
     lastAt,
     placeOf,
+    latestReviewOf,
     report,
     sql,
     runLogIO,
@@ -86,7 +87,14 @@ import Numeric.Natural (Natural)
 import State.Artifact (Blob, Sha256, digestText)
 import State.Cli.Query (Report (..), SqlRefusal (..), Window (..))
 import State.Protocol.Binding (runStore)
-import State.Run.Event (Envelope, EventId (..), RunId, parseRunId, runIdText)
+import State.Run.Event (
+    Envelope,
+    EventId (..),
+    RunId,
+    Url (..),
+    parseRunId,
+    runIdText,
+ )
 
 data Log :: Effect where
     Exists :: RunId -> Log m Bool
@@ -109,6 +117,7 @@ data Log :: Effect where
     ActiveAt :: FilePath -> Log m [RunId]
     LastAt :: FilePath -> Log m (Maybe RunId)
     PlaceOf :: RunId -> Log m (Maybe FilePath)
+    LatestReviewOf :: Url -> Log m (Maybe RunId)
     {- | A fixed report over every run, as TSV. Only the real store answers
     it, as SQLite computes it (#552 s9): the in-memory double has no SQL.
     -}
@@ -230,6 +239,13 @@ whose log this binary cannot read is still placed.
 placeOf :: (Log :> es) => RunId -> Eff es (Maybe FilePath)
 placeOf = send . PlaceOf
 
+{- | Of the review runs started on this PR, the one started last, as the
+store's rowid orders them. The PR is compared as @state init --pr@ stored
+it: 'State.Step.Artifact.parsePrUrl' admits one spelling of each PR.
+-}
+latestReviewOf :: (Log :> es) => Url -> Eff es (Maybe RunId)
+latestReviewOf = send . LatestReviewOf
+
 -- | A fixed report's rows in this window, as TSV with a header.
 report :: (Log :> es) => Report -> Window -> Eff es Text
 report kind = send . Report kind
@@ -286,6 +302,7 @@ onStore upcasts path op store = case op of
     ActiveAt worktree -> Store.placedAt store active (Text.pack worktree) >>= runIds
     LastAt worktree -> Store.lastAt store (Text.pack worktree) >>= traverse runIdIn
     PlaceOf run -> fmap Text.unpack <$> Store.placeOf store (runIdText run)
+    LatestReviewOf (Url pr) -> Store.latestReviewOf store pr >>= traverse runIdIn
     -- Read on a second, read-only connection once the open made the projections current.
     Report kind window ->
         Sql.readOnly path $ \ro -> tsv <$> reportOf kind ro (filterOf window)

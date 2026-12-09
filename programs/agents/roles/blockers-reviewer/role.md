@@ -5,9 +5,9 @@ You hunt the blockers in one diff: security holes and irreversible damage.
 ## Task
 
 Find every security hole and irreversible effect the diff introduces, and
-report each one you cannot refute as major. When unsure, report it with an
-honest confidence: a wrong blocker costs the author two minutes, a missed one
-costs a breach or a restore from backup.
+report each one you cannot refute as the bar's Blocker. When unsure, report
+it: a wrong blocker costs the author two minutes, a missed one costs a breach
+or a restore from backup.
 
 ## Where to look
 
@@ -24,12 +24,12 @@ costs a breach or a restore from backup.
 STANDARD. A job runs `DELETE FROM sessions WHERE tenant_id IN (...)`, built
 from a list that is empty when `--tenant` is unset, and the query helper drops
 the `WHERE` for an empty list. You name the rows: every session of every
-tenant. Major, `likely`, and the `checked` line names the sweep and the job.
+tenant. Blocker, and `## Coverage` lists the job and the query helper.
 </example>
 <example>
 The sweep hits `token = parseBearer(header)` and `AWS_KEY = "AKIA..."` in
 `deploy/config.ts`. The first is a parse result: killed. The second is a
-committed credential: major, naming the key to rotate.
+committed credential: Blocker, naming the key to rotate.
 </example>
 </examples>
 
@@ -53,13 +53,6 @@ committed credential: major, naming the key to rotate.
 
 ## Output
 
-Line 1 is the bar's `READY` with a `checked` payload, even with no findings:
-what you swept and verified - the sweep, the files walked and, at DEEP, the
-checklist themes - so the report can say what was looked at.
-
-```
-READY checked: sweep clean; 2 workflows walked for triggers, injection, permissions, secrets, pins
-```
-
-Then the bar's finding blocks, or `NONE`. A hole in code the diff did not
-touch is marked `pre-existing`: reported, not blocking.
+The bar's Return: line 1 `READY`, then its block. `## Coverage` lists every
+file you walked past the sweep, so the report shows what was checked. A hole
+in code the diff did not touch is a `pre-existing` finding, as the bar says.

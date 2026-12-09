@@ -39,6 +39,8 @@ let
   # mutant meets the same pytest and hypothesis the tests pass with.
   python = pkgs.python3.withPackages (ps: [
     ps.hypothesis
+    # test_review_report_schema.py: the kernel's report against its JSON Schema.
+    ps.jsonschema
     ps.pytest
     (mutmut ps)
   ]);

@@ -55,6 +55,8 @@ import State.Requirement.Id (
     parseRequirementId,
     requirementIdText,
  )
+import State.Review.BodyKind (bodyKindText)
+import State.Review.BodyKind qualified as BodyKind
 import State.Step.Artifact (
     Judgement,
     Label,
@@ -64,16 +66,20 @@ import State.Step.Artifact (
     nonBlankText,
  )
 
--- | Where a requirement comes from: the plan's acceptance criteria, a decision or a security topic.
-data Source = Plan | Decision | Security
+{- | Where a requirement comes from: the plan's acceptance criteria, a
+decision, a security topic, or the PR under review's body or linked issue.
+-}
+data Source = Plan | Decision | Security | PrBody | LinkedIssue
     deriving stock (Eq, Show, Enum, Bounded)
 
--- | As @--source@ and the log spell it.
+-- | As @--source@ and the log spell it: the PR's two as their gathered sources do.
 sourceText :: Source -> Text
 sourceText = \case
     Plan -> "plan"
     Decision -> "decision"
     Security -> "security"
+    PrBody -> bodyKindText BodyKind.PrBody
+    LinkedIssue -> bodyKindText BodyKind.LinkedIssue
 
 -- | What must hold, one line, and where it comes from: a change keeps the source.
 data Requirement = Requirement {source :: Source, text :: NonBlank}

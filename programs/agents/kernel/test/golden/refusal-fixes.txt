@@ -126,6 +126,8 @@ out_of_successors
   fix: state slice drop s1  # if the plan no longer needs it
 never_sent
   fix: state slice spawned s1  # if its spawn went unrecorded
+ended_already
+  fix: state next  # its hand-back is recorded: do what the kernel says next
 no_slice
   fix: state slice add "<id>" "<brief>"
 unknown_requirement
@@ -142,18 +144,54 @@ reviewer_exists
   fix: state next
 reviewer_dropped
   fix: state next
+unknown_finding
+  fix: state next
+finding_id_taken
+  fix: state next
+shard_id_taken
+  fix: state next
+unknown_shard
+  fix: state next
+mixed_shards
+  fix: state next
+shard_needed
+  fix: state shard drop seams  # each shard that waits on it first, then this one
+shard_reviewed
+  fix: state next  # keep it: a locked reviewer is never dropped, so its shard stays
+unassigned_files
+  fix: state shard add "<id>" --title "<title>" --why "<why>" --assign 'src/Api.hs'  # a shard assigning them, or drop a shard and add it again with them too
+unmatched_paths
+  fix: state shard drop "<id>"  # the shard assigning one, then add it again with paths the diff index lists
+seams_missing
+  fix: state shard add seams --title "<title>" --why "<why>" --assign 'src/Api.hs'  # an --assign per file where the shards meet, this one a path the plan assigns; it waits on every other shard with no --after
+seams_after
+  fix: state shard add seams --title 'the seams' --why 'its files change together' --assign 'src/Wire.hs'  # without --after
+after_seams
+  fix: state shard add ui --title 'the ui' --why 'its files change together' --assign 'src/Ui.hs' --after api  # without seams in --after
+shard_too_large
+  fix: state shard add api --title 'the api' --why 'its files change together' --assign 'src/F1.hs' --assign 'src/F2.hs' --assign 'src/F3.hs' --assign 'src/F4.hs' --assign 'src/F5.hs' --assign 'src/F6.hs' --assign 'src/F7.hs' --assign 'src/F8.hs' --assign 'src/F9.hs' --assign 'src/F10.hs' --assign 'src/F11.hs' --assign 'src/F12.hs'  # its first 12; then another shard for the rest, 12 files at most each
+gathered_twice
+  fix: state next
+gather_incomplete
+  fix: state next
+not_this_round
+  fix: state next
+not_new
+  fix: state override triage "<why>" && state record triage.done --decide 1.blockers.1="<decision>"  # each kept with a severity or dropped with a reason, as the triage step's task says; with the --verdict flags it had
+findings_unsettled
+  fix: state override triage "<why>" && state record triage.done --decide 1.blockers.1="<decision>" --decide 1.G1.2="<decision>"  # each kept with a severity or dropped with a reason, as the triage step's task says; with the --verdict flags it had
 requirement_unjudged
-  fix: state record pick.final --verdict R1="<verdict>"  # with the --row and --verdict flags it had
+  fix: state record pick.final --verdict R1="<verdict>"  # with the other flags it had
 grouped_not_live
-  fix: state override group "<why>" && state record group.done R1,R2  # one group of every live requirement
+  fix: state override review_plan "<why>" && state record review_plan.done "<tier>" R1,R2  # one group of every live requirement; with the switches it had
 groups_overlap
-  fix: state override group "<why>" && state record group.done R1,R2  # one group of every live requirement
+  fix: state override review_plan "<why>" && state record review_plan.done "<tier>" R1,R2  # one group of every live requirement; with the switches it had
 requirement_ungrouped
-  fix: state override group "<why>" && state record group.done R1,R2  # one group of every live requirement
+  fix: state override review_plan "<why>" && state record review_plan.done "<tier>" R1,R2  # one group of every live requirement; with the switches it had
 too_many_groups
-  fix: state override group "<why>" && state record group.done R1,R2  # one group of every live requirement
-swept_alone
-  fix: state record group.done
+  fix: state override review_plan "<why>" && state record review_plan.done "<tier>" R1,R2  # one group of every live requirement; with the switches it had
+groups_on_trivial
+  fix: state override review_plan "<why>" && state record review_plan.done "<tier>"  # with the switches it had
 not_at_fan
   fix: state next
 not_voidable
@@ -198,6 +236,11 @@ sql_error
   fix: state sql "SELECT sql FROM sqlite_schema"  # it prints every table and view
 re_review_left
   fix: state record pick.loop --verdict R2=not-met  # with the same --row flags: a fixer fixes them, then a re_review checks the fix
+reviewers_past_cap
+  fix: state override review_plan "<why>" && state record review_plan.done "<tier>"  # with fewer requirement groups after it, and the switches it had
+  fix: state shard drop "<id>"  # fewer shards, as each takes every lane; then record review_plan.done again
+shard_outside_plan
+  fix: state next  # a shard planned later gets no reviewer
 at_work
   fix: state next  # until its child hands back
   fix: state record gone r7f2 "<why>"  # if its agent is gone
@@ -220,6 +263,8 @@ out_of_successors
   fix: state next
 never_sent
   fix: state reviewer spawned blockers  # if its spawn went unrecorded
+ended_already
+  fix: state next  # its hand-back is recorded: do what the kernel says next
 unknown_gap
   fix: state next  # the run has no open gap
 no_active_instruction
@@ -229,4 +274,4 @@ no_open_need
 outside_run_tree
   fix: state next  # the run has no open need
 grouped_not_live
-  fix: state override group "<why>" && state record group.done  # no requirement is live: no group
+  fix: state override review_plan "<why>" && state record review_plan.done "<tier>"  # no requirement is live: no group; with the switches it had

@@ -3,11 +3,11 @@ module State.Run.FoldSpec (spec) where
 import Control.Monad (foldM, void)
 import Data.Either (isLeft, isRight)
 import Data.Foldable (for_, toList)
-import Data.List (inits, intercalate)
+import Data.List (find, genericLength, inits, intercalate)
 import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust, isNothing)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -36,7 +36,7 @@ import State.Artifact qualified as Registry
 import State.Category.Flow (
     Flow (..),
     Group (..),
-    Name,
+    Name (..),
     Runner (..),
     scopePath,
     unqualify,
@@ -78,7 +78,17 @@ import State.Flow.Collect (Sing (Collect))
 import State.Flow.Combinator qualified as Combinator
 import State.Flow.Role.Engineer (engineer)
 import State.Protocol.Advice (due, nothingRead)
+import State.Review.Finding qualified as Review
+import State.Review.FindingGen (
+    genDecision,
+    genFinding,
+    genFindingId,
+    genLocation,
+ )
+import State.Review.Fixtures qualified as Review
+import State.Review.Log qualified as Log
 import State.Review.Reviewer (Reviewer (Grouped), ReviewerId (GroupId))
+import State.Review.Slot (ShardRef (WholeDiff), Slot (..), wholeDiff)
 import State.Role (drawnOutcomes, fuelTakes)
 import State.Role qualified as Role
 import State.Run.Ask (
@@ -114,9 +124,13 @@ import State.Run.EventGen (
     genReading,
     genReply,
     genSaid,
+    genSource,
+    genSourceOf,
     genSpanEnding,
     genStop,
     genTaskState,
+    genText,
+    genVerdicts,
     hookLine,
     line,
     lineOf,
@@ -127,6 +141,7 @@ import State.Run.EventGen (
     requirementId,
     run,
     runId,
+    shardId,
     sliceId,
     sliceOf,
     started,
@@ -205,6 +220,10 @@ import State.Step.Fuel (Outcome (LevelSet), Sing (Fuel))
 import State.Step.Gather (Outcome (..))
 import State.Step.Plan (Outcome (..), Sing (PlanS))
 import State.Step.Review (Outcome (..))
+import State.Step.ReviewRun (
+    Outcome (GatherSourcesDone, HandBackDone),
+    Sing (HandBack),
+ )
 import State.Step.Ship (Outcome (..), Sing (SimplifyPR))
 import State.Step.Ticket (Outcome (..))
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
@@ -234,13 +253,323 @@ spec = describe "State.Run.Fold" $ do
                 <> unrecordedEvents
             )
             `shouldBe` Set.fromList
-                [ EventName (StateName (snd (unqualify (stateNameText name.step)))) name.outcome
+                [ event
                 | flow <- [g, tenXGraph, architectGraph, reviewGraph]
                 , ((place, name), edge) <- Map.toList flow.edges
                 , edge.arrow /= Stay
                 , isNothing (unrecorded flow place)
                 , isNothing (childFork flow place)
+                , let event =
+                        EventName (StateName (snd (unqualify (stateNameText name.step)))) name.outcome
+                , -- The review's gather.done is an edge the shell records, never the lead.
+                event `notElem` unrecordedEvents
                 ]
+
+    describe "a review's log" $ do
+        let reviewed events = (.review) <$> replay g (logOf (started :| events))
+            fid = Review.findingId "1.blockers.1"
+            raisedAt location =
+                FindingRaised
+                    (Log.ThisRound Log.WholeDiff)
+                    (Review.findingAt "1.blockers.1" location Review.Major)
+            raised = raisedAt (Review.InFile (Review.path "src/Main.hs"))
+        it "refuses a decision on a finding the review never raised" $
+            reviewed [FindingTriaged fid (Review.Kept Review.Minor)]
+                `shouldBe` Left (ReviewRefused (Log.UnknownFinding fid))
+        it "refuses another finding under a raised finding's id" $
+            reviewed
+                [raised, raisedAt (Review.atLine (Review.path "src/Main.hs") (Review.line 3))]
+                `shouldBe` Left (ReviewRefused (Log.FindingTaken fid))
+        it "takes the same finding raised again as a no-op that keeps its decision" $
+            reviewed [raised, FindingTriaged fid (Review.Kept Review.Minor), raised]
+                `shouldBe` reviewed [raised, FindingTriaged fid (Review.Kept Review.Minor)]
+        let api = shardId "api"
+            plannedFor file =
+                ShardPlanned
+                    ( Log.Shard
+                        api
+                        (titled "the API")
+                        (titled "its handlers change together")
+                        (Review.path file :| [])
+                        []
+                        []
+                    )
+        it "refuses another shard under a planned shard's id" $
+            reviewed [plannedFor "src/Api.hs", plannedFor "src/Ui.hs"]
+                `shouldBe` Left (ReviewRefused (Log.ShardTaken api))
+        it "takes the same shard planned again as a no-op" $
+            reviewed [plannedFor "src/Api.hs", plannedFor "src/Api.hs"]
+                `shouldBe` reviewed [plannedFor "src/Api.hs"]
+        let readIn shard = FileReviewed (GroupId 1) shard (Review.path "src/Api.hs")
+            raisedIn shard =
+                FindingRaised
+                    (Log.ThisRound shard)
+                    ( Review.findingAt
+                        "1.blockers.1"
+                        (Review.InFile (Review.path "src/Api.hs"))
+                        Review.Major
+                    )
+        it "refuses a file read in a shard the lead never planned" $
+            reviewed [readIn (Log.Planned api)]
+                `shouldBe` Left (ReviewRefused (Log.UnknownShard api))
+        it "refuses a finding raised in a shard the lead never planned" $
+            reviewed [raisedIn (Log.Planned api)]
+                `shouldBe` Left (ReviewRefused (Log.UnknownShard api))
+        it "takes a file read and a finding raised in a planned shard" $
+            Map.keys . (.found)
+                <$> reviewed
+                    [plannedFor "src/Api.hs", readIn (Log.Planned api), raisedIn (Log.Planned api)]
+                `shouldBe` Right [fid]
+        it "refuses a file read in the whole diff once a shard is planned" $
+            reviewed [plannedFor "src/Api.hs", readIn Log.WholeDiff]
+                `shouldBe` Left (ReviewRefused Log.MixedShards)
+        it "refuses a finding raised in the whole diff once a shard is planned" $
+            reviewed [plannedFor "src/Api.hs", raisedIn Log.WholeDiff]
+                `shouldBe` Left (ReviewRefused Log.MixedShards)
+        it "refuses a shard planned after a file read in the whole diff" $
+            reviewed [readIn Log.WholeDiff, plannedFor "src/Api.hs"]
+                `shouldBe` Left (ReviewRefused Log.MixedShards)
+        it "refuses a shard planned after a finding raised in the whole diff" $
+            reviewed [raisedIn Log.WholeDiff, plannedFor "src/Api.hs"]
+                `shouldBe` Left (ReviewRefused Log.MixedShards)
+        it "takes an earlier round's finding beside planned shards, in either order" $ do
+            let
+                -- Raised in the round past the earlier one's.
+                raisedIn' shard =
+                    FindingRaised
+                        (Log.ThisRound shard)
+                        ( Review.findingAt
+                            "2.blockers.1"
+                            (Review.InFile (Review.path "src/Api.hs"))
+                            Review.Major
+                        )
+                earlier =
+                    FindingRaised
+                        (Log.PostedIn (Review.round' 1))
+                        ( Review.findingAt
+                            "1.tests.1"
+                            (Review.InFile (Review.path "src/Api.hs"))
+                            Review.Minor
+                        )
+            Map.keys . (.found)
+                <$> reviewed [earlier, plannedFor "src/Api.hs", raisedIn' (Log.Planned api)]
+                `shouldBe` Right [Review.findingId "1.tests.1", Review.findingId "2.blockers.1"]
+            Map.keys . (.found) <$> reviewed [plannedFor "src/Api.hs", earlier]
+                `shouldBe` Right [Review.findingId "1.tests.1"]
+        it "gather_is_total" . hedgehog $ do
+            let every = [minBound .. maxBound]
+            kinds <- forAll (Gen.choice [pure every, Gen.subsequence every])
+            gathered <-
+                forAll
+                    ( Gen.shuffle
+                        =<< traverse (\kind -> (,) <$> Gen.enumBounded <*> genSourceOf kind) kinds
+                    )
+            let missing = filter (`notElem` kinds) [minBound .. maxBound]
+            cover 5 "every kind" (null missing)
+            log' <- evalEither (reviewed (map (uncurry ReviewGathered) gathered))
+            Log.gatherComplete log'
+                === maybe (Right ()) (Left . Log.GatherIncomplete) (nonEmpty missing)
+        it "a_round_gathering_the_same_source_again_logs_it_once" . hedgehog $ do
+            origin <- forAll Gen.enumBounded
+            source <- forAll genSource
+            let once = [ReviewGathered origin source]
+            reviewed (once <> once) === reviewed once
+        it "a_round_never_gathers_a_kind_twice" . hedgehog $ do
+            kind <- forAll Gen.enumBounded
+            let ofKind = (,) <$> Gen.enumBounded <*> genSourceOf kind
+            earlier <- forAll ofKind
+            later <- forAll (Gen.filter (/= earlier) ofKind)
+            reviewed (map (uncurry ReviewGathered) [earlier, later])
+                === Left (ReviewRefused (Log.GatheredTwice kind))
+
+    describe "a triage's judgement (picksFrom)" $ do
+        -- Each finding raised once, under its own id, in an earlier round: any decision takes.
+        let genFindings =
+                Map.elems . Map.fromList . map (\f -> (f.id, f))
+                    <$> Gen.list (Range.linear 0 5) (genFinding genFindingId genLocation)
+            settledBy findings decisions =
+                either (error . show) id $
+                    foldM (flip (Log.raised (Log.PostedIn (Review.round' 1)))) Log.empty findings
+                        >>= \log' ->
+                            foldM (\l (fid, d) -> Log.triaged fid d l) log' decisions
+                                >>= Log.settled
+            decideEach = traverse (\f -> (f.id,) <$> genDecision)
+        it "a_later_triage_wins_on_each_finding_it_decides_and_keeps_the_rest"
+            . hedgehog
+            $ do
+                findings <- forAll genFindings
+                first' <- forAll (decideEach findings)
+                later <- forAll (decideEach =<< Gen.subsequence findings)
+                verdicts <- forAll genVerdicts
+                cover 10 "a later decision" (not (null later))
+                picksFrom verdicts (settledBy findings (first' <> later))
+                    === picksFrom
+                        verdicts
+                        ( settledBy
+                            findings
+                            (Map.toList (Map.union (Map.fromList later) (Map.fromList first')))
+                        )
+        it "a_triage_of_no_finding_has_no_row_and_its_verdicts" . hedgehog $ do
+            verdicts <- forAll genVerdicts
+            picksFrom verdicts (settledBy [] []) === Picks Set.empty verdicts
+        it "rows_each_kept_finding_by_its_id_and_keeps_the_verdicts"
+            . hedgehog
+            $ do
+                findings <- forAll genFindings
+                decisions <- forAll (decideEach findings)
+                verdicts <- forAll genVerdicts
+                let picks = picksFrom verdicts (settledBy findings decisions)
+                    kept = [Label (Review.findingIdText fid) | (fid, Review.Kept _) <- decisions]
+                cover 10 "a kept finding" (not (null kept))
+                (picks.rows, picks.verdicts) === (Set.fromList kept, verdicts)
+
+    describe "a review's gather block" $ do
+        let gatherGraph = either (error . show) id (graph Block.reviewGather)
+            -- Each event as its write logs it: a loop's notes after the source its hand-backs make.
+            written =
+                foldl
+                    ( \logged event ->
+                        let soFar = logOf (started :| logged)
+                         in logged
+                                <> Fold.gatheredBy
+                                    (either (error . show) (.review.sources) (replay gatherGraph soFar))
+                                    (toList soFar)
+                                    (genericLength logged + 1)
+                                    event
+                                <> [event]
+                    )
+                    []
+            gathered events = (.review.sources) <$> replay gatherGraph (logOf (started :| written events))
+            mechanical =
+                ReviewGathered
+                    Log.Gathered
+                    (Log.DiffIndex Log.Diff {headSha = Nothing, lastPosted = Nothing, files = []})
+                    : [ ReviewGathered Log.Gathered (Log.Body kind "")
+                      | kind <-
+                            [Log.PrBody, Log.LinkedIssue, Log.RepoRules, Log.SimilarPrs, Log.EarlierThreads]
+                      ]
+            researcher = AgentRole "researcher"
+            -- The spawn and its span, logged together, then its hand-back: the span is seq n.
+            handedBackBy spawn role n text =
+                [ spawn
+                , SpanStarted
+                    ( SpanStart
+                        role
+                        role
+                        (Harness "claude-code")
+                        "Read it."
+                        Nothing
+                        Nothing
+                    )
+                , SpanEnded (SpanId n) (WithHandback (Told ReadyWord) text) unreported
+                ]
+            handedBack n scope = handedBackBy (tookIn (scopePath scope) ResearchSpawned) researcher n
+            -- A parent's log, its start seq 0: each loop's researcher spawned, then handed back.
+            parentOf flow events = toList (logOf (Started (startOf flow (ByUser OwnPr)) :| events))
+            inGather = handedBackBy (tookIn (scopePath Block.gatherName) ResearchSpawned) researcher
+            inDerisk = handedBackBy (tookIn (scopePath Block.deriskName) DeriskResearchSpawned)
+            -- The span's seq: after the sources logged first.
+            -- The block is in no flow yet, so no flow draws its picks: the block's own.
+            pick step way =
+                fromMaybe
+                    (error ("no pick " <> show step))
+                    ( find
+                        ((== EventName (StateName step) (OutcomeName way)) . outcomeEvent)
+                        (concatMap flowOutcomes (termSteps Block.reviewGather))
+                    )
+            enough loop = [Took mempty (pick loop "enough"), tookIn (scopePath (Name loop)) NotesDone]
+            throughContext span' =
+                stepTook GatherSourcesDone
+                    : Took mempty (pick "context" "research")
+                    : handedBack span' "context" "READY callers of parse"
+                        <> enough "context"
+            riskResearched span' =
+                Took mempty (pick "risk" "research")
+                    : handedBackBy
+                        (tookIn (scopePath "risk") DeriskResearchSpawned)
+                        researcher
+                        span'
+                        "READY a risk"
+                        <> enough "risk"
+            inheritedContext =
+                ReviewGathered
+                    Log.Inherited
+                    (Log.Body Log.CodeContext "## researcher\n\nREADY from the parent")
+        it
+            "logs each loop's hand-backs as its source at its notes, and ends with every kind"
+            $ fmap
+                (Map.lookup (Log.BodyOf Log.CodeContext))
+                (gathered (mechanical <> throughContext 10 <> enough "risk"))
+                `shouldBe` Right
+                    ( Just
+                        ( Log.Gathered
+                        , Log.Body Log.CodeContext "## researcher\n\nREADY callers of parse"
+                        )
+                    )
+        it "refuses the gather's end while any kind of source is missing" $
+            gathered (drop 1 mechanical <> throughContext 9 <> enough "risk")
+                `shouldBe` Left (ReviewRefused (Log.GatherIncomplete (Log.DiffIndexKind :| [])))
+        it
+            "inherits an engineer's gather hand-backs as code context and its derisk ones as risk"
+            $ Fold.inheritedSources
+                ( parentOf
+                    Engineer
+                    ( inGather 2 "READY callers of parse"
+                        <> inDerisk (AgentRole "skeptic") 5 "READY it breaks on empty input"
+                        <> inDerisk researcher 8 "READY empty input is rejected upstream"
+                    )
+                )
+                `shouldBe` [ ReviewGathered
+                                Log.Inherited
+                                (Log.Body Log.CodeContext "## researcher\n\nREADY callers of parse")
+                           , ReviewGathered
+                                Log.Inherited
+                                ( Log.Body
+                                    Log.Risk
+                                    "## skeptic\n\nREADY it breaks on empty input\n\n## researcher\n\nREADY empty input is rejected upstream"
+                                )
+                           ]
+        it "inherits nothing of an engineer's loop with no hand-back" $
+            Fold.inheritedSources
+                ( parentOf
+                    Engineer
+                    ( take 2 (inGather 2 "READY never handed back")
+                        <> inDerisk researcher 4 "READY a risk"
+                    )
+                )
+                `shouldBe` [ ReviewGathered Log.Inherited (Log.Body Log.Risk "## researcher\n\nREADY a risk")
+                           ]
+        it "inherits_only_from_an_engineer_parent" . hedgehog $ do
+            flow <- forAll Gen.enumBounded
+            cover 10 "an engineer" (flow == Engineer)
+            let inherited =
+                    Fold.inheritedSources
+                        ( parentOf
+                            flow
+                            (inGather 2 "READY callers" <> inDerisk researcher 5 "READY a risk")
+                        )
+            case flow of
+                Engineer -> length inherited === 2
+                TenX -> inherited === []
+                Architect -> inherited === []
+        it "keeps an inherited code context through the context loop's notes" $
+            fmap
+                (Map.lookup (Log.BodyOf Log.CodeContext))
+                (gathered (inheritedContext : mechanical <> throughContext 11 <> enough "risk"))
+                `shouldBe` Right
+                    ( Just
+                        ( Log.Inherited
+                        , Log.Body Log.CodeContext "## researcher\n\nREADY from the parent"
+                        )
+                    )
+        it "a_loop's_notes_never_replace_a_kind_already_gathered" . hedgehog $ do
+            origin <- forAll Gen.enumBounded
+            text <- forAll genText
+            let earlier = ReviewGathered origin (Log.Body Log.Risk text)
+            fmap
+                (Map.lookup (Log.BodyOf Log.Risk))
+                (gathered (earlier : mechanical <> throughContext 11 <> riskResearched 18))
+                === Right (Just (origin, Log.Body Log.Risk text))
 
     describe "the 10x's fan-out" $ do
         let tenXLog events = logOf (Started (startOf TenX (ByUser OwnPr)) :| events)
@@ -551,16 +880,16 @@ spec = describe "State.Run.Fold" $ do
             after name events = atName <$> replay (awaiting name) (logOf (started :| events))
             s1 = sliceId "s1"
             s2 = sliceId "s2"
-            g1 = GroupId 1
-            g2 = GroupId 2
+            g1 = Slot (GroupId 1) WholeDiff
+            g2 = Slot (GroupId 2) WholeDiff
             sliced = [SliceAdded (sliceOf "s1" []), SliceAdded (sliceOf "s2" [])]
             planted =
-                [ ReviewerPlanted (Grouped 1 (requirementId 1 :| []))
-                , ReviewerPlanted (Grouped 2 (requirementId 2 :| []))
+                [ ReviewerPlanted (wholeDiff (Grouped 1 (requirementId 1 :| [])))
+                , ReviewerPlanted (wholeDiff (Grouped 2 (requirementId 2 :| [])))
                 ]
             reviewed reviewer =
                 [ ReviewerMoved reviewer ReviewerSent
-                , ReviewerMoved reviewer (ReviewerHandedBack ReadyWord)
+                , ReviewerMoved reviewer (ReviewerHandedBack (Told ReadyWord) Nothing)
                 ]
         it "stays at the implementers' await while a slice is unsettled" $
             after implementers (sliced <> [SliceMoved s1 (SliceMerged mergeSha)])
@@ -576,6 +905,21 @@ spec = describe "State.Run.Fold" $ do
         it "leaves the review agents' await once every reviewer settles" $
             after reviewAgents (planted <> reviewed g1 <> reviewed g2)
                 `shouldBe` Right (Just (StateName "refactor"))
+        it
+            "leaves the review agents' await once a reviewer's retries are spent, settled as dropped"
+            $ let rejected times =
+                    concat
+                        ( replicate
+                            times
+                            [ ReviewerMoved g2 ReviewerSent
+                            , ReviewerMoved
+                                g2
+                                (ReviewerHandedBack (Rejected (titled "no ## Coverage")) Nothing)
+                            ]
+                        )
+               in -- Max, the Fuel of a run that recorded none, retries a reviewer twice.
+                  map (after reviewAgents . ((planted <> reviewed g1) <>) . rejected) [2, 3]
+                    `shouldBe` [Right (Just (StateName "review_agents")), Right (Just (StateName "refactor"))]
         it
             "leaves the review agents' await at a real hand-back that replaces a closing message"
             $ let reviewer = AgentRole "reviewer"
@@ -598,7 +942,8 @@ spec = describe "State.Run.Fold" $ do
                in ( reviewing closed
                   , reviewing
                         ( closed
-                            <> [SpanEnded (SpanId 5) (WithHandback ReadyWord "READY reviewed") unreported]
+                            <> [ SpanEnded (SpanId 5) (WithHandback (Told ReadyWord) "READY reviewed") unreported
+                               ]
                         )
                   )
                     `shouldBe` (Right (Just (StateName "review_agents")), Right (Just (StateName "refactor")))
@@ -616,7 +961,7 @@ spec = describe "State.Run.Fold" $ do
                 endedStopped =
                     [ briefed
                     , Stopped (Stop Blocked "why")
-                    , SpanEnded (SpanId 1) (WithHandback ReadyWord "READY fixed") unreported
+                    , SpanEnded (SpanId 1) (WithHandback (Told ReadyWord) "READY fixed") unreported
                     ]
              in ( after "others" endedStopped
                 , after "others" (endedStopped <> [Reopened "fixed"])
@@ -658,7 +1003,7 @@ spec = describe "State.Run.Fold" $ do
             started' role =
                 SpanStarted
                     (SpanStart role role (Harness "claude-code") "fix it" Nothing Nothing)
-            ended n = SpanEnded (SpanId n) (WithHandback ReadyWord "READY fixed") unreported
+            ended n = SpanEnded (SpanId n) (WithHandback (Told ReadyWord) "READY fixed") unreported
             closed n = SpanEnded (SpanId n) (FinalMessage "Done, all green.") unreported
             afterLog events = replay g (logOf (Started (startOf Engineer (ByUser OwnPr)) :| events))
             open events =
@@ -742,7 +1087,11 @@ spec = describe "State.Run.Fold" $ do
         it
             "ends a span on a closing message for a real hand-back alone, never for no hand-back"
             $ ( \state ->
-                    ( endSpan state (SpanId 1) (WithHandback ReadyWord "READY fixed") unreported
+                    ( endSpan
+                        state
+                        (SpanId 1)
+                        (WithHandback (Told ReadyWord) "READY fixed")
+                        unreported
                     , endSpan state (SpanId 1) NoHandback unreported
                     , endSpan state (SpanId 1) (FinalMessage "again") unreported
                     )
@@ -866,6 +1215,17 @@ spec = describe "State.Run.Fold" $ do
             securityRun (toSecurity <> [stepTook (PickFinal picked)]) `shouldSatisfy` \case
                 Left (NoEdge _ _) -> True
                 _ -> False
+
+    describe "a review's hand-back" $ do
+        let handBackGraph = either (error . show) id (graph (Do HandBack))
+            handedBack assessment =
+                (.assessment)
+                    <$> replay handBackGraph (logOf (started :| [stepTook (HandBackDone assessment)]))
+        it "keeps the assessment it gives, for the report" $
+            handedBack (Just (Review.text "the limiter is sound"))
+                `shouldBe` Right (Just (Review.text "the limiter is sound"))
+        it "keeps none when it gives none" $
+            handedBack Nothing `shouldBe` Right Nothing
 
     describe "a choice's pick" $ do
         let routeRun flowGraph events = replay flowGraph (logOf (started :| events))

@@ -30,6 +30,8 @@
   # hooks/context.json, the context limits the context guard reads too:
   # AGENT_CONTEXT_LIMITS's default, so a session's own value overrides both.
   contextLimits,
+  # programs/agents/ctx: the branch diff a review gathers.
+  ctx,
 }:
 let
   inherit (pkgs) lib;
@@ -137,24 +139,32 @@ let
         text
         time
       ];
-      # git for the e2e spec's temp repos (State.E2ESpec).
+      # git for the e2e spec's temp repos (State.E2ESpec), ctx for the
+      # review's diff on them (Effects.CtxSpec).
       testToolDepends = [
         hspec-discover
         pkgs.git
+        ctx
       ];
       doCheck = true;
       inherit testFlags;
-      preCheck = haskell.checkEnv testEnv;
+      # ctx's store in the build's own dir: a darwin build shares the host's
+      # /tmp, where /tmp/ctx would end up a build user's.
+      preCheck = haskell.checkEnv testEnv + ''
+        export CTX_STORE=$TMPDIR/ctx
+      '';
       license = lib.licenses.mit;
       mainProgram = "state";
     };
   unwrapped = pkgs.haskellPackages.callPackage package { };
   built = pkgs.haskell.lib.compose.justStaticExecutables unwrapped;
-  # They run the session's own git and gh, the ones the agent already works
-  # with: the gh on PATH is the one logged in, so these only fill in for none.
+  # They run the session's own git, gh and ctx, the ones the agent already
+  # works with: the gh on PATH is the one logged in, so these only fill in
+  # for none.
   fallbackPath = lib.makeBinPath [
     pkgs.gh
     pkgs.git
+    ctx
   ];
 in
 pkgs.runCommand "state"

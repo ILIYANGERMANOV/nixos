@@ -58,12 +58,14 @@ import State.Run.Event (
     LedFlow (..),
     Note (..),
     RefusalCode (..),
+    ReviewTarget (..),
     RunFlow (..),
     RunId,
     Shape (..),
     Source (..),
     Start (..),
     TaskId (..),
+    Url (..),
     runIdText,
  )
 import State.Run.EventGen (absolutePath, genEnvelope, genStart, genTime, runId)
@@ -339,6 +341,16 @@ contract on = do
 
         found `shouldBe` [Just top, Nothing, Nothing]
 
+    it
+        "finds the review run started last on a PR, whatever its id, and none on another"
+        $ do
+            found <-
+                backend
+                    [reviewing child pr7, reviewing top pr7, reviewing other pr8]
+                    (traverse Log.latestReviewOf [Url pr7, Url "https://github.com/o/r/pull/9"])
+
+            found `shouldBe` [Just top, Nothing]
+
     it "throws on events for a run never started that do not start it" $ do
         failed <-
             backend [] (try @IOException (locked top (const ([followed top 1], ()))))
@@ -479,6 +491,27 @@ started run =
                 , repo = Nothing
                 }
         )
+
+-- | A review run's first event, of this PR.
+reviewing :: RunId -> Text.Text -> Envelope
+reviewing run url =
+    envelope
+        run
+        1
+        ( Started
+            Start
+                { flow = Reviews (ReviewsPr (Url url))
+                , notes = "/review"
+                , principal = ByUser OwnPr
+                , interface = Set.empty
+                , worktree = absolutePath "/work"
+                , repo = Nothing
+                }
+        )
+
+pr7, pr8 :: Text.Text
+pr7 = "https://github.com/o/r/pull/7"
+pr8 = "https://github.com/o/r/pull/8"
 
 -- | A child's first event, under this parent.
 childOf :: RunId -> RunId -> Envelope

@@ -44,16 +44,12 @@ A regression is a caller, consumer, stored row or user flow that worked before
 and now fails or returns a different observable result. Undocumented behaviour
 counts when a real caller relies on it (Hyrum's law): name that caller.
 
-Not a regression: a category of risk, a caller you did not find, or a refactor
-whose observable output stays the same.
+Not a regression: a category of risk or a caller you did not find. Nor is a
+hypothetical outside consumer with no evidence. Nor is a refactor whose
+observable output stays the same.
 
-### Severity and evidence
+### Evidence
 
-- **major**: it breaks a live caller, stored data or the stated intent.
-- **minor**: it breaks only a path no current caller uses but the diff's own
-  docs promise.
-- Not a finding: a hypothetical outside consumer with no evidence.
-
-Its `trigger` names the caller's `path:line`, or the row or input, then the
-result before against after. Its `evidence` quotes the changed line and the
-caller's line.
+Its why names the caller's `path:line`, or the row or input, then the
+result before against after. It quotes the changed line and the caller's
+line.

@@ -2,6 +2,7 @@ module State.Flow.BlockSpec (spec) where
 
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
+import State.Category.Flow (Branches (End))
 import State.Category.Fuel (
     Fuel (..),
     PerFuel (..),
@@ -20,6 +21,8 @@ import State.Flow.Block (
     gather,
     propose,
     review,
+    reviewGather,
+    risk,
     ship,
  )
 import State.Flow.Role.Engineer (engineer)
@@ -35,6 +38,8 @@ spec = Hspec.describe "State.Flow.Block" $ do
             [ ("agree", graph agree)
             , ("gather", graph gather)
             , ("derisk", graph derisk)
+            , ("risk", graph (risk "risk" End))
+            , ("reviewGather", graph reviewGather)
             , ("propose", graph propose)
             , ("build", graph build)
             , ("fixReReview", graph fixReReview)

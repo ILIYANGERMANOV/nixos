@@ -314,19 +314,45 @@ stateDiagram-v2
 
 One review of a PR, or of the diff from a base, led by the review-lead:
 
-1. Set the Fuel.
-2. **Tier** the diff and record its facts: the kernel seeds the locked
-   reviewers from them by one rule.
-3. **Group** the requirements (`R1`, `R2`, ...), one reviewer per group.
-   A child run reads its parent's. A standalone run adds them first, with
-   `state requirement add`.
-4. **Fork** a reviewer per locked lane and per group. Their await goes on
-   by itself once every reviewer is done.
-5. **Judge** their findings, a verdict per requirement.
-6. **Hand back** once.
+1. Set the Fuel. It sizes the caps and the lanes; it never skips a stage.
+2. **Gather**: `state next` logs the PR, its diff and the repo's rules.
+   The `context` loop's researchers read the code around the change. The
+   `risk` loop is the risk block the engineer's `derisk` shares: a
+   skeptic's pre-mortem, then researchers. A child run of an engineer
+   inherits the parent's gather research as its context and its `derisk`
+   hand-backs as its risk, so those loops need no researcher.
+3. **Plan the review** at `review_plan`: the requirements (`R1`, `R2`,
+   ...) in groups. A child run reads its parent's requirements. A
+   standalone run adds them first, with `state requirement add`.
+   - For a large diff, split it into shards by context with
+     `state shard add <id> --assign <path>...` (`--after <id>,...` for a
+     shard that reads another's findings).
+   - Every file must sit in some shard, at most 12 files of the diff a
+     shard. Two or more shards hold the `seams` shard, with no `--after`:
+     it waits on every other one.
+   - `state record review_plan.done <tier> <groups>` records the tier and
+     facts. The kernel seeds the locked reviewers from them by one rule,
+     house-rules always.
+   - Each locked lane reviews each shard; requirement groups go on
+     `seams`, or the only shard. The slots per plan are capped
+     ([ADR 0025](../adr/0025-review-shards-on-the-work-graph.md)).
+4. **Fork** one reviewer per slot, a lane or group on a shard. Slots with
+   no edge run in parallel, up to the in-flight cap; `seams`
+   waits for the others. The kernel parses each hand-back into coverage,
+   findings and verdicts. Their await goes on by itself once every slot
+   is done.
+5. **Triage** at `triage`: `state record triage.done` with one
+   `--decide <finding>=kept:<severity>` or `dropped:<reason>` per logged
+   finding, and one `--verdict` per live requirement. The kernel refuses
+   it while a finding is undecided, and derives from it the judgement a
+   parent engineer picks from.
+6. **Hand back** once: `state record handback.done --assessment "<text>"`.
+   The kernel renders the report and derives the verdict from the kept
+   findings and the requirement verdicts.
 
-Source: [`Review.hs`](../../programs/agents/kernel/src/State/Flow/Role/Review.hs),
-the seed rule in [`Seed.hs`](../../programs/agents/kernel/src/State/Review/Seed.hs).
+Source: `reviewRun` in [`Block.hs`](../../programs/agents/kernel/src/State/Flow/Block.hs),
+the seed rule in [`Seed.hs`](../../programs/agents/kernel/src/State/Review/Seed.hs),
+the slots and caps in [`Reviewer.hs`](../../programs/agents/kernel/src/State/Run/Work/Reviewer.hs).
 It runs three ways:
 
 - standalone: `state init --flow review --pr <url>` or `--base <ref>`;
@@ -342,15 +368,33 @@ says when it leads a run.
 
 stateDiagram-v2
   direction TB
+  state "context/researchers" as context__researchers
+  state "context/notes" as context__notes
+  state "context/research" as context__research
+  state "risk/researchers" as risk__researchers
+  state "risk/notes" as risk__notes
+  state "risk/derisk_research" as risk__derisk_research
   [*] --> fuel
-  fuel --> tier: set
-  tier --> group: done
-  group --> review_group: done
+  fuel --> gather: set
+  gather --> context: done
+  context --> context__researchers: enough
+  context --> context__research: research
+  context__researchers --> context__notes: done
+  context__researchers --> context__researchers: handed_back
+  context__notes --> risk: done
+  context__research --> context: spawned
+  risk --> risk__researchers: enough
+  risk --> risk__derisk_research: research
+  risk__researchers --> risk__notes: done
+  risk__researchers --> risk__researchers: handed_back
+  risk__notes --> review_plan: done
+  risk__derisk_research --> risk: spawned
+  review_plan --> review_group: done
   review_group --> review_agents: each_done
   review_group --> review_group: spawned
-  review_agents --> judge: done
+  review_agents --> triage: done
   review_agents --> review_agents: handed_back
-  judge --> handback: done
+  triage --> handback: done
   handback --> [*]: done
   classDef scheduler fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
   class review_group,review_agents scheduler
@@ -361,14 +405,14 @@ stateDiagram-v2
 
 | Runner | States | What it does |
 |---|---|---|
-| lead (`you` in `state render states`) | `fuel`, `gather`, `interview`, `plan`, `present`, `confirm`, `draft`, `slice`, `pick`, `await_ci`, `ready`, `gaps`, `breakdown`, `merge`, `tier`, `group`, `judge`, `handback`, ... | decides, asks the user, records outcomes |
+| lead (`you` in `state render states`) | `fuel`, `gather`, `interview`, `plan`, `present`, `confirm`, `draft`, `slice`, `pick`, `await_ci`, `ready`, `gaps`, `breakdown`, `merge`, `review_plan`, `triage`, `handback`, ... | decides, asks the user, records outcomes. A review-lead never asks the user: it answers every question itself |
 | `researcher` | `research`, `derisk_research` | finds facts |
-| `skeptic` (researcher family) | `derisk_research` | runs a pre-mortem on the notes so far: how could the plan fail? |
+| `skeptic` (researcher family) | `derisk_research` | runs a pre-mortem on the notes so far: how could the work fail? |
 | `simplify-plan` | `simplify_plan` | reports where a plan could be simpler |
 | `generalizer` | `generalize_plan` | reports special cases one clean concept could cover |
 | `standards-plan` | `standards_plan` | reports where a plan could follow a standard |
 | `align-plan` | `align_plan` | reports where a plan breaks the engineering instructions |
-| `reviewer` family | `review_group` | reviews one locked lane, as `<lane>-reviewer`, or one requirement group, as `requirement-reviewer` |
+| `reviewer` family | `review_group` | reviews one slot: one locked lane, as `<lane>-reviewer`, or one requirement group, as `requirement-reviewer`, on one shard or the whole diff |
 | `implementer` | `implement_slice` | builds one slice of the plan |
 | `cleaner` | `cleanup` | cuts the diff to what the plan asks |
 | `refactorer` | `refactor` | one refactor pass |
@@ -434,6 +478,8 @@ what the check prints.
 The flow core is in [ADR 0020](../adr/0020-flow-core-from-sums-and-elgot.md)
 and its effects in [ADR 0021](../adr/0021-flow-effects.md); the work graph
 that schedules tasks, slices and reviewers in
-[ADR 0024](../adr/0024-work-graph-folded-from-edits.md); how a run moves
+[ADR 0024](../adr/0024-work-graph-folded-from-edits.md); a review's shards
+and seams on it in
+[ADR 0025](../adr/0025-review-shards-on-the-work-graph.md); how a run moves
 through one is in [RUN-LOOP](RUN-LOOP.md); the caps and who answers what are
 in [GUARDRAILS](GUARDRAILS.md).

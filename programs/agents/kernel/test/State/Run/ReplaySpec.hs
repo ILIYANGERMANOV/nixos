@@ -39,11 +39,9 @@ import State.Golden (golden)
 import State.Protocol.Advice (advise, nothingRead)
 import State.Protocol.AdviceLint (lint)
 import State.Protocol.Printed (printed)
-import State.Review.Reviewer (ReviewerId (GroupId))
 import State.Run.Codec qualified as Codec
 import State.Run.Event (
     Envelope (..),
-    Event (ReviewerDropped),
     Picks (..),
     StateName (..),
     stepTook,
@@ -90,6 +88,12 @@ spec = describe "an in-flight log, as stored" $ do
     whose await goes on by itself.
     -}
     awaited <- runIO (stored "review-awaited")
+    {- The same run on to its judge.done and handback.done, written by hand in
+    the dump's shape: a review run of the tier, group and judge steps that
+    finished.
+    -}
+    judged <- runIO (stored "review-judged")
+    oldReviewSpec awaited judged
     {- An architect run that parked a forwarded question, reached out, then
     logged its answer, a note and a report: the rows the live store holds
     after out.
@@ -136,8 +140,6 @@ spec = describe "an in-flight log, as stored" $ do
             , (tenXGraph, tenXLog)
             , (g, midReview)
             , (g, implemented)
-            , (reviewGraph, awaited)
-            , (reviewGraph, rowsUpTo 10 awaited)
             , (g, textVerdicts)
             ]
         , let state = snd (replayed graph rows)
@@ -190,34 +192,6 @@ spec = describe "an in-flight log, as stored" $ do
             "replay/engineer-implemented.txt"
             (views steps g implemented)
         )
-    it
-        "replays an old review run's await_reviewers.done, a retired row, as a no-op, to judge"
-        ( golden
-            "replay/review-awaited.txt"
-            (views steps reviewGraph awaited)
-        )
-    it
-        "replays an old review run cut while its reviewers run at their await: group.done came before their plants"
-        ( golden
-            "replay/review-spawned.txt"
-            (views steps reviewGraph (rowsUpTo 10 awaited))
-        )
-    it
-        "holds an old review run at its await after group.done, before the reviewers it plants"
-        $ nodeName (snd (replayed reviewGraph (rowsUpTo 6 awaited))).at
-            `shouldBe` StateName "review_agents"
-    it
-        "leaves the reviewers' await once the rest hand back, a group's reviewer dropped before its spawn"
-        $ let rows = Text.lines awaited
-              -- Planted both, spawned and handed back blockers alone.
-              (logged, _) = replayed reviewGraph (Text.unlines (take 9 rows <> [rows !! 10]))
-              drop' =
-                (NonEmpty.last logged)
-                    { seq = (NonEmpty.last logged).seq + 1
-                    , event = ReviewerDropped (GroupId 1)
-                    }
-           in nodeName . (.at) <$> replay reviewGraph (logged <> (drop' :| []))
-                `shouldBe` Right (StateName "judge")
     it
         "replays an engineer run past its review by text verdicts to describe"
         ( golden
@@ -332,6 +306,58 @@ oldArchitectSpec old = describe "a log of the architect before finalize" $ do
         (\state -> (state.at, state.ticket, Map.size state.tiers))
             <$> replayLenient architectGraph (logOf old)
             `shouldBe` Right (Out, Nothing, 1)
+
+{- | A review run of the tier, group and judge steps: their rows are retired
+(ADR 0023), so each reads and the fold skips it. Its reviewers' rows then
+need no edge, so one cut at its reviewers' await replays to gather. One that
+handed back does not replay: every command that folds it refuses with the
+start-afresh fix, while @state dump@ still reads it. @state report@ needs
+SQLite: the E2E spec runs it over the same rows.
+-}
+oldReviewSpec :: Text -> Text -> Spec
+oldReviewSpec awaited judged = describe "a review run of the tier, group and judge steps" $ do
+    it "reads every row, its retired tier, group, await and judge rows skipped" $
+        map (Codec.eventType . (.event)) (toList (logOf judged))
+            `shouldBe` [ "started"
+                       , "fuel.set"
+                       , "requirement_added"
+                       , "requirement_added"
+                       , "reviewer_planted"
+                       , "reviewer_planted"
+                       , "reviewer_spawned"
+                       , "reviewer_spawned"
+                       , "reviewer_handed_back"
+                       , "reviewer_handed_back"
+                       , "handback.done"
+                       ]
+    it "replays cut at its reviewers' await to gather, the step after fuel now" $
+        nodeName (snd (replayed reviewGraph awaited)).at
+            `shouldBe` StateName "gather"
+    it
+        "is refused by show, next and resume at handback.done with the start-afresh fix, while dump reads it"
+        $ do
+            world <- World.newWorld
+            run <- World.startedRun world
+            World.editLog
+                world
+                (const (map (\row -> (rowOf row) {runId = run}) (Text.lines judged)))
+            refusals <- traverse (World.refusal world "" . pure) ["show", "next", "resume"]
+            refusals
+                `shouldBe` [ ( "state "
+                                <> command
+                                <> ": run "
+                                <> run
+                                <> " does not replay - handback.done - no such arrow out of the end"
+                             ,
+                                 [ "state dump "
+                                    <> run
+                                    <> " prints its events; state init --notes <a new dir> starts afresh"
+                                 ]
+                             )
+                           | command <- ["show", "next", "resume"]
+                           ]
+            dumped <- World.succeeded =<< World.state world ["dump", run]
+            length dumped `shouldBe` length (Text.lines judged)
 
 {- | A log the graph refuses still tells what needs no edge of it: each gap
 it logged is projected, and takes a status or source event. Every other

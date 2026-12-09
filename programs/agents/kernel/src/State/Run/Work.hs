@@ -32,6 +32,8 @@ module State.Run.Work (
     -- * Kinds
     Kind (..),
     AsSpan (..),
+    InFlight (..),
+    Releases (..),
     perPlanAtMax,
     AsChildRun (..),
     Settling (..),
@@ -123,6 +125,7 @@ module State.Run.Work (
     leave,
     unrecorded,
     ready,
+    readyWhen,
     busy,
     tries,
     retryLeft,
@@ -149,7 +152,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole)
-import State.Category.Fuel (Fuel, PerFuel, atFuel)
+import State.Category.Fuel (Fuel, PerFuel (..), atFuel)
 import State.Run.Ask (QId, Weight (Routine))
 import State.Run.Event (
     AgentGone,
@@ -188,6 +191,7 @@ data Kind w i a s = Kind
     -}
     , enables :: s -> Bool
     -- ^ The statuses that free the nodes waiting on it.
+    , releases :: Releases
     , seed :: [a]
     -- ^ The nodes every plan of the kind starts with.
     , retries :: PerFuel Natural
@@ -204,11 +208,24 @@ data AsSpan = AsSpan
     -- ^ The workers sent to a version after one handed it over unfinished.
     , perPlan :: PerFuel Natural
     -- ^ The live nodes a plan holds at most.
+    , inFlight :: InFlight
     }
 
 -- | The live nodes a plan of spans holds at most at Max.
 perPlanAtMax :: Natural
 perPlanAtMax = 100
+
+{- | How many of a span kind's nodes the advice sends workers to at once,
+whatever the Fuel. A worker spawned past it by hand is still recorded.
+-}
+data InFlight = Unbounded | AtMost Natural
+    deriving stock (Eq, Show)
+
+{- | What frees the nodes waiting on a node: a status that 'enables', or
+also its worker finished with no status, or the node dropped.
+-}
+data Releases = OnDone | OnDoneOrDrop
+    deriving stock (Eq, Show)
 
 {- | A kind's caps per Fuel, each named as its row in a role's Fuel rows: its
 retries. A span kind has more ('spanCaps').
@@ -216,12 +233,17 @@ retries. A span kind has more ('spanCaps').
 caps :: Kind w i a s -> [(Text, PerFuel Natural)]
 caps k = [("Retries per " <> k.noun, k.retries)]
 
--- | A span kind's caps per Fuel, named as 'caps' names them: its live nodes per plan, retries and successors.
+{- | A span kind's caps per Fuel, named as 'caps' names them: its live nodes
+per plan, retries, successors, and its nodes in flight, alike at every Fuel.
+-}
 spanCaps :: Kind AsSpan i a s -> [(Text, PerFuel Natural)]
 spanCaps k =
     [(Text.toTitle k.noun <> "s per plan", k.runsAs.perPlan)]
         <> caps k
         <> [("Successors per " <> k.noun, k.runsAs.successors)]
+        <> case k.runsAs.inFlight of
+            AtMost most -> [(Text.toTitle k.noun <> "s in flight", PerFuel most most most)]
+            Unbounded -> []
 
 -- | A kind whose worker is a child run.
 data AsChildRun = AsChildRun
@@ -420,6 +442,10 @@ data SpanRefusal i
       OutOfSuccessors i Revision
     | -- | A hand-back for the version, but no worker of it was sent.
       NeverSent i Revision
+    | {- | A hand-back for the version once each of its workers ended,
+      of another word than theirs: theirs is recorded.
+      -}
+      EndedAlready i Revision
     deriving stock (Eq, Show)
 
 empty :: (Monoid n) => Work i a s n
@@ -539,10 +565,14 @@ withdrawn graph idleNow kind node work =
         (Nothing, False) -> Left (graph (Unknown node))
         (Just _, _) -> do
             idleNow
-            case NonEmpty.nonEmpty
-                [kind.key other | other <- nodesOf kind work, node `elem` refs kind other] of
-                Just needing -> Left (graph (Needed node needing))
-                Nothing -> Right work {dropped = Set.insert node work.dropped}
+            case (kind.releases, NonEmpty.nonEmpty needing) of
+                (OnDone, Just waiters) -> Left (graph (Needed node waiters))
+                (OnDone, Nothing) -> Right tombstoned
+                -- A drop frees the nodes waiting on it, so none keeps it.
+                (OnDoneOrDrop, _) -> Right tombstoned
+  where
+    needing = [kind.key other | other <- nodesOf kind work, node `elem` refs kind other]
+    tombstoned = work {dropped = Set.insert node work.dropped}
 
 -- | The nodes a node builds on: those it waits on, then the others.
 refs :: Kind w i a s -> a -> [i]
@@ -630,9 +660,15 @@ revisionOf work node =
         (maybe (Revision 0) fst (Map.lookup node work.marks >>= Map.lookupMax))
         (Map.findWithDefault (Revision 0) node work.versions)
 
--- | The node's status frees the nodes waiting on it.
+{- | The node frees the nodes waiting on it, as its kind 'releases' them.
+Monotone for 'OnDoneOrDrop': a finished worker and a drop are never undone.
+-}
 enabled :: (Ord i) => Kind w i a s -> Work i a s n -> i -> Bool
-enabled kind work node = maybe False kind.enables (statusOf work node)
+enabled kind work node = case kind.releases of
+    OnDone -> done
+    OnDoneOrDrop -> done || finished kind work node || Set.member node work.dropped
+  where
+    done = maybe False kind.enables (statusOf work node)
 
 {- | A node added as 'edit' adds it, refused past the span kind's cap of
 live nodes at this Fuel. A span kind adds through it.
@@ -714,8 +750,8 @@ closed kind fuel work node version =
 {- | A span worker's hand-back for this version of the node: the latest
 running attempt briefed at it or before ends so, a worker steered to a
 newer brief handing back for that one. A hand-back again, with no attempt
-running, holds. Refused for a version past the live one, and for one no
-worker was sent to.
+running, holds. Refused for a version past the live one, for one no
+worker was sent to, and for one whose workers all ended on other words.
 
 Two hand-backs alike for one version with no spawn recorded between are
 one: a missed spawn hook makes a real second hand-back look like the first.
@@ -737,7 +773,9 @@ ended kind node version ending work = do
         (True, _, _) -> Left (NotLive node version)
         (False, Just over, _) -> Right work {spans = Map.insert node over work.spans}
         (False, Nothing, True) -> Right work
-        (False, Nothing, False) -> Left (NeverSent node version)
+        (False, Nothing, False)
+            | null (endingsAt work node version) -> Left (NeverSent node version)
+            | otherwise -> Left (EndedAlready node version)
   where
     tried = attemptsOf work node
 
@@ -1267,18 +1305,24 @@ unsettled kind work =
 
 {- | The nodes to send a worker to now, in the plan's order: unsettled, not
 'Awaited' past its finished child, 'vacant', and every node it waits on
-'enabled'. No cap: how many run at once is the
-lead's call, made by the edges it draws.
+'enabled'. No cap here: a span kind's 'inFlight' trims its own sends,
+and otherwise how many run at once is the lead's call, made by the edges it
+draws.
 -}
 ready :: (Ord i) => Kind w i a s -> [RunId] -> Work i a s n -> [a]
-ready kind asking work =
+ready kind asking work = readyWhen (enabled kind work) kind asking work
+
+-- | 'ready', with each node it waits on freeing it when this holds of it.
+readyWhen ::
+    (Ord i) => (i -> Bool) -> Kind w i a s -> [RunId] -> Work i a s n -> [a]
+readyWhen released kind asking work =
     [ node
     | node <- nodesOf kind work
     , let this = kind.key node
     , not (settledAt kind work this)
     , not (awaited this && finished kind work this)
     , isRight (vacant kind asking this work)
-    , all (enabled kind work) (kind.after node)
+    , all released (kind.after node)
     ]
   where
     awaited this = case settlingAt kind work this of

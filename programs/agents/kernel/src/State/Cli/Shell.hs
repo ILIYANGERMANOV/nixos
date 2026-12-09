@@ -10,11 +10,14 @@ module State.Cli.Shell (
     runArgvIO,
     storeDurability,
     recordedEvent,
+    AtGather (..),
+    gatherAt,
+    gatherSources,
     childJudgement,
 ) where
 
 import Control.Applicative ((<|>))
-import Control.Exception (IOException)
+import Control.Exception (Exception, IOException)
 import Control.Monad ((<=<))
 import Control.Monad qualified as Monad
 import Data.Aeson qualified as Aeson
@@ -27,7 +30,7 @@ import Data.Either (fromRight, partitionEithers)
 import Data.Foldable (for_, toList, traverse_)
 import Data.Functor (($>), (<&>))
 import Data.List (find, genericLength)
-import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -46,11 +49,13 @@ import Data.Text.IO qualified as TextIO
 import Data.Time (UTCTime)
 import Effectful (Eff, IOE, runEff, (:>))
 import Effectful.Error.Static (Error, catchError, runErrorNoCallStack)
-import Effectful.Exception (throwIO, try, tryJust)
+import Effectful.Exception (Handler (..), catches, throwIO, try, tryJust)
 import Effects.Clock (Clock, runClockIO)
 import Effects.Clock qualified as Clock
 import Effects.Console (Console, runConsoleIO)
 import Effects.Console qualified as Console
+import Effects.Ctx (Ctx, runCtxIO)
+import Effects.Ctx qualified as Ctx
 import Effects.Environment (Environment, lookupEnv, runEnvironmentIO)
 import Effects.FileSystem (RoFileSystem, WrFileSystem, runFileSystemIO)
 import Effects.FileSystem qualified as FileSystem
@@ -97,9 +102,10 @@ import State.Artifact (
     uriText,
     urlKindText,
  )
+import State.Category.Flow (ScopePath)
 import State.Category.Fuel (Fuel, unrecorded)
-import State.Category.Graph (Node (..), OpenGraph (..))
-import State.Category.Step (StateName, stateNameText)
+import State.Category.Graph (Node (..), OpenGraph (..), Place (..), atStepOf)
+import State.Category.Step (StateName, stateNameText, stepName)
 import State.Cli.Command (
     Block (..),
     BriefPart (..),
@@ -120,13 +126,13 @@ import State.Cli.Command (
     Worked (..),
     answeredQid,
     anyEvent,
-    architectInitFix,
     argvText,
     explain,
     explainRefusal,
     failureText,
     help,
     initFix,
+    initLineOf,
     notOpenYet,
     notStarted,
     noteLines,
@@ -146,7 +152,6 @@ import State.Cli.Command (
     reviewInitFix,
     roleFamilies,
     sqlRefused,
-    tenXInitFix,
     unknownEvent,
     untargetedReview,
  )
@@ -204,6 +209,7 @@ import State.Protocol.Advice (
     skippable,
  )
 import State.Protocol.Advice qualified as Advice
+import State.Protocol.Attempt qualified as Attempt
 import State.Protocol.Binding (
     AgentId (..),
     Key (..),
@@ -215,7 +221,10 @@ import State.Protocol.Binding (
     goalFile,
     leadFile,
     ledFile,
+    modelFile,
+    modelIn,
     renderBinding,
+    renderModel,
     renderSpanLink,
     resolve,
     sessionDir,
@@ -298,13 +307,19 @@ import State.Protocol.Record (
     commented,
     failedHandback,
     recordGone,
+    reviewPlanDone,
  )
 import State.Protocol.Relay (ContextLimits)
 import State.Protocol.Relay qualified as Relay
 import State.Requirement (Requirements)
 import State.Requirement qualified as Requirement
-import State.Review.Reviewer (ReviewerId, reviewerIdText)
+import State.Review.Gather qualified as Gather
+import State.Review.Handback (exampleBlock, renderBlock)
+import State.Review.Log qualified as ReviewLog
+import State.Review.Report qualified as Review
 import State.Review.Seed (Tiered (..), lockedNames, lockedReviewers)
+import State.Review.Slot (slotText)
+import State.Review.Slot qualified as Review
 import State.Role (RoleDef (..), graphOf)
 import State.Role qualified as Role
 import State.Run.Ask (
@@ -344,6 +359,7 @@ import State.Run.Event (
     Instruction (..),
     InstructionKind (GoalInstruction),
     Label (..),
+    Model,
     NonBlank,
     Picks (..),
     RefusalCode (..),
@@ -373,6 +389,7 @@ import State.Run.Event (
     runFlowName,
     runIdText,
     spansOf,
+    tookIn,
     verbatimText,
  )
 import State.Run.Event qualified as Event
@@ -387,11 +404,18 @@ import State.Run.Fold (
     replay,
  )
 import State.Run.Fold qualified as Fold
-import State.Run.Gap (Evidence (..), GapArea (..))
+import State.Run.Gap (Evidence (..))
 import State.Run.Gap qualified as Gap
-import State.Run.Id (EventRef (..), digestOf, eventRefText, numberedText)
+import State.Run.Id (
+    EventRef (..),
+    digestOf,
+    eventRefText,
+    numberedText,
+    shardIdText,
+ )
 import State.Run.Job (Found (..))
 import State.Run.Job qualified as Job
+import State.Run.Lifecycle (statusName)
 import State.Run.Observation qualified as Observation
 import State.Run.Place (
     Relocation (Moves, Stays),
@@ -420,13 +444,19 @@ import State.Run.Work.Task qualified as Task
 import State.Show (tshow)
 import State.Step.Artifact (
     PlanCall (ChildConfirms, ParentDecided),
+    PrAddress (..),
+    ReviewTarget (..),
     Shape (..),
     epicNameText,
+    prAddress,
     shellPathText,
     shellWord,
+    urlText,
  )
+import State.Step.Artifact qualified as Artifact
 import State.Step.Catalog (outcome)
 import State.Step.Fuel (Outcome (LevelSet))
+import State.Step.ReviewRun qualified as ReviewRun
 import State.Table (Steps, familyOf, parseRoles, parseSteps)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath (equalFilePath, takeDirectory)
@@ -441,6 +471,7 @@ import System.Posix.Env.ByteString qualified as Posix
 type Shell es =
     ( Clock :> es
     , Console :> es
+    , Ctx :> es
     , Environment :> es
     , Error OpenRefusal :> es
     , Gh :> es
@@ -470,7 +501,7 @@ runArgvIO program = do
             let (durability, rest) = storeDurability decoded
              in runShellIO durability (program rest)
 
--- | A shell program against the real world: the process, its files, git and GitHub.
+-- | A shell program against the real world: the process, its files, git, ctx and GitHub.
 runShellIO ::
     Durability ->
     Eff
@@ -479,6 +510,7 @@ runShellIO ::
          , Error OpenRefusal
          , Git
          , Gh
+         , Ctx
          , WrFileSystem
          , RoFileSystem
          , Environment
@@ -495,6 +527,7 @@ runShellIO durability =
             . runConsoleIO
             . runEnvironmentIO
             . runFileSystemIO
+            . runCtxIO
             . runGhIO
             . runGitIO
             . runErrorNoCallStack
@@ -524,6 +557,10 @@ data Told
       the arm, or a wake that failed, exit 1: why, on stderr.
       -}
       Unwatched Text
+    | {- | A review run's report, on stdout, while the run has not finished,
+      exit 3: why, on stderr. A gate tells it from an error, exit 1.
+      -}
+      Unfinished Text Text
 
 -- | A command's text, said.
 saying :: (Functor f) => f (Either Failure Text) -> f (Either Failure Told)
@@ -545,6 +582,7 @@ main argv =
                         Right (Said out) -> Console.out out $> ExitSuccess
                         Right (Woken reminder) -> Console.err reminder $> ExitFailure 2
                         Right (Unwatched why) -> Console.err why $> ExitFailure 1
+                        Right (Unfinished out why) -> Console.out out *> Console.err why $> ExitFailure 3
                         Left failure -> failed sub failure
   where
     failed sub failure = Console.err (failureText sub failure) $> exitOf failure.exit
@@ -671,10 +709,11 @@ none for an agent that leads nothing.
 unboundGate :: (Shell es) => Call -> Maybe Slot -> Gate -> Eff es (Maybe Text)
 unboundGate call slot gate = do
     began <- skillBegun slot
-    let lead = leadOf ((.role) =<< call.agent) began
+    let lead = leadOf call.caller began
     resumable <- case lead of
         SkillLead _ -> liveHere call.cwd
         RoleLead -> pure Nothing
+        RootLead _ -> pure Nothing
         NotLead -> pure Nothing
     pure (Route.gate lead resumable gate)
 
@@ -784,6 +823,20 @@ stashGoal call typed =
                 Just (Hook.Goal goal) -> writeWhole (goalFile slot) (verbatimText goal)
                 Just Hook.Resume -> FileSystem.removeFile (goalFile slot)
                 Nothing -> FileSystem.removeFile (goalFile slot)
+        Nothing -> pure ""
+
+{- | Keeps the model a session started with in the caller's slot, for the
+bind of its @state init@ to log ('sessionBound'): the session starts before
+its run does. A start that names none removes an older one. A disk error is
+told.
+-}
+stashModel :: (Shell es) => HookName -> Call -> Maybe Model -> Eff es Text
+stashModel name call model =
+    slotFor call.session (keyOf call.agent) >>= \case
+        Just slot ->
+            telling name Nothing . ("" <$) $ case model of
+                Just named -> writeWhole (modelFile slot) (renderModel named)
+                Nothing -> FileSystem.removeFile (modelFile slot)
         Nothing -> pure ""
 
 -- | What an act says; a disk or git error is its text too, naming the run when one is known.
@@ -899,7 +952,10 @@ wantAt steps name call want bound linked = case want of
     SpanHandback message usage ->
         maybe (pure "") (endLinked call.session (endingOf message) usage) linked
     Hook.HandedBack {} -> atRun steps name call want bound
-    ResumeRun _ -> atRun steps name call want bound
+    ResumeRun opened ->
+        (<>)
+            <$> stashModel name call opened.model
+            <*> atRun steps name call want bound
     -- The route hook denies an unbound lead's spawn: no agent runs, so its run records none.
     SpawnRole role spawn -> case bound of
         Just _ -> atRun steps name call want bound
@@ -921,18 +977,45 @@ tokenOf :: Text -> Maybe Handback.Token
 tokenOf message = either (const Nothing) (.token) (parseHandback message)
 
 {- | A reviewer's hand-back the lead pipes in when the hook missed it: it
-ends that reviewer's worker by its token, a findings table with none as
-@READY@ ('handbackWord'). One the hook or the lead recorded already logs
-nothing.
+ends that reviewer's worker as the kernel settles it ('reviewerTold'), with
+the events its block adds first, and keeps the text on the event. One the
+hook or the lead recorded already logs nothing.
 -}
-reviewerHandback :: RunState -> ReviewerId -> Text -> Plan
-reviewerHandback state reviewer message
-    | Reviewer.holds (Fold.fuelOf state) reviewer move state.reviewers =
-        reviewerAlready reviewer move
+reviewerHandback :: Stamp -> Loaded -> AgentRole -> Review.Slot -> Text -> Plan
+reviewerHandback stamp run role reviewer message
+    | Reviewer.holds (Fold.fuelOf run.state) reviewer move run.state.reviewers =
+        reviewerAlready run.state.review.rejected reviewer move
     | otherwise =
-        Plan [ReviewerMoved reviewer move] (\_ new -> printed (recordedLines new))
+        Plan
+            (added <> [ReviewerMoved reviewer move])
+            (\_ new -> printed (recordedLines new))
   where
-    move = ReviewerHandedBack (handbackWord (tokenOf message))
+    (added, told') = reviewerTold stamp run role reviewer message
+    move = ReviewerHandedBack told' (Just message)
+
+{- | What a reviewer's hand-back tells, and the events it adds, which the run
+takes ('Attempt.settleAttempt'): its block's, less the finding bullets it
+could not read, which the told keeps; none when it is malformed or the run
+refuses its events, so rejected. Its @Gap:@ lines log however it settles,
+met at the step the run is at. A slot the plan lacks is told by its token,
+as any hand-back is: the work graph refuses or ignores its end.
+-}
+reviewerTold ::
+    Stamp -> Loaded -> AgentRole -> Review.Slot -> Text -> ([Event], Event.Told)
+reviewerTold stamp run role reviewer message =
+    case Attempt.attemptCtx run.state.review run.state.reviewers reviewer of
+        Nothing -> ([], Event.Told (handbackWord (tokenOf message)))
+        Just ctx -> case Attempt.settleAttempt ctx here role refusal message of
+            (gaps, Attempt.Accepted added word dropped) ->
+                (added <> gaps, maybe (Event.Told word) (Event.Trimmed word) (nonEmpty dropped))
+            (gaps, Attempt.Refused why) -> (gaps, Event.Rejected why)
+  where
+    here = Handback.stepArea (askedAt run.state)
+    refusal added = case commit stamp run (map (Cli,) added) of
+        Right _ -> Nothing
+        Left refused' ->
+            let failure = explainIn run.g run.state refused'
+             in Just (failure.what <> " - " <> failure.why)
 
 -- | The span ended with a hand-back in this log.
 endedWithHandback :: [Envelope] -> SpanId -> Bool
@@ -1026,8 +1109,13 @@ bindAnswer steps name call bind slot bound = case bind of
                 (fmap (>>= parseVerbatim) . FileSystem.readText . goalFile)
                 slot
         briefed <- maybe (spawnBrief slot) (pure . Right . Just) typed
+        model <-
+            maybe
+                (pure Nothing)
+                (fmap (>>= modelIn) . FileSystem.readText . modelFile)
+                slot
         let (told, goal) = either (\failure -> (failureText "bind" failure, Nothing)) ("",) briefed
-        sessionBound steps call goal run >>= \case
+        sessionBound steps call model goal run >>= \case
             Right () -> told <$ traverse_ (FileSystem.removeFile . goalFile) slot
             Left failure -> pure (told <> failureText "bind" failure)
     BindSpawned child toolCall worker -> do
@@ -1091,7 +1179,8 @@ spawnBrief slot =
             ]
 
 {- | The caller's session started on the run its @state init@ bound it to,
-logged once, by the session's own facts ('initSession'). A new session lost
+logged once, by the session's own facts and the model its start asked for
+('stashModel', 'initSession'). A new session lost
 every agent the run had at work, as a fresh start does ('restartOf'): a resume
 from a session whose start hook read another worktree's run still sends them
 again. The goal the caller typed with its lead skill ('stashGoal'), else the
@@ -1101,8 +1190,13 @@ resumed run's own, wins.
 -}
 sessionBound ::
     (Shell es) =>
-    Steps -> Call -> Maybe Verbatim -> RunId -> Eff es (Either Failure ())
-sessionBound steps call typed run = Monad.void <$> onLog start run
+    Steps ->
+    Call ->
+    Maybe Model ->
+    Maybe Verbatim ->
+    RunId ->
+    Eff es (Either Failure ())
+sessionBound steps call model typed run = Monad.void <$> onLog start run
   where
     start stamp loaded =
         let events = started loaded <> goal loaded
@@ -1111,7 +1205,7 @@ sessionBound steps call typed run = Monad.void <$> onLog start run
                 loaded
                 (Cli <$ events)
                 (Right (Plan events (\_ _ -> mempty)))
-    started loaded = case initSession call loaded.logged of
+    started loaded = case initSession call model loaded.logged of
         Just session ->
             SessionStarted session
                 : maybeToList (restartOf steps Startup loaded.state)
@@ -1561,19 +1655,24 @@ runAnswer steps call found want = case want of
                         | Just role <- [spawned]
                         , event <- spawnedAt steps run.g run.state.at role
                         ]
-                 in case commit
-                        stamp
-                        run
-                        (opening <> spanStarted run parent spawn <> sliceSent run spawn) of
-                        -- A refused opening (a budget used up) or slice's worker still records its span: the agent runs either way.
-                        Left refusal ->
-                            ( either
-                                (const [])
-                                (map (.envelope) . fst)
-                                (commit stamp run (spanStarted run parent spawn))
-                            , failureText "spawn" (explainIn run.g run.state refusal)
-                            )
-                        Right (written, after) ->
+                    spanAlone refusal =
+                        ( either
+                            (const [])
+                            (map (.envelope) . fst)
+                            (commit stamp run (spanStarted run parent spawn))
+                        , failureText "spawn" (explainIn run.g run.state refusal)
+                        )
+                 in case ( reviewerUnplanned run spawn
+                         , commit
+                            stamp
+                            run
+                            (opening <> spanStarted run parent spawn <> sliceSent run spawn)
+                         ) of
+                        {- A refused opening (a budget used up), slice's worker or
+                        reviewer's slot still records its span: the agent runs either way. -}
+                        (Just refusal, _) -> spanAlone refusal
+                        (Nothing, Left refusal) -> spanAlone refusal
+                        (Nothing, Right (written, after)) ->
                             let opened = take (length opening) written
                                 (new, action, out) = adviceOf steps facts told Nothing stamp after
                                 warning = case (action, spawned) of
@@ -1619,28 +1718,39 @@ runAnswer steps call found want = case want of
             let sources = hookSources run.state.run agent role message
                 said = either (failureText "handback") (.text)
                 -- An implementer's slice is the one its span's brief names.
-                slice = case linked of
-                    Just link | link.run == run.state.run -> Fold.spanSlice run.state link.spanId
-                    _ -> Nothing
+                ownLink = Monad.mfilter (\link -> link.run == run.state.run) linked
+                slice = ownLink >>= Fold.spanSlice run.state . (.spanId)
+                -- A reviewer's hand-back is settled first ('reviewerTold'), any other's told by its token.
+                (added, spanEnding) = case ownLink >>= Fold.spanReviewer run.state . (.spanId) of
+                    Just slot ->
+                        (`WithHandback` message) <$> reviewerTold stamp run role slot message
+                    Nothing -> ([], endingOf message)
                 -- Its span ends with its hand-back, in one write: a refused hand-back ends none.
                 ended =
                     [ end
-                    | Just link <- [linked]
-                    , link.run == run.state.run
-                    , Just end <- [spanEnd run.state link.spanId (endingOf message) usage]
+                    | Just link <- [ownLink]
+                    , Just end <- [spanEnd run.state link.spanId spanEnding usage]
                     ]
+                -- Its block's events only when its end moves the reviewer: the lead's pipe may have logged them.
+                blockEvents = case commit stamp run ended of
+                    Right (_, after) | after.state.reviewers /= run.state.reviewers -> added
+                    _ -> []
                 told plan =
                     record
                         stamp
                         run
-                        (take (length plan.events) sources <> map fst ended)
+                        (take (length plan.events + length blockEvents) sources <> map fst ended)
                         ( Right
-                            plan {events = plan.events <> map snd ended, say = childrenTold run.g plan.say}
+                            plan
+                                { events = plan.events <> blockEvents <> map snd ended
+                                , say = childrenTold run.g plan.say
+                                }
                         )
                 -- The lead piped this hand-back in first, ending the span with it: the hook's is held.
-                pipedFirst = case linked of
-                    Just link | link.run == run.state.run -> endedWithHandback (keptLines run) link.spanId
-                    _ -> False
+                pipedFirst = any (endedWithHandback (keptLines run) . (.spanId)) ownLink
+                {- A reviewer never comes here: its family is spawned beside the advice, and the run
+                awaits it at review_agents, never at its own forked review_group. So its unreadable
+                hand-back still ends its span, rejected, through 'reviewerTold' above. -}
                 handedBackOf child =
                     either
                         (\failure -> ([], failureText "handback" failure))
@@ -1752,6 +1862,16 @@ runAnswer steps call found want = case want of
                     )
         , not (Slice.holds (Fold.fuelOf run.state) slice sent run.state.slices)
         ]
+    {- A reviewer briefed for a slot the run's plan lacks, refused as it is
+    recorded: the fold skips such a span, so the lead would never learn its
+    brief names no slot. -}
+    reviewerUnplanned run spawn =
+        listToMaybe
+            [ Fold.ReviewerRefused refusal
+            | Just started <- [spawn]
+            , Just slot <- [Reviewer.briefSlot (familyOf steps started.role) started.brief]
+            , Just refusal <- [Reviewer.unplanned slot run.state.reviewers]
+            ]
     -- The caller's own span is the parent only in this run: a span names none of another.
     spanStarted run parent spawn =
         [ ( spanStartedSource run.state.run started.toolCall
@@ -1895,6 +2015,7 @@ execute steps = \case
     Register location from by labels tier -> saying $ registerArtifact location from by labels tier
     Dump run -> saying $ dump run
     Report kind window -> saying $ Right <$> Log.report kind window
+    ReportReview pr format -> reportReview pr format
     Sql statement -> saying $ Bifunctor.first sqlRefused <$> Log.sql statement
     Resume run k -> saying $ resumePacket run k
     Next -> saying $ do
@@ -1902,15 +2023,22 @@ execute steps = \case
         (facts, told) <- readFacts
         top <- either (const Nothing) Just <$> Git.toplevel
         -- Next reads no registered file: what it decides comes from the fold.
-        orNoRun
-            <$> handingBack
-                steps
-                ( \stamp run -> case untaken stamp run of
-                    Just failure -> (eventsOnly [], Left failure)
-                    Nothing ->
-                        let (new, _, out) = adviceOf steps facts told top stamp run
-                         in (eventsOnly new, Right out)
-                )
+        gatheredHere >>= \case
+            Left failure -> pure (Left failure)
+            Right gathered ->
+                orNoRun
+                    <$> handingBack
+                        steps
+                        ( \stamp run -> case untaken stamp run of
+                            Just failure -> (eventsOnly [], Left failure)
+                            Nothing -> case commit stamp run (map (Cli,) (stillAtGather run.state gathered)) of
+                                Left refusal -> (eventsOnly [], Left (explainIn run.g run.state refusal))
+                                Right (written, after) ->
+                                    let (new, _, out) = adviceOf steps facts told top stamp after
+                                     in ( eventsOnly (map (.envelope) written <> new)
+                                        , Right (printed (recordedLines written) <> out)
+                                        )
+                        )
     HandbackOf role child worked -> saying $ do
         input <- Console.readStdin
         case decodeUtf8' input of
@@ -1940,7 +2068,7 @@ execute steps = \case
                                 run
                                 ( unlogged $ case worked of
                                     Just (WorkedReviewer reviewer) ->
-                                        Right (reviewerHandback run.state reviewer message)
+                                        Right (reviewerHandback stamp run role reviewer message)
                                     Just (WorkedSlice slice) -> workerHandback (Just slice)
                                     Nothing -> workerHandback Nothing
                                 )
@@ -2020,6 +2148,7 @@ execute steps = \case
             MovesSlice _ _ -> Nothing
             AddsRequirement _ -> Nothing
             Judging _ _ -> Nothing
+            Triaging {} -> Nothing
             Picking {} -> Nothing
         RecordUnknown _ -> Nothing
         Brief _ _ -> Nothing
@@ -2076,8 +2205,8 @@ reviewRequirements at state = case at of
     OwnLog -> state.requirements
     ParentLog parents -> parents
 
-{- | The judgement the parent's latest child review run recorded at
-@judge@, read from the child's log: none with no child review, or before
+{- | The judgement the parent's latest child review run derived at
+@triage@, read from the child's log: none with no child review, or before
 the latest one judged.
 -}
 childJudgement :: (Log :> es) => RunId -> Eff es (Either Failure (Maybe Picks))
@@ -2093,13 +2222,59 @@ childJudgement parent = do
         Reviews _ -> True
         Leads _ -> False
 
+{- | @state report review@: the report of the review run started last on
+the PR. One that has not finished prints its report all the same and says
+why on stderr, exit 3: a gate tells it from an error. No review run of the
+PR is 'NotStored', exit 3 too.
+-}
+reportReview ::
+    (Log :> es) => Artifact.Url -> Review.Format -> Eff es (Either Failure Told)
+reportReview pr format =
+    Log.latestReviewOf pr >>= \case
+        Nothing ->
+            pure
+                ( Left
+                    ( Failure
+                        NotStored
+                        ("--pr " <> urlText pr)
+                        "no review run of this PR is in the run store"
+                        (pure reviewInitFix)
+                    )
+                )
+        Just run -> (>>= told run) <$> replayedRun run
+  where
+    told run state = case Review.reviewReport pr state of
+        Left refusal ->
+            Left
+                ( Failure
+                    Outage
+                    ("run " <> runIdText run)
+                    ("its finished review does not settle: " <> tshow refusal)
+                    (pure ("state dump " <> runIdText run))
+                )
+        Right report -> Right $ case report.outcome of
+            Review.Finished _ _ -> Said (Review.printed format report)
+            Review.Unfinished _ ->
+                Unfinished
+                    (Review.printed format report)
+                    ( "state report review: run "
+                        <> runIdText run
+                        <> " is "
+                        <> statusName (Review.statusOf report.outcome)
+                        <> " - its review is final once the run finishes\n"
+                    )
+
 -- | The run's log replayed, read without the lock.
 replayedRun :: (Log :> es) => RunId -> Eff es (Either Failure RunState)
-replayedRun run =
+replayedRun run = (>>= fmap snd . replayed run) <$> wholeLog run
+
+-- | The run's whole log, read without the lock: one that does not read, or holds nothing, refuses.
+wholeLog :: (Log :> es) => RunId -> Eff es (Either Failure (NonEmpty Envelope))
+wholeLog run =
     Log.readUntil run Nothing <&> \case
         Left unread -> Left (unreadRefusal run unread)
         Right Log.Logged {events = []} -> Left (noSuchRun run)
-        Right Log.Logged {events = first : rest} -> snd <$> replayed run (first :| rest)
+        Right Log.Logged {events = first : rest} -> Right (first :| rest)
 
 -- | The lines a gap's evidence names: each must be stored, in any run.
 evidenceOf :: RunCommand -> [EventRef]
@@ -3226,6 +3401,7 @@ recordedAs after recording written = case recording of
     Plain _ -> requirementsEdited after written <> recorded written
     AddsRequirement _ -> requirementsEdited after written <> recorded written
     Judging _ _ -> recorded written
+    Triaging {} -> recorded written
     Picking {} -> recorded written
     AtHead _ -> recorded written
     NamesFile {} -> recorded written
@@ -3270,14 +3446,41 @@ heldAlready :: Text -> Plan
 heldAlready move =
     Plan [] (\_ _ -> printed (move <> " already: nothing written\n" <> nextLine))
 
--- | A reviewer's move that holds already, recorded by a hook and the lead both: it logs nothing.
-reviewerAlready :: ReviewerId -> ReviewerMove -> Plan
-reviewerAlready reviewer move =
-    heldAlready ("reviewer " <> reviewerIdText reviewer <> " " <> moveText)
+{- | A reviewer's move that holds already, recorded by a hook and the lead
+both: it logs nothing. A hand-back holds once no worker runs: the recorded
+one's word may differ from this one's, so it names neither. When the
+recorded one was rejected, its reason is given (the slot's latest, from
+'ReviewLog.rejected'), and the lead's way on is the retry @state next@ names.
+-}
+reviewerAlready ::
+    Map Review.Slot NonBlank -> Review.Slot -> ReviewerMove -> Plan
+reviewerAlready rejected reviewer move = case (move, Map.lookup reviewer rejected) of
+    (ReviewerSent, _) -> heldAlready (named "spawned")
+    (ReviewerHandedBack _ _, Nothing) -> heldAlready (named "has no worker running, its hand-back recorded")
+    (ReviewerHandedBack _ _, Just why) ->
+        Plan
+            []
+            ( \_ _ ->
+                printed
+                    ( named "has no worker running, its last hand-back rejected: "
+                        <> Artifact.nonBlankText why
+                        <> "\nspawn the retry state next names, never pipe it again: nothing written\n"
+                        <> nextLine
+                    )
+            )
   where
-    moveText = case move of
-        ReviewerSent -> "spawned"
-        ReviewerHandedBack word -> "handed back " <> Codec.tokenWordName word
+    named what = "reviewer " <> slotText reviewer <> " " <> what
+
+{- | Why a @review_plan.done@ planting these reviewers is refused: its plan
+of shards breaks a law ('ReviewLog.planHolds'), or its plants leave more
+live reviewers than the cap at the run's Fuel.
+-}
+planRefusal :: RunState -> [Event] -> Maybe CommandRefusal
+planRefusal state planted = case ReviewLog.planHolds state.review of
+    Left broken -> Just (FoldRefused (Fold.ReviewRefused broken))
+    Right () ->
+        ReviewersPastCap
+            <$> Reviewer.pastCap (Fold.fuelOf state) planted state.reviewers
 
 -- | A slice's move as @state slice@ spells it, its version after a spawn.
 sliceMoveText :: SliceMove -> Text
@@ -3316,6 +3519,17 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
         | ParentLog _ <- reviewing -> Left (Told parentsRequirements)
     Record (Plain (RequirementDropped _))
         | ParentLog _ <- reviewing -> Left (Told parentsRequirements)
+    -- A review's shards are planned at its plan step, before their reviewers are planted.
+    Record (Plain (ShardPlanned _))
+        | not (atStepOf reviewPlanDone state.at) -> Left (Refusing ShardOutsidePlan)
+    Record (Plain (ShardPlanned shard))
+        | Left refusal <- ReviewLog.plannable shard state.review ->
+            Left (Refusing (FoldRefused (Fold.ReviewRefused refusal)))
+    Record (Plain (ShardDropped _))
+        | not (atStepOf reviewPlanDone state.at) -> Left (Refusing ShardOutsidePlan)
+    Record (Plain (ShardDropped shard))
+        | Map.notMember shard state.review.plan ->
+            Right (heldAlready ("shard " <> shardIdText shard <> " dropped"))
     -- The same merge again: its goal holds, so nothing is logged and voiding the merge undoes it.
     Record (MovesTask task moved)
         | Fold.holdsAlready state task moved ->
@@ -3340,7 +3554,7 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
             Right (sliceAlready slice moved)
     Record (Plain (ReviewerMoved reviewer move))
         | Reviewer.holds (Fold.fuelOf state) reviewer move state.reviewers ->
-            Right (reviewerAlready reviewer move)
+            Right (reviewerAlready state.review.rejected reviewer move)
     -- A requirement's edit whose goal holds, so it leaves the requirements as they are: logged never.
     Record (Plain (RequirementChanged rid text))
         | Requirement.changed rid text state.requirements == Right state.requirements ->
@@ -3379,15 +3593,24 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
             (Right (), rid : more) -> Left (Refusing (ReReviewLeft (rid :| more)))
             (Right (), []) -> Right ()
             (Left _, _) -> Right ()
+        let plants = Fold.plantedBy g state n event
+            planted = fromMaybe [] plants
+        -- The plan's laws and cap are the command's: the fold takes any plan, so every log replays.
+        maybe (Right ()) (Left . Refusing) (planRefusal state =<< plants)
         {- The file registered first, then the reviewers the outcome plants,
         then the outcome that names the file: the reviewers' await it leads
-        to finds them, or it would pass at once. Only @group.done@ plants,
-        and its event reads no seq, so @n@ stays the file's next.
+        to finds them, or it would pass at once. Only @review_plan.done@
+        plants, and its event reads no seq, so @n@ stays the file's next. A
+        review's research loop's notes log its researchers' hand-backs as a
+        source first, so the gather's end finds it. A triage logs each
+        decision first, so the outcome finds every finding decided.
         -}
         Right
             ( Plan
                 ( registered
-                    <> Fold.plantedBy g state n event
+                    <> planted
+                    <> Fold.gatheredBy state.review.sources kept n event
+                    <> decisionsOf recording
                     <> [event]
                 )
                 (\after written -> printed unread <> recordedAs after recording written)
@@ -3662,7 +3885,30 @@ fileRead recording file = case recording of
     MovesSlice _ _ -> ([], "")
     AddsRequirement _ -> ([], "")
     Judging _ _ -> ([], "")
+    Triaging {} -> ([], "")
     Picking {} -> ([], "")
+
+-- | The decisions a triage logs before its outcome, each its own @triaged@, in the order given.
+decisionsOf :: Recording -> [Event]
+decisionsOf = \case
+    Triaging decisions _ _ -> map (uncurry FindingTriaged) decisions
+    Plain _ -> []
+    AtHead _ -> []
+    NamesFile {} -> []
+    Filing _ -> []
+    OnTask _ _ -> []
+    AddsTask _ -> []
+    ChangesTask _ _ -> []
+    OnChild _ _ -> []
+    HeadOf _ _ -> []
+    OnTasks _ _ -> []
+    NeedDone _ _ -> []
+    MovesTask _ _ -> []
+    ChangesSlice _ _ -> []
+    MovesSlice _ _ -> []
+    AddsRequirement _ -> []
+    Judging _ _ -> []
+    Picking {} -> []
 
 -- | The events of an answer: forwarded first if still in triage, so one command takes it from triage to closed.
 answerEvents ::
@@ -3751,7 +3997,7 @@ namedEvent g state reviewed judged worktreeHead n = \case
         Right
             ( Gapped
                 ( Gap.filed
-                    (GapArea (Ask.flattened (stateNameText (askedAt state))))
+                    (Handback.stepArea (askedAt state))
                     (Role.role (runFlowName state.start.flow)).name
                     gap
                 )
@@ -3803,6 +4049,7 @@ namedEvent g state reviewed judged worktreeHead n = \case
     AddsRequirement requirement ->
         Right (RequirementAdded (Requirement.nextId state.requirements) requirement)
     Judging verdicts event -> event <$> keyed verdicts
+    Triaging _ verdicts event -> event <$> keyed verdicts
     Picking rows verdicts event ->
         event <$> case childPick of
             Just picks -> childPicked picks rows verdicts
@@ -5574,11 +5821,8 @@ rendered steps block flow = case block of
     PlanWrong -> Render.planWrong
     HooksRule -> Render.hooksRule
     Gaps -> Render.gaps
-    InitLine -> case flow of
-        EngineerFlow -> initFix <> "\n"
-        TenXFlow -> tenXInitFix <> "\n"
-        ArchitectFlow -> architectInitFix <> "\n"
-        ReviewFlow -> reviewInitFix <> "\n"
+    ReviewHandback -> renderBlock exampleBlock
+    InitLine -> initLineOf flow <> "\n"
   where
     g = graphOf flow
 
@@ -5624,6 +5868,147 @@ readFacts = do
             Git.numstat pr.draft.base >>= \case
                 Right out -> pure (facts (Just (changedLinesOf out)) (Just pr), [])
                 Left why -> pure (facts Nothing (Just pr), ["changed lines unknown - " <> why])
+
+{- | The write @state next@ logs at a review's @gather@, read before the
+lock, as GitHub may take its whole timeout: none when the run here stands
+elsewhere, or there is no run here, which the locked read tells. A review
+started by a run inherits what that run's log holds ('Fold.inheritedSources'):
+a parent log that does not read refuses, and nothing is written.
+-}
+gatheredHere :: (Shell es) => Eff es (Either Failure [Event])
+gatheredHere =
+    runHere >>= \case
+        Nothing -> pure (Right [])
+        Just run ->
+            startedAs run >>= \case
+                Just start@Start {flow = Reviews _} ->
+                    replayedRun run >>= \case
+                        Right state -> case gatherAt state of
+                            Nothing -> pure (Right [])
+                            Just at ->
+                                inheritedBy (parentRun start.principal) >>= \case
+                                    Left failure -> pure (Left failure)
+                                    Right inherited -> fmap (inherited <>) <$> gatherSources at
+                        -- The locked read tells a log that does not replay.
+                        Left _ -> pure (Right [])
+                Just Start {flow = Leads _} -> pure (Right [])
+                Nothing -> pure (Right [])
+
+-- | The sources a review inherits from the run that started it, read without the lock: none with no parent.
+inheritedBy :: (Log :> es) => Maybe RunId -> Eff es (Either Failure [Event])
+inheritedBy = \case
+    Nothing -> pure (Right [])
+    Just parent -> fmap (Fold.inheritedSources . toList) <$> wholeLog parent
+
+{- | The gather's write as the lock finds the run: none once another
+@state next@ took it past @gather@, which logged it then.
+-}
+stillAtGather :: RunState -> [Event] -> [Event]
+stillAtGather state gathered = maybe [] (const gathered) (gatherAt state)
+
+-- | A review run standing at its @gather@: the target it reviews, and the scopes the step sits in.
+data AtGather = AtGather {target :: ReviewTarget, scope :: ScopePath}
+
+gatherAt :: RunState -> Maybe AtGather
+gatherAt state = case state.start.flow of
+    Leads _ -> Nothing
+    Reviews target -> case state.at of
+        At place
+            | place.name == stepName ReviewRun.GatherSources ->
+                Just (AtGather target place.scope)
+            | otherwise -> Nothing
+        Out -> Nothing
+        Exit -> Nothing
+
+{- | Every source a review's gather reads itself, then the earlier findings
+of its PR, then its @gather.done@: the events @state next@ logs at
+@gather@, in one write. A PR's sources come from GitHub, its base and head
+fetched first when the repo lacks them; a diff with no PR has none of a
+PR's, and asks GitHub nothing. A read that fails is an outage, and nothing
+is logged. The one exception is an optional source GitHub refuses to show
+while the rest of its reply reads, its linked issues or its similar PRs:
+that source is an empty body with a note saying it was not readable.
+-}
+gatherSources ::
+    (Gh :> es, Git :> es, Ctx :> es) =>
+    AtGather -> Eff es (Either Failure [Event])
+gatherSources at =
+    ( Right . (<> [tookIn at.scope ReviewRun.GatherSourcesDone])
+        <$> gathering at.target
+    )
+        `catches` [ Handler (\(Gh.GhOutage why) -> failed why)
+                  , Handler (\(Ctx.CtxFailed why) -> failed why)
+                  , Handler (\(GatherFailed why) -> failed why)
+                  ]
+  where
+    failed why =
+        pure
+            ( Left
+                ( Failure
+                    Outage
+                    "the review's gather"
+                    (Text.strip why)
+                    (pure "retry state next once GitHub, git and ctx work")
+                )
+            )
+
+-- | Why a gather's read failed past its effect's own outage: a reply or folder that does not read.
+newtype GatherFailed = GatherFailed Text
+    deriving stock (Show)
+
+instance Exception GatherFailed
+
+gathering ::
+    (Gh :> es, Git :> es, Ctx :> es) => ReviewTarget -> Eff es [Event]
+gathering = \case
+    ReviewsPr url -> do
+        pr <-
+            readOr
+                "a GitHub PR URL"
+                (maybe (Left (Text.unpack (Codec.urlText url))) Right (prAddress url))
+        reply <-
+            readOr "the Gather reply" . Gather.parseGather
+                =<< Gh.graphql (Gather.gatherQuery pr)
+        fetched reply.baseOid Git.ShaOnOrigin
+        fetched reply.headOid (Git.PullHead pr.number)
+        diff <-
+            Ctx.branchDiff (Event.Branch (Codec.shaText reply.baseOid)) reply.headOid
+        commits <- readOr "ctx's similar file" (Gather.parseSimilarCommits diff.similar)
+        similar <- case nonEmpty commits of
+            Nothing -> pure ""
+            Just found ->
+                fmap (Gather.readableBody Gather.similarPrsBody)
+                    . readOr "the SimilarPrs reply"
+                    . Gather.parseSimilarPrs found
+                    =<< Gh.graphql (Gather.similarPrsQuery pr.repo (fmap (.sha) found))
+        let fromPr = Gather.fromPr reply
+        mechanical diff reply.headOid fromPr.lastPosted similar fromPr.sources
+            <&> (<> [FindingRaised (ReviewLog.PostedIn e.posted) e.finding | e <- fromPr.earlier])
+    ReviewsFrom base -> do
+        head' <-
+            maybe (throwIO (GatherFailed "HEAD has no commit")) pure =<< Git.headSha
+        diff <- Ctx.branchDiff base head'
+        commits <- readOr "ctx's similar file" (Gather.parseSimilarCommits diff.similar)
+        mechanical
+            diff
+            head'
+            Nothing
+            (Gather.similarCommitsBody commits)
+            [ReviewLog.Body kind "" | kind <- Gather.prKinds]
+  where
+    mechanical diff headSha lastPosted similar fromPr = do
+        files <- readOr "ctx's diff folder" (Gather.diffIndex diff.folder)
+        pure
+            [ ReviewGathered ReviewLog.Gathered source
+            | source <-
+                ReviewLog.DiffIndex ReviewLog.Diff {headSha = Just headSha, lastPosted, files}
+                    : ReviewLog.Body ReviewLog.RepoRules diff.rules
+                    : ReviewLog.Body ReviewLog.SimilarPrs similar
+                    : fromPr
+            ]
+    fetched sha from =
+        Git.fetchCommit sha from >>= either (throwIO . GatherFailed) pure
+    readOr what = either (\why -> throwIO (GatherFailed (what <> ": " <> Text.pack why))) pure
 
 {- | Each child the worktree's run counts running, by its own log, read under
 its lock in turn: its run when over, else its run and its newest line's

@@ -25,10 +25,13 @@ from typing import NamedTuple
 from agent_hook import (
     AfterTool,
     Agent,
+    Caller,
     ContextSize,
     Json,
     Note,
     Role,
+    Root,
+    Spawned,
     emit_result,
     parse_event,
     parse_json,
@@ -151,9 +154,9 @@ def main() -> None:
 
     match event:
         case AfterTool(
-            agent=agent, context=ContextSize(tokens=current, previous=previous)
+            caller=who, context=ContextSize(tokens=current, previous=previous)
         ):
-            limit, texts = caller(table, agent)
+            limit, texts = caller(table, who)
             message = notice(previous or 0, current, limit, texts)
         case _:
             message = None
@@ -182,14 +185,15 @@ def limits_of(value: Json) -> Limits:
             raise ValueError(f"not a warn and stop limit: {value!r}")
 
 
-def caller(table: Table, agent: Agent | None) -> tuple[Limits, Texts]:
-    """The caller's limits and texts; a role-less agent gets `other`."""
-    match agent:
-        case None:
+def caller(table: Table, who: Caller) -> tuple[Limits, Texts]:
+    """The caller's limits and texts: the lead's whatever role it was started
+    as, and a role-less agent gets `other`."""
+    match who:
+        case Root():
             return table.main, LEAD_TEXTS
-        case Agent(role=role) if role:
+        case Spawned(agent=Agent(role=role)) if role:
             return table.roles.get(role, table.other), ROLE_TEXTS.get(role, OTHER_TEXTS)
-        case Agent():
+        case Spawned():
             return table.other, OTHER_TEXTS
 
 

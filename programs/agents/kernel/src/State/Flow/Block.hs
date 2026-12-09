@@ -11,6 +11,12 @@ module State.Flow.Block (
     derisk,
     deriskName,
     DeriskS,
+    risk,
+    RiskS,
+    reviewRun,
+    ReviewRunS,
+    reviewGather,
+    ReviewGatherS,
     researchLoop,
     ResearchLoopS,
     discuss,
@@ -32,6 +38,7 @@ module State.Flow.Block (
 import Data.Typeable (Typeable)
 import GHC.TypeLits (Symbol)
 import Numeric.Natural (Natural)
+import State.Category.Effect (Eff (PickE), Handler (PickHandler))
 import State.Category.Flow (
     Branch (..),
     Branches (..),
@@ -57,14 +64,20 @@ import State.Flow.Combinator (
     upTo,
     upToByFuel,
  )
-import State.Flow.Role.Review (ReviewRunS, reviewRun)
 import State.FlowName (FlowName (EngineerFlow, ReviewFlow))
 import State.Step.Build (BuildStep (..), Sing (..))
 import State.Step.Fan qualified as Fan
+import State.Step.Fuel (FuelStep (Fuel), Sing (Fuel))
 import State.Step.Gather (GatherStep (..), Sing (..))
 import State.Step.Pick (Over, PickLabels)
 import State.Step.Plan (PlanStep (..), Sing (..), refineName)
 import State.Step.Review (ReviewStep (..), Sing (..))
+import State.Step.ReviewRun (
+    ReviewRunStep (..),
+    Sing (..),
+    contextLoop,
+    riskLoop,
+ )
 import State.Step.Ship (ShipStep (..), Sing (..))
 
 {- | Gather, derisk and propose until a plan is confirmed: both flows open
@@ -105,18 +118,14 @@ gatherName = "gather"
 type GatherS =
     ResearchLoopS Research '[ '("interview", 'Ctx)] '[CappedS (DoS Interview)]
 
-{- | The gathering's pre-mortem: assume the plan failed and ask why. Its
-first spawn is a skeptic, then researchers for the facts it opens; its
-interview asks what the gathering's interview skipped. It never skips,
-and its caps are half the gathering's researchers and half the plan
-questions ('halved'), so neither can drift from its source.
+{- | The gathering's 'risk' pre-mortem, plus an interview that asks what the
+gathering's interview skipped. It never skips, and the interview's cap is
+half the plan questions ('halved'), so it cannot drift from its source.
 -}
 derisk :: Flow DeriskS 'Ctx 'Nothing 'Ctx
 derisk =
-    researchLoop
+    risk
         deriskName
-        DeriskResearch
-        (halved 1 gatherResearchers)
         ( #interview
             :-> Capped (halved 5 planQuestions) Extend (Step DeriskInterview)
             :& End
@@ -126,11 +135,76 @@ derisk =
 deriskName :: Name
 deriskName = "derisk"
 
-type DeriskS =
-    ResearchLoopS
-        DeriskResearch
-        '[ '("interview", 'Ctx)]
-        '[CappedS (DoS DeriskInterview)]
+type DeriskS = RiskS '[ '("interview", 'Ctx)] '[CappedS (DoS DeriskInterview)]
+
+{- | The pre-mortem named @name@: assume the work failed and ask why. Its
+first spawn is a skeptic, then researchers for the facts it opens, then the
+other actions. Its researcher cap is half the gathering's ('halved'), so it
+cannot drift from its source.
+-}
+risk ::
+    ( Summands ('("enough", 'Ctx) ': '("research", 'Ctx) ': ss)
+    , Over 'Ctx ss
+    , PickLabels
+        ('("enough", 'Ctx) ': '("research", 'Ctx) ': ss)
+        ('("enough", 'Ctx) ': '("research", 'Ctx) ': ss)
+    , Typeable ss
+    ) =>
+    Name ->
+    Branches bs ss 'Nothing 'Ctx ->
+    Flow (RiskS ss bs) 'Ctx 'Nothing 'Ctx
+risk name = researchLoop name DeriskResearch (halved 1 gatherResearchers)
+
+type RiskS :: [(Symbol, Ty)] -> [Shape] -> Shape
+type RiskS ss bs = ResearchLoopS DeriskResearch ss bs
+
+{- | The review flow, led by the review-lead: on a PR or a diff from a base,
+at the Fuel given it, it gathers the review's sources, plans the review (the
+diff's tier and facts, and the requirement groups, which seed the locked
+reviewers, "State.Review.Seed"), forks a reviewer per locked lane and per
+group, triages their findings once every reviewer is done and hands back
+once. It stands alone or runs as a child ('review'). Its gather's picks are
+its own, handled here.
+-}
+reviewRun :: Flow ReviewRunS 'Ctx 'Nothing 'Findings
+reviewRun =
+    Handle PickHandler $
+        Do Fuel
+            :> reviewGather
+            :> Do ReviewPlanS
+            :> parallel reviewers (Do ReviewGroup)
+            :> Do TriageS
+            :> Do HandBack
+  where
+    -- The run's reviewers: the await waits on them too ('Fan.awaitedNamed').
+    reviewers = Group Fan.reviewAgents (Agents Fan.reviewer)
+
+type ReviewRunS =
+    HandleS
+        PickE
+        ( DoS Fuel
+            :>> ReviewGatherS
+            :>> DoS ReviewPlanS
+            :>> ParallelS (DoS ReviewGroup)
+            :>> DoS TriageS
+            :>> DoS HandBack
+        )
+
+{- | A review's gather: @gather@, which @state next@ takes itself, logs
+every source the shell reads; researchers then read the code around the
+change, and a pre-mortem asks how the change could fail. Each loop's notes
+log its researchers' hand-backs as a source ("State.Run.Fold"'s
+'State.Run.Fold.gatheredBy'), and the pre-mortem's end the gather: every
+kind of source logged. Both loops' caps are half the engineer's gathering.
+-}
+reviewGather :: Flow ReviewGatherS 'Ctx 'Nothing 'Ctx
+reviewGather =
+    Do GatherSources
+        :> researchLoop contextLoop Research (halved 1 gatherResearchers) End
+        :> risk riskLoop End
+
+type ReviewGatherS =
+    DoS GatherSources :>> ResearchLoopS Research '[] '[] :>> RiskS '[] '[]
 
 {- | Half of each level's cap, never below @least@. A per-group cap stays
 per group: the kernel counts no groups, so its row's prose says the half.

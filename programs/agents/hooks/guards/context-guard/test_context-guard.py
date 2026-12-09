@@ -7,23 +7,27 @@ import json
 import os
 from pathlib import Path
 
-from agent_hook import Agent, AgentId, ContextSize, Note, Role
-from guard_harness import SUBAGENT, Case, after_tool_event, guard_cases, observe
+from agent_hook import Agent, AgentId, Caller, ContextSize, Note, Role, Root, Spawned
+from guard_harness import LEAD, SUBAGENT, Case, after_tool_event, guard_cases, observe
 
 GUARD = os.environ["CONTEXT_GUARD"]
 
-LEAD = None
-ENGINEER = Agent(AgentId("e1"), Role("engineer"))
-NO_ROLE = Agent(AgentId("n1"), None)
-REVIEW_LEAD = Agent(AgentId("r1"), Role("review-lead"))
+ENGINEER = Spawned(Agent(AgentId("e1"), Role("engineer")))
+NO_ROLE = Spawned(Agent(AgentId("n1"), None))
+REVIEW_LEAD = Spawned(Agent(AgentId("r1"), Role("review-lead")))
 WARNED = ContextSize(300_600, 298_600)
 STOPPED = ContextSize(600_600, 598_600)
 ENGINEER_WARNED = ContextSize(260_600, 258_600)
 ENGINEER_STOPPED = ContextSize(350_600, 348_600)
 
 # Want: what the notice holds. Given: the caller, the context before and after.
-NOTICE_CASES: list[Case[tuple[Agent | None, ContextSize], str]] = [
+NOTICE_CASES: list[Case[tuple[Caller, ContextSize], str]] = [
     ("Context 300k", "the lead warns at 300k", (LEAD, WARNED)),
+    (
+        "Context 300k",
+        "a lead started as a role keeps the lead's limits",
+        (Root(Role("engineer")), WARNED),
+    ),
     ("past the 600k hard stop", "the lead's hard stop is 600k", (LEAD, STOPPED)),
     (
         "enter handover mode: follow the drain line `state next` prints",
@@ -143,7 +147,7 @@ NOTICE_CASES: list[Case[tuple[Agent | None, ContextSize], str]] = [
 ]
 
 SILENT = Note()
-SILENT_CASES: list[Case[tuple[Agent | None, ContextSize | None], Note]] = [
+SILENT_CASES: list[Case[tuple[Caller, ContextSize | None], Note]] = [
     (SILENT, "under the budget it says nothing", (LEAD, ContextSize(2_000, 1_000))),
     (SILENT, "the 60k check line stays silent", (LEAD, ContextSize(60_000, 58_000))),
     (
@@ -181,7 +185,7 @@ SILENT_CASES: list[Case[tuple[Agent | None, ContextSize | None], Note]] = [
 
 
 @guard_cases(NOTICE_CASES)
-def test_notice(want: str, given: tuple[Agent | None, ContextSize]) -> None:
+def test_notice(want: str, given: tuple[Caller, ContextSize]) -> None:
     agent, context = given
     match observe([GUARD], after_tool_event(context, agent)):
         case Note(context=str(told)):
@@ -229,7 +233,7 @@ OTHER_STOP_GOLDEN = (
 )
 
 # Frozen texts: changing the engineer's wording leaves these byte for byte.
-GOLDEN_CASES: list[Case[tuple[Agent | None, ContextSize], str]] = [
+GOLDEN_CASES: list[Case[tuple[Caller, ContextSize], str]] = [
     (
         (
             "Context 300k: hand over now, the hard stop is 600k. Commit and push. "
@@ -285,13 +289,13 @@ GOLDEN_CASES: list[Case[tuple[Agent | None, ContextSize], str]] = [
 
 
 @guard_cases(GOLDEN_CASES)
-def test_notice_text(want: str, given: tuple[Agent | None, ContextSize]) -> None:
-    agent, context = given
-    assert observe([GUARD], after_tool_event(context, agent)) == Note(context=want)
+def test_notice_text(want: str, given: tuple[Caller, ContextSize]) -> None:
+    caller, context = given
+    assert observe([GUARD], after_tool_event(context, caller)) == Note(context=want)
 
 
 @guard_cases(SILENT_CASES)
-def test_silence(want: Note, given: tuple[Agent | None, ContextSize | None]) -> None:
+def test_silence(want: Note, given: tuple[Caller, ContextSize | None]) -> None:
     agent, context = given
     assert observe([GUARD], after_tool_event(context, agent)) == want
 

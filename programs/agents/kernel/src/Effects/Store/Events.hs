@@ -18,6 +18,7 @@ module Effects.Store.Events (
     misnumbered,
     children,
     inNotes,
+    latestReviewOf,
 ) where
 
 import Control.Exception (throwIO)
@@ -213,6 +214,17 @@ children (Store conn _) =
 inNotes :: Store -> Text -> IO [Text]
 inNotes (Store conn _) =
     ids conn "SELECT id FROM runs WHERE notes_dir = ? ORDER BY rowid"
+
+{- | The review run started last on this PR, as its @started@ row's
+@review_pr@ spells it: the highest rowid, since run ids are random.
+-}
+latestReviewOf :: Store -> Text -> IO (Maybe Text)
+latestReviewOf (Store conn _) =
+    fmap listToMaybe
+        . ids
+            conn
+            "SELECT r.id FROM runs r JOIN events e ON e.run_id = r.id AND e.seq = 1 \
+            \WHERE json_extract(e.data, '$.review_pr') = ? ORDER BY r.rowid DESC LIMIT 1"
 
 ids :: Connection -> Query -> Text -> IO [Text]
 ids conn sql key = map fromOnly <$> query conn sql (Only key)

@@ -32,19 +32,19 @@ silence reads as "I forgot to look".
 <example>
 R1, STANDARD: "no behaviour changes". `index` lists 6 changed
 functions in `export/`. You read each against its callers and the 14
-existing tests: same returns, same side effects. Line 2:
-`verdict  met  R1: examined 6 export/ functions, their callers, 14 tests`,
-then `NONE`.
+existing tests: same returns, same side effects. `## Findings` says
+`none`, and `## Requirements` says
+`R1 Met examined 6 export/ functions, their callers, 14 tests`.
 </example>
 <example>
 R2, DEEP: "the CSV export works for every report type". The
 diff moves the footer into `renderRows`, which `summary` reports skip, so
-a summary export loses its footer. Verdict `not met`, with a major
+a summary export loses its footer. Verdict `Not met`, with a Major
 finding at `export/csv.ts:88` whose trigger is a summary report.
 </example>
 <example>
 R3: "the cache stays warm across deploys". The deploy hook
-lives in another repository you cannot read. Verdict `unverified`: the
+lives in another repository you cannot read. Verdict `Unverified`: the
 hook is out of reach, and its `on-deploy` script would settle it. You do
 not guess that it probably works.
 </example>
@@ -58,22 +58,19 @@ not guess that it probably works.
    behaviour that only running shows with one cheap probe under `/tmp`.
 4. Give each requirement its verdict.
 5. Do any extra job your prompt adds, such as the Regressions steps in
-   your instructions, and return those findings under `regressions`.
+   your instructions, and put those findings in your one `## Findings`
+   list.
 6. Run the bar's always-check list.
 
 ## Output
 
-Line 1 is the bar's `READY`. Then one verdict line per requirement, even
-when your findings are `NONE`. Name it by its number, since the lead
-records each verdict as `R<n>`:
+The bar's Return: line 1 `READY`, then its block. `## Requirements` holds
+one verdict per requirement in your group, by its number, even when
+`## Findings` says `none`. Its why names what you examined, files and
+cases, in 15 words at most.
 
-```
-verdict  met | not met | unverified  R<n>: examined <files and cases, 15 words max>
-```
-
-`not met` comes with its major finding, whose trigger is the input that
-breaks it. `unverified` says why, and what would settle it - never a guess
+`Not met` comes with its Major finding, whose trigger is the input that
+breaks it. `Unverified` says why, and what would settle it - never a guess
 at a plausible reading.
 
-Then the bar's finding blocks, or `NONE`. The verdicts, any `regressions`
-findings and your own findings together stay under 300 words.
+The whole block stays under 300 words.

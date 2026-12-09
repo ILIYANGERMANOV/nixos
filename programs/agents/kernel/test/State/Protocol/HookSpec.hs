@@ -46,6 +46,8 @@ import State.Run.Event (
     Envelope (..),
     Event (Restarted, SpanEnded, SpanStarted, Spawned, Stopped, Took, Voided),
     Harness (..),
+    Model (..),
+    Provider (..),
     Session (..),
     SessionId (..),
     SpanEnding (..),
@@ -118,13 +120,63 @@ spec = describe "the hooks" $ do
                         HandbackTool
                         Nothing
                         (message "READY")
+                        Nothing
                         unreported
                     )
+
+        it "reads a spawn's model, its input.model with the provider of it" $
+            parseHookEvent
+                ( withField "provider_name" "deepseek" $
+                    beforeTool
+                        "delegate"
+                        Null
+                        (Object (KeyMap.insert "model" "deepseek-v4" spawnInput))
+                )
+                `shouldBe` Right
+                    ( BeforeTool
+                        (called Nothing)
+                        Delegate
+                        Nothing
+                        (KeyMap.insert "model" "deepseek-v4" spawnInput)
+                        (Just (Model "deepseek-v4" (Just (Provider "deepseek"))))
+                        unreported
+                    )
+
+        it "reads a beforeTool's provider left out or null as none" $
+            map
+                (fmap providerOf . parseHookEvent)
+                [ without "provider_name" (beforeTool "delegate" Null (Object spawnInput))
+                , withNull "provider_name" (beforeTool "delegate" Null (Object spawnInput))
+                ]
+                `shouldBe` replicate 2 (Right Nothing)
+
+        it "refuses a beforeTool's provider that names no input.model" $
+            parseHookEvent
+                ( withField
+                    "provider_name"
+                    "deepseek"
+                    (beforeTool "delegate" Null (Object spawnInput))
+                )
+                `shouldSatisfy` isLeft
 
         it "reads the lead, whose agent is null" $
             parseHookEvent (sessionStart "startup")
                 `shouldBe` Right
                     (SessionStart (called Nothing) (claudeOpened Startup))
+
+        it "reads the role the lead was started as, its lead_role" $
+            (.caller) . callOf
+                <$> parseHookEvent (withField "lead_role" "review-lead" (sessionStart "startup"))
+                `shouldBe` Right (Root (Just (AgentRole "review-lead")))
+
+        it
+            "refuses a subagent's event naming a lead_role, and one with no lead_role key"
+            $ map
+                parseHookEvent
+                [ withField "lead_role" "review-lead" (beforeTool "handback" fixer (object []))
+                , without "lead_role" (sessionStart "startup")
+                ]
+                `shouldSatisfy` all isLeft
 
         it "reads an empty session as none" $
             parseHookEvent (withField "session" "" (sessionStart "startup"))
@@ -133,7 +185,7 @@ spec = describe "the hooks" $ do
                         ( Call
                             Nothing
                             "/w"
-                            Nothing
+                            (Root Nothing)
                             (Harness "claude-code")
                             (absPath transcriptFile)
                             (absPath "/w")
@@ -144,6 +196,7 @@ spec = describe "the hooks" $ do
         it "reads a session start that names no transcript, launch dir or model" $
             parseHookEvent
                 ( withNull "request_model"
+                    . withNull "provider_name"
                     . withNull "transcript_path"
                     . withNull "launch_dir"
                     . withField "harness" "opencode"
@@ -151,9 +204,32 @@ spec = describe "the hooks" $ do
                 )
                 `shouldBe` Right
                     ( SessionStart
-                        (Call (Just (SessionId "s")) "/w" Nothing (Harness "opencode") Nothing Nothing)
+                        ( Call
+                            (Just (SessionId "s"))
+                            "/w"
+                            (Root Nothing)
+                            (Harness "opencode")
+                            Nothing
+                            Nothing
+                        )
                         (Opened Resumed Nothing)
                     )
+
+        it "reads a session start's provider left out as none" $
+            parseHookEvent (without "provider_name" (sessionStart "startup"))
+                `shouldBe` Right
+                    ( SessionStart
+                        (called Nothing)
+                        (Opened Startup (Just (Model "claude-opus-5-5" Nothing)))
+                    )
+
+        it "refuses a session start's provider that names no model" $
+            parseHookEvent (withNull "request_model" (sessionStart "startup"))
+                `shouldSatisfy` isLeft
+
+        it "refuses a session start that leaves its model key out" $
+            parseHookEvent (without "request_model" (sessionStart "startup"))
+                `shouldSatisfy` isLeft
 
         it "refuses a session start whose transcript path is not absolute" $
             parseHookEvent
@@ -189,7 +265,7 @@ spec = describe "the hooks" $ do
                     , transcript = absPath transcriptFile
                     , launchDir = absPath "/w"
                     , trigger = ByHarness Resumed
-                    , model = Just "claude-opus-5-5"
+                    , model = Just claudeModel
                     }
 
         it "reads a subagent's start, by its agent" $
@@ -387,7 +463,7 @@ spec = describe "the hooks" $ do
             $ [ wants
                     steps
                     SpawnHook
-                    (BeforeTool (called (Just reviewLead)) Delegate toolCall input unreported)
+                    (BeforeTool (called (Just reviewLead)) Delegate toolCall input Nothing unreported)
               | (toolCall, input) <-
                     [ (Just spawnCall, spawnInput)
                     , (Nothing, spawnInput)
@@ -403,10 +479,14 @@ spec = describe "the hooks" $ do
             [ wants
                 steps
                 SpawnHook
-                (BeforeTool (called Nothing) Delegate toolCall input unreported)
-            | (toolCall, input) <-
-                [ (Nothing, KeyMap.fromList [("subagent_type", String "implementer")])
-                , (Just spawnCall, KeyMap.insert "model" "opus" spawnInput)
+                (BeforeTool (called Nothing) Delegate toolCall input model unreported)
+            | (toolCall, input, model) <-
+                [ (Nothing, KeyMap.fromList [("subagent_type", String "implementer")], Nothing)
+                ,
+                    ( Just spawnCall
+                    , KeyMap.insert "model" "opus" spawnInput
+                    , Just (Model "opus" (Just (Provider "anthropic")))
+                    )
                 ]
             ]
                 `shouldBe` [ Right (Just (Asks (SpawnRole (Just (AgentRole "implementer")) Nothing)))
@@ -415,7 +495,14 @@ spec = describe "the hooks" $ do
                                     ( Asks
                                         ( SpawnRole
                                             (Just (AgentRole "Explore"))
-                                            (Just (Spawn spawnCall (AgentRole "Explore") "find the hooks" (Just "opus")))
+                                            ( Just
+                                                ( Spawn
+                                                    spawnCall
+                                                    (AgentRole "Explore")
+                                                    "find the hooks"
+                                                    (Just (Model "opus" (Just (Provider "anthropic"))))
+                                                )
+                                            )
                                         )
                                     )
                                 )
@@ -430,6 +517,7 @@ spec = describe "the hooks" $ do
                     HandbackTool
                     Nothing
                     (message "READY")
+                    Nothing
                     tokens
                 )
             | agent <-
@@ -516,6 +604,7 @@ spec = describe "the hooks" $ do
                         tool
                         Nothing
                         (KeyMap.fromList [("command", String command)])
+                        Nothing
                         unreported
                     )
         it "routes any agent's shell command" $
@@ -538,6 +627,7 @@ spec = describe "the hooks" $ do
                         tool
                         Nothing
                         (KeyMap.fromList [("file_path", String file)])
+                        Nothing
                         unreported
                     )
               | (tool, file) <- [(Edit, "a/notes.md"), (Write, "/n/notes.md")]
@@ -565,6 +655,7 @@ spec = describe "the hooks" $ do
                         tool
                         Nothing
                         (KeyMap.fromList [("skill", String skill)])
+                        Nothing
                         unreported
                     )
         it "begins a spawned lead's run, and a step runner's brief" $
@@ -1032,13 +1123,13 @@ fanOf steps role =
     opened = runAt openedAt
     closed = runAt (openedAt <> [SpanEnded (SpanId 4) NoHandback unreported])
 
--- | A call of session @s@ at @/w@ by this agent, the lead none, in Claude Code.
+-- | A call of session @s@ at @/w@ by this agent, the lead (started as no role) none, in Claude Code.
 called :: Maybe Agent -> Call
 called agent =
     Call
         { session = Just (SessionId "s")
         , cwd = "/w"
-        , agent = agent
+        , caller = maybe (Root Nothing) SpawnedAgent agent
         , harness = Harness "claude-code"
         , transcript = absPath transcriptFile
         , launchDir = absPath "/w"
@@ -1071,12 +1162,16 @@ sessionStart source =
                 [ ("event", "sessionStart")
                 , ("source", String source)
                 , ("request_model", "claude-opus-5-5")
+                , ("provider_name", "anthropic")
                 ]
         )
 
 -- | What 'sessionStart' tells, for this reason.
 claudeOpened :: StartSource -> Opened
-claudeOpened source = Opened source (Just "claude-opus-5-5")
+claudeOpened source = Opened source (Just claudeModel)
+
+claudeModel :: Model
+claudeModel = Model "claude-opus-5-5" (Just (Provider "anthropic"))
 
 transcriptFile :: FilePath
 transcriptFile = "/home/u/.claude/projects/p/s.jsonl"
@@ -1223,6 +1318,7 @@ common agent =
         [ ("session", "s")
         , ("cwd", "/w")
         , ("agent", agent)
+        , ("lead_role", Null)
         , ("harness", "claude-code")
         , ("transcript_path", String (Text.pack transcriptFile))
         , ("launch_dir", "/w")
@@ -1256,9 +1352,20 @@ eventOf = \case
     AgentError {} -> "agentError"
     SessionEnded {} -> "sessionEnded"
 
+providerOf :: HookEvent -> Maybe Provider
+providerOf = \case
+    BeforeTool _ _ _ _ model _ -> (.provider) =<< model
+    SessionStart _ _ -> Nothing
+    AfterTool {} -> Nothing
+    AgentStart _ -> Nothing
+    PromptExpansion {} -> Nothing
+    AgentStop {} -> Nothing
+    AgentError {} -> Nothing
+    SessionEnded {} -> Nothing
+
 toolOf :: HookEvent -> Maybe Tool
 toolOf = \case
-    BeforeTool _ tool _ _ _ -> Just tool
+    BeforeTool _ tool _ _ _ _ -> Just tool
     AfterTool _ tool _ _ _ _ -> Just tool
     SessionStart _ _ -> Nothing
     AgentStart _ -> Nothing

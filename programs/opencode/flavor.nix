@@ -1,7 +1,8 @@
 # One OpenCode flavor, `name`: the profiles it folds in OpenCode's format, on
 # DeepSeek, with OpenCode's own data, state and cache under ~/.<name>.
 # `permission` holds the rules it adds to the shared ones; a rule both set is
-# an eval error.
+# an eval error. `env` holds the variables it adds to the wrapper's
+# environment.
 #
 # codegen/ renders the profiles into one read-only config dir in the store,
 # which the wrapper hands OpenCode as OPENCODE_CONFIG_DIR. So there is no
@@ -18,6 +19,7 @@
   name,
   profiles,
   permission ? { },
+  env ? { },
 }:
 
 let
@@ -93,12 +95,23 @@ let
   };
 
   renderRoles = import ./codegen/role.nix {
-    inherit pkgs lib shared;
+    inherit
+      pkgs
+      lib
+      shared
+      leadRoles
+      ;
     inherit (agents) renderRole;
     skillSources = agents.skills.all;
     models = removeAttrs models [ "lead" ];
   };
   roleSources = renderRoles agents.roles profile.instructions;
+  # Each role's rung, `lead` or `worker`, for launch.sh's model overlay:
+  # KATEGORY_LEAD_MODEL sets the leads', KATEGORY_WORKER_MODEL the rest's.
+  leadRoles = lib.attrValues agents.leads;
+  roleRungs = builtins.toJSON (
+    lib.mapAttrs (role: _: if lib.elem role leadRoles then "lead" else "worker") agents.roles
+  );
 
   # The lead's model, as the OPENCODE_CONFIG file. OpenCode 1.19.5 merges that
   # file before a project's opencode.json and .opencode/ dirs, and
@@ -171,7 +184,7 @@ assert lib.assertMsg (
 assert lib.assertMsg (lib.intersectAttrs shared permission == { })
   "${name}: permission rules set twice: ${toString (lib.attrNames (lib.intersectAttrs shared permission))}";
 {
-  inherit profile renderRoles;
+  inherit profile renderRoles leadRoles;
   kategory = shellCheck.writeShellApplication {
     inherit name;
     runtimeInputs = profile.runtime ++ [
@@ -193,7 +206,8 @@ assert lib.assertMsg (lib.intersectAttrs shared permission == { })
       OPENCODE_DISABLE_EXTERNAL_SKILLS = "1";
       # The flows spawn subagents in the background.
       OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS = "true";
-    };
+    }
+    // env;
     text = lib.concatLines [
       (lib.toShellVars {
         kategory_dir = ".${name}";
@@ -201,6 +215,7 @@ assert lib.assertMsg (lib.intersectAttrs shared permission == { })
         moved_xdg = movedXdg;
         user_xdg_defaults = userXdgDefaults;
         user_xdg_var = userXdgVar;
+        role_rungs = roleRungs;
       })
       (shellCheck.fragment ./launch.sh)
     ];

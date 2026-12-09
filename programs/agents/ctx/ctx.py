@@ -15,9 +15,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
+from itertools import pairwise
+from pathlib import Path, PurePosixPath
 from typing import Literal
 
 type Kind = Literal["diff", "delta"]
@@ -33,6 +35,9 @@ MEANINGS = {
     "stat": "git diff --stat",
     "log": "commits {range}, one per line",
     "ancestor": "yes|no: prev is an ancestor of head",
+    "rules": "repo rule files for the changed paths, from head, one per line",
+    "similar": "<sha> <subject>: up to 10 earlier commits on those paths",
+    "generated": "changed paths marked linguist-generated, one per line",
     "diff": "unified diff",
 }
 # How to read one file's range in diff, from its index row.
@@ -57,7 +62,7 @@ Output (stdout)
 Folder files (ancestor: delta only)
 """
     + "".join(
-        f"  {name:<9}{text.format(range='from..head')}\n"
+        f"  {name:<10}{text.format(range='from..head')}\n"
         for name, text in MEANINGS.items()
     )
     + "Read     index first, then diff. Both are files in the folder line 1\n"
@@ -266,13 +271,19 @@ def snapshot(repo: Path) -> str:
     object store, the only write outside the ctx store.
     """
     real_index = repo / decoded(git(repo, "rev-parse", "--git-path", "index"))
-    with tempfile.TemporaryDirectory(prefix="ctx-index-") as tmp:
-        index = Path(tmp) / "index"
+    with temp_index() as (index, env):
         if real_index.exists():
             _ = shutil.copyfile(real_index, index)
-        env = {**os.environ, "GIT_INDEX_FILE": str(index)}
         _ = git(repo, "add", "--all", env=env)
         return decoded(git(repo, "write-tree", env=env))
+
+
+@contextmanager
+def temp_index() -> Generator[tuple[Path, dict[str, str]]]:
+    """A path for an index of our own, and the git env that points at it."""
+    with tempfile.TemporaryDirectory(prefix="ctx-index-") as tmp:
+        index = Path(tmp) / "index"
+        yield index, {**os.environ, "GIT_INDEX_FILE": str(index)}
 
 
 # ---- Building a folder ------------------------------------------------------
@@ -309,9 +320,9 @@ def build(repo: Path, target: Range) -> Files:
     heads and work tree snapshots take the same path."""
     start, tree = from_commit(target), target.head.tree
     patch = git(repo, "diff", *DIFF_FLAGS, start, tree)
-    names = git(repo, "diff", *DIFF_FLAGS, "--name-only", "-z", start, tree)
+    names = nul_split(git(repo, "diff", *DIFF_FLAGS, "--name-only", "-z", start, tree))
     files: Files = {
-        "index": index_of(patch, [n for n in names.split(b"\0") if n]),
+        "index": index_of(patch, names),
         "status": git(repo, "diff", *DIFF_FLAGS, "--name-status", start, tree),
         "stat": git(
             repo,
@@ -326,7 +337,7 @@ def build(repo: Path, target: Range) -> Files:
             repo, "log", "--oneline", "--no-decorate", f"{start}..{target.head.commit}"
         ),
         "diff": patch,
-    }
+    } | sources(repo, start, tree, names)
     match target:
         case DeltaRange(ancestor=ancestor):
             return files | {"ancestor": b"yes\n" if ancestor else b"no\n"}
@@ -334,8 +345,10 @@ def build(repo: Path, target: Range) -> Files:
             return files
 
 
-# The user's git config must not change what a folder holds.
+# The user's git config must not change what a folder holds. `-M` finds
+# renames at git's default 50% similarity, as GitHub's PR diff does.
 DIFF_FLAGS = (
+    "-M",
     "--no-color",
     "--no-ext-diff",
     "--no-textconv",
@@ -370,6 +383,328 @@ def split_lines(data: bytes) -> list[bytes]:
     return lines[:-1] if lines[-1] == b"" else lines
 
 
+def nul_split(data: bytes) -> list[bytes]:
+    """The names in git's `-z` output, which ends each in a NUL."""
+    return [name for name in data.split(b"\0") if name]
+
+
+# ---- Rules, similar commits and generated paths -----------------------------
+
+
+def sources(repo: Path, start: str, tree: str, names: list[bytes]) -> Files:
+    """What a reviewer reads beside the diff, for the changed paths `names`.
+    Each file is always there, empty when nothing applies."""
+    match names:
+        case []:
+            # `git log` with no paths would list the whole history.
+            return {"rules": b"", "similar": b"", "generated": b""}
+        case _:
+            touched = [PurePosixPath(os.fsdecode(n)) for n in names]
+            return {
+                "rules": b"".join(
+                    os.fsencode(path) + b"\n" for path in rules(repo, tree, touched)
+                ),
+                "similar": similar(repo, start, names),
+                "generated": generated(repo, tree, names),
+            }
+
+
+# Instruction files in each directory, in the order Claude Code reads them.
+INSTRUCTIONS = ("CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md", ".claude/AGENTS.md")
+# Where GitHub looks for CONTRIBUTING, first found wins.
+CONTRIBUTING_DIRS = (".github", ".", "docs")
+RULES_DIR = ".claude/rules/"
+# Lint and format configs, by file name, in the dialect `matches` takes.
+LINT_CONFIGS = (
+    ".editorconfig",
+    ".pre-commit-config.yaml",
+    "pyproject.toml",
+    "ruff.toml",
+    ".ruff.toml",
+    "eslint.config.{js,mjs,cjs,ts}",
+    ".eslintrc*",
+    "biome.json",
+    ".prettierrc*",
+    ".golangci.y{a,}ml",
+    ".hlint.yaml",
+    "rustfmt.toml",
+    "clippy.toml",
+    ".shellcheckrc",
+    ".typos.toml",
+    "treefmt.toml",
+    ".markdownlint*",
+)
+
+
+def rules(repo: Path, tree: str, touched: list[PurePosixPath]) -> list[str]:
+    """The rule files in `tree` that apply to `touched`, each once: instruction
+    files root first and nearest last (agents.md: the nearest wins), then
+    CONTRIBUTING, then `.claude/rules` files, then lint configs."""
+    listed = nul_split(git(repo, "ls-tree", "-r", "-z", "--name-only", tree))
+    by_dir: dict[PurePosixPath, list[PurePosixPath]] = {}
+    for path in sorted(PurePosixPath(os.fsdecode(p)) for p in listed):
+        by_dir.setdefault(path.parent, []).append(path)
+    present = {path for paths in by_dir.values() for path in paths}
+    dirs = sorted(
+        {d for path in touched for d in path.parents},
+        key=lambda d: (len(d.parts), d),
+    )
+    path_rules = blobs(
+        repo,
+        tree,
+        [
+            p
+            for p in sorted(present)
+            if str(p).startswith(RULES_DIR) and p.suffix == ".md"
+        ],
+    )
+    found = [
+        *[d / name for d in dirs for name in INSTRUCTIONS if d / name in present],
+        *contributing(by_dir),
+        *[p for p, text in path_rules.items() if applies(text, touched)],
+        *[
+            p
+            for d in dirs
+            for p in by_dir.get(d, [])
+            if any(matches(config, p.name) for config in LINT_CONFIGS)
+        ],
+    ]
+    return [str(p) for p in dict.fromkeys(found)]
+
+
+def contributing(
+    by_dir: dict[PurePosixPath, list[PurePosixPath]],
+) -> list[PurePosixPath]:
+    """The CONTRIBUTING file GitHub shows, if any: the first found in its order,
+    any case, any or no extension."""
+    return [
+        p
+        for d in CONTRIBUTING_DIRS
+        for p in by_dir.get(PurePosixPath(d), [])
+        if p.name.partition(".")[0].lower() == "contributing"
+    ][:1]
+
+
+def applies(rule: bytes, touched: list[PurePosixPath]) -> bool:
+    """A rule with no `paths:` always loads, as in Claude Code."""
+    match rule_paths(rule.decode(errors="replace")):
+        case None:
+            return True
+        case globs:
+            return any(matches(g, str(path)) for g in globs for path in touched)
+
+
+def blobs(
+    repo: Path, tree: str, paths: list[PurePosixPath]
+) -> dict[PurePosixPath, bytes]:
+    """Each path's bytes in `tree`, a symlink inside the repo followed. A path
+    git answers with no blob (missing, a link out of the repo, dangling, a loop,
+    notdir, a tree) is left out."""
+    out = git(
+        repo,
+        "cat-file",
+        "--batch",
+        "--follow-symlinks",
+        input=b"".join(f"{tree}:".encode() + os.fsencode(p) + b"\n" for p in paths),
+    )
+    found: dict[PurePosixPath, bytes] = {}
+    for path in paths:
+        header, _, out = out.partition(b"\n")
+        # Replies per git-cat-file(1) BATCH OUTPUT; a body ends in one newline.
+        match header.split(b" "):
+            case [*_, b"missing" | b"ambiguous"]:
+                pass
+            case [_, b"blob", size]:
+                found[path] = out[: int(size)]
+                out = out[int(size) + 1 :]
+            case [*_, size]:
+                out = out[int(size) + 1 :]
+            case _:
+                raise GitError("git cat-file --batch: an empty reply")
+    return found
+
+
+def rule_paths(text: str) -> list[str] | None:
+    """The `paths:` globs in a rule's leading `---` block: a YAML block list or a
+    comma string. None when there are none or the block does not parse, which
+    Claude Code reads as "always load"."""
+    match text.splitlines():
+        case ["---", *rest] if "---" in rest:
+            front = rest[: rest.index("---")]
+        case _:
+            return None
+    for i, line in enumerate(front):
+        key, colon, value = line.partition(":")
+        match (key, colon, uncommented(value)):
+            case ("paths", ":", ""):
+                return block_list(front[i + 1 :]) or None
+            case ("paths", ":", inline):
+                return comma_list(inline) or None
+            case _:
+                pass
+    return None
+
+
+def block_list(lines: list[str]) -> list[str]:
+    """`- item` lines up to the first line that is none, skipping blanks and
+    `#` comments."""
+    items: list[str] = []
+    for line in lines:
+        match line.strip():
+            case "" | "-":
+                continue
+            case comment if comment.startswith("#"):
+                continue
+            case item if item.startswith("- "):
+                items.append(scalar(item[2:]))
+            case _:
+                break
+    return [item for item in items if item]
+
+
+def comma_list(value: str) -> list[str]:
+    """`a, b` or `"a, b"`; a comma inside `{}` is a brace group's, not a
+    separator."""
+    parts = [p.strip() for p in top_level_split(scalar(value))]
+    return [part for part in parts if part]
+
+
+def top_level_split(text: str) -> list[str]:
+    parts: list[str] = []
+    depth, begin = 0, 0
+    for i, char in enumerate(text):
+        match char:
+            case "{":
+                depth += 1
+            case "}":
+                depth = max(depth - 1, 0)
+            case "," if depth == 0:
+                parts.append(text[begin:i])
+                begin = i + 1
+            case _:
+                pass
+    return [*parts, text[begin:]]
+
+
+def scalar(text: str) -> str:
+    """A YAML scalar's text: quotes dropped, a bare one's ` #` comment cut.
+    Escapes are not decoded."""
+    text = text.strip()
+    match text[:1]:
+        case '"' | "'" as quote if quote in text[1:]:
+            return text[1 : text.index(quote, 1)]
+        case _:
+            return uncommented(text)
+
+
+def uncommented(text: str) -> str:
+    stripped = text.strip()
+    return "" if stripped.startswith("#") else stripped.partition(" #")[0].strip()
+
+
+def matches(pattern: str, path: str) -> bool:
+    """Whether a Claude Code rule's `paths:` glob matches a repo path, per the
+    "Path-specific rules" docs: `{a,b}` expands; a pattern holding a `/`
+    anywhere is anchored at the root (as in gitignore), else it matches at any
+    depth; `\\[` is a literal `[`; an unclosed `[` matches nothing."""
+    return any(matches_one(p, PurePosixPath(path)) for p in expand_braces(pattern))
+
+
+def matches_one(pattern: str, path: PurePosixPath) -> bool:
+    glob = pattern.removeprefix("/").replace("\\[", "[[]")
+    match (glob, "/" in pattern):
+        case ("", _):
+            return False
+        case (_, _) if unclosed_bracket(glob):
+            return False
+        case (_, True):
+            return path.full_match(glob)
+        case (_, False):
+            return path.full_match(glob) or path.full_match(f"**/{glob}")
+
+
+def unclosed_bracket(glob: str) -> bool:
+    """A `[` with no `]` after it; `[]...]` and `[!]...]` hold a literal `]`."""
+    i = glob.find("[")
+    while i != -1:
+        body = i + 1
+        body += glob[body : body + 1] in {"!", "^"}
+        body += glob[body : body + 1] == "]"
+        close = glob.find("]", body)
+        if close == -1:
+            return True
+        i = glob.find("[", close + 1)
+    return False
+
+
+def expand_braces(pattern: str) -> list[str]:
+    """Bash brace expansion: `{a,b}` gives one pattern per item, groups
+    multiply; a group with no comma, or unclosed, stays literal."""
+    depth, begin, commas = 0, 0, list[int]()
+    for i, char in enumerate(pattern):
+        match char:
+            case "{":
+                if depth == 0:
+                    begin, commas = i, []
+                depth += 1
+            case "," if depth == 1:
+                commas.append(i)
+            case "}" if depth > 0:
+                depth -= 1
+                if depth == 0 and commas:
+                    head, tail = pattern[:begin], pattern[i + 1 :]
+                    return [
+                        expanded
+                        for a, b in pairwise([begin, *commas, i])
+                        for expanded in expand_braces(head + pattern[a + 1 : b] + tail)
+                    ]
+            case _:
+                pass
+    return [pattern]
+
+
+def similar(repo: Path, start: str, names: list[bytes]) -> bytes:
+    """Up to 10 commits on `names` from `start` back: the PR's own are not
+    among them. Paths go on stdin after a `--` line (git-rev-list `--stdin`),
+    clear of the argv limit, and literal, never pathspec magic."""
+    return git(
+        repo,
+        "--literal-pathspecs",
+        "log",
+        "-n10",
+        "--no-merges",
+        "--no-show-signature",
+        "--format=%H %s",
+        start,
+        "--stdin",
+        input=b"--\n" + b"".join(name + b"\n" for name in names),
+    )
+
+
+def generated(repo: Path, tree: str, names: list[bytes]) -> bytes:
+    """The paths of `names` whose `linguist-generated` is set or true in the
+    `.gitattributes` of `tree`, read through a temp index: `check-attr
+    --source` needs git 2.40, and ctx runs the session's git."""
+    with temp_index() as (_, env):
+        _ = git(repo, "read-tree", tree, env=env)
+        out = git(
+            repo,
+            "check-attr",
+            "--cached",
+            "--stdin",
+            "-z",
+            "linguist-generated",
+            env=env,
+            input=b"".join(name + b"\0" for name in names),
+        )
+    fields = out.split(b"\0")
+    return b"".join(
+        path + b"\n"
+        for path, value in zip(fields[0::3], fields[2::3], strict=False)
+        if value in {b"set", b"true"}
+    )
+
+
 def materialize(store: Path, name: str, make: Callable[[], Files]) -> tuple[Path, bool]:
     """The folder `store/name` and whether it was there already.
 
@@ -402,7 +737,7 @@ def manifest(folder: Path, target: Range, *, cached: bool) -> str:
     stat = (folder / "stat").read_bytes()
     count, added, deleted = stat_totals(stat)
     rows = [
-        f"  {name:<8}{line_count(folder / name):>4}  {meaning(name, target)}"
+        f"  {name:<10}{line_count(folder / name):>4}  {meaning(name, target)}"
         for name in MEANINGS
         if (folder / name).exists()
     ]
@@ -572,19 +907,32 @@ class GitError(Exception):
     """A git command that should not fail did: an outage, not a bad ref."""
 
 
-def git(repo: Path, *args: str, env: dict[str, str] | None = None) -> bytes:
-    done = run_git(repo, *args, env=env)
+def git(
+    repo: Path,
+    *args: str,
+    env: dict[str, str] | None = None,
+    input: bytes | None = None,  # noqa: A002 - subprocess.run's own name
+) -> bytes:
+    done = run_git(repo, *args, env=env, input=input)
     if done.returncode != 0:
         raise GitError(f"git {' '.join(args)}: {decoded(done.stderr)}")
     return done.stdout
 
 
 def run_git(
-    repo: Path, *args: str, env: dict[str, str] | None = None
+    repo: Path,
+    *args: str,
+    env: dict[str, str] | None = None,
+    input: bytes | None = None,  # noqa: A002 - subprocess.run's own name
 ) -> subprocess.CompletedProcess[bytes]:
     """Bytes, never text: a diff holds whatever encoding the files use."""
     return subprocess.run(
-        ["git", *args], cwd=repo, env=env, check=False, capture_output=True
+        ["git", *args],
+        cwd=repo,
+        env=env,
+        input=input,
+        check=False,
+        capture_output=True,
     )
 
 

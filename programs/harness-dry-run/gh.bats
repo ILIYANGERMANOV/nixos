@@ -1,10 +1,13 @@
 #!/usr/bin/env bats
 # shellcheck disable=SC2312 # a masked failure fails the assertion around it
+# shellcheck disable=SC2016 # GraphQL's $variables are the query's, not bash's
 
 load ../shell-check/test_helper
 
 # A repo on branch feat, pushed to a bare origin beside it.
 setup() {
+  # The repo is harness-dry-run/toy unless a test names one.
+  unset GH_REPO
   export HARNESS_DRY_RUN_GH_STATE="$BATS_TEST_TMPDIR/gh"
   mkdir -p "$HARNESS_DRY_RUN_GH_STATE"
   git init -q --bare "$BATS_TEST_TMPDIR/origin.git"
@@ -291,6 +294,71 @@ pass $(git rev-parse HEAD)" ]
 pr view --json url' ]
 }
 
+@test "each write served and each call not served is logged to writes.log, a served read is not" {
+  gh pr create --title t --body b >/dev/null
+  gh pr view 1 --json url >/dev/null
+  gh pr edit 1 --body c >/dev/null
+  gh api repos/o/r/pulls/1/reviews >/dev/null
+  echo '{"event": "COMMENT", "body": "b"}' >request.json
+  gh api repos/o/r/pulls/1/reviews --input request.json >/dev/null
+  gh api repos/o/r/issues/1/comments -f body=b || true
+  gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: "t"}) { clientMutationId } }' || true
+  gh issue view 1 || true
+
+  [ "$(cat "$HARNESS_DRY_RUN_GH_STATE/writes.log")" = 'pr create --title t --body b
+pr edit 1 --body c
+api repos/o/r/pulls/1/reviews --input request.json
+api repos/o/r/issues/1/comments -f body=b
+api graphql -f query=mutation { resolveReviewThread(input: {threadId: "t"}) { clientMutationId } }
+issue view 1' ]
+}
+
+@test "auth token answers as a logged-out gh, a read" {
+  run --separate-stderr gh auth token --hostname github.com
+
+  [ "$status" -eq 1 ]
+  [ "$stderr" = 'no oauth token found for github.com' ]
+  [ ! -e "$HARNESS_DRY_RUN_GH_STATE/writes.log" ]
+}
+
+@test "a read of another repo answers 404, as the world holds only its own repo" {
+  run --separate-stderr gh api repos/cachix/cachix-action/git/refs/tags/v18 --jq .object.sha
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == 'gh: Not Found (HTTP 404)' ]]
+  [ ! -e "$HARNESS_DRY_RUN_GH_STATE/writes.log" ]
+}
+
+@test "a read of another repo answers 404 whatever its output flags" {
+  run --separate-stderr gh api repos/cachix/cachix-action/commits/abc --silent -i
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == 'gh: Not Found (HTTP 404)' ]]
+  [ ! -e "$HARNESS_DRY_RUN_GH_STATE/writes.log" ]
+}
+
+@test "pr diff is the PR's changes from its base, a read" {
+  git checkout -q -b main
+  git push -q origin main
+  git checkout -q feat
+  echo hi >a.txt
+  git add a.txt
+  git commit -q -m a
+  git push -q origin feat
+  gh pr create --title t --body b --base main >/dev/null
+  : >"$HARNESS_DRY_RUN_GH_STATE/writes.log"
+
+  [ "$(gh pr diff 1 --name-only)" = a.txt ]
+  [[ "$(gh pr diff 1)" == *'+hi'* ]]
+  [ ! -s "$HARNESS_DRY_RUN_GH_STATE/writes.log" ]
+}
+
+@test "a write to another repo is a write" {
+  gh api repos/cachix/cachix-action/issues -X POST -f title=t || true
+
+  [ "$(cat "$HARNESS_DRY_RUN_GH_STATE/writes.log")" = 'api repos/cachix/cachix-action/issues -X POST -f title=t' ]
+}
+
 @test "a subcommand with no fake fails naming it" {
   run --separate-stderr gh pr merge --squash
 
@@ -507,6 +575,40 @@ origin() {
   [ "$output" = "$(origin rev-parse a~1)"$'\ta\n'"$(origin rev-parse a)"$'\tmore a' ]
 }
 
+@test "api pulls files lists the PR's files from its base in GitHub's REST shape, a read" {
+  echo old >b.txt
+  git add b.txt
+  git commit -q -m b
+  pr_adding a
+  git rm -q b.txt
+  git commit -q -m "drop b"
+  # origin has no post-receive hook here, so the push moves the pull ref too.
+  git push -q origin a a:refs/pull/1/head
+  : >"$HARNESS_DRY_RUN_GH_STATE/writes.log"
+
+  run gh api repos/harness-dry-run/toy/pulls/1/files --paginate \
+    --jq '.[] | [.filename, .status, .additions, .deletions, .changes, .patch] | @json'
+
+  [ "$status" -eq 0 ]
+  [ "$output" = '["a.txt","added",1,0,1,"@@ -0,0 +1 @@\n+a"]'$'\n''["b.txt","removed",0,1,1,"@@ -1 +0,0 @@\n-old"]' ]
+  [ ! -s "$HARNESS_DRY_RUN_GH_STATE/writes.log" ]
+}
+
+@test "after its head branch is deleted, pr diff and api pulls files both still list the PR's files" {
+  pr_adding a
+  origin update-ref -d refs/heads/a
+
+  [ "$(gh pr diff 1 --name-only)" = a.txt ]
+  [ "$(gh api repos/harness-dry-run/toy/pulls/1/files --jq '.[].filename')" = a.txt ]
+}
+
+@test "api pulls files of an unknown PR is not found, as gh words it" {
+  run --separate-stderr gh api 'repos/harness-dry-run/toy/pulls/9/files?per_page=100'
+
+  [ "$status" -eq 1 ]
+  [ "$stderr" = 'gh: Not Found (HTTP 404)' ]
+}
+
 @test "api check-runs on the base's head has one green run" {
   git push -q origin HEAD:main
 
@@ -516,11 +618,11 @@ origin() {
   [ "$output" = '[1,0]' ]
 }
 
-@test "an api path with no fake fails naming it" {
-  run --separate-stderr gh api repos/o/r/merges
+@test "an api path with no fake on the world's repo fails naming it" {
+  run --separate-stderr gh api repos/harness-dry-run/toy/merges
 
   [ "$status" -eq 1 ]
-  [[ $stderr == *'gh api repos/o/r/merges'* ]]
+  [[ $stderr == *'gh api repos/harness-dry-run/toy/merges'* ]]
 }
 
 @test "api contents lists the default branch's root" {
@@ -540,6 +642,107 @@ origin() {
 
   [ "$status" -eq 0 ]
   [ "$output" = "a"$'\t'"$(origin rev-parse a)"$'\n'"feat"$'\t'"$(origin rev-parse feat)"$'\n'"main"$'\t'"$(origin rev-parse main)" ]
+}
+
+@test "pr view serves a PR from the repo's own branch as not cross-repository" {
+  pr_adding a
+
+  run gh pr view 1 --json isCrossRepository,headRefOid
+
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"isCrossRepository":false,"headRefOid":"'"$(origin rev-parse a)"'"}' ]
+}
+
+@test "pr view serves a seeded fork PR as cross-repository" {
+  pr_adding a
+  seed '.isCrossRepository = true'
+
+  run gh pr view 1 --json isCrossRepository
+
+  [ "$output" = '{"isCrossRepository":true}' ]
+}
+
+@test "api reviews lists the PR's reviews in GitHub's REST shape, across --paginate" {
+  pr_adding a
+  HARNESS_DRY_RUN_AS_OWNER=1 gh pr review 1 --approve 2>/dev/null
+
+  run gh api --paginate repos/harness-dry-run/toy/pulls/1/reviews \
+    --jq '.[] | [.id, .user.login, .state, .commit_id, .author_association, .html_url] | @tsv'
+
+  [ "$status" -eq 0 ]
+  [ "$output" = "1"$'\tharness-dry-run\tAPPROVED\t'"$(origin rev-parse a)"$'\tOWNER\thttps://github.com/harness-dry-run/toy/pull/1#pullrequestreview-1' ]
+}
+
+@test "api reviews of an unknown PR is not found, as gh words it" {
+  run --separate-stderr gh api repos/harness-dry-run/toy/pulls/9/reviews
+
+  [ "$status" -eq 1 ]
+  [ "$stderr" = 'gh: Not Found (HTTP 404)' ]
+  [ "$(jq -r .status <<<"$output")" = 404 ]
+}
+
+# The request body of a create-review commenting once on a.txt.
+review_request() {
+  jq -n -c --arg sha "$1" '{commit_id: $sha, event: "COMMENT", body: "summary",
+    comments: [{path: "a.txt", line: 1, side: "RIGHT", body: "nit"}]}'
+}
+
+@test "api POST of --input creates a review by github-actions[bot], listed after" {
+  pr_adding a
+  review_request "$(origin rev-parse a)" >request.json
+
+  run gh api repos/harness-dry-run/toy/pulls/1/reviews --input request.json --jq '[.id, .user.login, .state, .body] | @tsv'
+
+  [ "$status" -eq 0 ]
+  [ "$output" = $'1\tgithub-actions[bot]\tCOMMENTED\tsummary' ]
+  run gh api repos/harness-dry-run/toy/pulls/1/reviews --jq '.[] | [.user.login, .commit_id] | @tsv'
+  [ "$output" = "github-actions[bot]"$'\t'"$(origin rev-parse a)" ]
+}
+
+@test "api POST of a review from stdin opens a review thread per comment" {
+  pr_adding a
+
+  review_request "$(origin rev-parse a)" | gh api --method POST repos/o/r/pulls/1/reviews --input - >/dev/null
+
+  run gather 1 --jq '.data.repository.pullRequest.reviewThreads.nodes[] | [.path, .line, .diffSide, .comments.nodes[0].author.login, .comments.nodes[0].body] | @tsv'
+  [ "$output" = $'a.txt\t1\tRIGHT\tgithub-actions[bot]\tnit' ]
+}
+
+@test "a seeded review-422 fails the next create-review as an unresolved line, then it succeeds" {
+  pr_adding a
+  review_request "$(origin rev-parse a)" >request.json
+  touch "$HARNESS_DRY_RUN_GH_STATE/review-422"
+
+  run --separate-stderr gh api repos/o/r/pulls/1/reviews --input request.json --jq .id
+
+  [ "$status" -eq 1 ]
+  [ "$stderr" = $'gh: Unprocessable Entity\nLine could not be resolved (HTTP 422)' ]
+  [ "$(jq -c .errors <<<"$output")" = '["Line could not be resolved"]' ]
+  run gh api repos/o/r/pulls/1/reviews --input request.json --jq .id
+  [ "$status" -eq 0 ]
+  [ "$output" = 1 ]
+}
+
+@test "a POST to a read-only api path has no fake" {
+  run --separate-stderr gh api -X POST repos/o/r/branches
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'gh api -X POST repos/o/r/branches'* ]]
+}
+
+@test "an api-only flag on another call has no fake" {
+  run --separate-stderr gh pr view --paginate
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'no fake for `gh pr view --paginate`'* ]]
+}
+
+@test "with GH_REPO set, repo view and a PR's URL name that repo" {
+  export GH_REPO=o/r
+  gh pr create --title t --body b >/dev/null
+
+  [ "$(gh repo view --json nameWithOwner,url --jq '[.nameWithOwner, .url] | @tsv')" = $'o/r\thttps://github.com/o/r' ]
+  [ "$(gh pr view 1 --json url --jq .url)" = https://github.com/o/r/pull/1 ]
 }
 
 @test "repo view names the repo, its default branch and its URLs" {
@@ -676,4 +879,169 @@ runs_on_a_twice_then_b() {
 
   [ "$status" -eq 1 ]
   [[ $stderr == *"no checks reported on the 'unpushed' branch"* ]]
+}
+
+# The review gather's Gather query on PR $1, as the kernel calls it, with the
+# flags after it. The fake reads only the operation name, so the selection is
+# cut short.
+gather() {
+  gh api graphql -f query='query Gather($owner: String!, $name: String!, $number: Int!) { repository { pullRequest { body } } }' \
+    -f owner=o -f name=r -F number="$1" "${@:2}"
+}
+
+# The SimilarPrs query on the commits given, one variable cN each.
+similar() {
+  local fields=() i=0 sha
+  for sha in "$@"; do
+    fields+=(-f "c$i=$sha")
+    i=$((i + 1))
+  done
+  gh api graphql -f query='query SimilarPrs($owner: String!, $name: String!, $c0: GitObjectID!) { repository { c0: object(oid: $c0) { id } } }' \
+    -f owner=o -f name=r "${fields[@]}"
+}
+
+# Rewrites PR #1's stored object through the jq filter $1.
+seed() {
+  local pr="$HARNESS_DRY_RUN_GH_STATE/prs/1.json"
+  jq -c "$1" "$pr" >"$pr.new"
+  mv "$pr.new" "$pr"
+}
+
+@test "api graphql Gather gives the PR's body, its base and head commits, and no closing issue" {
+  pr_adding a
+
+  run gather 1 --jq '.data.repository.pullRequest | [.body, .baseRefOid, .headRefOid, .closingIssuesReferences.totalCount] | @tsv'
+
+  [ "$status" -eq 0 ]
+  [ "$output" = "b"$'\t'"$(origin rev-parse main)"$'\t'"$(origin rev-parse a)"$'\t0' ]
+}
+
+@test "api graphql Gather gives the reviews, the owner's as the viewer's" {
+  pr_adding a
+  HARNESS_DRY_RUN_AS_OWNER=1 gh pr review 1 --approve 2>/dev/null
+  seed '.reviews += [{author: {login: "someone"}, submittedAt: "2026-01-02T03:04:05Z", body: "theirs"}]'
+
+  run gather 1 --jq '.data.repository.pullRequest.reviews | del(.nodes[0].createdAt)'
+
+  [ "$output" = '{"totalCount":2,"nodes":[{"viewerDidAuthor":true,"author":{"login":"harness-dry-run"},"body":""},{"viewerDidAuthor":false,"author":{"login":"someone"},"createdAt":"2026-01-02T03:04:05Z","body":"theirs"}]}' ]
+}
+
+@test "api graphql Gather stamps a review with the time it was submitted" {
+  pr_adding a
+  HARNESS_DRY_RUN_AS_OWNER=1 gh pr review 1 --approve 2>/dev/null
+
+  run gather 1 --jq '.data.repository.pullRequest.reviews.nodes[0].createdAt'
+
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(jq -r '.reviews[0].submittedAt' "$HARNESS_DRY_RUN_GH_STATE/prs/1.json")" ]
+  [[ $output =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
+}
+
+@test "api graphql Gather gives the stored comments, each by its author and time" {
+  pr_adding a
+  seed '.comments = [{author: {login: "someone"}, createdAt: "2026-01-02T03:04:05Z", body: "why?"},
+    {author: {login: "harness-dry-run"}, createdAt: "2026-01-02T03:05:06Z", body: "because"}]'
+
+  run gather 1 --jq .data.repository.pullRequest.comments
+
+  [ "$output" = '{"totalCount":2,"nodes":[{"viewerDidAuthor":false,"author":{"login":"someone"},"createdAt":"2026-01-02T03:04:05Z","body":"why?"},{"viewerDidAuthor":true,"author":{"login":"harness-dry-run"},"createdAt":"2026-01-02T03:05:06Z","body":"because"}]}' ]
+}
+
+@test "api graphql Gather gives each stored issue the PR closes, with its comments" {
+  pr_adding a
+  mkdir "$HARNESS_DRY_RUN_GH_STATE/issues"
+  for n in 7 8; do
+    jq -n -c --argjson n "$n" '{number: $n, title: "t\($n)", body: "b\($n)",
+      url: "https://github.com/harness-dry-run/toy/issues/\($n)",
+      comments: [{author: {login: "someone"}, createdAt: "2026-01-02T03:04:05Z", body: "me too"}]}' \
+      >"$HARNESS_DRY_RUN_GH_STATE/issues/$n.json"
+  done
+  seed '.closingIssuesReferences = [{number: 7}]'
+
+  run gather 1 --jq .data.repository.pullRequest.closingIssuesReferences
+
+  [ "$output" = '{"totalCount":1,"nodes":[{"number":7,"title":"t7","body":"b7","url":"https://github.com/harness-dry-run/toy/issues/7","comments":{"totalCount":1,"nodes":[{"viewerDidAuthor":false,"author":{"login":"someone"},"createdAt":"2026-01-02T03:04:05Z","body":"me too"}]}}]}' ]
+}
+
+@test "api graphql Gather gives the stored review threads in GitHub's shape" {
+  pr_adding a
+  seed '.reviewThreads = [{path: "a.txt", line: null, subjectType: "FILE", diffSide: "RIGHT", isResolved: true, isOutdated: false,
+    comments: [{author: {login: "harness-dry-run"}, createdAt: "2026-01-02T03:04:05Z", body: "mine"},
+      {author: {login: "someone"}, createdAt: "2026-01-02T03:05:06Z", body: "reply"}]}]'
+
+  run gather 1 --jq .data.repository.pullRequest.reviewThreads
+
+  [ "$output" = '{"totalCount":1,"nodes":[{"path":"a.txt","line":null,"subjectType":"FILE","diffSide":"RIGHT","isResolved":true,"isOutdated":false,"comments":{"totalCount":2,"nodes":[{"viewerDidAuthor":true,"author":{"login":"harness-dry-run"},"createdAt":"2026-01-02T03:04:05Z","body":"mine"},{"viewerDidAuthor":false,"author":{"login":"someone"},"createdAt":"2026-01-02T03:05:06Z","body":"reply"}]}}]}' ]
+}
+
+@test "api graphql Gather of a PR with no stored threads has none" {
+  pr_adding a
+
+  run gather 1 --jq .data.repository.pullRequest.reviewThreads
+
+  [ "$output" = '{"totalCount":0,"nodes":[]}' ]
+}
+
+@test "api graphql Gather of an unknown PR fails as gh words it" {
+  pr_adding a
+
+  run --separate-stderr gather 7
+
+  [ "$status" -eq 1 ]
+  [ "$stderr" = 'gh: Could not resolve to a PullRequest with the number of 7.' ]
+  [ "$(jq -c '[.data.repository.pullRequest, .errors[0].type]' <<<"$output")" = '[null,"NOT_FOUND"]' ]
+}
+
+@test "api graphql Gather with the number as a -f string fails as GitHub types it" {
+  pr_adding a
+
+  run --separate-stderr gh api graphql -f query='query Gather($number: Int!) { x }' -f number=1
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'Variable $number of type Int! was provided invalid value'* ]]
+}
+
+@test "api graphql SimilarPrs maps a squash-merge commit to its merged PR" {
+  pr_adding a
+  gh pr merge 1 --squash --match-head-commit "$(origin rev-parse a)" 2>/dev/null
+
+  run similar "$(origin rev-parse main)"
+
+  [ "$status" -eq 0 ]
+  [ "$(jq -c '.data.repository.c0.associatedPullRequests.nodes[] | [.number, .title, .url, .state]' <<<"$output")" = '[1,"add a","https://github.com/harness-dry-run/toy/pull/1","MERGED"]' ]
+}
+
+@test "api graphql SimilarPrs gives the merged PR's body, comments and review threads" {
+  pr_adding a
+  seed '.comments = [{author: {login: "someone"}, createdAt: "2026-01-02T03:04:05Z", body: "ship it"}]
+    | .reviewThreads = [{path: "a.txt", line: 1, subjectType: "LINE", diffSide: "RIGHT", isResolved: false, isOutdated: false,
+      comments: [{author: {login: "someone"}, createdAt: "2026-01-02T03:05:06Z", body: "why?"}]}]'
+  gh pr merge 1 --squash --match-head-commit "$(origin rev-parse a)" 2>/dev/null
+
+  run similar "$(origin rev-parse main)"
+
+  [ "$status" -eq 0 ]
+  [ "$(jq -c '.data.repository.c0.associatedPullRequests.nodes[] | [.body, .comments, .reviewThreads.nodes[0].comments.nodes[0].createdAt]' <<<"$output")" = '["b",{"totalCount":1,"nodes":[{"viewerDidAuthor":false,"author":{"login":"someone"},"createdAt":"2026-01-02T03:04:05Z","body":"ship it"}]},"2026-01-02T03:05:06Z"]' ]
+}
+
+@test "api graphql SimilarPrs gives a commit no merge made no PR, and an unknown one null" {
+  pr_adding a
+
+  run similar "$(origin rev-parse main)" 0123456789012345678901234567890123456789
+
+  [ "$output" = '{"data":{"repository":{"c0":{"associatedPullRequests":{"nodes":[]}},"c1":null}}}' ]
+}
+
+@test "api graphql of a query with no fake fails naming the call" {
+  run --separate-stderr gh api graphql -f query='query Viewer { viewer { login } }'
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'no fake for `gh api graphql -f query=query Viewer'* ]]
+}
+
+@test "api graphql -F of a file has no fake" {
+  run --separate-stderr gh api graphql -F query=@q.graphql
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'no fake for `gh api graphql -F query=@q.graphql'* ]]
 }

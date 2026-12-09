@@ -34,6 +34,7 @@ import Data.Aeson.Encoding (
     unsafeToEncoding,
  )
 import Data.Aeson.Key qualified as Aeson (Key)
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Parser, Series, parseEither)
 import Data.Bifunctor (first)
 import Data.Entity.Event (EventRow (..))
@@ -80,6 +81,23 @@ import State.Category.Fuel (parseByName)
 import State.Category.Step (eventText)
 import State.FlowName (ledOf)
 import State.Requirement qualified as Requirement
+import State.Review.Finding qualified as Review
+import State.Review.Log (
+    Change (..),
+    ChangeCase (..),
+    DiffFile (..),
+    RaisedIn (..),
+    Shard (..),
+    ShardRef (..),
+    SourceKind (..),
+    changeCase,
+    changeCaseText,
+    sourceKind,
+    sourceKindText,
+    sourceOriginText,
+ )
+import State.Review.Log qualified as Log
+import State.Review.Render (Hunk (..))
 import State.Review.Reviewer (
     Depth,
     Lane (..),
@@ -91,6 +109,7 @@ import State.Review.Reviewer (
     reviewerId,
     reviewerIdText,
  )
+import State.Review.Slot (Placed (..), Slot (..), parseSlot, slotText)
 import State.Role (FlowName, drawnDecoders, flowText)
 import State.Run.Ask (
     Above (..),
@@ -111,6 +130,8 @@ import State.Run.Codec (
     handoverReasonText,
     ijsonNatural,
     instructionKindText,
+    modelData,
+    modelOf,
     reasonText,
     sliceEndingText,
     taskStateKind,
@@ -169,6 +190,8 @@ import State.Run.Event (
     TaskId (..),
     TaskRef (..),
     TaskState (..),
+    TokenWord (..),
+    Told (..),
     Url (..),
     parseHarness,
     parseRunId,
@@ -198,11 +221,14 @@ import State.Run.Gap qualified as Gap
 import State.Run.IJson (ijsonOf, ijsonValue)
 import State.Run.Id (
     Key (..),
+    ShardId,
     eventIdText,
     eventRefText,
+    newShardId,
     newSliceId,
     parseEventId,
     parseEventRef,
+    shardIdText,
     sliceIdText,
  )
 import State.Run.Observation (
@@ -462,7 +488,7 @@ eventData = \case
             <> foldMap (("transcript_path" .=) . absPathText) session.transcript
             <> foldMap (("launch_dir" .=) . absPathText) session.launchDir
             <> "source" .= triggerText session.trigger
-            <> foldMap ("request_model" .=) session.model
+            <> modelData session.model
     -- The gap is its line's seq in this run, as a void names its line.
     GapMoved n move ->
         "gap" .= n <> case move of
@@ -480,7 +506,7 @@ eventData = \case
             <> "harness" .= (\(Harness name) -> name) start.harness
             <> "brief" .= start.brief
             <> foldMap (("parent_span" .=) . (.spanSeq)) start.parent
-            <> foldMap ("request_model" .=) start.model
+            <> modelData start.model
     SpanEnded ended ending usage -> "span" .= ended.spanSeq <> endingData ending <> usageData usage
     EpicMoved epic move ->
         "epic" .= Artifact.epicNameText epic <> case move of
@@ -526,12 +552,53 @@ eventData = \case
     RequirementDropped rid -> requirementIdData rid
     FedBack sentiment text ->
         "sentiment" .= sentimentText sentiment <> "text" .= Artifact.nonBlankText text
-    ReviewerPlanted reviewer -> reviewerData reviewer
-    ReviewerDropped reviewer -> reviewerIdData reviewer
-    ReviewerMoved reviewer move ->
-        reviewerIdData reviewer <> case move of
+    ReviewerPlanted placed ->
+        reviewerData placed.reviewer
+            <> shardRefData placed.shard
+            <> afterSlotsData placed.after
+    ReviewerDropped slot -> slotData slot
+    ReviewerMoved slot move ->
+        slotData slot <> case move of
             ReviewerSent -> mempty
-            ReviewerHandedBack word -> "handback_token" .= tokenWordName word
+            ReviewerHandedBack told handback -> toldData told <> foldMap ("handback" .=) handback
+    ReviewGathered origin source ->
+        "source" .= sourceKindText (sourceKind source)
+            <> "origin" .= sourceOriginText origin
+            <> case source of
+                Log.DiffIndex diff ->
+                    foldMap (("head_sha" .=) . Field.encode Field.sha) diff.headSha
+                        <> foldMap (("posted" .=) . Review.roundNumber) diff.lastPosted
+                        <> pair "files" (list diffFileEncoding diff.files)
+                Log.Body _ body -> "body" .= body
+    ShardPlanned shard ->
+        "shard" .= shardIdText shard.id
+            <> "title" .= Artifact.nonBlankText shard.title
+            <> "why" .= Artifact.nonBlankText shard.why
+            <> "assigned" .= fmap Review.pathText shard.assigned
+            <> "context" .= map Review.pathText shard.context
+            <> "after" .= map shardIdText shard.after
+    ShardDropped shard -> "shard" .= shardIdText shard
+    FileReviewed reviewer shard path ->
+        reviewerIdData reviewer <> shardRefData shard <> "path" .= Review.pathText path
+    FindingRaised raisedIn finding ->
+        findingIdData finding.id
+            <> raisedInData raisedIn
+            <> locationData finding.location
+            <> "severity" .= Review.severityName finding.severity
+            <> "title" .= Artifact.nonBlankText finding.title
+            <> "why" .= Artifact.nonBlankText finding.why
+            <> "fix" .= Artifact.nonBlankText finding.fix
+    FindingTriaged fid decision ->
+        findingIdData fid
+            <> "decision" .= Review.decisionCaseText (Review.decisionCase decision)
+            <> case decision of
+                Review.Kept severity -> "severity" .= Review.severityName severity
+                Review.Dropped reason -> "reason" .= Review.dropReasonText reason
+    RequirementJudged slot rid judgement reason ->
+        slotData slot
+            <> requirementIdData rid
+            <> "judgement" .= Artifact.judgementName judgement
+            <> "reason" .= Artifact.nonBlankText reason
     Observed observation -> observationData observation
     SelfResumed step -> selfResumeData step
   where
@@ -612,7 +679,7 @@ eventOf kind obj = case kind of
                     <*> (obj .:? "transcript_path" >>= traverse pathOf)
                     <*> (obj .:? "launch_dir" >>= traverse pathOf)
                     <*> (obj .: "source" >>= named "source" parseTrigger)
-                    <*> obj .:? "request_model"
+                    <*> modelOf obj
                 )
     "gap_fix_proposed" -> GapMoved <$> gapSeq <*> (Propose <$> prUri)
     "gap_fixed" -> GapMoved <$> gapSeq <*> (Close . Fixed <$> prUri)
@@ -627,7 +694,7 @@ eventOf kind obj = case kind of
                     <$> (obj .: "harness" >>= named "harness" parseHarness)
                     <*> obj .: "brief"
                     <*> (obj .:? "parent_span" >>= traverse spanIdOf)
-                    <*> obj .:? "request_model"
+                    <*> modelOf obj
                 )
     "span_ended" -> SpanEnded <$> (obj .: "span" >>= spanIdOf) <*> endingOf obj <*> usageOf obj
     "epic_opened" ->
@@ -714,15 +781,70 @@ eventOf kind obj = case kind of
         FedBack
             <$> (obj .: "sentiment" >>= named "sentiment" (parseByName sentimentText))
             <*> nonBlankAt "text"
-    "reviewer_planted" -> ReviewerPlanted <$> reviewerOf obj
-    "reviewer_dropped" -> ReviewerDropped <$> reviewerIdAt obj
-    "reviewer_spawned" -> ReviewerMoved <$> reviewerIdAt obj <*> pure ReviewerSent
+    "reviewer_planted" ->
+        ReviewerPlanted
+            <$> (Placed <$> reviewerOf obj <*> shardRefAt obj <*> afterSlotsAt obj)
+    "reviewer_dropped" -> ReviewerDropped <$> slotAt obj
+    "reviewer_spawned" -> ReviewerMoved <$> slotAt obj <*> pure ReviewerSent
     "reviewer_handed_back" ->
         ReviewerMoved
-            <$> reviewerIdAt obj
-            <*> ( ReviewerHandedBack
-                    <$> (obj .: "handback_token" >>= named "handback token" (parseByName tokenWordName))
+            <$> slotAt obj
+            <*> (ReviewerHandedBack <$> toldOf obj <*> obj .:? "handback")
+    "gathered" ->
+        ReviewGathered
+            <$> (obj .: "origin" >>= named "source origin" (parseByName sourceOriginText))
+            <*> ( obj .: "source" >>= named "source" (parseByName sourceKindText) >>= \case
+                    DiffIndexKind ->
+                        Log.DiffIndex
+                            <$> ( Log.Diff
+                                    <$> (obj .:? "head_sha" >>= traverse (named "head sha" (Field.decode Field.sha)))
+                                    <*> (obj .:? "posted" >>= traverse roundOf)
+                                    <*> (obj .: "files" >>= traverse diffFileOf)
+                                )
+                    BodyOf bodyKind -> Log.Body bodyKind <$> obj .: "body"
                 )
+    "shard" ->
+        ShardPlanned
+            <$> ( Shard
+                    <$> (obj .: "shard" >>= shardIdNamed)
+                    <*> nonBlankAt "title"
+                    <*> nonBlankAt "why"
+                    <*> (obj .: "assigned" >>= traverse pathNamed)
+                    <*> (obj .: "context" >>= traverse pathNamed)
+                    <*> (obj .: "after" >>= traverse shardIdNamed)
+                )
+    "shard_dropped" -> ShardDropped <$> (obj .: "shard" >>= shardIdNamed)
+    "file_reviewed" ->
+        FileReviewed
+            <$> reviewerIdAt obj
+            <*> shardRefAt obj
+            <*> (obj .: "path" >>= pathNamed)
+    "finding" ->
+        FindingRaised
+            <$> raisedInAt obj
+            <*> ( Review.Finding
+                    <$> findingIdAt obj
+                    <*> locationAt obj
+                    <*> findingSeverityAt obj
+                    <*> nonBlankAt "title"
+                    <*> nonBlankAt "why"
+                    <*> nonBlankAt "fix"
+                )
+    "triaged" ->
+        FindingTriaged
+            <$> findingIdAt obj
+            <*> ( obj .: "decision" >>= named "decision" (parseByName Review.decisionCaseText) >>= \case
+                    Review.KeptCase -> Review.Kept <$> findingSeverityAt obj
+                    Review.DroppedCase ->
+                        Review.Dropped
+                            <$> (obj .: "reason" >>= named "drop reason" Review.parseDropReason)
+                )
+    "requirement_judged" ->
+        RequirementJudged
+            <$> slotAt obj
+            <*> requirementIdAt obj
+            <*> (obj .: "judgement" >>= named "judgement" (parseByName Artifact.judgementName))
+            <*> nonBlankAt "reason"
     "agent_error" ->
         fmap Observed $
             AgentErrored . maybe Main (AgentKey . AgentId)
@@ -814,16 +936,17 @@ spanIdOf :: Natural -> Parser SpanId
 spanIdOf n = SpanId <$> ijsonNatural n
 
 {- | How a span ended, as OpenTelemetry's status and the kernel's token: only
-@ok@ with a token and the hand-back, or @error@ with its type and neither.
+@ok@ with a token ('toldData') and the hand-back, or @error@ with its type
+and neither.
 Any other pair is refused, so a wrong row reads as 'Unknown'. A closing
 message is an optional @final_message@ beside the @error@: a reader that
 knows no such key still reads no hand-back (Must-Ignore, RFC 7493).
 -}
 endingData :: SpanEnding -> Series
 endingData = \case
-    WithHandback word handback ->
+    WithHandback told handback ->
         "status_code" .= ("ok" :: Text)
-            <> "handback_token" .= tokenWordName word
+            <> toldData told
             <> "handback" .= handback
     NoHandback -> noHandback
     FinalMessage message -> noHandback <> "final_message" .= message
@@ -836,12 +959,10 @@ endingOf obj =
         "ok" ->
             absent "error_type"
                 *> absent "final_message"
-                *> ( WithHandback
-                        <$> (obj .: "handback_token" >>= named "handback token" (parseByName tokenWordName))
-                        <*> obj .: "handback"
-                   )
+                *> (WithHandback <$> toldOf obj <*> obj .: "handback")
         "error" ->
             absent "handback_token"
+                *> absent "handback_error"
                 *> absent "handback"
                 *> ( obj .: "error_type" >>= \case
                         "no_handback" -> maybe NoHandback FinalMessage <$> obj .:? "final_message"
@@ -854,6 +975,70 @@ endingOf obj =
         (obj .:? key :: Parser (Maybe Value)) >>= \case
             Nothing -> pure ()
             Just _ -> fail (show key <> " has no place beside this status_code")
+
+{- | A finding's place: @location@ is @path@ or @path:start@, as every kernel
+reads it, and a range of more than one line adds its end as @end_line@, a
+new optional key, so an older kernel still reads the event, at its start.
+-}
+locationData :: Review.Location -> Series
+locationData = \case
+    Review.InFile path -> "location" .= Review.pathText path
+    Review.AtLines path lines' ->
+        "location"
+            .= Review.locationText (Review.atLine path (Review.linesStart lines'))
+            <> foldMap (("end_line" .=) . Review.lineNumber) (Review.rangeEnd lines')
+
+-- | Strict: an @end_line@ only on a line, and past it.
+locationAt :: Object -> Parser Review.Location
+locationAt obj = do
+    location <-
+        obj .: "location" >>= named "location, path[:line]" Review.parseLocation
+    obj .:? "end_line" >>= \case
+        Nothing -> pure location
+        Just n -> case (location, Review.lineFrom n) of
+            (Review.AtLines path lines', Just end)
+                | end > Review.linesStart lines' ->
+                    pure (Review.AtLines path (Review.spanning (Review.linesStart lines') end))
+            _ -> fail "\"end_line\" is a line past the location's own"
+
+{- | A hand-back as its end event tells it: the token, beside it the finding
+bullets the kernel dropped as @handback_dropped@, not empty, and for a
+rejected one @failed@ with the reason as @handback_error@. An event logged
+before the kernel rejected or dropped any has neither key and reads as
+told. @handback_error@ is refused beside any token but @failed@, so a ready
+hand-back never carries an error, and beside @handback_dropped@.
+-}
+toldData :: Told -> Series
+toldData = \case
+    Told word -> "handback_token" .= tokenWordName word
+    Trimmed word dropped ->
+        "handback_token" .= tokenWordName word <> "handback_dropped" .= dropped
+    Rejected reason ->
+        "handback_token" .= tokenWordName FailedWord
+            <> "handback_error" .= Artifact.nonBlankText reason
+
+toldOf :: Object -> Parser Told
+toldOf obj = do
+    word <-
+        obj .: "handback_token" >>= named "handback token" (parseByName tokenWordName)
+    dropped <- obj .:? "handback_dropped"
+    obj .:? "handback_error" >>= \case
+        Nothing -> pure (maybe (Told word) (Trimmed word) dropped)
+        Just _
+            | Just _ <- dropped ->
+                fail "\"handback_error\" has no place beside \"handback_dropped\""
+        Just reason -> case word of
+            FailedWord -> Rejected <$> named "handback error" Artifact.parseNonBlank reason
+            ReadyWord -> besideToken word
+            NeedsDecisionWord -> besideToken word
+            AwaitWord -> besideToken word
+            BlockedWord -> besideToken word
+  where
+    besideToken word =
+        fail
+            ( "\"handback_error\" has no place beside the handback token "
+                <> show (tokenWordName word)
+            )
 
 {- | An observation's payload: the main agent is the one with no @agent@
 key, as a hook names no id for it.
@@ -986,6 +1171,115 @@ reviewerIdData reviewer = "reviewer" .= reviewerIdText reviewer
 
 reviewerIdAt :: Object -> Parser ReviewerId
 reviewerIdAt obj = obj .: "reviewer" >>= named "reviewer id" parseReviewerId
+
+-- | A slot, flat: its reviewer's id, and its shard's unless the whole diff's.
+slotData :: Slot -> Series
+slotData slot = reviewerIdData slot.reviewer <> shardRefData slot.shard
+
+slotAt :: Object -> Parser Slot
+slotAt obj = Slot <$> reviewerIdAt obj <*> shardRefAt obj
+
+-- | The slots a planted one waits on: none leaves the @after@ key out, as every reviewer logged before shards was.
+afterSlotsData :: [Slot] -> Series
+afterSlotsData = \case
+    [] -> mempty
+    slots -> "after" .= map slotText slots
+
+afterSlotsAt :: Object -> Parser [Slot]
+afterSlotsAt obj =
+    fromMaybe []
+        <$> ( obj .:? "after"
+                >>= traverse (traverse (named "slot, <reviewer>[@<shard>]" parseSlot))
+            )
+
+findingIdData :: Review.FindingId -> Series
+findingIdData fid = "finding" .= Review.findingIdText fid
+
+findingIdAt :: Object -> Parser Review.FindingId
+findingIdAt obj =
+    obj .: "finding"
+        >>= named "finding id, <round>.<reviewer>.<n>" Review.parseFindingId
+
+findingSeverityAt :: Object -> Parser Review.Severity
+findingSeverityAt obj = obj .: "severity" >>= named "severity" (parseByName Review.severityName)
+
+-- | The whole diff leaves the @shard@ key out: a review that plans no shards names none.
+shardRefData :: ShardRef -> Series
+shardRefData = \case
+    WholeDiff -> mempty
+    Planned shard -> "shard" .= shardIdText shard
+
+shardRefAt :: Object -> Parser ShardRef
+shardRefAt obj = maybe WholeDiff Planned <$> (obj .:? "shard" >>= traverse shardIdNamed)
+
+{- | A finding an earlier round posted carries the @posted@ round and no
+@shard@: a finding without the key, as every one logged before it was,
+was raised this round.
+-}
+raisedInData :: RaisedIn -> Series
+raisedInData = \case
+    ThisRound shard -> shardRefData shard
+    PostedIn posted -> "posted" .= Review.roundNumber posted
+
+raisedInAt :: Object -> Parser RaisedIn
+raisedInAt obj =
+    obj .:? "posted" >>= \case
+        Nothing -> ThisRound <$> shardRefAt obj
+        Just n
+            | KeyMap.member "shard" obj ->
+                fail "a finding posted by an earlier round names no shard"
+            | otherwise -> PostedIn <$> roundOf n
+
+roundOf :: Natural -> Parser Review.Round
+roundOf n =
+    ijsonNatural n
+        >>= maybe (fail "a posted round counts from 1") pure . Review.roundFrom
+
+shardIdNamed :: Text -> Parser ShardId
+shardIdNamed = either (fail . Text.unpack) pure . newShardId
+
+pathNamed :: Text -> Parser Review.Path
+pathNamed = named "path, no space or colon" Review.parsePath
+
+{- | A file of the diff. Its @status@ is the union's discriminator, as
+@git diff --name-status@ names it: a rename or copy adds its @from@ path.
+-}
+diffFileEncoding :: DiffFile -> Encoding
+diffFileEncoding file =
+    pairs $
+        "path" .= Review.pathText file.path
+            <> "status" .= changeCaseText (changeCase file.change)
+            <> case file.change of
+                Renamed from -> "from" .= Review.pathText from
+                Copied from -> "from" .= Review.pathText from
+                Added -> mempty
+                Modified -> mempty
+                Deleted -> mempty
+                TypeChanged -> mempty
+            <> "generated" .= file.generated
+            <> pair "hunks" (list hunkEncoding file.hunks)
+
+diffFileOf :: Value -> Parser DiffFile
+diffFileOf = withObject "diff file" $ \obj ->
+    DiffFile
+        <$> (obj .: "path" >>= pathNamed)
+        <*> ( obj .: "status" >>= named "file status" (parseByName changeCaseText) >>= \case
+                AddedCase -> pure Added
+                ModifiedCase -> pure Modified
+                DeletedCase -> pure Deleted
+                RenamedCase -> Renamed <$> (obj .: "from" >>= pathNamed)
+                CopiedCase -> Copied <$> (obj .: "from" >>= pathNamed)
+                TypeChangedCase -> pure TypeChanged
+            )
+        <*> obj .: "generated"
+        <*> (obj .: "hunks" >>= traverse hunkOf)
+
+hunkEncoding :: Hunk -> Encoding
+hunkEncoding hunk = pairs ("start" .= hunk.start <> "count" .= hunk.count)
+
+hunkOf :: Value -> Parser Hunk
+hunkOf = withObject "hunk" $ \obj ->
+    Hunk <$> (obj .: "start" >>= ijsonNatural) <*> (obj .: "count" >>= ijsonNatural)
 
 sliceIdAt :: Object -> Parser SliceId
 sliceIdAt obj = obj .: "slice" >>= sliceIdNamed

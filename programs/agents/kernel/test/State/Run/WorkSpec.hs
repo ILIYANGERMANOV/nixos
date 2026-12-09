@@ -296,6 +296,34 @@ spec = describe "State.Run.Work" $ do
                 , [first SpanGraph . halt spanItems 1, dropSpan spanItems 1]
                 ]
                 `shouldBe` [Left (Unstopped 1), Right []]
+
+    describe "a kind released on done or drop" $ do
+        let freed = spanItems {releases = OnDoneOrDrop}
+            readyIn kind steps = map (.id) . ready kind [] <$> foldM (&) planned steps
+            onOne kind = [grow kind Low 1 (Item 1 []), grow kind Low 1 (Item 2 [1])]
+        it "takes a drop of a node another waits on, and frees it" $
+            map
+                (\kind -> readyIn kind (onOne kind <> [dropSpan kind 1]))
+                [spanItems, freed]
+                `shouldBe` [Left (SpanGraph (Needed 1 (2 :| []))), Right [2]]
+        it "frees a node waiting on one whose worker completed, with no status recorded" $
+            map
+                ( \kind ->
+                    readyIn
+                        kind
+                        ( onOne kind
+                            <> [sent kind Low 1 (Revision 1), ended kind 1 (Revision 1) Completed]
+                        )
+                )
+                [spanItems, freed]
+                `shouldBe` [Right [], Right [2]]
+        it "keeps a node waiting on one whose worker failed" $
+            readyIn
+                freed
+                ( onOne freed
+                    <> [sent freed Low 1 (Revision 1), ended freed 1 (Revision 1) Failed]
+                )
+                `shouldBe` Right [1]
   where
     applied = foldl (\graph change -> graph >>= operated change) (Right planned)
     added node deps = Edit (Add 1 (Item node deps))
@@ -329,7 +357,13 @@ short run of spawns spends them.
 -}
 spanItems :: Kind AsSpan Int Item Status
 spanItems =
-    (itemsAs AsSpan {successors = PerFuel 1 2 3, perPlan = PerFuel 2 3 4})
+    ( itemsAs
+        AsSpan
+            { successors = PerFuel 1 2 3
+            , perPlan = PerFuel 2 3 4
+            , inFlight = Unbounded
+            }
+    )
         { retries = PerFuel 0 1 2
         }
 
@@ -357,6 +391,7 @@ itemsAs runsAs =
             Shelved -> False
             Reworking -> False
             Pending -> False
+        , releases = OnDone
         , seed = []
         , retries = always 1
         }

@@ -13,10 +13,16 @@ The envelope, one JSON object. Ids are OpenCode's session ids:
     hook       before | after | message | command | idle
     sessionID  the session that called
     rootID     its root session, the lead's: sessionID itself for the lead
-    agent      the calling session's agent name, null when not yet known
+    agent      the calling session's agent name, null when not yet known; the
+               lead's is the one its first message ran as, the lead's
+               `lead_role` on every event of the lead
     directory  OpenCode's instance directory
     before:    tool, args, callID      tool.execute.before's
                history                 the session's earlier bash commands, oldest first
+               model                   the {providerID, modelID} of the session's
+                                       newest model call, null when none yet
+               agentModels             {agent name: provider/model}, each agent's
+                                       configured model, as the config hook saw them
     after:     tool, args, callID      tool.execute.after's
                output                  its {title, output, metadata}
                tokens                  the `tokens` of the session's last model
@@ -29,6 +35,8 @@ The envelope, one JSON object. Ids are OpenCode's session ids:
                                        chat.message this OpenCode process saw
                created                 whether this process saw session.created
                parts                   chat.message's parts
+               model                   the {providerID, modelID} the message asks
+                                       for, its `message.model`; null when none
                agents                  {sessionID: agent name}, every session seen
                running
                spent
@@ -51,6 +59,12 @@ tool call made it. Its `agentStop` names no `final_message`: the last reply
 is the hand-back already. The session is the root's, so a child's bindings sit beside its lead's;
 the child is the agent, named by its own session id.
 
+A lead's sessionStart names the model its first message asks for. A spawn's
+beforeTool names the model its child runs on as `input.model`, as Claude
+Code's `Agent` call does, with its provider: the agent's configured model,
+else the spawner's own, as the task tool picks it. That model is the
+adapter's, never the agent's argument: a rewrite hands it back to no one.
+
 Input it cannot read exits 1 with the error on stderr: the plugin lets the call
 go on. A hook's own failure is the dispatcher's, and becomes context.
 """
@@ -72,6 +86,7 @@ from agent_hook import (
     AgentStop,
     Allow,
     BeforeTool,
+    Caller,
     CallId,
     ContextSize,
     Deny,
@@ -80,14 +95,19 @@ from agent_hook import (
     Json,
     JsonObject,
     Manifest,
+    Model,
+    ModelId,
     Note,
     PromptExpansion,
+    ProviderName,
     Role,
+    Root,
     SessionEnded,
     SessionId,
     SessionStart,
     SkillName,
     Source,
+    Spawned,
     Tool,
     Usage,
     Verdict,
@@ -126,6 +146,10 @@ NEUTRAL_KEYS: Mapping[Tool, Mapping[str, str]] = {
     Tool.SKILL: {"name": "skill"},
     Tool.DELEGATE: {"background": "run_in_background"},
 }
+
+# The keys the adapter adds to a tool's neutral input, which OpenCode's tool
+# takes no argument for: a hook's rewrite hands them back to no one.
+ADDED_KEYS: Mapping[Tool, frozenset[str]] = {Tool.DELEGATE: frozenset({"model"})}
 
 HARNESS = Harness("opencode")
 
@@ -221,7 +245,7 @@ def table_tools(entry: Json) -> list[Json]:
 def parse_opencode(payload: Json, tools: ToolNames) -> Asked:
     match payload:
         case {"directory": str(directory)}:
-            session, agent = parse_caller(payload)
+            session, caller = parse_caller(payload)
             cwd = Path(directory)
         case _:
             raise ValueError("the envelope is no object with a directory")
@@ -232,12 +256,15 @@ def parse_opencode(payload: Json, tools: ToolNames) -> Asked:
             "args": dict() as args,
             "callID": str(call),
             "history": list() as history,
+            "model": model,
+            "agentModels": dict() as agent_models,
         }:
             tool = vendor_free(tools, name)
-            return BeforeTool(
+            spawner = model_ref(model)
+            called = BeforeTool(
                 session,
                 tool_cwd(cwd, tool, args),
-                agent,
+                caller,
                 tool,
                 neutral_input(tool, args),
                 tuple(as_str(command) for command in history)
@@ -245,6 +272,10 @@ def parse_opencode(payload: Json, tools: ToolNames) -> Asked:
                 else (),
                 harness=HARNESS,
                 call=CallId(call),
+            )
+            return with_model(
+                called,
+                spawned_model(tool, args.get("subagent_type"), agent_models, spawner),
             )
         case {
             "hook": "after",
@@ -260,7 +291,7 @@ def parse_opencode(payload: Json, tools: ToolNames) -> Asked:
             ran = AfterTool(
                 session,
                 tool_cwd(cwd, tool, args),
-                agent,
+                caller,
                 tool,
                 neutral_input(tool, args),
                 output,
@@ -274,12 +305,16 @@ def parse_opencode(payload: Json, tools: ToolNames) -> Asked:
             "first": bool(first),
             "created": bool(created),
             "parts": list() as parts,
+            "model": model,
             "agents": dict() as agents,
             "running": list() as running,
             "spent": dict() as spent,
         }:
             still = running_ids(running)
-            return started(session, cwd, agent, first=first, created=created) + tuple(
+            asked = model_ref(model)
+            return started(
+                session, cwd, caller, asked, first=first, created=created
+            ) + tuple(
                 event
                 for result in background_results(parts)
                 for event in task_ended(
@@ -296,11 +331,16 @@ def parse_opencode(payload: Json, tools: ToolNames) -> Asked:
             # unknown here, so no goal is captured from them.
             return (
                 PromptExpansion(
-                    session, cwd, agent, SkillName(command), None, harness=HARNESS
+                    session,
+                    cwd,
+                    caller,
+                    SkillName(command),
+                    None,
+                    harness=HARNESS,
                 ),
             )
         case {"hook": "idle", "running": list() as running}:
-            return idled(session, cwd, agent, running_ids(running))
+            return idled(session, cwd, caller, running_ids(running))
         case _:
             raise ValueError(
                 "not a before, after, message, command or idle envelope with its fields"
@@ -331,16 +371,22 @@ def tool_ran(
             return (ran,)
 
 
-def parse_caller(payload: JsonObject) -> tuple[SessionId, Agent | None]:
-    """The neutral session is the root's; the lead is no agent, and a child is
-    the agent its own session id names, of the role its agent name gives."""
+def parse_caller(payload: JsonObject) -> tuple[SessionId, Caller]:
+    """The neutral session is the root's. The lead is the root, of the agent
+    it runs as from its first message on (`opencode run --agent`, else the
+    default one); a child is the agent its own session id names, of the role
+    its agent name gives."""
     match payload:
+        case {"sessionID": str(own), "rootID": str(root), "agent": str(role)} if (
+            own == root
+        ):
+            return SessionId(root), Root(Role(role))
         case {"sessionID": str(own), "rootID": str(root)} if own == root:
-            return SessionId(root), None
+            return SessionId(root), Root(None)
         case {"sessionID": str(own), "rootID": str(root), "agent": str(role)}:
-            return SessionId(root), Agent(AgentId(own), Role(role))
+            return SessionId(root), Spawned(Agent(AgentId(own), Role(role)))
         case {"sessionID": str(own), "rootID": str(root), "agent": None}:
-            return SessionId(root), Agent(AgentId(own), None)
+            return SessionId(root), Spawned(Agent(AgentId(own), None))
         case _:
             raise ValueError("the envelope names no sessionID, rootID and agent")
 
@@ -405,37 +451,86 @@ def optional_role(agent: Json) -> Role | None:
             return None
 
 
-def started(
+def spawned_model(
+    tool: Tool, subagent_type: Json, agent_models: JsonObject, spawner: Model | None
+) -> Model | None:
+    """The model a spawn's child runs on, as OpenCode 1.19.6's task tool
+    picks it (tool/task.ts): its agent's configured model, else the spawner's.
+    None for any other tool."""
+    match tool, subagent_type:
+        case Tool.DELEGATE, str(role):
+            configured = model_ref(agent_models.get(role))
+            return spawner if configured is None else configured
+        case _:
+            return None
+
+
+def with_model(called: BeforeTool, model: Model | None) -> BeforeTool:
+    match model:
+        case None:
+            return called
+        case Model(name=name, provider=provider):
+            return replace(
+                called, input=called.input | {"model": name}, provider=provider
+            )
+
+
+def model_ref(ref: Json) -> Model | None:
+    """A model as OpenCode names it: a message's {providerID, modelID}, or
+    config's `provider/model`. That splits at its first `/`, as OpenCode
+    1.19.6's parseModel does (provider/provider.ts), so a model id may hold
+    one: openrouter's `openrouter/anthropic/claude-x`. A later OpenCode that
+    also cuts a `#variant` off must be followed here."""
+    match ref:
+        case None:
+            return None
+        case {"providerID": str(provider), "modelID": str(name)}:
+            return Model(ModelId(name), ProviderName(provider))
+        case str():
+            match ref.partition("/"):
+                case str(provider), "/", str(name) if provider and name:
+                    return Model(ModelId(name), ProviderName(provider))
+                case _:
+                    raise ValueError(f"model {ref!r} is not provider/model")
+        case _:
+            raise ValueError(f"not a model: {ref!r}")
+
+
+def started(  # noqa: PLR0913 - each a fact of the message that starts it
     session: SessionId,
     cwd: Path,
-    agent: Agent | None,
+    caller: Caller,
+    model: Model | None,
     *,
     first: bool,
     created: bool,
 ) -> tuple[Event, ...]:
     """A session's first message starts it: the lead's session, or a child. A
     lead this process did not see created was resumed. OpenCode has no hook
-    after a compaction, so no start is a compact one. Its hooks name neither the
-    session's transcript nor the model it asked for."""
-    match first, agent:
+    after a compaction, so no start is a compact one. Its hooks name no
+    transcript."""
+    match first, caller:
         case False, _:
             return ()
-        case True, None:
+        case True, Root():
             source = Source.STARTUP if created else Source.RESUME
-            return (SessionStart(session, cwd, None, source, HARNESS, None, None),)
-        case True, Agent():
+            return (SessionStart(session, cwd, caller, source, HARNESS, None, model),)
+        case True, Spawned(agent=agent):
             return (AgentStart(session, cwd, agent, harness=HARNESS),)
 
 
 def idled(
-    session: SessionId, cwd: Path, agent: Agent | None, running: tuple[AgentId, ...]
+    session: SessionId,
+    cwd: Path,
+    caller: Caller,
+    running: tuple[AgentId, ...],
 ) -> tuple[Event, ...]:
     """Only the lead going idle is a stop: a child stops when its result
     reaches its parent (task_ended)."""
-    match agent:
-        case None:
-            return (AgentStop(session, cwd, None, running, harness=HARNESS),)
-        case Agent():
+    match caller:
+        case Root():
+            return (AgentStop(session, cwd, caller, running, harness=HARNESS),)
+        case Spawned():
             return ()
 
 
@@ -556,26 +651,26 @@ def task_ended(  # noqa: PLR0913 - each a fact of the envelope its events carry
         case Running():
             return ()
         case Completed(child=child, text=text):
-            agent = Agent(child, role)
+            caller = Spawned(Agent(child, role))
             usage = spent_usage(spent, child)
             return (
                 BeforeTool(
                     session,
                     cwd,
-                    agent,
+                    caller,
                     Tool.HANDBACK,
                     {"message": text},
                     harness=HARNESS,
                     usage=usage,
                 ),
-                AgentStop(session, cwd, agent, still, harness=HARNESS, usage=usage),
+                AgentStop(session, cwd, caller, still, harness=HARNESS, usage=usage),
             )
         case Failed(child=child):
             return (
                 AgentStop(
                     session,
                     cwd,
-                    Agent(child, role),
+                    Spawned(Agent(child, role)),
                     still,
                     harness=HARNESS,
                     usage=spent_usage(spent, child),
@@ -593,11 +688,16 @@ def verdict_to_opencode(verdict: Verdict, tool: Tool) -> JsonObject:
         case Deny(reason=reason, context=context):
             return {"deny": reason if context is None else f"{reason}\n\n{context}"}
         case Allow(context=context, updated_input=updated):
-            back = {neutral: key for key, neutral in NEUTRAL_KEYS.get(tool, {}).items()}
             rewrite: JsonObject = (
-                {} if updated is None else {"args": renamed(updated, back)}
+                {} if updated is None else {"args": opencode_args(updated, tool)}
             )
             return rewrite | note_to_opencode(Note(context))
+
+
+def opencode_args(updated: JsonObject, tool: Tool) -> JsonObject:
+    back = {neutral: key for key, neutral in NEUTRAL_KEYS.get(tool, {}).items()}
+    added = ADDED_KEYS.get(tool, frozenset())
+    return renamed({k: v for k, v in updated.items() if k not in added}, back)
 
 
 def note_to_opencode(note: Note) -> JsonObject:

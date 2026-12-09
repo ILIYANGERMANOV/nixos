@@ -29,9 +29,14 @@ module State.Run.Event (
     Session (..),
     Harness (..),
     parseHarness,
+    Model (..),
+    namedModel,
+    Provider (..),
     SpanId (..),
     SpanStart (..),
     SpanEnding (..),
+    Told (..),
+    toldWord,
     TokenWord (..),
     Usage (..),
     unreported,
@@ -128,7 +133,10 @@ import State.Category.Flow (ScopePath, qualifyEvent)
 import State.Category.Step (EventName, Outcome, StateName (..))
 import State.FlowName (LedFlow (..))
 import State.Requirement qualified as Requirement
-import State.Review.Reviewer (Reviewer, ReviewerId)
+import State.Review.Finding qualified as Review
+import State.Review.Log qualified as Log
+import State.Review.Reviewer (ReviewerId)
+import State.Review.Slot (Placed, Slot)
 import State.Role (AgentRole (..), FlowName (..), roleText)
 import State.Run.Ask (
     Above,
@@ -153,6 +161,7 @@ import State.Run.Id (
     Digest (..),
     EventId (..),
     RunId,
+    ShardId,
     SliceId,
     SpanId (..),
     TaskId (..),
@@ -399,16 +408,37 @@ data Event
       RequirementDropped Requirement.RequirementId
     | -- | The user's feedback, its sentiment and words (@state feedback@): logged only, the fold ignores it.
       FedBack Sentiment NonBlank
-    | {- | A reviewer joins the review's plan: a locked one the kernel's rule
-      seeded, or a requirement group's.
+    | {- | A reviewer joins the review's plan on a shard: a locked one the
+      kernel's rule seeded, or a requirement group's.
       -}
-      ReviewerPlanted Reviewer
-    | -- | A group's reviewer leaves the plan: a tombstone, its id never used again.
-      ReviewerDropped ReviewerId
-    | {- | The lead recorded a reviewer's worker by hand (@state reviewer
+      ReviewerPlanted Placed
+    | -- | A group's reviewer's slot leaves the plan: a tombstone, its id never used again.
+      ReviewerDropped Slot
+    | {- | The lead recorded a slot's worker by hand (@state reviewer
       spawned@, @state handback reviewer --reviewer@): a hook missed it.
       -}
-      ReviewerMoved ReviewerId ReviewerMove
+      ReviewerMoved Slot ReviewerMove
+    | -- | A source the review's reviewers read: gathered by this run, or inherited.
+      ReviewGathered Log.SourceOrigin Log.Source
+    | -- | A shard joins the review's plan: the same shard again is a no-op.
+      ShardPlanned Log.Shard
+    | {- | A shard leaves the review's plan before its reviewers are planted
+      (@state shard drop@): dropping one the plan lacks is a no-op.
+      -}
+      ShardDropped ShardId
+    | -- | A reviewer read a file of the diff, in its shard.
+      FileReviewed ReviewerId Log.ShardRef Review.Path
+    | {- | A finding raised by a reviewer in its shard, or posted by an
+      earlier round: the same again is a no-op, another under its id is
+      refused.
+      -}
+      FindingRaised Log.RaisedIn (Review.Finding Review.FindingId)
+    | -- | The lead's call on a raised finding from here on: the latest wins.
+      FindingTriaged Review.FindingId Review.Decision
+    | {- | A reviewer's judgement of a requirement in its slot, and its
+      reason: the latest per requirement wins.
+      -}
+      RequirementJudged Slot Requirement.RequirementId Judgement NonBlank
     | -- | What the harness saw, logged only: the fold takes it as a no-op ("State.Run.Observation").
       Observed Observation
     | -- | A step of a self-resume, logged only: the fold takes it as a no-op ("State.Run.SelfResume").
@@ -478,7 +508,7 @@ data Session = Session
     -}
     , trigger :: Trigger
     -- ^ Why the session started on this run. Not @source@: an envelope's is who wrote it.
-    , model :: Maybe Text
+    , model :: Maybe Model
     -- ^ The model the harness asked for, when the hook names it.
     }
     deriving stock (Eq, Show)
@@ -489,6 +519,30 @@ newtype Harness = Harness Text
 
 parseHarness :: Text -> Maybe Harness
 parseHarness raw = if Text.null raw then Nothing else Just (Harness raw)
+
+{- | A model a request names, as OpenTelemetry's GenAI conventions do
+(<https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/client-invoke-agent.md>):
+@name@ is its provider's own id of it (@gen_ai.request.model@), never
+@provider/model@, and its provider (@gen_ai.provider.name@) is none when the
+harness does not tell it. A provider names no model alone.
+-}
+data Model = Model {name :: Text, provider :: Maybe Provider}
+    deriving stock (Eq, Show)
+
+{- | The model a request names and its provider, each none when unknown.
+Refused, as the provider alone, when it names a provider and no model.
+-}
+namedModel :: Maybe Text -> Maybe Provider -> Either Provider (Maybe Model)
+namedModel name provider = case (name, provider) of
+    (Just named, _) -> Right (Just (Model named provider))
+    (Nothing, Nothing) -> Right Nothing
+    (Nothing, Just alone) -> Left alone
+
+{- | A provider as the harness names it, such as @anthropic@: open, as the
+kernel maps no harness's ids to OpenTelemetry's well-known values.
+-}
+newtype Provider = Provider Text
+    deriving stock (Eq, Show)
 
 {- | A subagent as its spawn saw it: its role and that role's family, its
 harness, its brief in full, the span of the agent that spawned it, and the
@@ -503,7 +557,7 @@ data SpanStart = SpanStart
     , brief :: Text
     , parent :: Maybe SpanId
     -- ^ None when the run's lead spawned it, which has no span.
-    , model :: Maybe Text
+    , model :: Maybe Model
     -- ^ The model the spawn named, when it named one.
     }
     deriving stock (Eq, Show)
@@ -515,8 +569,25 @@ agent that stopped with no hand-back but with a closing message ends on
 that message: no hand-back still, so no step moves on it, but a real
 hand-back that follows replaces it ('State.Run.Fold.endSpan').
 -}
-data SpanEnding = WithHandback TokenWord Text | NoHandback | FinalMessage Text
+data SpanEnding = WithHandback Told Text | NoHandback | FinalMessage Text
     deriving stock (Eq, Show)
+
+{- | What a hand-back's end event tells of it: the token its line 1 opened
+with; that token for a reviewer's hand-back the kernel took without the
+finding bullets it could not read, each kept as written; or the kernel's
+rejection of a reviewer's hand-back it could not take (a malformed block,
+or events the log refused), with the reason. A rejection counts as
+@FAILED@, so a retry may follow.
+-}
+data Told = Told TokenWord | Trimmed TokenWord (NonEmpty Text) | Rejected NonBlank
+    deriving stock (Eq, Show)
+
+-- | The token the hand-back counts as: a rejected one failed.
+toldWord :: Told -> TokenWord
+toldWord = \case
+    Told word -> word
+    Trimmed word _ -> word
+    Rejected _ -> FailedWord
 
 -- | The word a hand-back's line 1 opens with, one per hand-back token.
 data TokenWord = ReadyWord | NeedsDecisionWord | AwaitWord | BlockedWord | FailedWord
@@ -631,8 +702,11 @@ brief never changes.
 data ReviewerMove
     = -- | A worker was sent to the reviewer.
       ReviewerSent
-    | -- | The reviewer's worker handed back, its line 1 opening with this token.
-      ReviewerHandedBack TokenWord
+    | {- | The reviewer's worker handed back, as its line 1 told or as the
+      kernel rejected it, and the whole text as given. The text is absent
+      only on events logged before the kernel kept it.
+      -}
+      ReviewerHandedBack Told (Maybe Text)
     deriving stock (Eq, Show)
 
 -- | How a slice's worker handed back its brief's version.
@@ -752,6 +826,13 @@ labelsOf = \case
     ReviewerPlanted {} -> mempty
     ReviewerDropped {} -> mempty
     ReviewerMoved {} -> mempty
+    ReviewGathered {} -> mempty
+    ShardPlanned {} -> mempty
+    ShardDropped {} -> mempty
+    FileReviewed {} -> mempty
+    FindingRaised {} -> mempty
+    FindingTriaged {} -> mempty
+    RequirementJudged {} -> mempty
     Observed _ -> mempty
     SelfResumed _ -> mempty
 
@@ -817,6 +898,13 @@ isObservation = \case
     ReviewerPlanted {} -> False
     ReviewerDropped {} -> False
     ReviewerMoved {} -> False
+    ReviewGathered {} -> False
+    ShardPlanned {} -> False
+    ShardDropped {} -> False
+    FileReviewed {} -> False
+    FindingRaised {} -> False
+    FindingTriaged {} -> False
+    RequirementJudged {} -> False
     SelfResumed {} -> False
 
 -- | What an instruction sets: the run's goal, its scope, a rule to keep, or a permission.

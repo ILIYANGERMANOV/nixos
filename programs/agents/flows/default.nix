@@ -130,6 +130,6 @@ let
     pkgs.writeText "flows-check" "";
 in
 {
-  inherit table check;
+  inherit table check leads;
   steps = pkgs.writeText "steps.json" (builtins.toJSON table.steps);
 }

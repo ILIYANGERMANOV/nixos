@@ -6,12 +6,13 @@ from typing import Literal
 
 import bash_commands
 import pytest
-from agent_hook import Agent, JsonObject, Tool
+from agent_hook import Agent, Caller, JsonObject, Spawned, Tool
 from guard_harness import (
     ALLOWED,
     BLOCKED,
     BROKEN_SHFMT,
     FAIL_OPEN_CASES,
+    LEAD,
     SUBAGENT,
     BrokenShfmt,
     Case,
@@ -286,11 +287,11 @@ BACKGROUND_CASES: list[Case[str]] = [
 
 # Who calls: the lead, a subagent that read the checks and a run once already,
 # or one that has not.
-type Caller = Literal["lead", "polled", "fresh"]
+type Who = Literal["lead", "polled", "fresh"]
 # A subagent's wait on CI that needs no `sleep` to be one.
 POLL = "for i in 1 2 3; do gh pr checks 7; done"
 
-AGENT_CASES: list[Case[tuple[Caller, str, bool]]] = [
+AGENT_CASES: list[Case[tuple[Who, str, bool]]] = [
     (
         BLOCKED,
         "a repeated read in a substitution is blocked",
@@ -538,15 +539,15 @@ AGENT_CASES: list[Case[tuple[Caller, str, bool]]] = [
 ]
 
 
-SPAWN_CASES: list[Case[tuple[Agent | None, bool]]] = [
+SPAWN_CASES: list[Case[tuple[Caller, bool]]] = [
     (BLOCKED, "a subagent's background spawn is blocked", (SUBAGENT, True)),
     (
         BLOCKED,
         "a background spawn by a subagent with no id is blocked",
-        (Agent(None, None), True),
+        (Spawned(Agent(None, None)), True),
     ),
     (ALLOWED, "a subagent's foreground spawn is allowed", (SUBAGENT, False)),
-    (ALLOWED, "the lead's background spawn is allowed", (None, True)),
+    (ALLOWED, "the lead's background spawn is allowed", (LEAD, True)),
 ]
 
 
@@ -561,32 +562,34 @@ def test_background_call(want: Decision, given: str) -> None:
 
 
 @guard_cases(AGENT_CASES)
-def test_agent_call(want: Decision, given: tuple[Caller, str, bool]) -> None:
-    caller, command, background = given
+def test_agent_call(want: Decision, given: tuple[Who, str, bool]) -> None:
+    who, command, background = given
 
-    verdict = judge([GUARD], call_by(caller, command, background=background))
+    verdict = judge([GUARD], call_by(who, command, background=background))
 
     assert decision(verdict) == want
 
 
 @guard_cases(SPAWN_CASES)
-def test_spawn(want: Decision, given: tuple[Agent | None, bool]) -> None:
-    agent, background = given
+def test_spawn(want: Decision, given: tuple[Caller, bool]) -> None:
+    caller, background = given
 
-    verdict = judge([GUARD], spawn_event(agent, background=background))
+    verdict = judge([GUARD], spawn_event(caller, background=background))
 
     assert decision(verdict) == want
 
 
 def test_a_subagent_spawn_with_no_background_key_is_blocked() -> None:
-    event = tool_event(Tool.DELEGATE, {"prompt": "brief"}, agent=SUBAGENT)
+    event = tool_event(Tool.DELEGATE, {"prompt": "brief"}, caller=SUBAGENT)
 
     assert decision(judge([GUARD], event)) == BLOCKED
 
 
 def test_a_subagent_spawn_with_the_string_false_is_blocked() -> None:
     event = tool_event(
-        Tool.DELEGATE, {"prompt": "brief", "run_in_background": "false"}, agent=SUBAGENT
+        Tool.DELEGATE,
+        {"prompt": "brief", "run_in_background": "false"},
+        caller=SUBAGENT,
     )
 
     assert decision(judge([GUARD], event)) == BLOCKED
@@ -594,18 +597,18 @@ def test_a_subagent_spawn_with_the_string_false_is_blocked() -> None:
 
 @settings(deadline=None, max_examples=40)  # Each example runs the guard.
 @given(
-    st.sampled_from([None, SUBAGENT]),
+    st.sampled_from([LEAD, SUBAGENT]),
     st.dictionaries(st.just("run_in_background"), json_values, max_size=1),
 )
 def test_only_a_boolean_false_lets_a_subagent_spawn(
-    agent: Agent | None, background: JsonObject
+    caller: Caller, background: JsonObject
 ) -> None:
     """`background` holds the key or is empty, for a call that omits it."""
-    allowed = agent is None or background.get("run_in_background") is False
+    allowed = caller == LEAD or background.get("run_in_background") is False
 
     verdict = judge(
         [GUARD],
-        tool_event(Tool.DELEGATE, {"prompt": "brief"} | background, agent=agent),
+        tool_event(Tool.DELEGATE, {"prompt": "brief"} | background, caller=caller),
     )
 
     assert decision(verdict) == (ALLOWED if allowed else BLOCKED)
@@ -637,13 +640,13 @@ def test_raw_input(want: Decision, given: str) -> None:
 )
 def test_an_earlier_status_read_counts_among_other_commands(earlier: str) -> None:
     history = ["ls", earlier, "git status"]
-    event = shell_event("gh run view 12", agent=SUBAGENT, history=history)
+    event = shell_event("gh run view 12", caller=SUBAGENT, history=history)
 
     assert decision(judge([GUARD], event)) == BLOCKED
 
 
 def test_a_subagent_with_no_id_never_waits_on_ci() -> None:
-    event = shell_event("gh pr checks 7 --watch", agent=Agent(None, None))
+    event = shell_event("gh pr checks 7 --watch", caller=Spawned(Agent(None, None)))
 
     assert decision(judge([GUARD], event)) == BLOCKED
 
@@ -691,21 +694,21 @@ def test_a_polling_loop_says_a_subagent_never_waits_on_ci() -> None:
     assert "never waits on CI" in told
 
 
-def call_by(caller: Caller, command: str, *, background: bool = False) -> str:
-    """A shell call by `caller`, whose history holds one read of PR 7's checks
+def call_by(who: Who, command: str, *, background: bool = False) -> str:
+    """A shell call by `who`, whose history holds one read of PR 7's checks
     and one of run 12 unless it is `fresh`."""
     read_once = ["gh pr checks 7", "gh run view 12"]
-    match caller:
+    match who:
         case "lead":
-            agent, history = None, read_once
+            caller, history = LEAD, read_once
         case "polled":
-            agent, history = SUBAGENT, read_once
+            caller, history = SUBAGENT, read_once
         case "fresh":
-            agent, history = SUBAGENT, []
-    return shell_event(command, background=background, agent=agent, history=history)
+            caller, history = SUBAGENT, []
+    return shell_event(command, background=background, caller=caller, history=history)
 
 
-def spawn_event(agent: Agent | None, *, background: bool) -> str:
-    """A delegate call by `agent`, the lead for None."""
+def spawn_event(caller: Caller, *, background: bool) -> str:
+    """A delegate call by `caller`."""
     tool_input: JsonObject = {"prompt": "brief", "run_in_background": background}
-    return tool_event(Tool.DELEGATE, tool_input, agent=agent)
+    return tool_event(Tool.DELEGATE, tool_input, caller=caller)

@@ -15,7 +15,7 @@ the bar and report what breaks it.
 - Your prompt: the review directory `$D` with the diff to read, and what
   to check, such as a set of requirements or a file group.
 - The bar in your instructions says what counts as a finding and the shape
-  of each finding block.
+  of your hand-back.
 - The code your part reaches: the changed functions, their callers one hop
   out and the tests that pin them.
 
@@ -25,7 +25,7 @@ the bar and report what breaks it.
 <example>
 The fixes touch 14 files. The lead gives you requirements R3 and R4 and the
 `api/` hunks. R3 holds; R4 "retries are idempotent" breaks, since the fix
-writes the row before checking its key. You return a major finding at
+writes the row before checking its key. You return a Major finding at
 `api/retry.ts:57` with the double-delivery input.
 </example>
 <example>
@@ -35,8 +35,8 @@ the cart's total instead.
 </example>
 <example>
 The fixes add 400 lines. The lead gives you the `export/` hunks. You read
-them against their callers and find nothing the bar counts. You return
-`NONE`.
+them against their callers and find nothing the bar counts. Your
+`## Findings` says `none`.
 </example>
 </examples>
 
@@ -51,12 +51,5 @@ them against their callers and find nothing the bar counts. You return
 
 ## Output
 
-Line 1 is the bar's `READY`. Then one verdict line per requirement your
-prompt names, in a `requirement-reviewer`'s shape, so the lead records each
-as `R<n>`:
-
-```
-verdict  met | not met | unverified  R<n>: examined <files and cases, 15 words max>
-```
-
-Then the bar's finding blocks, or `NONE`.
+The bar's Return: line 1 `READY`, then its block, with a verdict under
+`## Requirements` for each requirement your prompt names.

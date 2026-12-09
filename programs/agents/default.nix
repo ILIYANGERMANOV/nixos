@@ -297,7 +297,7 @@ let
   # `state` and `state-hook`: the flows' event log, advice and hooks (the
   # kernel), on PATH beside `ctx`.
   state = import ./kernel {
-    inherit pkgs haskell;
+    inherit pkgs haskell ctx;
     inherit (flows) steps;
     roles = pkgs.writeText "roles.json" (builtins.toJSON families);
     vocabulary = ./hooks/vocabulary.json;
@@ -408,6 +408,9 @@ in
   # The subagent roles, by name, as records. Each agent program renders them its
   # own way.
   inherit roles;
+  # Each flow by its wire name, and the role that leads it. Not every lead is a
+  # role: `10x` and `architect` have no record in `roles`.
+  inherit (flows) leads;
 
   # What one setup places under $HOME, target path -> store path, combined
   # only through this fold: two sources for one target throw. See
@@ -503,6 +506,21 @@ in
       path = vale-house.check;
     }
     {
+      # The posted review's goldens pass the house style. `failglob`: vale
+      # lints a missing path as literal text and passes.
+      name = "review-goldens";
+      path =
+        pkgs.runCommand "review-goldens"
+          {
+            nativeBuildInputs = [ vale-house ];
+          }
+          ''
+            shopt -s failglob
+            vale-house ${./kernel/test/golden/review}/*.md
+            touch "$out"
+          '';
+    }
+    {
       name = "derived-roles";
       path = deriveLib.check {
         inherit (flows) table;
@@ -518,6 +536,7 @@ in
         tenX = ./skills/custom/10x-engineer;
         architect = ./skills/custom/architect;
         agent = ./instructions/agent.md;
+        bar = ./roles/shared/bar.md;
         flows = ../../docs/harness/FLOWS.md;
       };
     }

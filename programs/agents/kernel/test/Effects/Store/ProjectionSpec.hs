@@ -48,6 +48,7 @@ import Data.Projection.Questions (
     userNeedInsert,
  )
 import Data.Projection.Registry qualified as Registry
+import Data.Projection.Review (fileReviewedInsert, findingInsert)
 import Data.Projection.Runs (
     LoopRoundRow (..),
     ProblemKind,
@@ -86,6 +87,7 @@ import Database.SQLite.Simple (
     Only (..),
     SQLError (..),
     execute_,
+    query,
     query_,
  )
 import Database.SQLite.Simple qualified as SQLite
@@ -103,7 +105,9 @@ import Effects.Store.Fixtures (
  )
 import Effects.Store.Projected (Row, inserted, projectionRows)
 import Effects.Store.Projection (insert)
-import Hedgehog (assert, cover, evalIO, forAll, (===))
+import Hedgehog (Gen, assert, cover, evalIO, forAll, (===))
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
 import Numeric.Natural (Natural)
 import State.Artifact (
     Artifact (File),
@@ -113,6 +117,11 @@ import State.Artifact qualified as Artifact
 import State.Category.Fuel (Fuel (Balanced))
 import State.Category.Step (StateName (..))
 import State.Golden (golden)
+import State.Review.Finding qualified as Review
+import State.Review.FindingGen qualified as FindingGen
+import State.Review.Fixtures qualified as Review
+import State.Review.Log qualified as Log
+import State.Review.Reviewer (Lane (BlockersLane), ReviewerId (..))
 import State.Role (AgentRole (..), FlowName (TenXFlow), graphOf)
 import State.Run.Ask (
     Above (..),
@@ -147,12 +156,16 @@ import State.Run.Event (
         Asked,
         EpicMoved,
         FedBack,
+        FileReviewed,
+        FindingRaised,
+        FindingTriaged,
         Forwarded,
         HandedBack,
         Held,
         Overridden,
         QuestionParked,
         RuledOn,
+        ShardPlanned,
         Spawned,
         Started,
         TaskMoved,
@@ -161,6 +174,7 @@ import State.Run.Event (
     Handover (..),
     HandoverReason (Context),
     Harness (..),
+    Model (..),
     Need (..),
     Repo (..),
     RunId,
@@ -175,6 +189,7 @@ import State.Run.Event (
     TaskRef (..),
     TaskState (..),
     TokenWord (ReadyWord),
+    Told (..),
     Url (..),
     Usage (..),
     runIdText,
@@ -187,13 +202,17 @@ import State.Run.EventGen (
     bareGap,
     epicNamed,
     fuelSet,
+    genSplitRef,
     ijson,
     line,
     lineOf,
     listedOf,
     oneLine,
+    plannedShard,
     run,
     runId,
+    shardId,
+    splitPlan,
     start,
     started,
     stopgapKey,
@@ -373,6 +392,15 @@ spec = describe "Effects.Store.Projection" $ do
                 traverse_ (written . stopgapInsert) stopgapRows
                 for_ feedbackRows $ \row ->
                     execute_ conn "DELETE FROM feedback" >> written (feedbackInsert row)
+                for_ loggedFindings $ \logged ->
+                    execute_ conn "DELETE FROM findings" >> written (findingInsert run logged)
+                written
+                    ( fileReviewedInsert
+                        run
+                        (GroupId 1)
+                        (Log.Planned (shardId "api"))
+                        (Review.path "src/Main.hs")
+                    )
 
         it
             "spells each task state's status as the log's kind, and each epic's as its stage"
@@ -544,6 +572,62 @@ spec = describe "Effects.Store.Projection" $ do
                     projectionRows store.connection
                 stored `shouldBe` inserted (Registry.rows feedbackRun)
 
+    describe "a run's review" $ do
+        let viewed :: (SQLite.FromRow r) => SQLite.Query -> IO [r]
+            viewed sql = withSystemTempDirectory "state-store" $ \dir ->
+                opened dir shippedProjections $ \store -> do
+                    appendedAll store reviewRun
+                    query store.connection sql (Only (runIdText run))
+
+        it "v_coverage: one row per file a reviewer read, a file read twice once" $
+            viewed
+                "SELECT path, aspect, reviewer FROM v_coverage WHERE run_id = ? ORDER BY reviewer, path"
+                `shouldReturn` [ ("src/Main.hs" :: Text, "G1" :: Text, "G1" :: Text)
+                               , ("src/Lib.hs", "blockers", "blockers")
+                               , ("src/Main.hs", "blockers", "blockers")
+                               ]
+
+        it "v_coverage: the shard each file was read in" $
+            viewed
+                "SELECT reviewer, shard FROM v_coverage WHERE run_id = ? ORDER BY reviewer, path"
+                `shouldReturn` [ ("G1" :: Text, "api" :: Text)
+                               , ("blockers", "ui")
+                               , ("blockers", "ui")
+                               ]
+
+        it
+            "v_findings: each finding's reviewer and severity, and the triage severity of its latest call"
+            $ viewed
+                "SELECT finding_id, reviewer, severity, triage_severity FROM v_findings WHERE run_id = ? ORDER BY finding_id"
+                `shouldReturn` [ ("1.G1.1" :: Text, "G1" :: Text, "minor" :: Text, Nothing :: Maybe Text)
+                               , ("1.blockers.1", "blockers", "major", Just "blocker")
+                               , ("1.tests.1", "tests", "nit", Nothing)
+                               ]
+
+        it
+            "v_findings: a dropped finding's reason, an untriaged one's none, and where each sits"
+            $ viewed
+                "SELECT finding_id, path, line, decision, drop_reason FROM v_findings WHERE run_id = ? ORDER BY finding_id"
+                `shouldReturn` [
+                                   ( "1.G1.1" :: Text
+                                   , "src/Main.hs" :: Text
+                                   , Nothing :: Maybe Int
+                                   , Just ("dropped" :: Text)
+                                   , Just ("out_of_scope" :: Text)
+                                   )
+                               , ("1.blockers.1", "src/Main.hs", Just 3, Just "kept", Nothing)
+                               , ("1.tests.1", "src/Lib.hs", Nothing, Nothing, Nothing)
+                               ]
+
+        it "stores the rows the fold makes, and a rebuild makes them again" $
+            withSystemTempDirectory "state-store" $ \dir -> do
+                incremental <- opened dir shippedProjections $ \store -> do
+                    traverse_ (appended store) reviewRun
+                    projectionRows store.connection
+                incremental `shouldBe` inserted (Registry.rows reviewRun)
+                raw dir (`execute_` "DELETE FROM projection_versions")
+                rowsIn dir `shouldReturn` incremental
+
     describe "a run's context, gaps and spans" $ do
         let rowsOf table =
                 [ columns
@@ -568,7 +652,7 @@ spec = describe "Effects.Store.Projection" $ do
                            )
 
         it
-            "times a span from its start and end lines, its harness's agent and provider unknown (D7)"
+            "times a span from its start and end lines, its model and provider as told, its harness's agent unknown (D7)"
             $ columnsOf
                 "spans"
                 [ "id"
@@ -577,6 +661,7 @@ spec = describe "Effects.Store.Projection" $ do
                 , "ended_at"
                 , "status_code"
                 , "harness_agent_id"
+                , "request_model"
                 , "provider_name"
                 ]
                 `shouldBe` [
@@ -586,7 +671,8 @@ spec = describe "Effects.Store.Projection" $ do
                                , at' 7
                                , Just (SqlText "ok")
                                , Just SqlNull
-                               , Just SqlNull
+                               , Just (SqlText "deepseek-v4")
+                               , Just (SqlText "deepseek")
                                ]
                            ,
                                [ Just (SqlInteger 4)
@@ -595,6 +681,7 @@ spec = describe "Effects.Store.Projection" $ do
                                , at' 8
                                , Just (SqlText "error")
                                , Just SqlNull
+                               , Just (SqlText "deepseek-v4")
                                , Just SqlNull
                                ]
                            ]
@@ -660,6 +747,15 @@ spec = describe "Effects.Store.Projection" $ do
                 viewed "SELECT session_id, event_count, handover_count, harness FROM v_sessions"
                     `shouldReturn` [("s1" :: Text, 3 :: Int, 1 :: Int, Just ("claude-code" :: Text))]
 
+            it "v_sessions: the model its lead asked for and that model's provider" $
+                viewed "SELECT session_id, request_model, provider_name FROM v_sessions"
+                    `shouldReturn` [
+                                       ( "s1" :: Text
+                                       , Just ("claude-opus-5-5" :: Text)
+                                       , Just ("anthropic" :: Text)
+                                       )
+                                   ]
+
     modifyMaxSuccess (const 50) $ do
         it "keeps, after each append, the rows a full rebuild makes" . hedgehog $ do
             logged <- forAll (genAccepted >>= asking)
@@ -699,6 +795,74 @@ spec = describe "Effects.Store.Projection" $ do
                     appendedAll store logged
                     projectionRows store.connection
             stored === inserted rows
+
+        it
+            "stores a review's rows whatever the order and repeats of its lines, and a rebuild makes them again"
+            . hedgehog
+            $ do
+                events <- forAll genReview
+                let logged = numbered (started :| fuelSet Balanced : events)
+                cover
+                    5
+                    "a file read twice"
+                    (repeated [(r, s, p) | FileReviewed r s p <- events])
+                cover 5 "a finding raised twice" (repeated [f.id | FindingRaised _ f <- events])
+                cover
+                    5
+                    "a finding triaged twice"
+                    (repeated [fid | FindingTriaged fid _ <- events])
+                (incremental, rebuilt) <- evalIO . withSystemTempDirectory "state-store" $ \dir -> do
+                    incremental <- opened dir shippedProjections $ \store -> do
+                        traverse_ (appended store) logged
+                        projectionRows store.connection
+                    raw dir (`execute_` "DELETE FROM projection_versions")
+                    (incremental,) <$> rowsIn dir
+                incremental === inserted (Registry.rows logged)
+                rebuilt === incremental
+
+-- | Whether any item is there twice.
+repeated :: (Ord a) => [a] -> Bool
+repeated items = Set.size (Set.fromList items) < length items
+
+{- | A review's lines, each read and raise drawn from a few so some repeat, a
+finding's triages many or none, in any order: the whole diff or shards,
+every shard planned first, and a triage only after its finding's first
+raise, as the fold takes them.
+-}
+genReview :: Gen [Event]
+genReview = do
+    split <- Gen.enumBounded
+    reads' <-
+        Gen.list
+            (Range.linear 1 4)
+            ( FileReviewed
+                <$> FindingGen.genReviewerId
+                <*> genSplitRef split
+                <*> FindingGen.genPath
+            )
+    raises <-
+        Map.fromList
+            <$> Gen.list
+                (Range.linear 1 4)
+                ( (\raisedIn finding -> (finding.id, FindingRaised raisedIn finding))
+                    <$> Gen.choice
+                        [Log.ThisRound <$> genSplitRef split, Log.PostedIn <$> FindingGen.genRound]
+                    <*> FindingGen.genFinding FindingGen.genFindingId FindingGen.genLocation
+                )
+    let triage = FindingTriaged <$> Gen.element (Map.keys raises) <*> FindingGen.genDecision
+    (map ShardPlanned (splitPlan split) <>) . afterRaised
+        <$> Gen.list
+            (Range.linear 1 30)
+            (Gen.choice [Gen.element reads', Gen.element (Map.elems raises), triage])
+  where
+    afterRaised = go Set.empty
+    go raised = \case
+        [] -> []
+        event@(FindingRaised _ finding) : rest -> event : go (Set.insert finding.id raised) rest
+        event@(FindingTriaged fid _) : rest
+            | fid `Set.member` raised -> event : go raised rest
+            | otherwise -> go raised rest
+        event : rest -> event : go raised rest
 
 -- | Whether a row the log makes sets this column.
 anyColumn :: Text -> NonEmpty Envelope -> Bool
@@ -758,6 +922,68 @@ feedbackRun =
             : toSlice
                 <> [FedBack Positive (titled "a clean PR")]
         )
+
+{- | An engineer run's review: blockers reads two files in shard ui, one of
+them twice, and G1 one in shard api. Blockers' finding is kept, then kept
+as worse; G1's is dropped; tests' is untriaged.
+-}
+reviewRun :: NonEmpty Envelope
+reviewRun =
+    numbered
+        ( started
+            :| [ fuelSet Balanced
+               , ShardPlanned (plannedShard (shardId "api"))
+               , ShardPlanned (plannedShard (shardId "ui"))
+               , FileReviewed blockers ui mainHs
+               , FileReviewed (GroupId 1) (Log.Planned (shardId "api")) mainHs
+               , FileReviewed blockers ui libHs
+               , FileReviewed blockers ui mainHs
+               , raised
+                    ui
+                    "1.blockers.1"
+                    (Review.atLine mainHs (Review.line 3))
+                    Review.Major
+               , FindingTriaged (Review.findingId "1.blockers.1") (Review.Kept Review.Minor)
+               , FindingTriaged (Review.findingId "1.blockers.1") (Review.Kept Review.Blocker)
+               , raised
+                    (Log.Planned (shardId "api"))
+                    "1.G1.1"
+                    (Review.InFile mainHs)
+                    Review.Minor
+               , FindingTriaged
+                    (Review.findingId "1.G1.1")
+                    (Review.Dropped (Review.Rejected Review.OutOfScope))
+               , raised ui "1.tests.1" (Review.InFile libHs) Review.Nit
+               ]
+        )
+  where
+    ui = Log.Planned (shardId "ui")
+    blockers = LaneId BlockersLane
+    libHs = Review.path "src/Lib.hs"
+    raised shard fid location severity =
+        FindingRaised (Log.ThisRound shard) (Review.findingAt fid location severity)
+
+{- | Blockers' finding at the location, raised this round or posted by an
+earlier one, under each call the lead can make, and none.
+-}
+loggedFindings :: [Log.Logged]
+loggedFindings =
+    [ Log.Logged (aFinding location) raisedIn triage
+    | location <- [Review.InFile mainHs, Review.atLine mainHs (Review.line 3)]
+    , raisedIn <- [Log.ThisRound Log.WholeDiff, Log.PostedIn (Review.round' 2)]
+    , triage <-
+        [ Log.Untriaged
+        , Log.Triaged (Review.Kept Review.Minor)
+        , Log.Triaged (Review.Dropped (Review.Rejected Review.OutOfScope))
+        ]
+    ]
+
+-- | Blockers' first finding of round 1, a major one, at the location.
+aFinding :: Review.Location -> Review.Finding Review.FindingId
+aFinding location = Review.findingAt "1.blockers.1" location Review.Major
+
+mainHs :: Review.Path
+mainHs = Review.path "src/Main.hs"
 
 engineerRun :: NonEmpty Envelope
 engineerRun = numbered (started :| fuelSet Balanced : happyPath)
@@ -987,8 +1213,54 @@ refusals =
         ( "spans_handback_only_when_ended"
         , with "handback" "READY" (spanInsert openSpan)
         )
+    ,
+        ( "findings_line_positive"
+        , withValue "line" (SqlInteger 0) (findingOf Log.Untriaged)
+        )
+    ,
+        ( "findings_posted_positive"
+        , withValue "posted" (SqlInteger 0) (findingOf Log.Untriaged)
+        )
+    ,
+        ( "findings_shard_xor_posted"
+        , withValue "posted" (SqlInteger 2) (findingOf Log.Untriaged)
+        )
+    ,
+        ( "findings_shard_xor_posted"
+        , withValue "shard" SqlNull (findingOf Log.Untriaged)
+        )
+    , ("findings_severity_enum", with "severity" "Major" (findingOf Log.Untriaged))
+    , ("findings_decision_enum", with "decision" "maybe" (findingOf Log.Untriaged))
+    ,
+        ( "findings_triage_severity_enum"
+        , with "triage_severity" "huge" (findingOf kept)
+        )
+    , ("findings_drop_reason_enum", with "drop_reason" "bored" (findingOf dropped))
+    ,
+        ( "findings_triage_severity_iff_kept"
+        , withValue "triage_severity" SqlNull (findingOf kept)
+        )
+    ,
+        ( "findings_triage_severity_iff_kept"
+        , with "triage_severity" "nit" (findingOf dropped)
+        )
+    ,
+        ( "findings_drop_reason_iff_dropped"
+        , withValue "drop_reason" SqlNull (findingOf dropped)
+        )
+    ,
+        ( "findings_drop_reason_iff_dropped"
+        , with "drop_reason" "fixed" (findingOf Log.Untriaged)
+        )
     ]
   where
+    findingOf =
+        findingInsert run
+            . Log.Logged
+                (aFinding (Review.atLine mainHs (Review.line 3)))
+                (Log.ThisRound Log.WholeDiff)
+    kept = Log.Triaged (Review.Kept Review.Minor)
+    dropped = Log.Triaged (Review.Dropped Review.Fixed)
     openGap = GapRow run 1 (Tracked (bareGap "a gap") Gap.Open)
     evidenceOf piece =
         case evidenceInserts
@@ -1028,7 +1300,7 @@ refusals =
         spanRow
             1
             Nothing
-            (Just (SpanEnd epoch (WithHandback ReadyWord "READY") unreported))
+            (Just (SpanEnd epoch (WithHandback (Told ReadyWord) "READY") unreported))
     active = runState Active Balanced
     stopped = runState (Stopped (Stop minBound "why")) Balanced
     openEpic =
@@ -1193,8 +1465,9 @@ spanRows =
         : [ spanRow
                 3
                 (Just (SpanId 1))
-                (Just (SpanEnd epoch (WithHandback word "said") usage))
-          | word <- [minBound .. maxBound]
+                (Just (SpanEnd epoch (WithHandback told "said") usage))
+          | told <-
+                Rejected (Review.text "no Coverage section") : map Told [minBound .. maxBound]
           , usage <- [unreported, Usage (Just 10) (Just 2) (Just 3) (Just 4) (Just 8)]
           ]
 
@@ -1210,7 +1483,7 @@ spanRow n parent =
             (Harness "claude-code")
             "a brief"
             parent
-            (Just "a-model")
+            (Just (Model "a-model" Nothing))
         )
         epoch
 

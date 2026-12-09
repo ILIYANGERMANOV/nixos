@@ -72,16 +72,18 @@ The caps by Fuel:
 | Slices per plan | 8 | 20 | 100 | one more add is refused |
 | Retries per slice | 1 | 2 | 5 | a new spawn after a failed or stopped worker is refused |
 | Successors per slice | 3 | 6 | 20 | a new spawn after an unfinished hand-back is refused |
-| Reviewers per plan | 7 | 10 | 100 | one more add is refused |
+| Reviewers per plan | 8 | 24 | 80 | a `review_plan.done` planting more slots (reviewer x shard) is refused; replay never refuses an old log |
 | Retries per reviewer | 1 | 1 | 2 | as for a slice |
 | Successors per reviewer | 1 | 2 | 3 | as for a slice |
-| Requirement groups | 1 | 4 | all | a `group.done` with more groups is refused |
+| Reviewers in flight | 24 | 24 | 24 | the advice spawns no more; a spawn by hand is still recorded |
+| Files per shard | 12 | 12 | 12 | a `state shard add` covering more files of the diff, generated ones aside, is refused; replay never refuses an old log |
+| Requirement groups | 1 | 4 | all | a `review_plan.done` with more groups is refused |
 
 They sit in each kind of work, under
 [`Run/Work/`](../../programs/agents/kernel/src/State/Run/Work), and the
 groups cap in [`Requirement.hs`](../../programs/agents/kernel/src/State/Requirement.hs).
 
-Every cap refuses the spend past it, whatever its mode
+Every cap but the in-flight one refuses the spend past it, whatever its mode
 ([`spend`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Run/Fold.hs#L1285)).
 The mode ([`AtCap`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Category/Meter.hs#L72))
 only picks what the advice offers at the used-up step
@@ -150,24 +152,26 @@ progress. It is kernel code, not a hook
 
 ## Who answers which question
 
-| Kind | Worker | Lead | Orchestrator | User |
-|---|---|---|---|---|
-| Fact | forwards | answers | answers | never asked |
-| Pick | forwards | answers | answers | answers |
-| Design | forwards | forwards | answers if it passes the rule test | answers |
-| Scope | forwards | forwards | answers if it passes the rule test | answers |
-| Confirm | forwards | forwards | answers if the task plan fits the confirmed breakdown | answers |
-| Security | forwards | forwards | answers if the user already answered it, or it is obvious | answers |
-| Stuck | forwards | forwards | answers if no retry was spent on it yet | answers |
+| Kind | Worker | Lead | Review lead | Orchestrator | User |
+|---|---|---|---|---|---|
+| Fact | forwards | answers | answers | answers | never asked |
+| Pick | forwards | answers | answers | answers | answers |
+| Design | forwards | forwards | answers | answers if it passes the rule test | answers |
+| Scope | forwards | forwards | answers | answers if it passes the rule test | answers |
+| Confirm | forwards | forwards | answers | answers if the task plan fits the confirmed breakdown | answers |
+| Security | forwards | forwards | answers | answers if the user already answered it, or it is obvious | answers |
+| Stuck | forwards | forwards | answers | answers if no retry was spent on it yet | answers |
 
 A question's **kind**, and the rung of the asking run, decide who may answer
-it. The rungs: workers (subagents), leads (engineer, architect), the
-orchestrator (10x), the user
+it. The rungs: workers (subagents), leads (engineer, architect), the review
+lead (a `review` run's review-lead), the orchestrator (10x), the user
 ([`Rung`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Role.hs#L85)).
 The table is
 [`authority`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Run/Ask.hs#L131).
 The rule test: the answer is lower-impact, mostly obvious and reversible
 ([`Cond`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Run/Ask.hs#L109)).
+The review lead answers every kind because a review runs headless in CI
+([ADR 0025](../adr/0025-review-shards-on-the-work-graph.md)).
 
 A question climbs until a rung may answer it:
 
@@ -193,7 +197,7 @@ kernel checks the structure ([`Ask.hs`](../../programs/agents/kernel/src/State/R
 
 - A ruling where the row says forward, or never asked, is refused.
 - A forward is refused only for a `Fact` below the user, or for any
-  question at the user, who has no one to forward to
+  question at the review lead or the user, who forward to no one
   ([`forwardAnswered`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Run/Ask.hs#L290)).
   So a lead may forward a `Pick` that needs the user.
 - A `Security` ruling needs a basis: an earlier event or `obvious:<why>`.

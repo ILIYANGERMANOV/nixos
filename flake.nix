@@ -247,6 +247,13 @@
               inherit inputs pkgs;
               root = self;
             }).checkHeadless;
+          # opencode-kategory-review reaches no browser QA: see
+          # programs/opencode/default.nix.
+          opencode-review-closure =
+            (import ./adapters/opencode.nix {
+              inherit inputs pkgs;
+              root = self;
+            }).checkReviewClosure;
         }
         # That a .kt file gets kotlin_lsp running the binary programs/kotlin
         # packages, ktlint as its formatter, and that <leader>tt runs
@@ -299,6 +306,12 @@
               qa-sepolia-key = "/run/secrets/qa-sepolia-key";
             };
           };
+          # Only its fake gh, which needs no Claude Code.
+          fakeGh =
+            (import ./adapters/harness-dry-run.nix {
+              inherit inputs pkgs;
+              root = self;
+            }).gh;
           inherit
             (import ./adapters/agents.nix {
               inherit inputs pkgs;
@@ -326,20 +339,25 @@
         }).kernelDev.apps
       );
 
-      # `just mutation-diff` and `just mutation` run it. Not a check: see
-      # programs/mutation/default.nix.
       packages = lib.forAllSystems (
         pkgs:
         let
           inherit (pkgs.stdenv.hostPlatform) system;
+          inherit
+            (import ./adapters/agents.nix {
+              inherit inputs pkgs;
+              root = self;
+            })
+            state
+            ;
         in
         {
-          mutation =
-            (import ./programs/mutation { inherit pkgs; }).runner
-              (import ./adapters/agents.nix {
-                inherit inputs pkgs;
-                root = self;
-              }).state;
+          # `just mutation-diff` and `just mutation` run it. Not a check: see
+          # programs/mutation/default.nix.
+          mutation = (import ./programs/mutation { inherit pkgs; }).runner state;
+          # The engineer flow's event log, for a machine without the harness,
+          # such as a CI job: `nix run github:ILIYANGERMANOV/nixos#state`.
+          inherit state;
         }
         # `just probe-agents-hooks` runs it, see its default.nix. Not on
         # x86_64-darwin: `llm-agents` has no package there.
@@ -383,6 +401,13 @@
               inherit inputs pkgs;
               root = self;
             }).kategoryHeadless;
+          # The headless harness for a PR review in CI: no browser QA, and the
+          # reviewed repo's own OpenCode config ignored.
+          review =
+            (import ./adapters/opencode.nix {
+              inherit inputs pkgs;
+              root = self;
+            }).kategoryReview;
         }
       );
 

@@ -36,10 +36,13 @@ import State.Run.Event (
     Envelope (..),
     Event (..),
     Harness (..),
+    Model (..),
+    Provider (..),
     RunId,
     SpanEnding (..),
     SpanStart (..),
     Usage (..),
+    toldWord,
  )
 import State.Run.Fold (RunState)
 import State.Run.Id (SpanId (..))
@@ -48,7 +51,7 @@ projection :: Projection
 projection =
     Projection
         { name = "spans"
-        , version = 2
+        , version = 3
         , tables = spans :| []
         }
 
@@ -111,8 +114,8 @@ operationName :: Operation -> Text
 operationName = \case
     InvokeAgent -> "invoke_agent"
 
-{- | The span's row. Its harness's agent id and its provider stay NULL: no
-line of the log carries them (#552 s9, D7).
+{- | The span's row. Its harness's agent id stays NULL: no line of the log
+carries it (#552 s9, D7).
 -}
 spanInsert :: SpanRow -> Insert
 spanInsert row =
@@ -125,8 +128,11 @@ spanInsert row =
                , ("agent_role", SqlText (roleText row.start.role))
                , ("harness", SqlText harness)
                , ("harness_agent_id", SqlNull)
-               , ("provider_name", SqlNull)
-               , ("request_model", nullable SqlText row.start.model)
+               ,
+                   ( "provider_name"
+                   , nullable (\(Provider name) -> SqlText name) ((.provider) =<< row.start.model)
+                   )
+               , ("request_model", nullable (SqlText . (.name)) row.start.model)
                , ("started_at", timeValue row.startedAt)
                , ("ended_at", nullable (timeValue . (.endedAt)) row.end)
                , ("status_code", nullable (SqlText . statusCodeName) status)
@@ -146,7 +152,7 @@ spanInsert row =
     count field = nullable integer (field . (.usage) =<< row.end)
     (status, token, errorType, handback) = case (.ending) <$> row.end of
         Nothing -> (Nothing, Nothing, Nothing, Nothing)
-        Just (WithHandback word text) -> (Just Ok, Just word, Nothing, Just text)
+        Just (WithHandback told text) -> (Just Ok, Just (toldWord told), Nothing, Just text)
         -- The payload's own error type for a span with no hand-back.
         Just NoHandback -> (Just Error, Nothing, Just "no_handback", Nothing)
         -- Still none, but its closing message is what the lead pipes in.
@@ -178,7 +184,8 @@ spans =
         , "  -- The id the harness gave this agent. Not unique: a continued agent keeps it in a new span."
         , "  -- Always NULL for now: no event carries it."
         , "  harness_agent_id         TEXT,"
-        , "  -- gen_ai.provider.name, such as anthropic. Always NULL for now: no event carries it."
+        , "  -- gen_ai.provider.name, such as anthropic, as the harness names it. NULL: the harness did not tell it."
+        , "  -- https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/client-invoke-agent.md"
         , "  provider_name            TEXT,"
         , "  -- gen_ai.request.model: the model asked for."
         , "  request_model            TEXT,"

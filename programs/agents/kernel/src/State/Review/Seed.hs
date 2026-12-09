@@ -1,5 +1,5 @@
 {- | The rule that seeds a review run's locked reviewers: from the run's
-Fuel, the tier and the diff's facts the review-lead records at @tier@, and
+Fuel, the tier and the diff's facts the review-lead records at @review_plan@, and
 how many requirement groups it draws. The one place it lives:
 the review-lead reads the set off the run, never this rule.
 -}
@@ -19,12 +19,14 @@ module State.Review.Seed (
     noFacts,
     factSwitches,
     GroupCount (..),
-    sweptAlone,
+    takesNoGroup,
     reviewAgents,
     lockedReviewers,
     lockedNames,
 ) where
 
+import Data.Foldable (toList)
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
@@ -47,7 +49,7 @@ data Sweep = SweepClean | SweepHit
 data Triviality = NotTrivial | Trivial
     deriving stock (Eq, Show, Enum, Bounded)
 
--- | As @state record tier.done@ takes it.
+-- | As @state record review_plan.done@ takes it.
 tierText :: Tier -> Text
 tierText = \case
     DocsOnly _ _ -> "docs-only"
@@ -97,7 +99,7 @@ data DiffFacts = DiffFacts
     }
     deriving stock (Eq, Show)
 
--- | A diff's tier and its facts, as the review-lead records them at @tier@.
+-- | A diff's tier and its facts, as the review-lead records them at @review_plan@.
 data Tiered = Tiered {tier :: Tier, facts :: DiffFacts}
     deriving stock (Eq, Show)
 
@@ -112,7 +114,7 @@ data TierRefusal
     deriving stock (Eq, Show)
 
 {- | The tier of this name and the facts whose switches are on, each by
-its name in 'factSwitches': how @tier.done@ and @state reviewers@ read them.
+its name in 'factSwitches': how @review_plan.done@ and @state reviewers@ read them.
 -}
 tieredBy :: (Text -> Bool) -> Text -> Either TierRefusal Tiered
 tieredBy on raw = case tierNamed sweep trivial raw of
@@ -135,7 +137,7 @@ tieredBy on raw = case tierNamed sweep trivial raw of
 noFacts :: DiffFacts
 noFacts = DiffFacts False False
 
--- | The switch of each fact, as @tier.done@ and @state reviewers@ take them.
+-- | The switch of each fact, as @review_plan.done@ and @state reviewers@ take them.
 factSwitches :: [Text]
 factSwitches = map switchText [minBound .. maxBound]
 
@@ -154,56 +156,60 @@ switchText = \case
 newtype GroupCount = GroupCount Natural
     deriving stock (Eq, Show)
 
-{- | Low's sweep of a trivial diff: the lead judges it alone, with no
-reviewer and no requirement group.
+{- | Low's sweep of a trivial diff: it takes no requirement group, so only
+house-rules reviews it and the lead judges each requirement itself.
 -}
-sweptAlone :: Fuel -> Tier -> Bool
-sweptAlone fuel tier = case fuel of
+takesNoGroup :: Fuel -> Tier -> Bool
+takesNoGroup fuel tier = case fuel of
     Low -> triviality tier == Trivial
     Balanced -> False
     Max -> False
 
 {- | Where the review-lead gets its review agents at each level, as
-'lockedReviewers' seeds them: @state reviewers@, or none at a level that
-sweeps a trivial diff alone ('sweptAlone'), else one per requirement group.
+'lockedReviewers' seeds them: @state reviewers@, plus one per requirement
+group unless a trivial diff takes none ('takesNoGroup').
 -}
 reviewAgents :: PerFuel Text
 reviewAgents = byLevel agentsAt
   where
     agentsAt level =
-        if any (sweptAlone level) (tiers SweepClean Trivial)
-            then "`state reviewers`, or the sweep"
+        if any (takesNoGroup level) (tiers SweepClean Trivial)
+            then "`state reviewers`, one per group unless trivial"
             else "`state reviewers`, one per group"
 
-{- | The locked reviewers, one per lane, in lane order. Low on a trivial
-diff seeds none ('sweptAlone'). Low otherwise reviews as Balanced.
-Balanced's regressions reviewer runs only with no requirement group: the
-first group's reviewer carries it.
+{- | The locked reviewers, one per lane: house-rules on every review, the
+align lane that judges the diff by the repo's rules, then the lanes gated by
+Fuel, tier and facts. Low on a trivial diff gates every other lane off
+('takesNoGroup'); Low otherwise reviews as Balanced. Balanced's regressions
+reviewer runs only with no requirement group: the first group's reviewer
+carries it.
 -}
-lockedReviewers :: Fuel -> Tier -> DiffFacts -> GroupCount -> [LockedReviewer]
-lockedReviewers fuel tier facts (GroupCount groups) = case fuel of
-    Low
-        | sweptAlone fuel tier -> []
-        | otherwise -> balanced
-    Balanced -> balanced
-    Max -> case tier of
-        DocsOnly sweep _ -> swept sweep <> ruleLanes
-        Code _ -> everyLane
-        Sensitive -> everyLane
+lockedReviewers ::
+    Fuel -> Tier -> DiffFacts -> GroupCount -> NonEmpty LockedReviewer
+lockedReviewers fuel tier facts (GroupCount groups) = HouseRules :| gated
   where
+    gated = case fuel of
+        Low
+            | takesNoGroup fuel tier -> []
+            | otherwise -> balanced
+        Balanced -> balanced
+        Max -> case tier of
+            DocsOnly sweep _ -> swept sweep <> modelLanes
+            Code _ -> everyLane
+            Sensitive -> everyLane
     balanced = case tier of
-        DocsOnly sweep _ -> swept sweep <> modelLanes
+        DocsOnly sweep _ -> swept sweep <> changedModel
         Code _ -> codeRow
         Sensitive -> codeRow
     codeRow =
         [Blockers depth]
             <> [Regressions | groups == 0]
-            <> modelLanes
+            <> changedModel
             <> [Tests | facts.changesTests]
-    everyLane = [Blockers depth, Regressions] <> ruleLanes <> [Tests]
-    modelLanes = [lane | facts.changesModel, lane <- ruleLanes]
-    -- The three lanes that split one house-rules review: each runs wherever one does.
-    ruleLanes = [HouseRules, DataModel, Scream]
+    everyLane = [Blockers depth, Regressions] <> modelLanes <> [Tests]
+    changedModel = [lane | facts.changesModel, lane <- modelLanes]
+    -- The two lanes that judge the data model: each runs wherever the other does.
+    modelLanes = [DataModel, Scream]
     swept = \case
         SweepHit -> [Blockers Standard]
         SweepClean -> []
@@ -212,8 +218,6 @@ lockedReviewers fuel tier facts (GroupCount groups) = case fuel of
         Code _ -> Standard
         DocsOnly _ _ -> Standard
 
--- | The locked reviewers named for the lead: none means it sweeps the diff alone.
-lockedNames :: [LockedReviewer] -> Text
-lockedNames = \case
-    [] -> "none - you sweep the diff alone"
-    locked -> Text.intercalate ", " (map lockedText locked)
+-- | The locked reviewers named for the lead.
+lockedNames :: NonEmpty LockedReviewer -> Text
+lockedNames = Text.intercalate ", " . map lockedText . toList

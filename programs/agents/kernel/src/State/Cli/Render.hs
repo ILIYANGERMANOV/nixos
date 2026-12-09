@@ -69,11 +69,12 @@ import State.Protocol.Handback (
     tokenWords,
  )
 import State.Requirement qualified as Requirement
+import State.Review.Log qualified as ReviewLog
 import State.Review.Seed (reviewAgents)
 import State.Role (
     FlowName (..),
     RoleDef (..),
-    Rung (Orchestrator, User, Worker),
+    Rung (Orchestrator, ReviewLead, User, Worker),
     SomeFlow (..),
     graphOf,
     role,
@@ -226,7 +227,10 @@ spawnRows = \case
     ArchitectFlow -> []
     ReviewFlow ->
         capRows (Work.spanCaps Reviewer.kind)
-            <> [ FuelRow "Requirement groups" (fmap groupsCell Requirement.requirementGroups)
+            <> [ FuelRow
+                    "Files per shard"
+                    (byLevel (const ("up to " <> tshow ReviewLog.maxShardFiles)))
+               , FuelRow "Requirement groups" (fmap groupsCell Requirement.requirementGroups)
                , FuelRow "Review agents" reviewAgents
                , fullReviewRow
                , FuelRow "Large fix widens on" largeFixWidens
@@ -241,12 +245,11 @@ spawnRows = \case
             , Set.member area areas
             ]
 
--- | A work kind's caps that vary by level, each a row.
+-- | A work kind's caps, each a row: one alike at every level too, such as its nodes in flight.
 capRows :: [(Text, PerFuel Natural)] -> [FuelRow]
 capRows caps =
     [ FuelRow name (fmap (("up to " <>) . tshow) limit)
     | (name, limit) <- caps
-    , varies limit
     ]
 
 -- | The optional blocks of the flow, with the levels that skip each.
@@ -330,10 +333,11 @@ kinds =
         AnswersIf cond -> "answers if " <> condText cond
         Forwards -> "forwards"
         NeverAsked -> "never asked"
-    -- A lead's and the orchestrator's column is headed by the role on that rung.
+    -- A lead's, the review-lead's and the orchestrator's column is headed by the role on that rung.
     rungText = \case
         Worker -> "worker"
         Role.Lead -> roleText (role EngineerFlow).name
+        ReviewLead -> roleText (role ReviewFlow).name
         Orchestrator -> roleText (role TenXFlow).name
         User -> "user"
     condText = \case

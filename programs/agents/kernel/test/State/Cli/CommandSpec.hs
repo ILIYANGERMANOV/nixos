@@ -55,6 +55,8 @@ import State.Protocol.Record (
     recordables,
     usageOf,
  )
+import State.Review.Finding qualified as Review
+import State.Review.Fixtures qualified as Review
 import State.Review.Reviewer (ReviewerId (GroupId))
 import State.Review.Seed (
     DiffFacts (..),
@@ -64,6 +66,7 @@ import State.Review.Seed (
     Triviality (..),
     noFacts,
  )
+import State.Review.Slot (ShardRef (WholeDiff), Slot (..))
 import State.Role (drawnDecoders)
 import State.Run.Ask (
     Above (..),
@@ -107,6 +110,7 @@ import State.Run.EventGen (
     gapText,
     ijson,
     oneLine,
+    requirementId,
     runId,
     runLabels,
     stopgapKey,
@@ -188,6 +192,11 @@ spec = describe "State.Cli.Command" $ do
             Right (OnRun (Record (Picking rows [] event))) -> Right (event (Picks rows Map.empty))
             Right _ -> Left "not a record"
             Left why -> Left why
+        -- A triage's decisions and outcome, no verdict to key.
+        triagedBy argv = case parse ("record" : "triage.done" : argv) of
+            Right (OnRun (Record (Triaging decisions [] event))) -> Right (decisions, event Map.empty)
+            Right _ -> Left "not a triage"
+            Left why -> Left why
         -- The gap @record gap@ drafts, before the run fills in its area and reporter.
         drafted argv = case parse ("record" : argv) of
             Right (OnRun (Record (Filing gap))) -> Right gap
@@ -210,7 +219,8 @@ spec = describe "State.Cli.Command" $ do
 
         it "takes a reviewer's brief by its id" $
             case parse ["brief", "reviewer", "--reviewer", "G2"] of
-                Right (OnRun (Brief (AgentRole "reviewer") (OfReviewer (GroupId 2)))) -> pure ()
+                Right
+                    (OnRun (Brief (AgentRole "reviewer") (OfReviewer (Slot (GroupId 2) WholeDiff)))) -> pure ()
                 _ -> expectationFailure "not G2's brief"
 
         it "takes --self alone, naming no role" $
@@ -352,7 +362,7 @@ spec = describe "State.Cli.Command" $ do
 
         it "records a review's tier, each diff fact off unless its switch is given" $
             map
-                (recorded . ("tier.done" :))
+                (recorded . ("review_plan.done" :))
                 [ ["docs-only"]
                 , ["code", "--changes-model"]
                 , ["code", "--changes-tests"]
@@ -361,7 +371,7 @@ spec = describe "State.Cli.Command" $ do
                 , ["docs-only", "--changes-model", "--changes-tests", "--sweep-hit", "--trivial"]
                 ]
                 `shouldBe` map
-                    (Right . stepTook . TierDone)
+                    (Right . stepTook . (`ReviewPlanDone` []))
                     [ Tiered (DocsOnly SweepClean NotTrivial) noFacts
                     , Tiered (Code NotTrivial) noFacts {changesModel = True}
                     , Tiered (Code NotTrivial) noFacts {changesTests = True}
@@ -370,24 +380,72 @@ spec = describe "State.Cli.Command" $ do
                     , Tiered (DocsOnly SweepHit Trivial) (DiffFacts True True)
                     ]
 
+        it "records a review's requirement groups after its tier, one argument each" $
+            recorded ["review_plan.done", "code", "R1,R2", "R3"]
+                `shouldBe` Right
+                    ( stepTook
+                        ( ReviewPlanDone
+                            (Tiered (Code NotTrivial) noFacts)
+                            [requirementId 1 :| [requirementId 2], requirementId 3 :| []]
+                        )
+                    )
+
         it "refuses a sensitive diff called trivial: a sensitive diff never is" $
-            recorded ["tier.done", "sensitive", "--trivial"]
-                `shouldBe` Left "record tier.done"
+            recorded ["review_plan.done", "sensitive", "--trivial"]
+                `shouldBe` Left "record review_plan.done"
 
         it "refuses a sweep hit on a code or sensitive diff: only docs-only is swept" $
             map
-                (recorded . ("tier.done" :))
+                (recorded . ("review_plan.done" :))
                 [["code", "--sweep-hit"], ["sensitive", "--sweep-hit"]]
-                `shouldBe` replicate 2 (Left "record tier.done")
+                `shouldBe` replicate 2 (Left "record review_plan.done")
 
-        it "refuses a tier that is none of the three, or no tier" $
-            map
-                (recorded . ("tier.done" :))
+        it
+            "refuses a tier that is none of the three, no tier, or a group that is no requirement's"
+            $ map
+                (recorded . ("review_plan.done" :))
                 [["risky"], [], ["code", "docs-only"]]
-                `shouldBe` replicate 3 (Left "record tier.done")
+                `shouldBe` replicate 3 (Left "record review_plan.done")
+
+        it "records each decision a triage takes, in order" $
+            triagedBy
+                [ "--decide"
+                , "1.blockers.1=kept:minor"
+                , "--decide"
+                , "2.G1.3=dropped:fixed"
+                , "--decide"
+                , "1.tests.2=dropped:out_of_scope"
+                ]
+                `shouldBe` Right
+                    (
+                        [ (Review.findingId "1.blockers.1", Review.Kept Review.Minor)
+                        , (Review.findingId "2.G1.3", Review.Dropped Review.Fixed)
+                        ,
+                            ( Review.findingId "1.tests.2"
+                            , Review.Dropped (Review.Rejected Review.OutOfScope)
+                            )
+                        ]
+                    , stepTook (TriageDone Map.empty)
+                    )
+
+        it "reads every drop reason a triage may give back as itself" . hedgehog $ do
+            reason <- forAll (Gen.element Review.dropReasons)
+            (fmap fst . triagedBy)
+                ["--decide", "1.G1.1=dropped:" <> Review.dropReasonText reason]
+                === Right [(Review.findingId "1.G1.1", Review.Dropped reason)]
+
+        it "refuses a decision that is none, an unknown reason, or no finding id" $
+            map
+                (fmap fst . triagedBy . ("--decide" :) . pure)
+                ["1.G1.1=gone", "1.G1.1=dropped:stale", "1.G1.1=kept:huge", "F1=kept:minor"]
+                `shouldBe` replicate 4 (Left "record triage.done")
 
         it "refuses an option the event does not take" $
             recorded ["refactor.done", "--row", "R1"]
+                `shouldBe` Left "Invalid option `--row'"
+
+        it "refuses a row on a triage: its rows are the kept findings" $
+            recorded ["triage.done", "--row", "R1"]
                 `shouldBe` Left "Invalid option `--row'"
 
         it "takes a repeated flag once per time it is given" $

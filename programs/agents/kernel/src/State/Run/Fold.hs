@@ -19,6 +19,7 @@ module State.Run.Fold (
     ledger,
     returnOf,
     spanSlice,
+    spanReviewer,
     endSpan,
     spanOpen,
     agentEndedIn,
@@ -102,6 +103,9 @@ module State.Run.Fold (
     currentFan,
     inScope,
     plantedBy,
+    gatheredBy,
+    inheritedSources,
+    picksFrom,
 ) where
 
 import Control.Applicative ((<|>))
@@ -119,6 +123,7 @@ import Data.Ord (comparing)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Numeric.Natural (Natural)
 import State.Category.Effect (Eff (..), Handler (..))
 import State.Category.Flow (
@@ -131,6 +136,7 @@ import State.Category.Flow (
     namedState,
     qualify,
     qualifyText,
+    roleText,
     scopeNames,
  )
 import State.Category.Fuel (
@@ -175,16 +181,20 @@ import State.Category.Step (
     stateNameText,
     stepAwaits,
  )
-import State.FlowName (FlowName (..))
+import State.Flow.Block (deriskName, gatherName)
+import State.FlowName (FlowName (..), LedFlow (..))
 import State.Requirement (RequirementId, Requirements)
 import State.Requirement qualified as Requirement
-import State.Review.Reviewer (Lane, Reviewer (..), ReviewerId, laneOf)
+import State.Review.Finding qualified as Finding
+import State.Review.Log qualified as Log
+import State.Review.Reviewer (Lane, Reviewer (..), laneOf)
 import State.Review.Seed (
     GroupCount (..),
     Tiered (..),
     lockedReviewers,
-    sweptAlone,
+    takesNoGroup,
  )
+import State.Review.Slot (Placed (..), Slot)
 import State.Role qualified as Role
 import State.Run.Ask (
     Above,
@@ -275,6 +285,7 @@ import State.Run.Work.Slice (SliceWork)
 import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
+import State.Step.Artifact (NonBlank)
 import State.Step.Build (BuildStep, Outcome (..))
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..), stepNamed)
 import State.Step.Fan (
@@ -287,6 +298,7 @@ import State.Step.Fan (
     mergeName,
  )
 import State.Step.Fuel (FuelStep, Outcome (..), Sing (Skip))
+import State.Step.Gather (GatherStep, Outcome (..))
 import State.Step.Pick (PickStep)
 import State.Step.Plan (Correction, Outcome (..), PlanStep, refineName)
 import State.Step.Review (
@@ -294,7 +306,7 @@ import State.Step.Review (
     ReviewStep (Review),
     Sing (PickRows, Review),
  )
-import State.Step.ReviewRun (Outcome (..), ReviewRunStep)
+import State.Step.ReviewRun (Outcome (..), ReviewRunStep, loopSource, riskLoop)
 import State.Step.Ship (Outcome (..), ShipStep, Sing (Ready))
 import State.Step.Ticket (Outcome (..), TicketStep)
 
@@ -361,15 +373,23 @@ data RunState = RunState
     , reviewers :: ReviewerWork
     -- ^ A review run's reviewers and their workers: none before the first is planted.
     , grouping :: [Either Lane (NonEmpty RequirementId)]
-    {- ^ What the reviewers the last @group.done@ plants ('planting') stand
+    {- ^ What the reviewers the last @review_plan.done@ plants ('planting') stand
     for ('seatOf'): the reviewers' await holds until each is planted. This
     kernel writes them before the outcome, in its write; an older one wrote
     them after it.
     -}
     , tiered :: Maybe Tiered
-    -- ^ A review run's tier and diff facts, recorded last at @tier@: none before.
+    -- ^ A review run's tier and diff facts, recorded last at @review_plan@: none before.
     , judgement :: Maybe Picks
-    -- ^ A review run's findings and verdicts, recorded last at @judge@: none before.
+    {- ^ A review run's findings and verdicts, derived at @triage@ from its
+    decisions and the outcome's ('picksFrom'): none before.
+    -}
+    , assessment :: Maybe NonBlank
+    {- ^ The review lead's assessment its @hand_back.done@ gave, which the
+    posted review shows: none before the hand-back, or when it gave none.
+    -}
+    , review :: Log.ReviewLog
+    -- ^ A review run's sources, shards, coverage and findings, as its review events logged them.
     , endedUnreported :: Map SliceId (Maybe Text)
     {- ^ The slices whose worker's span ended with no hand-back, and no
     worker or move of the slice recorded since, each with the worker's
@@ -437,15 +457,15 @@ data Worker = Worker
     deriving stock (Eq, Show)
 
 {- | The plan node a worker's brief names: a slice, an implementer's
-('Slice.briefSlice'), a reviewer, a reviewer's ('Reviewer.briefReviewer'),
+('Slice.briefSlice'), a reviewer, a reviewer's ('Reviewer.briefSlot'),
 or none, any other worker's or a brief naming no node of the plan.
 -}
-data WorkerNode = OnSlice SliceId | OnReviewer ReviewerId | OnNoNode
+data WorkerNode = OnSlice SliceId | OnReviewer Slot | OnNoNode
     deriving stock (Eq, Show)
 
 -- | The node a span's brief names: each kind's worker family reads only its own prefix.
 briefedNode :: AgentRole -> Text -> WorkerNode
-briefedNode family brief = case (Slice.briefSlice family brief, Reviewer.briefReviewer family brief) of
+briefedNode family brief = case (Slice.briefSlice family brief, Reviewer.briefSlot family brief) of
     (Just slice, _) -> OnSlice slice
     (Nothing, Just reviewer) -> OnReviewer reviewer
     (Nothing, Nothing) -> OnNoNode
@@ -455,6 +475,13 @@ workerSlice :: Worker -> Maybe SliceId
 workerSlice worker = case worker.node of
     OnSlice slice -> Just slice
     OnReviewer _ -> Nothing
+    OnNoNode -> Nothing
+
+-- | The reviewer a worker works, if it works one.
+workerReviewer :: Worker -> Maybe Slot
+workerReviewer worker = case worker.node of
+    OnReviewer reviewer -> Just reviewer
+    OnSlice _ -> Nothing
     OnNoNode -> Nothing
 
 -- | A child of the run: a child run of its fan-out, or a span.
@@ -563,14 +590,15 @@ data Refusal
       NoSlice
     | RequirementRefused Requirement.Refusal
     | ReviewerRefused Reviewer.Refusal
-    | -- | A pick or judge, the event named, no verdict of which judges these live requirements at their version now.
+    | ReviewRefused Log.Refusal
+    | -- | A pick or triage, the event named, no verdict of which judges these live requirements at their version now.
       Unjudged EventName (NonEmpty RequirementId)
     | {- | Requirement groups that are no partition of the live requirements,
       or past the cap: the live requirements, then why.
       -}
       Ungroupable [RequirementId] Requirement.GroupingRefusal
-    | -- | Requirement groups where a trivial diff at Low is swept alone ('sweptAlone'): the lead judges each requirement itself.
-      SweptAlone
+    | -- | Requirement groups on a trivial diff at Low, which takes none ('takesNoGroup'): the lead judges each requirement itself.
+      GroupsOnTrivial
     | -- | A child's event no fan-out holds, or a task added, where the run is at no fan-out's state and has none.
       NotAtFan
     | -- | A void naming no line the run replays: no such seq, a line voided already, or a void.
@@ -784,6 +812,8 @@ begin g envelope = case runStart envelope.event of
                 , grouping = []
                 , tiered = Nothing
                 , judgement = Nothing
+                , assessment = Nothing
+                , review = Log.empty
                 , endedUnreported = Map.empty
                 , messageEnded = []
                 , ticket = Nothing
@@ -857,6 +887,13 @@ runStart = \case
     ReviewerPlanted _ -> Nothing
     ReviewerDropped _ -> Nothing
     ReviewerMoved _ _ -> Nothing
+    ReviewGathered _ _ -> Nothing
+    ShardPlanned _ -> Nothing
+    ShardDropped _ -> Nothing
+    FileReviewed {} -> Nothing
+    FindingRaised _ _ -> Nothing
+    FindingTriaged _ _ -> Nothing
+    RequirementJudged {} -> Nothing
     Observed _ -> Nothing
     SelfResumed _ -> Nothing
 
@@ -921,6 +958,13 @@ outcomeOf = \case
     ReviewerPlanted _ -> Nothing
     ReviewerDropped _ -> Nothing
     ReviewerMoved _ _ -> Nothing
+    ReviewGathered _ _ -> Nothing
+    ShardPlanned _ -> Nothing
+    ShardDropped _ -> Nothing
+    FileReviewed {} -> Nothing
+    FindingRaised _ _ -> Nothing
+    FindingTriaged _ _ -> Nothing
+    RequirementJudged {} -> Nothing
     Observed _ -> Nothing
     SelfResumed _ -> Nothing
 
@@ -1146,23 +1190,29 @@ applyArm g state n = \case
                     }
             )
                 <$> case worker.node of
-                    OnReviewer reviewer -> inReviewers (Reviewer.ended reviewer ending)
+                    OnReviewer reviewer ->
+                        handedBack reviewer (endingRejection ending)
+                            <$> inReviewers (Reviewer.ended reviewer ending)
                     OnSlice _ -> Right state
                     OnNoNode -> Right state
         (_, []) -> case (ending, break (isSpan ended) state.messageEnded) of
             {- A real hand-back replaces the closing message the span ended on.
             Its step moves by the hand-back's own events, never by this end;
             a reviewer, which the message failed, ends as the hand-back says. -}
-            (WithHandback word _, (before, worker : after)) ->
-                Right
-                    state
-                        { messageEnded = before <> after
-                        , endedUnreported = maybe id Map.delete (workerSlice worker) state.endedUnreported
-                        , reviewers = case worker.node of
-                            OnReviewer reviewer -> Reviewer.replaced reviewer word state.reviewers
-                            OnSlice _ -> state.reviewers
-                            OnNoNode -> state.reviewers
-                        }
+            (WithHandback told _, (before, worker : after)) ->
+                let unparked =
+                        state
+                            { messageEnded = before <> after
+                            , endedUnreported = maybe id Map.delete (workerSlice worker) state.endedUnreported
+                            }
+                 in Right $ case worker.node of
+                        OnReviewer reviewer ->
+                            handedBack
+                                reviewer
+                                (rejection told)
+                                unparked {reviewers = Reviewer.replaced reviewer told state.reviewers}
+                        OnSlice _ -> unparked
+                        OnNoNode -> unparked
             (WithHandback _ _, (_, [])) -> Left (SpanNotOpen ended)
             (NoHandback, _) -> Left (SpanNotOpen ended)
             (FinalMessage _, _) -> Left (SpanNotOpen ended)
@@ -1213,9 +1263,26 @@ applyArm g state n = \case
     RequirementChanged rid text -> going (inRequirements (Requirement.changed rid text))
     RequirementDropped rid -> going (inRequirements (Requirement.dropped rid))
     -- A reviewer's event is taken at any step: the review flow plants them.
-    ReviewerPlanted reviewer -> going (inReviewers (Reviewer.planted (fuelOf state) n reviewer))
+    ReviewerPlanted placed -> going (inReviewers (Reviewer.planted n placed))
     ReviewerDropped reviewer -> going (inReviewers (Reviewer.dropped reviewer))
-    ReviewerMoved reviewer move -> going (inReviewers (Reviewer.moved (fuelOf state) reviewer move))
+    ReviewerMoved reviewer move ->
+        going
+            ( ( case move of
+                    Event.ReviewerHandedBack told _ -> handedBack reviewer (rejection told)
+                    Event.ReviewerSent -> id
+              )
+                <$> inReviewers (Reviewer.moved (fuelOf state) reviewer move)
+            )
+    -- A review's event is taken at any step: its steps log what their workers did.
+    ReviewGathered origin source -> going (inReview (Log.gathered origin source))
+    ShardPlanned shard -> going (inReview (Log.planned shard))
+    ShardDropped shard ->
+        going (inReview (Log.shardDropped (Reviewer.liveSlots state.reviewers) shard))
+    FileReviewed reviewer shard path -> going (inReview (Log.reviewed reviewer shard path))
+    FindingRaised raisedIn finding -> going (inReview (Log.raised raisedIn finding))
+    FindingTriaged fid decision -> going (inReview (Log.triaged fid decision))
+    RequirementJudged slot rid judgement reason ->
+        going (inReview (Log.judged slot rid judgement reason))
     -- A replay drops every void, so only an 'append' that is no 'appendTo' meets one.
     Voided target _ -> Left (NotVoidable target)
   where
@@ -1229,6 +1296,10 @@ applyArm g state n = \case
     inSlices change =
         (\slices -> state {slices})
             <$> Bifunctor.first SliceRefused (change state.slices)
+    inReview change =
+        (\review -> state {review})
+            <$> Bifunctor.first ReviewRefused (change state.review)
+    handedBack reviewer told moved = moved {review = Log.handedBack reviewer told moved.review}
     afterMove scoped fan task = \case
         Event.Round _ -> reopened g n scoped
         InCi _ -> Right
@@ -1253,6 +1324,20 @@ applyArm g state n = \case
         RunActive -> joined g n moved
         RunStopped _ -> moved
         RunFinished -> moved
+
+-- | Why the kernel rejected the hand-back a span ended on, if it did.
+endingRejection :: SpanEnding -> Maybe NonBlank
+endingRejection = \case
+    WithHandback told _ -> rejection told
+    NoHandback -> Nothing
+    FinalMessage _ -> Nothing
+
+-- | Why the kernel rejected a hand-back, if it did.
+rejection :: Event.Told -> Maybe NonBlank
+rejection = \case
+    Event.Rejected why -> Just why
+    Event.Told _ -> Nothing
+    Event.Trimmed _ _ -> Nothing
 
 -- | The run's open gaps, each as @run:seq@ names it.
 openGaps :: RunState -> [EventRef]
@@ -1335,6 +1420,10 @@ while the span is open, or a hand-back may still replace its end.
 -}
 spanSlice :: RunState -> SpanId -> Maybe SliceId
 spanSlice state span' = workerSlice =<< find (isSpan span') (state.workers <> state.messageEnded)
+
+-- | The reviewer the span's worker works, if its brief names one: as 'spanSlice' finds a slice.
+spanReviewer :: RunState -> SpanId -> Maybe Slot
+spanReviewer state span' = workerReviewer =<< find (isSpan span') (state.workers <> state.messageEnded)
 
 {- | The event ending this span so, when it is open, or a real hand-back
 replacing the closing message it ended on (a harness may re-prompt an agent
@@ -1647,6 +1736,18 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
         then Bifunctor.first EpicRefused (Epic.allMerged state.epics)
         else Right ()
     traverse_ (sliced state.slices) effect.slicing
+    -- The risk loop is a review's gather's last: its notes end the gather.
+    if effect.notesOf == Just riskLoop
+        then Bifunctor.first ReviewRefused (Log.gatherComplete state.review)
+        else Right ()
+    (judgement, assessment) <- case effect.settling of
+        Nothing -> Right (state.judgement, state.assessment)
+        Just settling -> do
+            review <- Bifunctor.first ReviewRefused (Log.settled state.review)
+            -- A triage derives the judgement afresh; the hand-back keeps it.
+            Right $ case settling of
+                Triages verdicts -> (Just (picksFrom verdicts review), state.assessment)
+                HandingBack assessed -> (state.judgement, assessed)
     case requirementsAt state.start of
         OwnLog -> heldAgainst state.requirements state name effect
         -- The fold reads one log: the shell checks against the parent's ('reviewHolds').
@@ -1668,13 +1769,18 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
                 , drafted = effect.draft <|> state.drafted
                 , published = effect.pr <|> state.published
                 , ticket = effect.written <|> state.ticket
-                , tiered = effect.tierSet <|> state.tiered
+                , tiered = case effect.reviewing of
+                    Just (Partitions tiered _) -> Just tiered
+                    Just StillPartitions -> state.tiered
+                    Nothing -> state.tiered
                 , grouping = case effect.reviewing of
-                    Just (Partitions groups) ->
-                        [seatOf reviewer | ReviewerPlanted reviewer <- planting state groups]
+                    Just (Partitions tiered groups) ->
+                        [ seatOf placed.reviewer | ReviewerPlanted placed <- planting tiered state groups
+                        ]
                     Just StillPartitions -> state.grouping
                     Nothing -> state.grouping
-                , judgement = effect.picked <|> state.judgement
+                , judgement
+                , assessment
                 , corrections = maybe id (Map.insert n) effect.corrected state.corrections
                 , agreed = fromMaybe state.agreed effect.staged
                 }
@@ -1752,20 +1858,30 @@ data Effect = Effect
     , slicing :: Maybe Slicing
     -- ^ What the outcome needs of the engineer's slices.
     , judged :: Maybe (Set VerdictKey)
-    -- ^ What a pick's or a judge's verdicts judge, which must cover the live requirements.
-    , tierSet :: Maybe Tiered
+    -- ^ What a pick's or a triage's verdicts judge, which must cover the live requirements.
     , reviewing :: Maybe Reviewing
     -- ^ What a review run's outcome needs of its requirement groups and reviewers.
-    , picked :: Maybe Picks
-    -- ^ A review run's judgement: its findings and verdicts.
+    , settling :: Maybe Settling
+    -- ^ A review run's outcome that needs a decision on every finding ('Log.settled').
+    , spawnsIn :: Maybe Name
+    -- ^ The research loop whose researcher the outcome spawns: its scope's innermost name.
+    , notesOf :: Maybe Name
+    -- ^ The research loop whose researchers' notes the outcome merges: its scope's innermost name.
     }
 
-{- | A review run's outcome needs: the groups it draws partition the live
-requirements within the cap; the groups its reviewers hold still do, as a
-requirement edit since asks a regroup. The reviewers' await needs no
-outcome: it is left by itself once every reviewer is settled ('awaitedOpen').
+{- | A review run's outcome needs: the groups it draws at its tier
+partition the live requirements within the cap; the groups its reviewers
+hold still do, as a requirement edit since asks a regroup. The reviewers'
+await needs no outcome: it is left by itself once every reviewer is settled
+('awaitedOpen').
 -}
-data Reviewing = Partitions [NonEmpty RequirementId] | StillPartitions
+data Reviewing = Partitions Tiered [NonEmpty RequirementId] | StillPartitions
+
+{- | A review run's outcome that needs every finding decided: a triage,
+whose judgement it derives with the verdicts it carries ('picksFrom'), or
+the hand-back.
+-}
+data Settling = Triages (Map VerdictKey Judgement) | HandingBack (Maybe NonBlank)
 
 {- | @slice@ is done once the plan holds a live slice. The slices' await
 needs no outcome: it is left by itself once every live slice is settled
@@ -1783,16 +1899,17 @@ outcome's scope.
 -}
 effects :: Natural -> ScopePath -> AnyOutcome -> Effect
 effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
-    GatherLayer -> none
+    GatherLayer ->
+        let loop = listToMaybe (reverse (scopeNames scope))
+         in none {spawnsIn = loop <* spawnOf o, notesOf = loop <* notesDone o}
     PlanLayer -> none {corrected = correctedBy o, staged = stagedBy o}
     BuildLayer -> none {draft = built o, slicing = slicingOf o}
     ReviewLayer -> none {problems = reviewProblems o, judged = judgedBy o}
     ReviewRunLayer ->
         none
-            { tierSet = tieredBy o
-            , reviewing = reviewingBy o
-            , judged = Map.keysSet . (.verdicts) <$> judgementBy o
-            , picked = judgementBy o
+            { reviewing = reviewingBy o
+            , judged = triageJudges =<< settlingBy o
+            , settling = settlingBy o
             }
     ShipLayer ->
         let (found, url) = shipped o
@@ -1823,9 +1940,10 @@ effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
             , staged = Nothing
             , slicing = Nothing
             , judged = Nothing
-            , tierSet = Nothing
             , reviewing = Nothing
-            , picked = Nothing
+            , settling = Nothing
+            , spawnsIn = Nothing
+            , notesOf = Nothing
             }
 
 {- | Where a run keeps the requirements its review is checked against: its
@@ -1860,56 +1978,72 @@ reviewHolds requirements state n event = case outcomeOf event of
             (effects n scope outcome)
     Nothing -> Right ()
 
--- | What the outcome needs of the requirements it is checked against: a pick's or a judge's totality, a review's groups.
+-- | What the outcome needs of the requirements it is checked against: a pick's or a triage's totality, a review's groups.
 heldAgainst ::
     Requirements -> RunState -> EventName -> Effect -> Either Refusal ()
 heldAgainst requirements state event effect = do
     traverse_ (total requirements event) effect.judged
     traverse_ (reviewed requirements state) effect.reviewing
 
--- | The tier and facts a @tier@ records.
-tieredBy :: Outcome (s :: ReviewRunStep) l -> Maybe Tiered
-tieredBy = \case
-    TierDone tiered -> Just tiered
-    GroupDone _ -> Nothing
-    ReviewGroupDone -> Nothing
-    JudgeDone _ -> Nothing
-    HandBackDone -> Nothing
-
 -- | What a review run's outcome needs of its groups and reviewers.
 reviewingBy :: Outcome (s :: ReviewRunStep) l -> Maybe Reviewing
 reviewingBy = \case
-    TierDone _ -> Nothing
-    GroupDone groups -> Just (Partitions groups)
+    GatherSourcesDone -> Nothing
+    ReviewPlanDone tiered groups -> Just (Partitions tiered groups)
     ReviewGroupDone -> Nothing
-    JudgeDone _ -> Just StillPartitions
-    HandBackDone -> Nothing
+    TriageDone _ -> Just StillPartitions
+    HandBackDone _ -> Nothing
 
--- | The findings and verdicts a @judge@ records.
-judgementBy :: Outcome (s :: ReviewRunStep) l -> Maybe Picks
-judgementBy = \case
-    TierDone _ -> Nothing
-    GroupDone _ -> Nothing
+-- | A review run's outcome that needs every finding decided.
+settlingBy :: Outcome (s :: ReviewRunStep) l -> Maybe Settling
+settlingBy = \case
+    TriageDone verdicts -> Just (Triages verdicts)
+    HandBackDone assessment -> Just (HandingBack assessment)
+    GatherSourcesDone -> Nothing
+    ReviewPlanDone _ _ -> Nothing
     ReviewGroupDone -> Nothing
-    JudgeDone picks -> Just picks
-    HandBackDone -> Nothing
+
+-- | What a triage's verdicts judge.
+triageJudges :: Settling -> Maybe (Set VerdictKey)
+triageJudges = \case
+    Triages verdicts -> Just (Map.keysSet verdicts)
+    HandingBack _ -> Nothing
+
+{- | A review's judgement, derived, never written: the triage's verdicts,
+and a row per finding the lead keeps, labelled by its id. The latest
+decision on a finding is the log's ('Log.triaged').
+-}
+picksFrom :: Map VerdictKey Judgement -> Log.Settled -> Picks
+picksFrom verdicts review =
+    Picks
+        { rows =
+            Set.fromList
+                [ Event.Label (Finding.findingIdText finding.id)
+                | (finding, Finding.Kept _) <- Log.decided review
+                ]
+        , verdicts
+        }
 
 {- | The review run holds what its outcome needs ('Reviewing'): its groups,
 drawn or held by its reviewers, partition the live requirements within the
-cap at the run's Fuel. A diff swept alone
-('sweptAlone') takes no group: the lead judges each requirement itself, as
-the judge's totality still asks.
+cap at the run's Fuel. A trivial diff at Low
+('takesNoGroup') takes no group: the lead judges each requirement itself, as
+the triage's totality still asks.
 -}
 reviewed :: Requirements -> RunState -> Reviewing -> Either Refusal ()
 reviewed requirements state = \case
-    Partitions groups -> partitioned groups
+    Partitions tiered groups -> partitioned (Just tiered) groups
     StillPartitions ->
         partitioned
-            [group | Grouped _ group <- Work.nodesOf Reviewer.kind state.reviewers]
+            state.tiered
+            [ group
+            | Placed {reviewer = Grouped _ group} <-
+                Work.nodesOf Reviewer.kind state.reviewers
+            ]
   where
-    partitioned groups = case (alone, groups) of
+    partitioned tiered groups = case (any (takesNoGroup (fuelOf state) . (.tier)) tiered, groups) of
         (True, []) -> Right ()
-        (True, _ : _) -> Left SweptAlone
+        (True, _ : _) -> Left GroupsOnTrivial
         (False, _) ->
             Bifunctor.first
                 (Ungroupable (map fst (Requirement.live requirements)))
@@ -1918,7 +2052,6 @@ reviewed requirements state = \case
                     requirements
                     groups
                 )
-    alone = any (sweptAlone (fuelOf state) . (.tier)) state.tiered
 
 -- | The correction an @adjust@ records.
 correctedBy :: Outcome (s :: PlanStep) l -> Maybe Correction
@@ -2020,40 +2153,133 @@ sliced slices = \case
         [] -> Left NoSlice
         _ : _ -> Right ()
 
-{- | The reviewers a @group.done@ plants in its own write, before it, so the
-reviewers' await it leads to waits on them: at the run's first grouping, the locked set by
-the one seed rule ("State.Review.Seed"), then a reviewer per group in place
-of the groups before. A regroup (the run moved back to @group@) replaces the
+{- | The reviewers a @review_plan.done@ plants in its own write, before it,
+so the reviewers' await it leads to waits on them: at the run's first
+grouping, the locked set by the one seed rule ("State.Review.Seed") at the
+tier it records on each shard, then a reviewer per group in place of the
+groups before. A regroup (the run moved back to @review_plan@) replaces the
 group reviewers alone: the locked set stays as planted, so a regroup from no
 group to some keeps a Balanced regressions reviewer the first group would
-carry (a known gap). None for any other event, or one the fold refuses.
+carry, and a shard planned since gets no locked reviewer (known gaps).
+Nothing for any other event, or one the fold refuses: a @review_plan.done@'s
+plants are 'Just', none too.
 -}
-plantedBy :: OpenGraph -> RunState -> Natural -> Event -> [Event]
+plantedBy :: OpenGraph -> RunState -> Natural -> Event -> Maybe [Event]
 plantedBy g state n event = case (outcomeOf event, applyEvent g state n event) of
     (Just (scope, outcome), Right _) -> case (effects n scope outcome).reviewing of
-        Just (Partitions groups) -> planting state groups
-        Just StillPartitions -> []
-        Nothing -> []
-    (Just _, Left _) -> []
-    (Nothing, _) -> []
+        Just (Partitions tiered groups) -> Just (planting tiered state groups)
+        Just StillPartitions -> Nothing
+        Nothing -> Nothing
+    (Just _, Left _) -> Nothing
+    (Nothing, _) -> Nothing
 
--- | The events that plant the reviewers of these groups, as 'plantedBy' says.
-planting :: RunState -> [NonEmpty RequirementId] -> [Event]
-planting state groups = seeded <> Reviewer.regrouped groups state.reviewers
+{- | The source a review's research loop gathers ('loopSource'),
+logged in the write of the loop's @notes.done@, before it: its
+researchers' hand-backs ('handbacksIn'). None for any other event: the
+merged notes of another loop, or anything else. None either for a kind
+the review holds already, of either origin: an inherited one stays.
+-}
+gatheredBy ::
+    Map Log.SourceKind (Log.SourceOrigin, Log.Source) ->
+    [Envelope] ->
+    Natural ->
+    Event ->
+    [Event]
+gatheredBy sources logged n event = case outcomeOf event of
+    Just (scope, outcome)
+        | Just loop <- (effects n scope outcome).notesOf
+        , Just kind <- loopSource loop
+        , Map.notMember (Log.BodyOf kind) sources ->
+            [ReviewGathered Log.Gathered (Log.Body kind (handbacksIn logged loop))]
+    _ -> []
+
+{- | The sources a review run inherits from its parent's log: an engineer
+parent's @gather@ researchers' hand-backs as its code context, and its
+@derisk@ loop's, the skeptic's among them, as its risk. None of a loop with
+no hand-back, nor from any other parent: the review's own loop gathers it.
+-}
+inheritedSources :: [Envelope] -> [Event]
+inheritedSources parent = case runStart . (.event) =<< listToMaybe parent of
+    Just Start {flow = Leads Engineer} ->
+        [ ReviewGathered Log.Inherited (Log.Body kind text)
+        | (kind, loop) <- [(Log.CodeContext, gatherName), (Log.Risk, deriskName)]
+        , let text = handbacksIn parent loop
+        , not (Text.null text)
+        ]
+    Just Start {flow = Leads TenX} -> []
+    Just Start {flow = Leads Architect} -> []
+    Just Start {flow = Reviews _} -> []
+    Nothing -> []
+
+{- | The hand-back of each researcher of a research loop, in the order they
+were spawned, each under its role. A researcher is the loop's by the spawn
+logged with its span, on the line before it, as the spawn hook writes both.
+-}
+handbacksIn :: [Envelope] -> Name -> Text
+handbacksIn logged loop =
+    Text.intercalate
+        "\n\n"
+        [ "## " <> roleText start.role <> "\n\n" <> text
+        | (spawn, line) <- zip logged (drop 1 logged)
+        , spawn.seq + 1 == line.seq
+        , spawnedIn spawn.seq spawn.event == Just loop
+        , SpanStarted start <- [line.event]
+        , Just text <- [handbackOf (SpanId line.seq)]
+        ]
   where
-    seeded = case (state.tiered, firstGrouping) of
-        (Just tiered, True) ->
-            Reviewer.seeding
+    spawnedIn seq' spawn = do
+        (scope, outcome) <- outcomeOf spawn
+        (effects seq' scope outcome).spawnsIn
+    -- The last hand-back that ended the span: a real one replaces a closing message.
+    handbackOf span' =
+        listToMaybe . reverse $
+            [ text
+            | line <- logged
+            , SpanEnded ended (WithHandback _ text) _ <- [line.event]
+            , ended == span'
+            ]
+
+-- | The spawn of a research loop's researcher.
+spawnOf :: Outcome (s :: GatherStep) l -> Maybe ()
+spawnOf = \case
+    ResearchSpawned -> Just ()
+    ResearchHandedBack -> Nothing
+    InterviewAsked -> Nothing
+    DeriskResearchSpawned -> Just ()
+    DeriskResearchHandedBack -> Nothing
+    DeriskInterviewAsked -> Nothing
+    DiscussAsked -> Nothing
+    NotesDone -> Nothing
+
+-- | The merge of a research loop's notes.
+notesDone :: Outcome (s :: GatherStep) l -> Maybe ()
+notesDone = \case
+    NotesDone -> Just ()
+    ResearchSpawned -> Nothing
+    ResearchHandedBack -> Nothing
+    InterviewAsked -> Nothing
+    DeriskResearchSpawned -> Nothing
+    DeriskResearchHandedBack -> Nothing
+    DeriskInterviewAsked -> Nothing
+    DiscussAsked -> Nothing
+
+{- | The events that plant the reviewers of these groups at this tier on the
+review's shards, as 'plantedBy' says.
+-}
+planting :: Tiered -> RunState -> [NonEmpty RequirementId] -> [Event]
+planting tiered state groups =
+    Reviewer.planting (Log.shardOrder state.review) seeded groups state.reviewers
+  where
+    seeded
+        | firstGrouping =
+            toList
                 ( lockedReviewers
                     (fuelOf state)
                     tiered.tier
                     tiered.facts
                     (GroupCount (genericLength groups))
                 )
-                state.reviewers
-        (Just _, False) -> []
-        -- The flow records the tier before @group@.
-        (Nothing, _) -> []
+        | otherwise = []
     -- No reviewer planted before, live or dropped.
     firstGrouping =
         null (Work.nodesOf Reviewer.kind state.reviewers)
@@ -2389,7 +2615,8 @@ childRunsAwaited g state family = case state.at of
 
 {- | The awaited work's live nodes not settled with no worker at work on
 them, as the 'ledger' counts those: a fan-out's tasks with no child
-running, or slices or reviewers with no open span. Reviewers count too
+running, or slices or reviewers with no open span, a spent reviewer
+settled ('Reviewer.unsettled'). Reviewers count too
 while the last grouping's are not all planted ('unplanted'), whatever the
 order its rows were written in. A run holds one plan of slices and one of
 reviewers, whatever the await's scope.
@@ -2408,7 +2635,7 @@ unworked state scope = \case
     Reviewers ->
         idle
             [reviewer | OnReviewer reviewer <- spanNodes]
-            (Work.unsettled Reviewer.kind state.reviewers)
+            (Reviewer.unsettled (fuelOf state) state.reviewers)
             + unplanted state
   where
     spanNodes = map (.node) state.workers
@@ -2417,7 +2644,7 @@ unworked state scope = \case
 {- | The last grouping's reviewers no reviewer planted, live or dropped,
 stands for yet: one dropped since was planted, and holds no await. A group
 reviewer is matched by its requirements, not its number: this kernel's
-@group.done@ finds its reviewers planted already, by numbers past those its
+@review_plan.done@ finds its reviewers planted already, by numbers past those its
 own 'planting' would give. An older log's regroup that drew a group it had
 may leave before that group's new plant (a known gap: old logs only).
 -}
@@ -2426,9 +2653,9 @@ unplanted state =
     genericLength (filter (`notElem` standing) state.grouping)
   where
     standing =
-        [ seatOf reviewer
+        [ seatOf placed.reviewer
         | listed <- toList state.reviewers.breakdown
-        , reviewer <- toList listed.nodes
+        , placed <- toList listed.nodes
         ]
 
 -- | What a reviewer stands for, whatever its number: its lane, or its group's requirements.

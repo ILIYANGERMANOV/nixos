@@ -30,15 +30,20 @@ from agent_hook import (
     Hook,
     HookName,
     Json,
+    Model,
+    ModelId,
     Note,
     Observed,
     PromptExpansion,
+    ProviderName,
     Role,
+    Root,
     SessionEnded,
     SessionId,
     SessionStart,
     SkillName,
     Source,
+    Spawned,
     Tool,
     Usage,
     Verdict,
@@ -68,29 +73,36 @@ VOCABULARY = Path(__file__).with_name("vocabulary.json")
 SESSION = SessionId("s1")
 CWD = Path("/work/repo")
 WORKER = Agent(AgentId("a1"), Role("implementer"))
+LEAD = Root(None)
 START = SessionStart(
     SESSION,
     CWD,
-    None,
+    LEAD,
     Source.RESUME,
     Harness("claude-code"),
     Path("/home/u/.claude/projects/p/s1.jsonl"),
-    "claude-opus-5-5",
+    Model(ModelId("claude-opus-5-5"), None),
 )
 CLAUDE = Harness("claude-code")
 TRANSCRIPT = Path("/home/u/.claude/projects/p/s1.jsonl")
 SPAWN = BeforeTool(
-    SESSION, CWD, None, Tool.DELEGATE, {"prompt": "brief"}, harness=CLAUDE
+    SESSION, CWD, LEAD, Tool.DELEGATE, {"prompt": "brief"}, harness=CLAUDE
 )
 RAN = AfterTool(
-    SESSION, CWD, WORKER, Tool.SHELL, {"command": "ls"}, "a\nb\n", harness=CLAUDE
+    SESSION,
+    CWD,
+    Spawned(WORKER),
+    Tool.SHELL,
+    {"command": "ls"},
+    "a\nb\n",
+    harness=CLAUDE,
 )
 STARTED = AgentStart(SESSION, CWD, WORKER, harness=CLAUDE)
 TYPED = PromptExpansion(
-    SESSION, CWD, None, SkillName("engineer"), "fix the build", harness=CLAUDE
+    SESSION, CWD, LEAD, SkillName("engineer"), "fix the build", harness=CLAUDE
 )
 STOPPED = AgentStop(
-    SESSION, CWD, WORKER, (AgentId("a1"), AgentId("a2")), harness=CLAUDE
+    SESSION, CWD, Spawned(WORKER), (AgentId("a1"), AgentId("a2")), harness=CLAUDE
 )
 # The wire's keys every event carries.
 COMMON: dict[str, Json] = {
@@ -99,13 +111,16 @@ COMMON: dict[str, Json] = {
     "harness": "claude-code",
     "transcript_path": None,
     "launch_dir": None,
+    "lead_role": None,
 }
 
 texts = st.text(min_size=1)
 subagents = st.builds(
     Agent, st.none() | st.text().map(AgentId), st.none() | st.text().map(Role)
 )
-agents = st.none() | subagents
+callers = st.builds(Root, st.none() | st.text().map(Role)) | st.builds(
+    Spawned, subagents
+)
 counts = st.integers(min_value=0)
 context_sizes = st.none() | st.builds(ContextSize, counts, st.none() | counts)
 paths = st.text(alphabet="abc/", min_size=1).map(lambda p: Path("/" + p))
@@ -137,37 +152,56 @@ waits = st.builds(
     st.integers(min_value=1),
     st.integers(min_value=100, max_value=599),
 ).map(lambda wait: replace(wait, end=max(wait.start, wait.end)))
+models = st.builds(Model, texts.map(ModelId), st.none() | texts.map(ProviderName))
+
+
+def spawned(event: BeforeTool, model: Model | None) -> BeforeTool:
+    """A tool call that names a model in its input, as a spawn does, and
+    carries the model's provider; a provider names no tool call's model alone."""
+    match model:
+        case None:
+            return event
+        case Model(name=name, provider=provider):
+            return replace(
+                event, input=event.input | {"model": name}, provider=provider
+            )
+
+
 events: st.SearchStrategy[Event] = st.one_of(
     st.builds(
         SessionStart,
         sessions,
         paths,
-        agents,
+        callers,
         st.sampled_from(Source),
         harnesses,
         st.none() | abs_paths,
-        st.none() | texts,
+        st.none() | models,
         launch_dir=st.none() | abs_paths,
     ),
     st.builds(
-        BeforeTool,
-        sessions,
-        paths,
-        agents,
-        st.sampled_from(Tool),
-        json_objects,
-        st.lists(st.text()).map(tuple),
-        harness=harnesses,
-        transcript=st.none() | abs_paths,
-        launch_dir=st.none() | abs_paths,
-        call=calls,
-        usage=usages,
+        spawned,
+        st.builds(
+            BeforeTool,
+            sessions,
+            paths,
+            callers,
+            st.sampled_from(Tool),
+            json_objects,
+            st.lists(st.text()).map(tuple),
+            harness=harnesses,
+            transcript=st.none() | abs_paths,
+            launch_dir=st.none() | abs_paths,
+            call=calls,
+            usage=usages,
+        ),
+        st.none() | models,
     ),
     st.builds(
         AfterTool,
         sessions,
         paths,
-        agents,
+        callers,
         st.sampled_from(Tool),
         json_objects,
         json_values,
@@ -190,7 +224,7 @@ events: st.SearchStrategy[Event] = st.one_of(
         PromptExpansion,
         sessions,
         paths,
-        agents,
+        callers,
         st.text().map(SkillName),
         st.none() | st.text(),
         harness=harnesses,
@@ -201,7 +235,7 @@ events: st.SearchStrategy[Event] = st.one_of(
         AgentStop,
         sessions,
         paths,
-        agents,
+        callers,
         st.lists(st.text().map(AgentId)).map(tuple),
         harness=harnesses,
         transcript=st.none() | abs_paths,
@@ -214,7 +248,7 @@ events: st.SearchStrategy[Event] = st.one_of(
         AgentError,
         sessions,
         paths,
-        agents,
+        callers,
         st.sampled_from(ErrorKind),
         st.text(),
         harness=harnesses,
@@ -280,6 +314,7 @@ ANY: dict[str, Json] = {
     "harness": "claude-code",
     "transcript_path": None,
     "launch_dir": None,
+    "lead_role": None,
 }
 BEFORE_SHELL: dict[str, Json] = ANY | {
     "event": "beforeTool",
@@ -362,6 +397,26 @@ def without(wire: dict[str, Json], key: str) -> Json:
             without(AGENT_STOP, "launch_dir"), id="agent stop with no launch dir key"
         ),
         pytest.param(BEFORE_SHELL | {"agent": {"id": "a"}}, id="agent without a role"),
+        pytest.param(without(BEFORE_SHELL, "lead_role"), id="no lead role key"),
+        pytest.param(BEFORE_SHELL | {"lead_role": 7}, id="lead role not a string"),
+        pytest.param(
+            BEFORE_SHELL
+            | {"agent": {"id": "a", "role": "fixer"}, "lead_role": "review-lead"},
+            id="a subagent's event naming a lead role",
+        ),
+        pytest.param(
+            ANY
+            | {
+                "event": "agentStart",
+                "agent": {"id": "a", "role": "fixer"},
+                "lead_role": "review-lead",
+            },
+            id="a subagent start naming a lead role",
+        ),
+        pytest.param(
+            SESSION_ENDED | {"lead_role": "review-lead"},
+            id="a session end naming a lead role",
+        ),
         pytest.param(ANY | {"event": "agentStart"}, id="agent start with no agent"),
         pytest.param(
             ANY | {"event": "promptExpansion"}, id="prompt expansion with no skill"
@@ -449,6 +504,24 @@ def without(wire: dict[str, Json], key: str) -> Json:
             | {"waits": [WAIT | {"start_time": "2026-12-04T00:18:11.717+00:00"}]},
             id="a time with an offset",
         ),
+        pytest.param(
+            SESSION_START | {"provider_name": "anthropic"},
+            id="a provider with no model",
+        ),
+        pytest.param(
+            SESSION_START | {"request_model": 7}, id="request model not a string"
+        ),
+        pytest.param(
+            SESSION_START | {"request_model": "glm-5", "provider_name": 7},
+            id="session start provider not a string",
+        ),
+        pytest.param(
+            BEFORE_SHELL | {"provider_name": 7}, id="tool call provider not a string"
+        ),
+        pytest.param(
+            BEFORE_SHELL | {"provider_name": "deepseek"},
+            id="a tool call provider with no model",
+        ),
     ],
 )
 def test_an_event_outside_the_contract_is_an_error(wire: Json) -> None:
@@ -487,7 +560,7 @@ def test_a_hand_back_reads_its_usage_a_count_left_out_staying_unknown() -> None:
     assert parse_event(json.dumps(wire)) == BeforeTool(
         SESSION,
         CWD,
-        WORKER,
+        Spawned(WORKER),
         Tool.HANDBACK,
         {"message": "READY"},
         harness=CLAUDE,
@@ -561,6 +634,38 @@ def test_a_session_start_with_no_transcript_or_model_reads_none() -> None:
     )
 
 
+def test_a_session_start_reads_its_models_provider() -> None:
+    wire = COMMON | {
+        "event": "sessionStart",
+        "agent": None,
+        "source": "resume",
+        "transcript_path": str(TRANSCRIPT),
+        "request_model": "glm-5",
+        "provider_name": "zai",
+    }
+
+    assert parse_event(json.dumps(wire)) == replace(
+        START, model=Model(ModelId("glm-5"), ProviderName("zai"))
+    )
+
+
+def test_a_spawn_reads_the_provider_of_its_agents_model() -> None:
+    wire = COMMON | {
+        "event": "beforeTool",
+        "agent": None,
+        "tool": "delegate",
+        "call": None,
+        "input": {"prompt": "brief", "model": "glm-5"},
+        "history": [],
+        "usage": None,
+        "provider_name": "zai",
+    }
+
+    assert parse_event(json.dumps(wire)) == replace(
+        SPAWN, input={"prompt": "brief", "model": "glm-5"}, provider=ProviderName("zai")
+    )
+
+
 def test_a_subagent_start_reads_as_the_wire_names_it() -> None:
     wire = COMMON | {
         "event": "agentStart",
@@ -621,7 +726,7 @@ def test_an_agent_error_reads_as_the_wire_names_it() -> None:
     assert parse_event(json.dumps(wire)) == AgentError(
         SESSION,
         CWD,
-        WORKER,
+        Spawned(WORKER),
         ErrorKind.INVALID_REQUEST,
         "no such model",
         harness=CLAUDE,
@@ -641,6 +746,15 @@ def test_a_session_end_reads_as_the_wire_names_it_with_no_agent() -> None:
     )
 
 
+def test_a_lead_started_as_a_role_is_still_the_lead_and_names_it() -> None:
+    wire = BEFORE_SHELL | {"lead_role": "review-lead"}
+
+    event = parse_event(json.dumps(wire))
+
+    assert isinstance(event, BeforeTool)
+    assert event.caller == Root(Role("review-lead"))
+
+
 def test_a_subagent_its_agent_names_no_role_reads_as_one_with_no_role() -> None:
     wire = COMMON | {
         "event": "beforeTool",
@@ -655,7 +769,7 @@ def test_a_subagent_its_agent_names_no_role_reads_as_one_with_no_role() -> None:
     assert parse_event(json.dumps(wire)) == BeforeTool(
         SESSION,
         CWD,
-        Agent(AgentId("a1"), None),
+        Spawned(Agent(AgentId("a1"), None)),
         Tool.SHELL,
         {"command": "ls"},
         ("git status",),
@@ -667,7 +781,7 @@ def test_a_subagent_its_agent_gives_no_id_reads_as_one_with_no_id() -> None:
     event = BeforeTool(
         SESSION,
         CWD,
-        Agent(None, Role("implementer")),
+        Spawned(Agent(None, Role("implementer"))),
         Tool.SHELL,
         {"command": "ls"},
         harness=CLAUDE,
@@ -882,6 +996,38 @@ def test_a_hook_after_a_deny_sees_the_input_the_allowing_hooks_rewrote() -> None
     result = dispatch_verdict(hooks, SPAWN, run)
 
     assert result == Deny("no", "rewritten")
+
+
+@pytest.mark.parametrize(
+    ("rewritten", "provider"),
+    [
+        pytest.param({"prompt": "rewritten"}, None, id="model dropped"),
+        pytest.param(
+            {"prompt": "rewritten", "model": "glm-5.1"}, "zai", id="model kept"
+        ),
+    ],
+)
+def test_a_rewrite_keeps_the_provider_only_while_input_names_a_model(
+    rewritten: dict[str, Json], provider: str | None
+) -> None:
+    spawn = replace(
+        SPAWN,
+        input={"prompt": "brief", "model": "glm-5"},
+        provider=ProviderName("zai"),
+    )
+
+    def run(hook: Hook, event: BeforeTool) -> Verdict:
+        match hook.name, parse_event(emit_event(event)):
+            case "rewrite", _:
+                return Allow(updated_input=rewritten)
+            case _, BeforeTool(provider=seen):
+                return Allow(context=str(seen))
+            case _, parsed:
+                raise AssertionError(parsed)
+
+    result = dispatch_verdict([hook("rewrite"), hook("after")], spawn, run)
+
+    assert result == Allow(str(provider), rewritten)
 
 
 def test_no_hooks_allow() -> None:

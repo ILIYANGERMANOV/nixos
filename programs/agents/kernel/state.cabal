@@ -47,6 +47,7 @@ library
     Data.Projection.Gaps
     Data.Projection.Questions
     Data.Projection.Registry
+    Data.Projection.Review
     Data.Projection.Runs
     Data.Projection.Spans
     Data.Projection.Tasks
@@ -56,6 +57,7 @@ library
     Data.Tsv
     Effects.Clock
     Effects.Console
+    Effects.Ctx
     Effects.Environment
     Effects.FileSystem
     Effects.Gh
@@ -91,10 +93,10 @@ library
     State.Flow.Combinator
     State.Flow.Role.Architect
     State.Flow.Role.Engineer
-    State.Flow.Role.Review
     State.Flow.Role.TenX
     State.FlowName
     State.Protocol.Advice
+    State.Protocol.Attempt
     State.Protocol.Binding
     State.Protocol.Handback
     State.Protocol.Hook
@@ -102,8 +104,17 @@ library
     State.Protocol.Relay
     State.Requirement
     State.Requirement.Id
+    State.Review.BodyKind
+    State.Review.Finding
+    State.Review.Gather
+    State.Review.Handback
+    State.Review.Log
+    State.Review.Packet
+    State.Review.Render
+    State.Review.Report
     State.Review.Reviewer
     State.Review.Seed
+    State.Review.Slot
     State.Role
     State.Run.Ask
     State.Run.Codec
@@ -194,13 +205,16 @@ test-suite state-test
     Data.TsvSpec
     Doubles.Clock
     Doubles.Console
+    Doubles.Ctx
     Doubles.Environment
     Doubles.FileSystem
     Doubles.Gh
     Doubles.Git
     Doubles.Log
     Doubles.Random
+    Effects.CtxSpec
     Effects.FileSystemSpec
+    Effects.GhSpec
     Effects.GitSpec
     Effects.LogSpec
     Effects.RandomSpec
@@ -209,6 +223,7 @@ test-suite state-test
     Effects.Store.Projected
     Effects.Store.ProjectionSpec
     Effects.Store.ReadSpec
+    Effects.TempRepo
     SpecHook
     State.ArchitectureSpec
     State.ArtifactSpec
@@ -230,6 +245,7 @@ test-suite state-test
     State.Cli.Shell.ContextSpec
     State.Cli.Shell.FeedbackSpec
     State.Cli.Shell.FixSpec
+    State.Cli.Shell.GatherSpec
     State.Cli.Shell.HookSpec
     State.Cli.Shell.MainSpec
     State.Cli.Shell.RequirementSpec
@@ -254,6 +270,7 @@ test-suite state-test
     State.Protocol.AdviceLint
     State.Protocol.AdviceLintSpec
     State.Protocol.AdviceSpec
+    State.Protocol.AttemptSpec
     State.Protocol.BindingSpec
     State.Protocol.HandbackSpec
     State.Protocol.HookSpec
@@ -261,6 +278,16 @@ test-suite state-test
     State.Protocol.RelaySpec
     State.Protocol.SlotFill
     State.RequirementSpec
+    State.Review.FindingGen
+    State.Review.FindingSpec
+    State.Review.Fixtures
+    State.Review.GatherSpec
+    State.Review.HandbackSpec
+    State.Review.LogSpec
+    State.Review.PacketSpec
+    State.Review.RenderSpec
+    State.Review.ReportSpec
+    State.Review.ReviewerSpec
     State.Review.SeedSpec
     State.RoleSpec
     State.Run.AskSpec

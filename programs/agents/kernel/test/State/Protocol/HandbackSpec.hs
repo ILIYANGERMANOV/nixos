@@ -278,13 +278,14 @@ typing = describe "typeHandback" $ do
                             message
                             (parsed message)
             map ending ["READY fixed", "BLOCKED no access\nmore"]
-                `shouldBe` [ Right [Event.WithHandback Event.ReadyWord "READY fixed"]
-                           , Right [Event.WithHandback Event.BlockedWord "BLOCKED no access\nmore"]
+                `shouldBe` [ Right [Event.WithHandback (Event.Told Event.ReadyWord) "READY fixed"]
+                           , Right
+                                [Event.WithHandback (Event.Told Event.BlockedWord) "BLOCKED no access\nmore"]
                            ]
 
     it "ends a span by a tokenless report, a review-lead's table, as ready" $
         handbackEnding Nothing "| # | Severity |"
-            `shouldBe` Event.WithHandback Event.ReadyWord "| # | Severity |"
+            `shouldBe` Event.WithHandback (Event.Told Event.ReadyWord) "| # | Severity |"
 
     it "refuses a READY from a role that does not run the step" $
         typed atImplement "fixer" "READY fixed" `shouldSatisfy` isLeft

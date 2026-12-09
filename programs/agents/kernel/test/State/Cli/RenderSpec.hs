@@ -98,9 +98,13 @@ spec = describe "State.Cli.Render" $ do
                            ,
                                ( "review-lead"
                                ,
-                                   [ "Reviewers per plan"
+                                   [ "Researchers"
+                                   , "Derisk researchers"
+                                   , "Reviewers per plan"
                                    , "Retries per reviewer"
                                    , "Successors per reviewer"
+                                   , "Reviewers in flight"
+                                   , "Files per shard"
                                    , "Requirement groups"
                                    , "Review agents"
                                    , "Full review of a fix to"
@@ -173,15 +177,15 @@ spec = describe "State.Cli.Render" $ do
     it "renders who answers each kind" $
         kinds
             `shouldBe` Text.unlines
-                [ "| Kind | worker | engineer | 10x | user |"
-                , "|---|---|---|---|---|"
-                , "| Fact | forwards | answers | answers | never asked |"
-                , "| Pick | forwards | answers | answers | answers |"
-                , "| Design | forwards | forwards | answers if it passes the rule test | answers |"
-                , "| Scope | forwards | forwards | answers if it passes the rule test | answers |"
-                , "| Confirm | forwards | forwards | answers if the task plan fits the confirmed breakdown | answers |"
-                , "| Security | forwards | forwards | answers if the user already answered it, or it is obvious | answers |"
-                , "| Stuck | forwards | forwards | answers if no retry was spent on it yet | answers |"
+                [ "| Kind | worker | engineer | review-lead | 10x | user |"
+                , "|---|---|---|---|---|---|"
+                , "| Fact | forwards | answers | answers | answers | never asked |"
+                , "| Pick | forwards | answers | answers | answers | answers |"
+                , "| Design | forwards | forwards | answers | answers if it passes the rule test | answers |"
+                , "| Scope | forwards | forwards | answers | answers if it passes the rule test | answers |"
+                , "| Confirm | forwards | forwards | answers | answers if the task plan fits the confirmed breakdown | answers |"
+                , "| Security | forwards | forwards | answers | answers if the user already answered it, or it is obvious | answers |"
+                , "| Stuck | forwards | forwards | answers | answers if no retry was spent on it yet | answers |"
                 ]
 
     it

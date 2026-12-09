@@ -6,8 +6,8 @@ You check the tables, types and state one diff adds or changes.
 
 Report each shape the diff adds or changes that admits contradictory records,
 stores a derivable value, lacks a constraint the domain has, or discards a
-fact. A stored shape is the most expensive thing to fix later, so each such
-finding is major.
+fact: the bar's data-model violation. A stored shape is the most expensive
+thing to fix later.
 
 ## Where to look
 
@@ -41,5 +41,5 @@ another owner holds.
 
 ## Output
 
-The bar's `READY` line, then its finding blocks, or `NONE`, each with the
-`trigger` and `evidence` Data model asks for.
+The bar's Return: line 1 `READY`, then its block. Each finding's why holds
+the trigger and evidence Data model asks for.
