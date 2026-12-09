@@ -3451,9 +3451,11 @@ reviewerAlready :: Review.Slot -> ReviewerMove -> Plan
 reviewerAlready reviewer move =
     heldAlready ("reviewer " <> slotText reviewer <> " " <> moveText)
   where
+    -- A hand-back holds once no worker runs: the recorded one's word may
+    -- differ from this one's, so it names neither.
     moveText = case move of
         ReviewerSent -> "spawned"
-        ReviewerHandedBack told _ -> "handed back " <> Codec.tokenWordName (Event.toldWord told)
+        ReviewerHandedBack _ _ -> "has no worker running, its hand-back recorded"
 
 {- | Why a @review_plan.done@ planting these reviewers is refused: its plan
 of shards breaks a law ('ReviewLog.planHolds'), or its plants leave more

@@ -834,7 +834,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             again <- leadHandsBack world "blockers" (cleanReview "blockers")
 
             again
-                `shouldBe` [ "reviewer blockers handed back ready already: nothing written"
+                `shouldBe` [ "reviewer blockers has no worker running, its hand-back recorded already: nothing written"
                            , "next: state next"
                            ]
             count "reviewer_handed_back" world `shouldReturn` 0
