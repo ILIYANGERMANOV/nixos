@@ -3495,7 +3495,7 @@ spec = describe "the state binary" $ do
                                 (object ["tokens" .= (189000 :: Int), "previous" .= (180000 :: Int)])
                             )
                 replyField "context" said
-                    `shouldBe` Just "context 189k · stop 400k · room 211k\n"
+                    `shouldBe` Just "context 189k · handover 300k · room 111k\n"
 
             it
                 "tell once that the log does not read, at a call that tells its context and crosses a limit"

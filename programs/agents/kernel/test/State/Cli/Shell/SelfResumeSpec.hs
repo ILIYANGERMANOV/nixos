@@ -92,7 +92,7 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
         underRead <- hook world "context" (contextAt 1000 50000)
 
         (contextOf underState, contextOf underRead)
-            `shouldBe` (Just "context 50k · stop 200k · room 150k\n", Nothing)
+            `shouldBe` (Just "context 50k · handover 100k · room 50k\n", Nothing)
 
     it "shows a lead no context under a shell call that runs no state" $ \world -> do
         _ <- drive world atResearch
@@ -115,10 +115,26 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
                 `shouldSatisfy` maybe
                     False
                     ( \(line, rest) ->
-                        line == "context 150k · stop 200k · room 50k"
-                            && "state: context past its warn limit" `Text.isInfixOf` rest
+                        line == "context 150k · draining · hard stop 200k"
+                            && "state: context past its handover limit" `Text.isInfixOf` rest
                     )
-            contextOf past `shouldBe` Just "context 160k · stop 200k · room 40k\n"
+            contextOf past `shouldBe` Just "context 160k · draining · hard stop 200k\n"
+
+    it
+        "shows a lead the drain and its hard stop, no room, from the handover limit on"
+        $ \world -> do
+            _ <- drive world atResearch
+            limitedAt world 100000 200000
+
+            atHandover <- hook world "context" (contextAt 90000 100000)
+
+            fmap firstLine (contextOf atHandover)
+                `shouldSatisfy` maybe
+                    False
+                    ( \(line, rest) ->
+                        line == "context 100k · draining · hard stop 200k"
+                            && "state: context past its handover limit" `Text.isInfixOf` rest
+                    )
 
     it "shows a lead its context before the refusal to log a limit it crossed" $ \world -> do
         _ <- drive world atResearch
@@ -131,7 +147,7 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
             `shouldSatisfy` maybe
                 False
                 ( \(line, rest) ->
-                    line == "context 150k · stop 200k · room 50k"
+                    line == "context 150k · draining · hard stop 200k"
                         && "cannot read" `Text.isInfixOf` rest
                 )
 
