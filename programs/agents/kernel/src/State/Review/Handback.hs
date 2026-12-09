@@ -189,7 +189,9 @@ renumbered findings =
 a finding or kept as written, and the lines after them.
 -}
 findingsIn ::
-    Set Path -> [Text] -> Either BlockError ([Either Text (Finding FindingNo)], [Text])
+    Set Path ->
+    [Text] ->
+    Either BlockError ([Either Text (Finding FindingNo)], [Text])
 findingsIn known = \case
     [] -> Right ([], [])
     line : rest

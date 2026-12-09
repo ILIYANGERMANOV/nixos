@@ -252,7 +252,9 @@ spec = describe "State.Review.Handback" $ do
             parseBlock
                 diff
                 none
-                (handback (coverage <> ["## Findings", "F1 Typo in name", "   Why.", "   Fix: Fix."]))
+                ( handback
+                    (coverage <> ["## Findings", "F1 Typo in name", "   Why.", "   Fix: Fix."])
+                )
                 `shouldBe` Right ((clean []) {dropped = ["F1 Typo in name\n   Why.\n   Fix: Fix."]})
 
         it "takes a place with no dot or slash when it names a diff or Coverage file" $
@@ -261,9 +263,13 @@ spec = describe "State.Review.Handback" $ do
                     parseBlock
                         diffFiles
                         none
-                        (handback (files <> ["## Findings", "F1 Justfile Nit Typo", "   Why.", "   Fix: Fix."]))
+                        ( handback
+                            (files <> ["## Findings", "F1 Justfile Nit Typo", "   Why.", "   Fix: Fix."])
+                        )
                 )
-                [(Set.insert (path "Justfile") diff, coverage), (diff, coverage <> ["Justfile"])]
+                [ (Set.insert (path "Justfile") diff, coverage)
+                , (diff, coverage <> ["Justfile"])
+                ]
                 `shouldBe` [ Right (clean [typo {location = InFile (path "Justfile")}])
                            , Right
                                 ( (clean [typo {location = InFile (path "Justfile")}])
