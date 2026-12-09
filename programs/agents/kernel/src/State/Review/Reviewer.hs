@@ -18,6 +18,7 @@ module State.Review.Reviewer (
     reviewerId,
     reviewerIdText,
     aspectText,
+    ruleText,
     parseReviewerId,
     originText,
 ) where
@@ -122,11 +123,22 @@ reviewerIdText = \case
     LaneId lane -> laneText lane
     GroupId n -> "G" <> tshow n
 
-{- | The aspect a reviewer checks, as the posted review, the store's
-coverage and a SARIF rule name it: its id, a group's too.
+{- | The aspect a reviewer checks, as the posted review and the store's
+coverage name it: its id, a group's too. A group's number is this round's
+alone: 'ruleText' names the aspect across rounds.
 -}
 aspectText :: ReviewerId -> Text
 aspectText = reviewerIdText
+
+{- | The rule a reviewer's findings break, the same in every round, as a
+finding's fingerprint and a SARIF @ruleId@ name it: a lane's name, and
+@requirements@ for any group, since groups are numbered anew each round.
+No value holds a @/@ (SARIF 2.1.0 §3.27.5 reserves it for a sub-rule).
+-}
+ruleText :: ReviewerId -> Text
+ruleText = \case
+    LaneId lane -> laneText lane
+    GroupId _ -> "requirements"
 
 -- | A lane's name, or @G@ and a number from 1 with no leading zero: one id has one spelling.
 parseReviewerId :: Text -> Maybe ReviewerId

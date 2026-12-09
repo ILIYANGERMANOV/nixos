@@ -281,6 +281,7 @@ import State.Run.Work.Slice (SliceWork)
 import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
+import State.Step.Artifact (NonBlank)
 import State.Step.Build (BuildStep, Outcome (..))
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..), stepNamed)
 import State.Step.Fan (
@@ -378,6 +379,10 @@ data RunState = RunState
     , judgement :: Maybe Picks
     {- ^ A review run's findings and verdicts, derived at @triage@ from its
     decisions and the outcome's ('picksFrom'): none before.
+    -}
+    , assessment :: Maybe NonBlank
+    {- ^ The review lead's assessment its @hand_back.done@ gave, which the
+    posted review shows: none before the hand-back, or when it gave none.
     -}
     , review :: Log.ReviewLog
     -- ^ A review run's sources, shards, coverage and findings, as its review events logged them.
@@ -796,6 +801,7 @@ begin g envelope = case runStart envelope.event of
                 , grouping = []
                 , tiered = Nothing
                 , judgement = Nothing
+                , assessment = Nothing
                 , review = Log.empty
                 , endedUnreported = Map.empty
                 , messageEnded = []
@@ -1683,14 +1689,14 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
     if effect.notesOf == Just riskLoop
         then Bifunctor.first ReviewRefused (Log.gatherComplete state.review)
         else Right ()
-    judgement <- case effect.settling of
-        Nothing -> Right state.judgement
+    (judgement, assessment) <- case effect.settling of
+        Nothing -> Right (state.judgement, state.assessment)
         Just settling -> do
             review <- Bifunctor.first ReviewRefused (Log.settled state.review)
             -- A triage derives the judgement afresh; the hand-back keeps it.
             Right $ case settling of
-                Triages bridge -> Just (picksFrom bridge review)
-                HandingBack -> state.judgement
+                Triages bridge -> (Just (picksFrom bridge review), state.assessment)
+                HandingBack assessed -> (state.judgement, assessed)
     case requirementsAt state.start of
         OwnLog -> heldAgainst state.requirements state name effect
         -- The fold reads one log: the shell checks against the parent's ('reviewHolds').
@@ -1722,6 +1728,7 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
                     Just StillPartitions -> state.grouping
                     Nothing -> state.grouping
                 , judgement
+                , assessment
                 , corrections = maybe id (Map.insert n) effect.corrected state.corrections
                 , agreed = fromMaybe state.agreed effect.staged
                 }
@@ -1822,7 +1829,7 @@ data Reviewing = Partitions Tiered [NonEmpty RequirementId] | StillPartitions
 whose judgement it derives with the bridge it carries ('picksFrom'), or the
 hand-back.
 -}
-data Settling = Triages Picks | HandingBack
+data Settling = Triages Picks | HandingBack (Maybe NonBlank)
 
 {- | @slice@ is done once the plan holds a live slice. The slices' await
 needs no outcome: it is left by itself once every live slice is settled
@@ -1939,7 +1946,7 @@ reviewingBy = \case
 settlingBy :: Outcome (s :: ReviewRunStep) l -> Maybe Settling
 settlingBy = \case
     TriageDone picks -> Just (Triages picks)
-    HandBackDone _ -> Just HandingBack
+    HandBackDone assessment -> Just (HandingBack assessment)
     GatherSourcesDone -> Nothing
     ReviewPlanDone _ _ -> Nothing
     ReviewGroupDone -> Nothing
@@ -1948,7 +1955,7 @@ settlingBy = \case
 triageJudges :: Settling -> Maybe (Set VerdictKey)
 triageJudges = \case
     Triages bridge -> Just (Map.keysSet bridge.verdicts)
-    HandingBack -> Nothing
+    HandingBack _ -> Nothing
 
 {- | A review's judgement, derived, never written: the bridge's rows and
 verdicts, plus a row per finding the lead keeps, labelled by its id. The

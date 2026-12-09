@@ -21,6 +21,7 @@ module State.Review.Log (
     decided,
     settled,
     reviewView,
+    hunks,
     ShardRef (..),
     shardRefText,
     Shard (..),
@@ -32,6 +33,7 @@ module State.Review.Log (
     sourceKindText,
     BodyKind (..),
     bodyKindText,
+    Diff (..),
     DiffFile (..),
     Change (..),
     ChangeCase (..),
@@ -60,10 +62,10 @@ import State.Review.Finding (
     nextRound,
     parseNewDecision,
  )
-import State.Review.Render (Hunk, ReviewView (..))
+import State.Review.Render (Hunk, Hunks, ReviewView (..))
 import State.Review.Reviewer (ReviewerId)
 import State.Run.Id (ShardId, shardIdText)
-import State.Step.Artifact (Judgement, NonBlank)
+import State.Step.Artifact (Judgement, NonBlank, Sha)
 
 -- | A review run's log of its review: empty before its first review event.
 data ReviewLog = ReviewLog
@@ -161,8 +163,9 @@ planned shard log'
         any ((== WholeDiff) . snd) (Map.keys log'.coverage)
             || any ((== ThisRound WholeDiff) . (.raisedIn)) log'.found
 
-{- | The round this review is: one past the latest round that posted an
-earlier finding, else the first.
+{- | The round this review is: one past the latest round that posted on the
+PR, its summary or an earlier finding, else the first. An older kernel's log
+holds no summary round, so it counts the findings' alone.
 -}
 currentRound :: ReviewLog -> Round
 currentRound log' =
@@ -170,10 +173,19 @@ currentRound log' =
         firstRound
         nextRound
         ( maximumMay
-            [posted | Logged {raisedIn = PostedIn posted} <- Map.elems log'.found]
+            ( [posted | Logged {raisedIn = PostedIn posted} <- Map.elems log'.found]
+                <> [posted | Just diff <- [diffOf log'], Just posted <- [diff.lastPosted]]
+            )
         )
   where
     maximumMay = fmap maximum . nonEmpty
+
+-- | The diff the round gathered, once it has.
+diffOf :: ReviewLog -> Maybe Diff
+diffOf log' = case Map.lookup DiffIndexKind log'.sources of
+    Just (_, DiffIndex diff) -> Just diff
+    Just (_, Body _ _) -> Nothing
+    Nothing -> Nothing
 
 {- | The reviewer read the file in the shard: the whole diff while none is
 planned, or a planned one. Coverage is a set: any order or repeat of the same reads gives the
@@ -270,20 +282,21 @@ loggedOnce taken compared key new entries = case Map.lookup key entries of
         | otherwise -> Left taken
 
 {- | The view the posted review shows: the fuel, run, the lead's
-assessment, the requirements' verdicts and the generated files no reviewer
-read, given, and the rest, the round too, from the log. The shards and
-reviewers counted are those that read a file. Refused, as 'settled' is,
-while any finding is untriaged: the review shows a decision on each.
+assessment, the requirements' verdicts and the reviewers' reasons for them,
+given, and the rest, the round too, from the log. A verdict with no reason
+shows alone. The shards and reviewers counted are those that read a file.
+Refused, as 'settled' is, while any finding is untriaged: the review shows
+a decision on each.
 -}
 reviewView ::
     Fuel ->
     Text ->
-    NonBlank ->
-    Map RequirementId (Judgement, NonBlank) ->
-    [Path] ->
+    Maybe NonBlank ->
+    Map RequirementId Judgement ->
+    Map RequirementId NonBlank ->
     ReviewLog ->
     Either Refusal ReviewView
-reviewView fuel run assessment requirements skipped log' =
+reviewView fuel run assessment verdicts reasons log' =
     ( \review ->
         ReviewView
             { round = currentRound log'
@@ -293,14 +306,27 @@ reviewView fuel run assessment requirements skipped log' =
             , reviewers = count (Map.keysSet log'.coverage)
             , assessment
             , findings = decided review
-            , requirements
-            , checked = Map.mapKeysWith Set.union fst log'.coverage
-            , skipped
+            , requirements = Map.mapWithKey (\rid j -> (j, Map.lookup rid reasons)) verdicts
+            , checked
+            , skipped =
+                [ file.path
+                | file <- diffFiles log'
+                , file.generated
+                , not (any (Set.member file.path) checked)
+                ]
             }
     )
         <$> settled log'
   where
     count = fromIntegral . Set.size
+    checked = Map.mapKeysWith Set.union fst log'.coverage
+
+-- | Each file's hunks in the diff the round gathered: none before it has.
+hunks :: ReviewLog -> Hunks
+hunks log' = Map.fromList [(file.path, file.hunks) | file <- diffFiles log']
+
+diffFiles :: ReviewLog -> [DiffFile]
+diffFiles = maybe [] (.files) . diffOf
 
 {- | The shard a file is read or a finding raised in: the whole diff, when
 the lead plans no shards, or one it planned. A review never holds both.
@@ -340,7 +366,19 @@ sourceOriginText = \case
     Inherited -> "inherited"
 
 -- | What the reviewers read besides the code: the diff's index, or a text of one kind.
-data Source = DiffIndex [DiffFile] | Body BodyKind Text
+data Source = DiffIndex Diff | Body BodyKind Text
+    deriving stock (Eq, Show)
+
+{- | The diff under review as gather read it: the commit it ends at, the
+latest round that posted on its PR, and its files.
+-}
+data Diff = Diff
+    { headSha :: Maybe Sha
+    -- ^ None in a log an older kernel wrote, which did not log it.
+    , lastPosted :: Maybe Round
+    -- ^ None before any round posted, and on a diff with no PR.
+    , files :: [DiffFile]
+    }
     deriving stock (Eq, Show)
 
 -- | A 'Source''s kind alone, without its files or text.

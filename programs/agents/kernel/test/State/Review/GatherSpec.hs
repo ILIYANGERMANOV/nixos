@@ -253,6 +253,21 @@ spec = describe "State.Review.Gather" $ do
             postedRounds [] [thread [ours again], thread [ours inlineResets]]
                 `shouldBe` Right [3]
 
+        it "counts the latest round any of our markers names, a summary's alone too" $ do
+            lastPostedOf [] [] `shouldBe` Right Nothing
+            lastPostedOf [ours "## ✅ Mergeable\n\n<!-- review:summary round:2 -->"] []
+                `shouldBe` Right (Just 2)
+            lastPostedOf
+                [ours raisedAgain, ours "Nothing new.\n\n<!-- review:summary round:4 -->"]
+                [thread [ours inlineResets]]
+                `shouldBe` Right (Just 4)
+            lastPostedOf [ours raisedAgain] [thread [ours inlineResets]]
+                `shouldBe` Right (Just 2)
+
+        it "counts no summary marker of another author" $
+            lastPostedOf [theirs "<!-- review:summary round:7 -->"] []
+                `shouldBe` Right Nothing
+
         it "strips Raised again from a bullet alone" $
             fmap (map (.title)) (earlierOf [ours raisedAgain] [])
                 `shouldBe` Right [text "The limit resets."]
@@ -425,6 +440,9 @@ spec = describe "State.Review.Gather" $ do
     earlierOf reviews threads = map (.finding) <$> postedOf reviews threads
     postedOf reviews threads = (.earlier) . fromPr <$> parseGather (reply reviews threads)
     postedRounds reviews threads = map (roundNumber . (.posted)) <$> postedOf reviews threads
+    lastPostedOf reviews threads =
+        fmap roundNumber . (.lastPosted) . fromPr
+            <$> parseGather (reply reviews threads)
     threadsText reviews threads = case (.sources) . fromPr <$> parseGather (reply reviews threads) of
         Right [_, _, Body EarlierThreads body] -> body
         other -> Text.pack (show other)

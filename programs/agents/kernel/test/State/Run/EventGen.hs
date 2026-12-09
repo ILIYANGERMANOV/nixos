@@ -769,7 +769,13 @@ genSource = Gen.enumBounded >>= genSourceOf
 -- | A source of the kind: the diff's index of a few files, or a text, empty too.
 genSourceOf :: Log.SourceKind -> Gen Log.Source
 genSourceOf = \case
-    Log.DiffIndexKind -> Log.DiffIndex <$> Gen.list (Range.linear 0 3) genDiffFile
+    Log.DiffIndexKind ->
+        Log.DiffIndex
+            <$> ( Log.Diff
+                    <$> Gen.maybe genSha
+                    <*> Gen.maybe Review.genRound
+                    <*> Gen.list (Range.linear 0 3) genDiffFile
+                )
     Log.BodyOf kind -> Log.Body kind <$> genText
 
 genDiffFile :: Gen Log.DiffFile

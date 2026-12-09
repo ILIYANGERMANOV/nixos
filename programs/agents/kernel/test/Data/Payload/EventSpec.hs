@@ -1385,32 +1385,41 @@ eventGoldens =
     , ReviewGathered
         Log.Gathered
         ( Log.DiffIndex
-            [ Log.DiffFile (Review.path "src/new.hs") Log.Added False [Hunk 1 12]
-            , Log.DiffFile
-                (Review.path "src/Main.hs")
-                Log.Modified
-                False
-                [Hunk 3 2, Hunk 40 0]
-            , Log.DiffFile (Review.path "src/old.hs") Log.Deleted False []
-            , Log.DiffFile
-                (Review.path "src/To.hs")
-                (Log.Renamed (Review.path "src/From.hs"))
-                False
-                [Hunk 7 1]
-            , Log.DiffFile
-                (Review.path "src/Copy.hs")
-                (Log.Copied (Review.path "src/Main.hs"))
-                False
-                []
-            , Log.DiffFile (Review.path "bin/run") Log.TypeChanged False []
-            , Log.DiffFile (Review.path "package-lock.json") Log.Modified True [Hunk 1 300]
-            ]
+            ( Log.Diff
+                (Just (Sha "0123456789abcdef0123456789abcdef01234567"))
+                (Just (Review.round' 2))
+                [Log.DiffFile (Review.path "src/new.hs") Log.Added False [Hunk 1 12]]
+            )
         )
-        :| [ ReviewGathered origin (Log.Body kind body)
-           | (origin, kind, body) <-
+        :| ReviewGathered
+            Log.Gathered
+            ( Log.DiffIndex . Log.Diff Nothing Nothing $
+                [ Log.DiffFile (Review.path "src/new.hs") Log.Added False [Hunk 1 12]
+                , Log.DiffFile
+                    (Review.path "src/Main.hs")
+                    Log.Modified
+                    False
+                    [Hunk 3 2, Hunk 40 0]
+                , Log.DiffFile (Review.path "src/old.hs") Log.Deleted False []
+                , Log.DiffFile
+                    (Review.path "src/To.hs")
+                    (Log.Renamed (Review.path "src/From.hs"))
+                    False
+                    [Hunk 7 1]
+                , Log.DiffFile
+                    (Review.path "src/Copy.hs")
+                    (Log.Copied (Review.path "src/Main.hs"))
+                    False
+                    []
+                , Log.DiffFile (Review.path "bin/run") Log.TypeChanged False []
+                , Log.DiffFile (Review.path "package-lock.json") Log.Modified True [Hunk 1 300]
+                ]
+            )
+        : [ ReviewGathered origin (Log.Body kind body)
+          | (origin, kind, body) <-
                 (Log.Inherited, Log.EarlierThreads, "")
                     : [(Log.Gathered, kind, "the text gathered") | kind <- [minBound ..]]
-           ]
+          ]
     , ShardPlanned
         ( Log.Shard
             (shardId "api")

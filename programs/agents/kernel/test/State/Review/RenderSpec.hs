@@ -19,6 +19,7 @@ import State.Review.Finding (
     Finding (..),
     FindingId (..),
     Location (..),
+    Marker (..),
     NewReason (..),
     Path,
     Round,
@@ -134,8 +135,12 @@ spec = describe "State.Review.Render" $ do
             $ do
                 (current, hunks, findings) <- forAll genReview
                 let review = render hunks (viewWith current findings)
-                    inlineIds = map fst (mapMaybe (parseMarker . markdownText . (.body)) review.inline)
-                    summaryIds = map fst (markersIn review.summary)
+                    inlineIds =
+                        [ fid
+                        | Just (FindingMarker fid _) <-
+                            map (parseMarker . markdownText . (.body)) review.inline
+                        ]
+                    summaryIds = [fid | FindingMarker fid _ <- markersIn review.summary]
                     kept = [f | (f, Kept _) <- findings]
                     anchored f = case f.location of
                         AtLine file at ->
@@ -157,7 +162,16 @@ spec = describe "State.Review.Render" $ do
                         map (parseMarker . markdownText . (.body)) review.inline
                             <> map Just (markersIn review.summary)
                 Set.fromList markers
-                    === Set.fromList [Just (f.id, current) | (f, Kept _) <- findings]
+                    === Set.fromList
+                        ( Just (SummaryMarker current)
+                            : [Just (FindingMarker f.id current) | (f, Kept _) <- findings]
+                        )
+
+        it "ends the summary with its round's marker, whatever it kept" $
+            hedgehog $ do
+                (current, hunks, findings) <- forAll genReview
+                let review = render hunks (viewWith current findings)
+                parseMarker (markdownText review.summary) === Just (SummaryMarker current)
 
         it "reads each inline comment back into its finding at the kept severity" $
             hedgehog $ do
@@ -179,7 +193,7 @@ spec = describe "State.Review.Render" $ do
                 let review = render hunks (viewWith current findings)
                     bullets = parseBullets (markdownText review.summary)
                 annotate (Text.unpack (markdownText review.summary))
-                length bullets === length (markersIn review.summary)
+                length bullets === length [() | FindingMarker _ _ <- markersIn review.summary]
                 for_ bullets $ \case
                     Right posted ->
                         Just posted
@@ -217,7 +231,7 @@ summaryOf :: RenderedReview -> Text
 summaryOf review = markdownText review.summary <> "\n"
 
 -- | Each marker on a line of its own in a summary.
-markersIn :: Markdown -> [(FindingId, Round)]
+markersIn :: Markdown -> [Marker]
 markersIn = mapMaybe (parseMarker . Text.strip) . Text.lines . markdownText
 
 -- | The kept findings by id, each at the severity the lead kept it at.
@@ -275,7 +289,7 @@ viewWith current findings =
         , run = "8f3c2a1e"
         , shards = 1
         , reviewers = 6
-        , assessment = text "This PR adds rate limiting to the API."
+        , assessment = Just (text "This PR adds rate limiting to the API.")
         , findings
         , requirements = Map.empty
         , checked =
@@ -319,14 +333,14 @@ nit k =
     , Kept Nit
     )
 
--- | Round 3: the earlier findings are fixed, and the one new finding is dropped.
+-- | Round 3: the earlier findings are fixed, the one new finding is dropped, and one verdict has no reason.
 cleanView :: ReviewView
 cleanView =
     (viewWith (round' 3) findings)
         { requirements =
             Map.fromList
-                [ (rid "R1", (Met, text "Each client gets its own limit."))
-                , (rid "R2", (Met, text "A client over the limit gets a 429 reply."))
+                [ (rid "R1", (Met, Just (text "Each client gets its own limit.")))
+                , (rid "R2", (Met, Nothing))
                 ]
         }
   where
@@ -353,13 +367,15 @@ changesNeededView =
         { shards = 3
         , reviewers = 14
         , assessment =
-            text
-                "This PR adds rate limiting to the API. One problem: the limit resets when the server restarts."
+            Just
+                ( text
+                    "This PR adds rate limiting to the API. One problem: the limit resets when the server restarts."
+                )
         , skipped = [path "package-lock.json"]
         , requirements =
             Map.fromList
-                [ (rid "R1", (Met, text "Each client gets its own limit."))
-                , (rid "R2", (NotMet, text "The limit resets on restart."))
+                [ (rid "R1", (Met, Just (text "Each client gets its own limit.")))
+                , (rid "R2", (NotMet, Just (text "The limit resets on restart.")))
                 ]
         }
   where
@@ -393,8 +409,10 @@ dontMergeView :: ReviewView
 dontMergeView =
     (viewWith (round' 1) findings)
         { assessment =
-            text
-                "This PR adds rate limiting to the API. The limiter lets every request through."
+            Just
+                ( text
+                    "This PR adds rate limiting to the API. The limiter lets every request through."
+                )
         }
   where
     findings =

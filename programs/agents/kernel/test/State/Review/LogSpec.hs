@@ -4,14 +4,13 @@ import Control.Monad (foldM, void)
 import Data.List (nubBy)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
-import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (isJust)
 import Data.Set qualified as Set
 import Hedgehog (Gen, cover, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Fuel (Fuel (..))
-import State.Requirement.Id (RequirementId)
 import State.Review.Finding (
     Decision (..),
     DropReason (..),
@@ -33,9 +32,12 @@ import State.Review.FindingGen (
     genReviewerId,
     genRound,
  )
-import State.Review.Fixtures (findingAt, line, path, round', text)
+import State.Review.Fixtures (findingAt, line, path, rid, round', text)
 import State.Review.Log (
     BodyKind (..),
+    Change (..),
+    Diff (..),
+    DiffFile (..),
     Logged (..),
     RaisedIn (..),
     Refusal (..),
@@ -50,6 +52,7 @@ import State.Review.Log (
     empty,
     gatherComplete,
     gathered,
+    hunks,
     planned,
     raised,
     reviewView,
@@ -57,10 +60,10 @@ import State.Review.Log (
     settled,
     triaged,
  )
-import State.Review.Render (ReviewView (..))
+import State.Review.Render (Hunk (..), ReviewView (..))
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
 import State.Run.EventGen (Split (..), genSplitRef, shardId, splitPlan)
-import State.Step.Artifact (Judgement, NonBlank)
+import State.Step.Artifact (Judgement (..))
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
 
@@ -185,6 +188,22 @@ spec = describe "State.Review.Log" $ do
             cover 10 "an earlier round posted one" (not (null rounds))
             (roundNumber . currentRound <$> raiseAll split findings)
                 === Right (if null rounds then 1 else 1 + maximum rounds)
+        it "is one past a round that posted its summary alone" $
+            (currentRound <$> gathered Gathered (diffPosted (Just (round' 2))) empty)
+                `shouldBe` Right (round' 3)
+        it "is one past the latest round its summary or a finding names" . hedgehog $ do
+            summary <- forAll (Gen.maybe genRound)
+            earlier <-
+                forAll
+                    (distinct <$> Gen.list (Range.linear 0 4) (genFinding genFindingId genLocation))
+            rounds <- forAll (traverse (const genRound) earlier)
+            let logged =
+                    gathered Gathered (diffPosted summary) empty
+                        >>= \log' -> foldM (\l (r, f) -> raised (PostedIn r) f l) log' (zip rounds earlier)
+                named = map roundNumber (maybe rounds (: rounds) summary)
+            cover 10 "a summary posted" (isJust summary)
+            (roundNumber . currentRound <$> logged)
+                === Right (if null named then 1 else 1 + maximum named)
 
     describe "shards"
         $ it
@@ -215,7 +234,7 @@ spec = describe "State.Review.Log" $ do
                 === Right (Set.fromList (map (.id) earlier <> map ((.id) . snd) ours))
 
     describe "the gather" $ do
-        let index = DiffIndex []
+        let index = diffPosted Nothing
             pr = Body PrBody "adds a limiter"
         it "refuses another source of a kind gathered already, though inherited" $
             (gathered Gathered pr empty >>= gathered Inherited (Body PrBody "older"))
@@ -228,6 +247,11 @@ spec = describe "State.Review.Log" $ do
                             :| map BodyOf [RepoRules, SimilarPrs, EarlierThreads, CodeContext, Risk]
                         )
                     )
+        it "gives each file's hunks of the diff it gathered, none before" $ do
+            hunks empty `shouldBe` Map.empty
+            (hunks <$> gathered Gathered (DiffIndex limiterDiff) empty)
+                `shouldBe` Right
+                    (Map.fromList [(limiter, [Hunk 30 20]), (api, [Hunk 1 40]), (lockfile, [])])
 
     describe "the view" $ do
         it
@@ -240,6 +264,7 @@ spec = describe "State.Review.Log" $ do
                         , (LaneId BlockersLane, Planned (shardId "api"), api)
                         , (GroupId 1, Planned (shardId "db"), limiter)
                         ]
+                        >>= gathered Gathered (DiffIndex limiterDiff)
                 )
                 `shouldBe` Right
                     ReviewView
@@ -248,9 +273,9 @@ spec = describe "State.Review.Log" $ do
                         , run = "r7f2"
                         , shards = 2
                         , reviewers = 3
-                        , assessment = text "the limiter is sound"
+                        , assessment = Just (text "the limiter is sound")
                         , findings = []
-                        , requirements = noVerdicts
+                        , requirements = Map.empty
                         , checked =
                             Map.fromList
                                 [ (LaneId BlockersLane, Set.fromList [limiter, api])
@@ -278,6 +303,24 @@ spec = describe "State.Review.Log" $ do
                 (view (decide resets (Kept Minor) (raise resets empty)))
                 `shouldBe` Right [(Major, Kept Minor)]
 
+        it "shows each verdict with the reviewers' reason, alone when they gave none" $
+            fmap
+                (.requirements)
+                ( reviewView
+                    Balanced
+                    "r7f2"
+                    Nothing
+                    (Map.fromList [(rid "R1", Met), (rid "R2", NotMet)])
+                    (Map.fromList [(rid "R1", text "each client has its own count")])
+                    empty
+                )
+                `shouldBe` Right
+                    ( Map.fromList
+                        [ (rid "R1", (Met, Just (text "each client has its own count")))
+                        , (rid "R2", (NotMet, Nothing))
+                        ]
+                    )
+
         it "is refused, naming them, while findings are untriaged" $
             fmap
                 (.findings)
@@ -288,9 +331,9 @@ spec = describe "State.Review.Log" $ do
         reviewView
             Balanced
             "r7f2"
-            (text "the limiter is sound")
-            noVerdicts
-            [lockfile]
+            (Just (text "the limiter is sound"))
+            Map.empty
+            Map.empty
     raise finding = either (error . show) id . raised (ThisRound WholeDiff) finding
     posted finding = either (error . show) id . raised (PostedIn (round' 2)) finding
     decide finding decision = either (error . show) id . triaged finding.id decision
@@ -357,8 +400,29 @@ plannedFor :: Split -> ReviewLog
 plannedFor split =
     either (error . show) id (foldM (flip planned) empty (splitPlan split))
 
-noVerdicts :: Map RequirementId (Judgement, NonBlank)
-noVerdicts = Map.empty
+-- | A diff with no files, after the round given posted, if any.
+diffPosted :: Maybe Round -> Source
+diffPosted lastPosted = DiffIndex Diff {headSha = Nothing, lastPosted, files = []}
+
+{- | The limiter's diff: its code, and two generated files, one a reviewer
+reads and one none does.
+-}
+limiterDiff :: Diff
+limiterDiff =
+    Diff
+        { headSha = Nothing
+        , lastPosted = Nothing
+        , files =
+            [ DiffFile
+                { path = limiter
+                , change = Modified
+                , generated = False
+                , hunks = [Hunk 30 20]
+                }
+            , DiffFile {path = api, change = Added, generated = True, hunks = [Hunk 1 40]}
+            , DiffFile {path = lockfile, change = Modified, generated = True, hunks = []}
+            ]
+        }
 
 limiter, api, lockfile :: Path
 limiter = path "src/Limiter.hs"

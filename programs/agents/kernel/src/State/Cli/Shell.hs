@@ -5779,7 +5779,7 @@ gathering = \case
                     . Gather.parseSimilarPrs found
                     =<< Gh.graphql (Gather.similarPrsQuery pr.repo (fmap (.sha) found))
         let fromPr = Gather.fromPr reply
-        mechanical diff similar fromPr.sources
+        mechanical diff reply.headOid fromPr.lastPosted similar fromPr.sources
             <&> (<> [FindingRaised (ReviewLog.PostedIn e.posted) e.finding | e <- fromPr.earlier])
     ReviewsFrom base -> do
         head' <-
@@ -5788,15 +5788,17 @@ gathering = \case
         commits <- readOr "ctx's similar file" (Gather.parseSimilarCommits diff.similar)
         mechanical
             diff
+            head'
+            Nothing
             (Gather.similarCommitsBody commits)
             [ReviewLog.Body kind "" | kind <- Gather.prKinds]
   where
-    mechanical diff similar fromPr = do
-        index <- readOr "ctx's diff folder" (Gather.diffIndex diff.folder)
+    mechanical diff headSha lastPosted similar fromPr = do
+        files <- readOr "ctx's diff folder" (Gather.diffIndex diff.folder)
         pure
             [ ReviewGathered ReviewLog.Gathered source
             | source <-
-                ReviewLog.DiffIndex index
+                ReviewLog.DiffIndex ReviewLog.Diff {headSha = Just headSha, lastPosted, files}
                     : ReviewLog.Body ReviewLog.RepoRules diff.rules
                     : ReviewLog.Body ReviewLog.SimilarPrs similar
                     : fromPr
