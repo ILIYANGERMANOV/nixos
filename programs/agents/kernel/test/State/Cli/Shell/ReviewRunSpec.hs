@@ -839,6 +839,29 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                            ]
             count "reviewer_handed_back" world `shouldReturn` 0
 
+        it "refuse a hand-back of another word once the worker ended, with no spawn to record" $ \world -> do
+            grouped world
+            spawnReviewer world "a1" "blockers"
+            _ <-
+                succeeded
+                    =<< hook
+                        world
+                        "handback"
+                        (handedBackBy "blockers-reviewer" "a1" (cleanReview "blockers"))
+            ran <-
+                stateIn
+                    world
+                    "READY no block"
+                    ["handback", reviewerRole "blockers", "--reviewer", "blockers"]
+
+            (ran.code, ran.err)
+                `shouldBe` ( 2
+                           ,
+                               [ "state handback: the hand-back of reviewer blockers - its worker of version v1 ended already"
+                               , "fix: state next  # its hand-back is recorded: do what the kernel says next"
+                               ]
+                           )
+
         it "log a hand-back once, the lead's first: the hook's end of its span is taken" $ \world -> do
             grouped world
             spawnReviewer world "a1" "blockers"

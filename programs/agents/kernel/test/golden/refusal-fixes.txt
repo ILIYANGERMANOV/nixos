@@ -126,6 +126,8 @@ out_of_successors
   fix: state slice drop s1  # if the plan no longer needs it
 never_sent
   fix: state slice spawned s1  # if its spawn went unrecorded
+ended_already
+  fix: state next  # its hand-back is recorded: do what the kernel says next
 no_slice
   fix: state slice add "<id>" "<brief>"
 unknown_requirement
@@ -261,6 +263,8 @@ out_of_successors
   fix: state next
 never_sent
   fix: state reviewer spawned blockers  # if its spawn went unrecorded
+ended_already
+  fix: state next  # its hand-back is recorded: do what the kernel says next
 unknown_gap
   fix: state next  # the run has no open gap
 no_active_instruction

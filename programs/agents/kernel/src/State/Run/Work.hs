@@ -442,6 +442,10 @@ data SpanRefusal i
       OutOfSuccessors i Revision
     | -- | A hand-back for the version, but no worker of it was sent.
       NeverSent i Revision
+    | {- | A hand-back for the version once each of its workers ended,
+      of another word than theirs: theirs is recorded.
+      -}
+      EndedAlready i Revision
     deriving stock (Eq, Show)
 
 empty :: (Monoid n) => Work i a s n
@@ -746,8 +750,8 @@ closed kind fuel work node version =
 {- | A span worker's hand-back for this version of the node: the latest
 running attempt briefed at it or before ends so, a worker steered to a
 newer brief handing back for that one. A hand-back again, with no attempt
-running, holds. Refused for a version past the live one, and for one no
-worker was sent to.
+running, holds. Refused for a version past the live one, for one no
+worker was sent to, and for one whose workers all ended on other words.
 
 Two hand-backs alike for one version with no spawn recorded between are
 one: a missed spawn hook makes a real second hand-back look like the first.
@@ -769,7 +773,9 @@ ended kind node version ending work = do
         (True, _, _) -> Left (NotLive node version)
         (False, Just over, _) -> Right work {spans = Map.insert node over work.spans}
         (False, Nothing, True) -> Right work
-        (False, Nothing, False) -> Left (NeverSent node version)
+        (False, Nothing, False)
+            | null (endingsAt work node version) -> Left (NeverSent node version)
+            | otherwise -> Left (EndedAlready node version)
   where
     tried = attemptsOf work node
 

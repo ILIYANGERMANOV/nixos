@@ -3210,6 +3210,11 @@ explain g fuel at = \case
                         <> slotText one
                             `commented` "if its spawn went unrecorded"
                     )
+            Work.EndedAlready one v ->
+                refused
+                    ("the hand-back of " <> reviewer one)
+                    ("its worker of version " <> versionText v <> " ended already")
+                    (goOn `commented` endedAlreadyWhy)
     slice = Slice.sliceText
     slices = Text.unwords . map sliceIdText . toList
     sliceRefused = \case
@@ -3312,6 +3317,11 @@ explain g fuel at = \case
                 ( "state slice spawned "
                     <> sliceIdText one `commented` "if its spawn went unrecorded"
                 )
+        Work.EndedAlready one v ->
+            refused
+                ("the hand-back of " <> slice one)
+                ("its worker of version " <> versionText v <> " ended already")
+                (goOn `commented` endedAlreadyWhy)
     replan one =
         (sliceChange one `commented` "to re-plan it")
             :| [ "state slice drop "
@@ -3348,6 +3358,10 @@ orNext none = fromMaybe (pure (goOn `commented` none)) . nonEmpty
 -- | The run's own way on: the fix where the remedy is to continue or wait for a worker.
 goOn :: Text
 goOn = "state next"
+
+-- | Why a hand-back after its worker's recorded end changes nothing.
+endedAlreadyWhy :: Text
+endedAlreadyWhy = "its hand-back is recorded: do what the kernel says next"
 
 -- | The close of each open need, @run:seq@ named.
 needCloses :: [EventRef] -> NonEmpty Text
@@ -3521,6 +3535,7 @@ spanCode noun = \case
     Work.OutOfRetries {} -> "out_of_retries"
     Work.OutOfSuccessors {} -> "out_of_successors"
     Work.NeverSent {} -> "never_sent"
+    Work.EndedAlready {} -> "ended_already"
 
 -- | Where the run is, by its state's name.
 atText :: Node -> Text

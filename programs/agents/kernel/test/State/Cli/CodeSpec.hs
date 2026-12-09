@@ -241,6 +241,7 @@ continues =
     , "version_done"
     , "out_of_retries"
     , "out_of_successors"
+    , "ended_already"
     , "reviewer_locked"
     , "unknown_reviewer"
     , "reviewer_exists"
@@ -465,6 +466,7 @@ constructorSamples given =
         , SliceRefused (Work.OutOfRetries slice (Work.Revision 1))
         , SliceRefused (Work.OutOfSuccessors slice (Work.Revision 1))
         , SliceRefused (Work.NeverSent slice (Work.Revision 1))
+        , SliceRefused (Work.EndedAlready slice (Work.Revision 1))
         , NoSlice
         , RequirementRefused (Requirement.Unknown requirement)
         , RequirementRefused (Requirement.Dropped requirement)
@@ -548,6 +550,7 @@ reviewerVariants given =
         , Work.OutOfRetries given.reviewer (Work.Revision 1)
         , Work.OutOfSuccessors given.reviewer (Work.Revision 1)
         , Work.NeverSent given.reviewer (Work.Revision 1)
+        , Work.EndedAlready given.reviewer (Work.Revision 1)
         ]
 
 -- | The refusals that name what is open, with none open.
