@@ -42,7 +42,6 @@ import State.Review.Finding (
     fingerprintText,
     lane,
     lineNumber,
-    mergeVerdict,
     origin,
     pathText,
     roundNumber,
@@ -59,6 +58,7 @@ import State.Review.Render (
     markdownText,
     placement,
     render,
+    verdictOf,
  )
 import State.Review.Reviewer (aspectText, ruleText)
 import State.Run.Fold (RunState (..), Standing (..), fuelOf, standingOf)
@@ -286,10 +286,6 @@ placementName = \case
     Posted (Inline _ _) -> "inline"
     Posted InSummary -> "summary"
     Suppressed _ -> "unposted"
-
--- | What the kept findings say about merging.
-verdictOf :: ReviewView -> MergeVerdict
-verdictOf view = mergeVerdict [severity | (_, Kept severity) <- view.findings]
 
 verdictName :: MergeVerdict -> Text
 verdictName = \case

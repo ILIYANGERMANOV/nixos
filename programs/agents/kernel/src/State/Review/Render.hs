@@ -13,6 +13,7 @@ module State.Review.Render (
     Markdown,
     markdownText,
     render,
+    verdictOf,
     Placement (..),
     placement,
     PostedBullet (..),
@@ -192,8 +193,8 @@ summaryOf view comments listed =
                 , [renderMarker (SummaryMarker view.round)]
                 ]
   where
-    verdict = mergeVerdict kept
-    kept = [severity | (_, Kept severity) <- view.findings]
+    verdict = verdictOf view
+    kept = keptSeverities view
     (new, earlier) =
         partitionEithers
             [ case origin view.round finding.id of
@@ -214,6 +215,13 @@ summaryOf view comments listed =
             <> [ collapsed (counted (length more) "more finding" "more findings") more
                | not (null more)
                ]
+
+-- | What the kept findings say about merging.
+verdictOf :: ReviewView -> MergeVerdict
+verdictOf = mergeVerdict . keptSeverities
+
+keptSeverities :: ReviewView -> [Severity]
+keptSeverities view = [severity | (_, Kept severity) <- view.findings]
 
 verdictHeading :: MergeVerdict -> Text
 verdictHeading = \case
