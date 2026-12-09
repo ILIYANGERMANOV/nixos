@@ -6,8 +6,7 @@ choose.
 ## Task
 
 Hold the diff's approach against four anchors that no written house rule
-covers, and report a hit that still works as minor, or major when it is
-broken today. Each anchor names its CWE id, so a finding cites a standard and
+covers, and report each hit, rated by the bar's Severity. Each anchor names its CWE id, so a finding cites a standard and
 not taste. "I would have done it differently" is taste: drop it.
 
 ### The anchors
@@ -38,7 +37,7 @@ seconds per page", citing CWE-1073.
 <example>
 `server/ctx.ts:8` keeps the current user in a module-level `let`, set per
 request in an async server. Two concurrent requests read each other's user
-today: major, citing CWE-488.
+today: Major, citing CWE-488.
 </example>
 </examples>
 
@@ -55,6 +54,5 @@ today: major, citing CWE-488.
 
 ## Output
 
-The bar's Return: line 1 `READY`, then its block, with at most three
-findings. A scream quotes no rule: its why is the consequence, the lines and
-the anchor's CWE id. Minor, or Major only when it is broken today.
+The bar's Return: line 1 `READY`, then its block. A scream quotes no rule:
+its why is the consequence, the lines and the anchor's CWE id.
