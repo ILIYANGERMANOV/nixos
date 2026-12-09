@@ -33,6 +33,7 @@ module State.Step.Artifact (
     epicNameText,
     NonBlank,
     parseNonBlank,
+    knownNonBlank,
     nonBlankText,
     breaksLine,
     Shape (..),
@@ -363,6 +364,15 @@ parseNonBlank :: Text -> Maybe NonBlank
 parseNonBlank raw
     | Text.all isSpace raw || Text.any breaksLine raw = Nothing
     | otherwise = Just (NonBlank raw)
+
+{- | Text the caller built so it is one non-blank line, such as a sentence the
+kernel writes. A blank or broken line is a bug in that caller, so it throws.
+-}
+knownNonBlank :: Text -> NonBlank
+knownNonBlank raw =
+    fromMaybe
+        (error ("not one non-blank line: " <> show raw))
+        (parseNonBlank raw)
 
 nonBlankText :: NonBlank -> Text
 nonBlankText (NonBlank text) = text

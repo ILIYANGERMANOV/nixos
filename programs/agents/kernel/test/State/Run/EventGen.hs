@@ -224,9 +224,9 @@ import State.Run.Tier qualified as RunTier
 import State.Run.Trigger (Trigger (..))
 import State.Step.Artifact (
     ShellPath,
+    knownNonBlank,
     nonBlankText,
     parseEpicName,
-    parseNonBlank,
     shellPath,
  )
 import State.Step.Build (Outcome (..))
@@ -876,11 +876,11 @@ genNonBlank :: Gen NonBlank
 genNonBlank = do
     word <- Gen.text (Range.linear 1 12) Gen.alphaNum
     pad <- Gen.element ["", " "]
-    maybe (error "a word is not blank") pure (parseNonBlank (pad <> word <> pad))
+    pure (knownNonBlank (pad <> word <> pad))
 
 -- | A title for a test's task, which is not blank.
 titled :: Text -> NonBlank
-titled = fromMaybe (error "a test's title is not blank") . parseNonBlank
+titled = knownNonBlank
 
 -- | A user's correction of a test's plan, which is one line and not blank.
 corrected :: Text -> Correction

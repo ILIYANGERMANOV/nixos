@@ -93,7 +93,7 @@ import State.Step.Artifact (
     PrAddress (..),
     Repo (..),
     Sha,
-    parseNonBlank,
+    knownNonBlank,
     parseSha,
     shaText,
  )
@@ -497,7 +497,7 @@ summaryFinding b =
         , fix = sentence ("See round " <> roundText b.posted <> " summary.")
         }
   where
-    sentence = fromMaybe (error "a sentence is not blank") . parseNonBlank
+    sentence = knownNonBlank
 
 {- | The description, then the conversation as one 'timeline': every
 comment, every review with a body, and every comment of each review thread

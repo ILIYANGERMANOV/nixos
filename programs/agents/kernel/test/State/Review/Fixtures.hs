@@ -29,7 +29,7 @@ import State.Review.Finding (
     parsePath,
     roundFrom,
  )
-import State.Step.Artifact (NonBlank, parseNonBlank)
+import State.Step.Artifact (NonBlank, knownNonBlank)
 
 path :: Text -> Path
 path = known . parsePath
@@ -50,7 +50,7 @@ rid :: Text -> RequirementId
 rid = known . parseRequirementId
 
 text :: Text -> NonBlank
-text = known . parseNonBlank
+text = knownNonBlank
 
 {- | A finding with the id, at the location, of the severity. Its texts match
 the golden payload's, @test/golden/payload/finding.json@.

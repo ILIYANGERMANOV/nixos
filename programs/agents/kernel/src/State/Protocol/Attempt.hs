@@ -14,7 +14,6 @@ import Data.Bifunctor qualified as Bifunctor
 import Data.Foldable (toList)
 import Data.List (sortOn)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -38,7 +37,7 @@ import State.Run.Event (
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer (ReviewerWork)
 import State.Run.Work.Reviewer qualified as Reviewer
-import State.Step.Artifact (NonBlank, parseNonBlank)
+import State.Step.Artifact (NonBlank, knownNonBlank)
 
 -- | What settling an attempt of a slot reads besides its hand-back.
 data AttemptCtx = AttemptCtx
@@ -89,17 +88,17 @@ do not parse, or whose events the run refuses, so its span still ends.
 settleAttempt :: AttemptCtx -> ([Event] -> Maybe Text) -> Text -> Settled
 settleAttempt ctx refusal message =
     either Refused id $ do
-        parsed <- Bifunctor.first (reason . refusalText) (parseHandback message)
+        parsed <- Bifunctor.first (knownNonBlank . refusalText) (parseHandback message)
         case handbackWord parsed.token of
             ReadyWord -> do
                 block <-
                     Bifunctor.first
-                        (reason . renderBlockError)
+                        (knownNonBlank . renderBlockError)
                         (parseBlock ctx.diffFiles ctx.listed message)
                 let events = blockEvents ctx block
                 maybe
                     (Right (Accepted events (readWord ctx.handover block.coverage)))
-                    (Left . reason)
+                    (Left . knownNonBlank)
                     (refusal events)
             other -> Right (Accepted [] other)
 
@@ -126,7 +125,3 @@ readWord handover covered = case handover of
     Log.Remaining left
         | Set.null (left `Set.difference` Set.fromList covered) -> ReadyWord
         | otherwise -> AwaitWord
-
--- | A reason the kernel wrote: never blank.
-reason :: Text -> NonBlank
-reason = fromMaybe (error "a rejection's reason is not blank") . parseNonBlank

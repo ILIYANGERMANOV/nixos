@@ -52,6 +52,7 @@ import State.Step.Artifact (
     Judgement (..),
     NonBlank,
     judgementLabel,
+    knownNonBlank,
     nonBlankText,
     parseNonBlank,
  )
@@ -438,6 +439,6 @@ exampleBlock =
   where
     checked = known (parsePath "src/name.ts")
     other = known (parsePath "src/name.test.ts")
-    text = known . parseNonBlank
+    text = knownNonBlank
     known :: Maybe a -> a
     known = fromMaybe (error "the example block's parts parse")
