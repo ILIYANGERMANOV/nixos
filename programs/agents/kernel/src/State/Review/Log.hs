@@ -36,7 +36,9 @@ module State.Review.Log (
     decided,
     settled,
     untriaged,
+    Staffing (..),
     reviewView,
+    shortfalls,
     diffOf,
     diffFiles,
     hunks,
@@ -74,11 +76,14 @@ import State.Category.Fuel (Fuel)
 import State.Requirement.Id (RequirementId)
 import State.Review.BodyKind (BodyKind (..), bodyKindText)
 import State.Review.Finding (
+    Coverage (..),
     Decision (..),
     Finding (..),
     FindingId (..),
     Path,
     Round,
+    Shortfall (..),
+    enoughCoverage,
     findingNosPast,
     firstRound,
     newDecision,
@@ -89,6 +94,7 @@ import State.Review.Finding (
  )
 import State.Review.Render (Hunk, Hunks, ReviewView (..))
 import State.Review.Reviewer (ReviewerId (..))
+import State.Review.Seed (Tiered)
 import State.Review.Slot (ShardRef (..), Slot (..), shardRefText)
 import State.Run.Id (ShardId, seamsShard)
 import State.Step.Artifact (Judgement, NonBlank, Sha)
@@ -419,12 +425,7 @@ remaining slot log' = case (slot.reviewer, slot.shard) of
         Just planned' ->
             Remaining
                 ( Set.fromList
-                    [ file.path
-                    | file <- diffFiles log'
-                    , not file.generated
-                    , file.change /= Deleted
-                    , any (`covers` file.path) planned'.assigned
-                    ]
+                    [path | path <- toReview log', any (`covers` path) planned'.assigned]
                     `Set.difference` Map.findWithDefault Set.empty slot log'.coverage
                 )
         Nothing -> NeverHandsOver
@@ -561,8 +562,23 @@ loggedOnce taken compared key new entries = case Map.lookup key entries of
         | compared old == compared new -> Right entries
         | otherwise -> Left taken
 
+{- | What the run's work says of its review, which the log does not hold:
+whether the lead planned it, and how its reviewers' slots stand.
+-}
+data Staffing = Staffing
+    { tiered :: Maybe Tiered
+    -- ^ The plan step's tier: none when an override went past the step.
+    , live :: [Slot]
+    -- ^ The slots no drop took, in the plan's order.
+    , failed :: [Slot]
+    -- ^ The live slots whose retries or successors are spent.
+    , unsettled :: [Slot]
+    -- ^ The live slots no worker settled, none of them spent.
+    }
+    deriving stock (Eq, Show)
+
 {- | The view the posted review shows: the fuel, run, the lead's
-assessment, the requirements' verdicts and the review's slots, given, and
+assessment, the requirements' verdicts and the review's staffing, given, and
 the rest, the round too, from the log. A verdict shows the reason of the
 latest reviewer that judged its requirement ('judged'), alone when none did.
 The shards and reviewers counted are those that read a file. Refused, as
@@ -574,10 +590,10 @@ reviewView ::
     Text ->
     Maybe NonBlank ->
     Map RequirementId Judgement ->
-    [Slot] ->
+    Staffing ->
     ReviewLog ->
     Either Refusal ReviewView
-reviewView fuel run assessment verdicts slots log' =
+reviewView fuel run assessment verdicts staffing log' =
     ( \review ->
         ReviewView
             { round = currentRound log'
@@ -590,13 +606,15 @@ reviewView fuel run assessment verdicts slots log' =
             , requirements =
                 Map.mapWithKey (\rid j -> (j, snd <$> Map.lookup rid log'.judged)) verdicts
             , checked
-            , uncovered = uncovered slots log'
+            , uncovered = uncovered staffing.live log'
             , skipped =
                 [ file.path
                 | file <- diffFiles log'
                 , file.generated
                 , not (any (Set.member file.path) checked)
                 ]
+            , filesRead
+            , shortfalls = shortfalls staffing filesRead
             }
     )
         <$> settled log'
@@ -606,6 +624,40 @@ reviewView fuel run assessment verdicts slots log' =
     checked =
         Set.intersection (Set.fromList (map (.path) (diffFiles log')))
             <$> Map.mapKeysWith Set.union (.reviewer) log'.coverage
+    filesRead = coverageOf (Set.unions checked) log'
+
+{- | Each way the review falls short of the data a verdict needs, in order:
+no plan, each failed and each unsettled reviewer once, too few files read
+('enoughCoverage'). None: the kept findings and the requirement verdicts
+judge it.
+-}
+shortfalls :: Staffing -> Coverage -> [Shortfall]
+shortfalls staffing coverage =
+    [NoPlan | Nothing <- [staffing.tiered]]
+        <> map SlotFailed (reviewersOf staffing.failed)
+        <> map SlotUnsettled (reviewersOf staffing.unsettled)
+        <> [LowCoverage coverage | not (enoughCoverage coverage)]
+  where
+    reviewersOf = Set.toAscList . Set.fromList . map (.reviewer)
+
+{- | How many of the diff's files to review, neither generated nor deleted,
+are among those read.
+-}
+coverageOf :: Set Path -> ReviewLog -> Coverage
+coverageOf read' log' =
+    Coverage
+        { read = fromIntegral (Set.size (Set.intersection read' toReview'))
+        , total = fromIntegral (Set.size toReview')
+        }
+  where
+    toReview' = Set.fromList (toReview log')
+
+{- | The diff's files to review: none generated, which no reviewer reads,
+nor deleted, which holds no line to read.
+-}
+toReview :: ReviewLog -> [Path]
+toReview log' =
+    [file.path | file <- diffFiles log', not file.generated, file.change /= Deleted]
 
 {- | The files each aspect's slots, of those given, leave unread
 ('remaining'), the packet's rule too: no aspect with none left.

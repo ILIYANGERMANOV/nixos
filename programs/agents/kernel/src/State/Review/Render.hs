@@ -37,6 +37,7 @@ import Numeric.Natural (Natural)
 import State.Category.Fuel (Fuel, fuelLabel)
 import State.Requirement.Id (RequirementId, requirementIdText)
 import State.Review.Finding (
+    Coverage (..),
     Decision (..),
     DropReason (..),
     Finding (..),
@@ -50,6 +51,9 @@ import State.Review.Finding (
     Path,
     Round,
     Severity,
+    Shortfall (..),
+    Verdict (..),
+    coveragePercent,
     lane,
     lineNumber,
     linesEnd,
@@ -67,6 +71,7 @@ import State.Review.Finding (
     renderMarker,
     roundText,
     severityText,
+    verdictFrom,
  )
 import State.Review.Reviewer (ReviewerId, aspectText, reviewerIdText)
 import State.Show (tshow)
@@ -109,6 +114,10 @@ data ReviewView = ReviewView
     -- ^ The files each aspect's reviewers were assigned and left unread: no aspect with none.
     , skipped :: [Path]
     -- ^ The generated files no reviewer read.
+    , filesRead :: Coverage
+    -- ^ How many of the diff's files to review the reviewers read.
+    , shortfalls :: [Shortfall]
+    -- ^ Each way the review falls short of the data a verdict needs: none when its findings judge it.
     }
     deriving stock (Eq, Show)
 
@@ -194,7 +203,7 @@ visibleBullets = 5
 summaryOf :: ReviewView -> Int -> [Kept] -> Text
 summaryOf view comments listed =
     Text.intercalate "\n\n" $
-        (verdictHeading verdict : map reviewerText (toList view.assessment))
+        (verdictPart verdict <> map reviewerText (toList view.assessment))
             <> findingsPart
             <> [coverageLine view]
             <> [uncoveredLine view.uncovered | not (Map.null view.uncovered)]
@@ -226,7 +235,7 @@ summaryOf view comments listed =
     bullets = map (bullet view.round) (sortOn (Down . snd) listed)
     (shown, more) = splitAt visibleBullets bullets
     findingsPart = case (kept, comments) of
-        ([], _) -> ["I found nothing to change."]
+        ([], _) -> [nothingKept verdict]
         (_, 0) -> bulletList
         (_, _) ->
             ("I left " <> counted comments "comment" "comments" <> " on the diff.")
@@ -237,18 +246,54 @@ summaryOf view comments listed =
                | not (null more)
                ]
 
--- | What the kept findings and the requirement verdicts say about merging.
-verdictOf :: ReviewView -> MergeVerdict
-verdictOf view = mergeVerdict (keptSeverities view) (fst <$> view.requirements)
+{- | What the kept findings and the requirement verdicts say about merging,
+or none while the review falls short ('verdictFrom').
+-}
+verdictOf :: ReviewView -> Verdict
+verdictOf view =
+    verdictFrom
+        view.shortfalls
+        (mergeVerdict (keptSeverities view) (fst <$> view.requirements))
 
 keptSeverities :: ReviewView -> [Severity]
 keptSeverities view = [severity | (_, Kept severity) <- view.findings]
 
-verdictHeading :: MergeVerdict -> Text
-verdictHeading = \case
-    DontMerge -> "## 🔴 Don't merge"
-    ChangesNeeded -> "## ⚠️ Changes needed"
-    Mergeable -> "## ✅ Mergeable"
+-- | The heading, and under an incomplete review each way it fell short.
+verdictPart :: Verdict -> [Text]
+verdictPart = \case
+    Judged DontMerge -> ["## 🔴 Don't merge"]
+    Judged ChangesNeeded -> ["## ⚠️ Changes needed"]
+    Judged Mergeable -> ["## ✅ Mergeable"]
+    Incomplete shortfalls ->
+        [ "## ❓ Review incomplete"
+        , Text.intercalate
+            "\n"
+            ( "This review gives no verdict: it lacks the data one needs."
+                : map (("- " <>) . shortfallText) (toList shortfalls)
+            )
+        ]
+
+shortfallText :: Shortfall -> Text
+shortfallText = \case
+    NoPlan -> "No plan: the review went past its plan step."
+    SlotFailed reviewer ->
+        aspectText reviewer
+            <> " failed: its retries or successors ran out, and its files stay unread."
+    SlotUnsettled reviewer -> aspectText reviewer <> " never handed back."
+    LowCoverage coverage ->
+        "Read "
+            <> tshow coverage.read
+            <> " of "
+            <> counted (fromIntegral coverage.total) "file" "files"
+            <> " to review: a verdict needs "
+            <> tshow coveragePercent
+            <> "%."
+
+-- | No kept finding: the review is clean only when judged.
+nothingKept :: Verdict -> Text
+nothingKept = \case
+    Judged _ -> "I found nothing to change."
+    Incomplete _ -> "I kept no finding in what I read."
 
 {- | A summary bullet, and its marker on the line below as an HTML block in
 the list item, so a reader finds each marker on a line of its own.

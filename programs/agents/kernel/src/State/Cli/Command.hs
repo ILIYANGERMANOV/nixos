@@ -1105,7 +1105,8 @@ commandInfo steps scope argv =
                                     <*> ( Optparse.flag'
                                             Review.Json
                                             ( Optparse.long "json"
-                                                <> Optparse.help "the versioned JSON: review-report.v1.schema.json"
+                                                <> Optparse.help
+                                                    ("the versioned JSON: " <> Text.unpack Review.schemaName)
                                             )
                                             <|> Optparse.flag'
                                                 Review.MarkdownSummary
