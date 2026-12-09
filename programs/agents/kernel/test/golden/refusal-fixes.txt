@@ -218,6 +218,8 @@ sql_error
   fix: state sql "SELECT sql FROM sqlite_schema"  # it prints every table and view
 re_review_left
   fix: state record pick.loop --verdict R2=not-met  # with the same --row flags: a fixer fixes them, then a re_review checks the fix
+reviewers_past_cap
+  fix: state record review_plan.done "<tier>"  # with fewer requirement groups after it, and the switches it had
 at_work
   fix: state next  # until its child hands back
   fix: state record gone r7f2 "<why>"  # if its agent is gone

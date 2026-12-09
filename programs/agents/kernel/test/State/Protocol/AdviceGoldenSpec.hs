@@ -44,13 +44,13 @@ import State.Protocol.Printed (printed)
 import State.Protocol.Record (commandOption)
 import State.Protocol.Relay (Crossing (..), crossingText)
 import State.Review.Reviewer (Depth (..), LockedReviewer (..), Reviewer (..))
-import State.Review.Slot (wholeDiff)
 import State.Review.Seed (
     DiffFacts (..),
     Tier (..),
     Tiered (..),
     Triviality (..),
  )
+import State.Review.Slot (wholeDiff)
 import State.Run.Ask (Kind (..), QId (..), Question (..))
 import State.Run.Event (
     AgentRole (..),

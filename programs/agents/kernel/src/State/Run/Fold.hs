@@ -185,13 +185,13 @@ import State.Requirement qualified as Requirement
 import State.Review.Finding qualified as Finding
 import State.Review.Log qualified as Log
 import State.Review.Reviewer (Lane, Reviewer (..), laneOf)
-import State.Review.Slot (Placed (..), Slot)
 import State.Review.Seed (
     GroupCount (..),
     Tiered (..),
     lockedReviewers,
     sweptAlone,
  )
+import State.Review.Slot (Placed (..), Slot)
 import State.Role qualified as Role
 import State.Run.Ask (
     Above,
@@ -1725,7 +1725,8 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
                     Nothing -> state.tiered
                 , grouping = case effect.reviewing of
                     Just (Partitions tiered groups) ->
-                        [seatOf placed.reviewer | ReviewerPlanted placed <- planting tiered state groups]
+                        [ seatOf placed.reviewer | ReviewerPlanted placed <- planting tiered state groups
+                        ]
                     Just StillPartitions -> state.grouping
                     Nothing -> state.grouping
                 , judgement
@@ -1986,7 +1987,10 @@ reviewed requirements state = \case
     StillPartitions ->
         partitioned
             state.tiered
-            [group | Placed {reviewer = Grouped _ group} <- Work.nodesOf Reviewer.kind state.reviewers]
+            [ group
+            | Placed {reviewer = Grouped _ group} <-
+                Work.nodesOf Reviewer.kind state.reviewers
+            ]
   where
     partitioned tiered groups = case (any (sweptAlone (fuelOf state) . (.tier)) tiered, groups) of
         (True, []) -> Right ()

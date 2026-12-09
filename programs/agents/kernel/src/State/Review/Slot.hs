@@ -15,7 +15,13 @@ module State.Review.Slot (
 
 import Data.Text (Text)
 import Data.Text qualified as Text
-import State.Review.Reviewer (Reviewer, ReviewerId, parseReviewerId, reviewerId, reviewerIdText)
+import State.Review.Reviewer (
+    Reviewer,
+    ReviewerId,
+    parseReviewerId,
+    reviewerId,
+    reviewerIdText,
+ )
 import State.Run.Id (ShardId, newShardId, shardIdText)
 
 {- | The shard a file is read or a finding raised in: the whole diff, when

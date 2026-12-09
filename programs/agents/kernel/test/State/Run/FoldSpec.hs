@@ -87,8 +87,8 @@ import State.Review.FindingGen (
  )
 import State.Review.Fixtures qualified as Review
 import State.Review.Log qualified as Log
-import State.Review.Slot (ShardRef (WholeDiff), Slot (..), wholeDiff)
 import State.Review.Reviewer (Reviewer (Grouped), ReviewerId (GroupId))
+import State.Review.Slot (ShardRef (WholeDiff), Slot (..), wholeDiff)
 import State.Role (drawnOutcomes, fuelTakes)
 import State.Role qualified as Role
 import State.Run.Ask (

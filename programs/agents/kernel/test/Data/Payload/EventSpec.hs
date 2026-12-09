@@ -77,8 +77,8 @@ import State.Review.Log (changeCaseText, sourceKindText, sourceOriginText)
 import State.Review.Log qualified as Log
 import State.Review.Render (Hunk (..))
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
-import State.Review.Slot (Slot (..))
 import State.Review.Seed (Tier (..), Tiered (..), Triviality (..), noFacts)
+import State.Review.Slot (Slot (..))
 import State.Run.Ask (
     Above (..),
     Basis (..),
@@ -870,7 +870,10 @@ spec = describe "Data.Payload.Event" $ do
                     { Row.eventType = "reviewer_handed_back"
                     , Row.payload = "{\"reviewer\":\"G1\",\"handback_token\":\"ready\"}"
                     }
-            textless = ReviewerMoved (Slot (GroupId 1) Log.WholeDiff) (ReviewerHandedBack ReadyWord Nothing)
+            textless =
+                ReviewerMoved
+                    (Slot (GroupId 1) Log.WholeDiff)
+                    (ReviewerHandedBack ReadyWord Nothing)
         it
             "reads a row with no handback key, as written before the key, as one with no text"
             $ decodeRow shipped handedBack `shouldBe` Known refused {event = textless}

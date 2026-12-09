@@ -59,7 +59,14 @@ import State.Review.Reviewer (
     originText,
     reviewerId,
  )
-import State.Review.Slot (Placed (..), Slot (..), parseSlot, placedSlot, slotText, wholeDiff)
+import State.Review.Slot (
+    Placed (..),
+    Slot (..),
+    parseSlot,
+    placedSlot,
+    slotText,
+    wholeDiff,
+ )
 import State.Run.Event (
     ChildTask (..),
     Event (ReviewerDropped, ReviewerPlanted),
@@ -204,7 +211,9 @@ regrouped groups work =
     next =
         1
             + maximum
-                (0 : [n | Slot {reviewer = GroupId n} <- Set.toList (Set.union live work.dropped)])
+                ( 0
+                    : [n | Slot {reviewer = GroupId n} <- Set.toList (Set.union live work.dropped)]
+                )
     live = Set.fromList (map placedSlot (Work.nodesOf kind work))
 
 -- | The line in a reviewer's brief, @Reviewer: <slot>@, names the slot it works.

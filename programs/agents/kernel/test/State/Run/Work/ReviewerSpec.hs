@@ -6,11 +6,11 @@ module State.Run.Work.ReviewerSpec (spec) where
 
 import Control.Monad (foldM)
 import Data.Either (fromRight, isRight)
+import Data.Function ((&))
 import Data.List (sortOn)
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (isJust)
 import Data.Ord (Down (..))
-import Data.Function ((&))
-import Data.List.NonEmpty (NonEmpty (..))
 import Data.Set qualified as Set
 import Hedgehog (Gen, PropertyT, assert, cover, forAll, (===))
 import Hedgehog.Gen qualified as Gen
@@ -18,15 +18,6 @@ import Hedgehog.Range qualified as Range
 import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole (..))
 import State.Category.Fuel (Fuel (..))
-import State.Review.Slot (
-    Placed (..),
-    ShardRef (WholeDiff),
-    Slot (..),
-    parseSlot,
-    placedSlot,
-    slotText,
-    wholeDiff,
- )
 import State.Requirement.Id (RequirementId)
 import State.Review.Reviewer (
     Depth (..),
@@ -38,13 +29,29 @@ import State.Review.Reviewer (
     reviewerId,
     reviewerIdText,
  )
+import State.Review.Slot (
+    Placed (..),
+    ShardRef (WholeDiff),
+    Slot (..),
+    parseSlot,
+    placedSlot,
+    slotText,
+    wholeDiff,
+ )
+import State.Review.Slot qualified as Slot
 import State.Run.Event (
     Event (ReviewerDropped, ReviewerPlanted, Started),
     ReviewerMove (..),
     SpanEnding (..),
  )
-import State.Review.Slot qualified as Slot
-import State.Run.EventGen (genReviewer, genShardRef, logOf, requirementId, shardId, start)
+import State.Run.EventGen (
+    genReviewer,
+    genShardRef,
+    logOf,
+    requirementId,
+    shardId,
+    start,
+ )
 import State.Run.Fold (Refusal (ReviewerRefused), RunState (..), replay)
 import State.Run.RunGen (g)
 import State.Run.Work (
@@ -54,7 +61,12 @@ import State.Run.Work (
     SpanRefusal (..),
  )
 import State.Run.Work qualified as Work
-import State.Run.Work.Reviewer (Lifecycle (..), PastCap (..), Refusal (..), ReviewerWork)
+import State.Run.Work.Reviewer (
+    Lifecycle (..),
+    PastCap (..),
+    Refusal (..),
+    ReviewerWork,
+ )
 import State.Run.Work.Reviewer qualified as Reviewer
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
@@ -132,7 +144,7 @@ spec = describe "State.Run.Work.Reviewer" $ do
 
         it "takes a group's reviewer out, and its id is never planted again" $
             ( planted [group 1 [1]]
-                & Reviewer.dropped (g1)
+                & Reviewer.dropped g1
                 >>= Reviewer.planted 2 (wholeDiff (group 1 [2]))
             )
                 `shouldBe` Left (SpanRefused (SpanGraph (Dropped g1)))
@@ -163,21 +175,23 @@ spec = describe "State.Run.Work.Reviewer" $ do
             Reviewer.planted 1 (Placed (Locked Tests) ui [Slot tests api]) Work.empty
                 `shouldBe` Left (SpanRefused (SpanGraph (Unknown (Slot tests api))))
 
-        it "plants past the cap, which is the record's to refuse: 8, 24 and 60 live slots" $
-            ( length (Work.nodesOf Reviewer.kind (planted (groupsTo 61)))
-            , [ Reviewer.pastCap fuel (plants count) Work.empty
-              | (fuel, cap) <- [(Low, 8), (Balanced, 24), (Max, 60)]
-              , count <- [cap, cap + 1]
-              ]
-            )
+        it
+            "plants past the cap, which is the record's to refuse: 8, 24 and 60 live slots"
+            $ ( length (Work.nodesOf Reviewer.kind (planted (groupsTo 61)))
+              , [ Reviewer.pastCap fuel (plants count) Work.empty
+                | (fuel, cap) <- [(Low, 8), (Balanced, 24), (Max, 60)]
+                , count <- [cap, cap + 1]
+                ]
+              )
                 `shouldBe` ( 61
-                           , [ Nothing
-                             , Just (PastCap 9 8)
-                             , Nothing
-                             , Just (PastCap 25 24)
-                             , Nothing
-                             , Just (PastCap 61 60)
-                             ]
+                           ,
+                               [ Nothing
+                               , Just (PastCap 9 8)
+                               , Nothing
+                               , Just (PastCap 25 24)
+                               , Nothing
+                               , Just (PastCap 61 60)
+                               ]
                            )
 
         it "counts the plan's live slots and a regroup's drops toward the cap" $
@@ -187,12 +201,15 @@ spec = describe "State.Run.Work.Reviewer" $ do
                 )
                     `shouldBe` (Just (PastCap 9 8), Nothing)
 
-        it "law: a plan past the cap at a Fuel is past it at every lower Fuel" . hedgehog $ do
-            count <- forAll (Gen.integral (Range.linear 0 70))
-            let past = map (\fuel -> isJust (Reviewer.pastCap fuel (plants count) Work.empty)) [Low ..]
-            cover 5 "past every cap" (and past)
-            cover 5 "past some cap only" (or past && not (and past))
-            past === sortOn Down past
+        it "law: a plan past the cap at a Fuel is past it at every lower Fuel"
+            . hedgehog
+            $ do
+                count <- forAll (Gen.integral (Range.constant 0 70))
+                let past =
+                        map (\fuel -> isJust (Reviewer.pastCap fuel (plants count) Work.empty)) [Low ..]
+                cover 5 "past every cap" (and past)
+                cover 5 "past some cap only" (or past && not (and past))
+                past === sortOn Down past
 
     describe "the slots to send a worker to" $ do
         it "waits on its after slots until each finished or dropped" $
@@ -233,7 +250,7 @@ spec = describe "State.Run.Work.Reviewer" $ do
 
         it "law: never more workers in flight than 16" . hedgehog $ do
             fuel <- forAll Gen.enumBounded
-            count <- forAll (Gen.integral (Range.linear 1 60))
+            count <- forAll (Gen.integral (Range.constant 1 60))
             sentTo <- forAll (Gen.subsequence [1 .. count])
             let work =
                     foldl
@@ -335,7 +352,7 @@ spec = describe "State.Run.Work.Reviewer" $ do
         $ do
             fuel <- forAll Gen.enumBounded
             ops <- forAll (Gen.list (Range.linear 1 40) genOp)
-            reviewer <- forAll genSlot
+            reviewer <- forAll (Gen.element (take 4 slots))
             word <- forAll Gen.enumBounded
             let work =
                     foldl
@@ -361,7 +378,8 @@ spec = describe "State.Run.Work.Reviewer" $ do
                 (spawn work >>= handback)
                 (spawn work >>= handback >>= Reviewer.ended reviewer NoHandback)
 
-    it "law: once a slot frees those waiting on it, no later operation holds them again"
+    it
+        "law: once a slot frees those waiting on it, no later operation holds them again"
         . hedgehog
         $ do
             fuel <- forAll Gen.enumBounded
@@ -372,11 +390,11 @@ spec = describe "State.Run.Work.Reviewer" $ do
                         Work.empty
                         (zip [1 ..] ops)
                 freedIn work = Set.fromList (filter (Work.enabled Reviewer.kind work) slots)
-            cover 10 "a slot freed" (any (not . Set.null . freedIn) trail)
+            cover 10 "a slot freed" (not (all (Set.null . freedIn) trail))
             [ (before, after)
-                | (before, after) <- zip (map freedIn trail) (drop 1 (map freedIn trail))
-                , not (before `Set.isSubsetOf` after)
-                ]
+              | (before, after) <- zip (map freedIn trail) (drop 1 (map freedIn trail))
+              , not (before `Set.isSubsetOf` after)
+              ]
                 === []
 
     it "law: no sequence of operations drops a locked reviewer once planted"
@@ -413,7 +431,9 @@ lockedKept trail =
   where
     lockedIn work =
         Set.fromList
-            [placedSlot node | node@Placed {reviewer = Locked _} <- Work.nodesOf Reviewer.kind work]
+            [ placedSlot node
+            | node@Placed {reviewer = Locked _} <- Work.nodesOf Reviewer.kind work
+            ]
 
 -- | One operation on the reviewers, as a lead's or a hook's event makes it.
 data Op
@@ -429,7 +449,11 @@ data Op
 genOp :: Gen Op
 genOp =
     Gen.frequency
-        [ (3, Plant <$> (Placed <$> genSmallReviewer <*> genSmallShard <*> Gen.subsequence (take 3 slots)))
+        [
+            ( 3
+            , Plant
+                <$> (Placed <$> genSmallReviewer <*> genSmallShard <*> Gen.subsequence (take 3 slots))
+            )
         , (3, Drop <$> genId)
         , (1, Regroup <$> Gen.list (Range.linear 1 3) genGroup)
         , (2, Send <$> genId)
@@ -504,7 +528,7 @@ groupsTo n = [group k [k] | k <- [1 .. n]]
 plants :: Natural -> [Event]
 plants = map (ReviewerPlanted . wholeDiff) . groupsTo
 
--- | The few slots 'genOp' draws: two lanes and two groups, on the whole diff and two shards.
+-- | The few slots 'genOp' draws: two lanes and two groups, on the whole diff first, then two shards.
 slots :: [Slot]
 slots =
     [ Slot reviewer shard
@@ -517,7 +541,7 @@ genSmallReviewer =
     Gen.element [Locked Tests, Locked Scream, group 1 [1], group 2 [2]]
 
 genSmallShard :: Gen ShardRef
-genSmallShard = Gen.element [WholeDiff, api, seams]
+genSmallShard = Gen.frequency [(4, pure WholeDiff), (1, pure api), (1, pure seams)]
 
 -- | A slot on the whole diff or a planned shard, the shard's id holding @ at times.
 genSlot :: Gen Slot
@@ -545,7 +569,6 @@ api, ui, seams :: ShardRef
 api = Slot.Planned (shardId "api")
 ui = Slot.Planned (shardId "ui")
 seams = Slot.Planned (shardId "seams")
-
 
 group :: Natural -> [Natural] -> Reviewer
 group n requirements = case map r requirements of

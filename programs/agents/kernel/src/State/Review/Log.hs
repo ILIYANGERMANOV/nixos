@@ -198,7 +198,11 @@ reviewed ::
 reviewed reviewer shard path log' =
     log'
         { coverage =
-            Map.insertWith Set.union (Slot reviewer shard) (Set.singleton path) log'.coverage
+            Map.insertWith
+                Set.union
+                (Slot reviewer shard)
+                (Set.singleton path)
+                log'.coverage
         }
         <$ inPlan shard log'.plan
 

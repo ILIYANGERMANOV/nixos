@@ -541,6 +541,18 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             (refused.code, filter ("fix: " `Text.isPrefixOf`) refused.err)
                 `shouldBe` (2, ["fix: state reviewer spawned G1  # if its spawn went unrecorded"])
 
+        it "refuses a spawn briefed for a slot the plan lacks, still recording its span" $ \world -> do
+            grouped world
+            said <-
+                hook world "spawn" (spawnedWith "reviewer" "a9" "Reviewer: G9\nReview it.\n")
+            events <- loggedEvents world
+
+            any
+                ("reviewer G9 is not in the review's plan" `Text.isInfixOf`)
+                (said.out <> said.err)
+                `shouldBe` True
+            filter (== "span_started") events `shouldBe` ["span_started"]
+
         it "refuses --reviewer on another role's hand-back" $ \world -> do
             grouped world
             refused <-

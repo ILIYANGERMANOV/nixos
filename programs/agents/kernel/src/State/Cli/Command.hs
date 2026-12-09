@@ -162,8 +162,6 @@ import State.Requirement qualified as Requirement
 import State.Review.Finding (findingIdText)
 import State.Review.Log qualified as Log
 import State.Review.Report qualified as Review
-import State.Review.Slot (parseSlot, slotText)
-import State.Review.Slot qualified as Review
 import State.Review.Seed (
     GroupCount (..),
     TierRefusal (..),
@@ -172,6 +170,8 @@ import State.Review.Seed (
     tierChoices,
     tieredBy,
  )
+import State.Review.Slot (parseSlot, slotText)
+import State.Review.Slot qualified as Review
 import State.Role (RoleDef (..), defaultFlow, fuelTakes)
 import State.Role qualified as Role
 import State.Run.Ask (

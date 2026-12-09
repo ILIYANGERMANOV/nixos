@@ -98,7 +98,6 @@ import State.Review.Log (
  )
 import State.Review.Log qualified as Log
 import State.Review.Render (Hunk (..))
-import State.Review.Slot (Placed (..), Slot (..), parseSlot, slotText)
 import State.Review.Reviewer (
     Depth,
     Lane (..),
@@ -110,6 +109,7 @@ import State.Review.Reviewer (
     reviewerId,
     reviewerIdText,
  )
+import State.Review.Slot (Placed (..), Slot (..), parseSlot, slotText)
 import State.Role (FlowName, drawnDecoders, flowText)
 import State.Run.Ask (
     Above (..),
@@ -1114,7 +1114,9 @@ afterSlotsData = \case
 afterSlotsAt :: Object -> Parser [Slot]
 afterSlotsAt obj =
     fromMaybe []
-        <$> (obj .:? "after" >>= traverse (traverse (named "slot, <reviewer>[@<shard>]" parseSlot)))
+        <$> ( obj .:? "after"
+                >>= traverse (traverse (named "slot, <reviewer>[@<shard>]" parseSlot))
+            )
 
 findingIdData :: Review.FindingId -> Series
 findingIdData fid = "finding" .= Review.findingIdText fid

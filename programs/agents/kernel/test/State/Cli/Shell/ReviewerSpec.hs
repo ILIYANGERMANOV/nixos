@@ -51,7 +51,8 @@ planted world = do
     _ <- startedRun world
     editLog world $
         appendEvent (ReviewerDropped (Slot (GroupId 1) WholeDiff))
-            . appendEvent (ReviewerPlanted (wholeDiff (Grouped 2 (requirementId 2 :| [requirementId 3]))))
+            . appendEvent
+                (ReviewerPlanted (wholeDiff (Grouped 2 (requirementId 2 :| [requirementId 3]))))
             . appendEvent (ReviewerPlanted (wholeDiff (Grouped 1 (requirementId 1 :| []))))
             . appendEvent (ReviewerPlanted (wholeDiff (Locked Tests)))
             . appendEvent (ReviewerPlanted (wholeDiff (Locked (Blockers Deep))))

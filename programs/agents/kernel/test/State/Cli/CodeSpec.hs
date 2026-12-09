@@ -393,6 +393,7 @@ constructorSamples given =
            , SqlRefused SqlNotOneStatement
            , SqlRefused (SqlError "no such table: nope")
            , ReReviewLeft (requirementId 2 :| [])
+           , ReviewersPastCap (Reviewer.PastCap 9 8)
            ]
   where
     task = given.task

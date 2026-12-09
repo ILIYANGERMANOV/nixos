@@ -320,7 +320,9 @@ spec = describe "State.Run.Work" $ do
         it "keeps a node waiting on one whose worker failed" $
             readyIn
                 freed
-                (onOne freed <> [sent freed Low 1 (Revision 1), ended freed 1 (Revision 1) Failed])
+                ( onOne freed
+                    <> [sent freed Low 1 (Revision 1), ended freed 1 (Revision 1) Failed]
+                )
                 `shouldBe` Right [1]
   where
     applied = foldl (\graph change -> graph >>= operated change) (Right planned)
@@ -355,7 +357,13 @@ short run of spawns spends them.
 -}
 spanItems :: Kind AsSpan Int Item Status
 spanItems =
-    (itemsAs AsSpan {successors = PerFuel 1 2 3, perPlan = PerFuel 2 3 4, inFlight = Unbounded})
+    ( itemsAs
+        AsSpan
+            { successors = PerFuel 1 2 3
+            , perPlan = PerFuel 2 3 4
+            , inFlight = Unbounded
+            }
+    )
         { retries = PerFuel 0 1 2
         }
 

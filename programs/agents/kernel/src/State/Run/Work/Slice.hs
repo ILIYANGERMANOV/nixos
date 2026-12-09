@@ -60,14 +60,14 @@ import State.Run.Event (
 import State.Run.Id (newSliceId, sliceIdText)
 import State.Run.Work (
     AsSpan (..),
-    InFlight (..),
-    Releases (..),
     Attempt (..),
     Closed (..),
     Edit (..),
     Ending (..),
+    InFlight (..),
     Kind (..),
     Life (..),
+    Releases (..),
     Revision (..),
     Settling (..),
     SpanRefusal (SpanGraph),

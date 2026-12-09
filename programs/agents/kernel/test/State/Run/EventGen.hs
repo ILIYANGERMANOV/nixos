@@ -155,7 +155,6 @@ import State.Requirement qualified as Requirement
 import State.Review.FindingGen qualified as Review
 import State.Review.Fixtures qualified as ReviewFixture
 import State.Review.Log qualified as Log
-import State.Review.Slot (Placed (..), Slot (..))
 import State.Review.Render (Hunk (..))
 import State.Review.Reviewer (LockedReviewer (..), Reviewer (..), reviewerId)
 import State.Review.Seed (
@@ -165,6 +164,7 @@ import State.Review.Seed (
     Triviality (NotTrivial),
     noFacts,
  )
+import State.Review.Slot (Placed (..), Slot (..))
 import State.Role (drawnOutcomes)
 import State.Run.Ask (
     Above (..),
@@ -831,7 +831,8 @@ genSlot = Slot . reviewerId <$> genReviewer <*> genShardRef
 
 -- | A reviewer planted on a shard, waiting on none to a few slots.
 genPlaced :: Gen Placed
-genPlaced = Placed <$> genReviewer <*> genShardRef <*> Gen.list (Range.linear 0 2) genSlot
+genPlaced =
+    Placed <$> genReviewer <*> genShardRef <*> Gen.list (Range.linear 0 2) genSlot
 
 -- | A requirement from any source, its text one line.
 genRequirement :: Gen Requirement.Requirement

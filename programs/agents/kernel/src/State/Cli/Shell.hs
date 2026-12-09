@@ -312,9 +312,9 @@ import State.Review.Gather qualified as Gather
 import State.Review.Handback (exampleBlock, renderBlock)
 import State.Review.Log qualified as ReviewLog
 import State.Review.Report qualified as Review
+import State.Review.Seed (Tiered (..), lockedNames, lockedReviewers)
 import State.Review.Slot (slotText)
 import State.Review.Slot qualified as Review
-import State.Review.Seed (Tiered (..), lockedNames, lockedReviewers)
 import State.Role (RoleDef (..), graphOf)
 import State.Role qualified as Role
 import State.Run.Ask (

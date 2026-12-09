@@ -58,7 +58,6 @@ import State.Protocol.Record (
 import State.Review.Finding qualified as Review
 import State.Review.Fixtures qualified as Review
 import State.Review.Reviewer (ReviewerId (GroupId))
-import State.Review.Slot (ShardRef (WholeDiff), Slot (..))
 import State.Review.Seed (
     DiffFacts (..),
     Sweep (..),
@@ -67,6 +66,7 @@ import State.Review.Seed (
     Triviality (..),
     noFacts,
  )
+import State.Review.Slot (ShardRef (WholeDiff), Slot (..))
 import State.Role (drawnDecoders)
 import State.Run.Ask (
     Above (..),
@@ -219,7 +219,8 @@ spec = describe "State.Cli.Command" $ do
 
         it "takes a reviewer's brief by its id" $
             case parse ["brief", "reviewer", "--reviewer", "G2"] of
-                Right (OnRun (Brief (AgentRole "reviewer") (OfReviewer (Slot (GroupId 2) WholeDiff)))) -> pure ()
+                Right
+                    (OnRun (Brief (AgentRole "reviewer") (OfReviewer (Slot (GroupId 2) WholeDiff)))) -> pure ()
                 _ -> expectationFailure "not G2's brief"
 
         it "takes --self alone, naming no role" $

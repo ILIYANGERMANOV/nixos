@@ -154,13 +154,13 @@ import State.Protocol.Record (
 import State.Protocol.Relay (childLeadRoom)
 import State.Protocol.Relay qualified as Relay
 import State.Requirement.Id (requirementIdText)
-import State.Review.Slot (placedSlot, slotText)
-import State.Review.Slot qualified as Slot
 import State.Review.Seed (
     Tier (Code),
     Triviality (Trivial),
     sweptAlone,
  )
+import State.Review.Slot (placedSlot, slotText)
+import State.Review.Slot qualified as Slot
 import State.Role (
     RoleDef (..),
     SkipHere (..),

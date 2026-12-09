@@ -101,3 +101,4 @@ sql_not_read_only
 sql_not_one_statement
 sql_error
 re_review_left
+reviewers_past_cap
