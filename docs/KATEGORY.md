@@ -158,8 +158,9 @@ pull request review in CI:
 - It has no browser QA (Playwright, Chromium, ffmpeg). Its closure is about
   820 MiB instead of 2.9 GiB, so a cold CI runner fetches less.
 - It sets `OPENCODE_DISABLE_PROJECT_CONFIG=1`. The reviewed repo's
-  `opencode.json`, `.opencode/` and root `AGENTS.md` do not load, and
-  `OPENCODE_DISABLE_CLAUDE_CODE=1` keeps its `CLAUDE.md` out. An `AGENTS.md`
+  `opencode.json`, `.opencode/`, root `AGENTS.md` and root `CLAUDE.md` do
+  not load. The flavor's `instructions` entry for `CLAUDE.md` then looks
+  only in the config dir, not the repo. An `AGENTS.md`
   in a subdirectory still loads once an agent reads a file there: OpenCode
   checks no flag for it.
 - Its data, state and cache live in `~/.opencode-kategory-review`.
