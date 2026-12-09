@@ -25,7 +25,7 @@ the bar and report what breaks it.
 <example>
 The fixes touch 14 files. The lead gives you requirements R3 and R4 and the
 `api/` hunks. R3 holds; R4 "retries are idempotent" breaks, since the fix
-writes the row before checking its key. You return a major finding at
+writes the row before checking its key. You return a Major finding at
 `api/retry.ts:57` with the double-delivery input.
 </example>
 <example>
