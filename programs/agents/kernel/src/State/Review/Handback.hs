@@ -40,8 +40,8 @@ import State.Review.Finding (
     atLine,
     findingNoFrom,
     findingNoText,
+    findingNosPast,
     lineFrom,
-    locationPath,
     locationText,
     parseFindingNo,
     parsePath,
@@ -77,8 +77,6 @@ data BlockError
     = MissingSection Section
     | -- | A line its section's grammar does not fit, kept as written.
       MalformedLine Section Text
-    | RepeatedFinding FindingNo
-    | OutsideCoverage FindingNo Path
     | RepeatedRequirement RequirementId
     | UnlistedRequirement RequirementId
     | MissingRequirements (Set RequirementId)
@@ -101,6 +99,9 @@ the reviewer's slot lists. It tolerates what reviewers write around it:
 * A finding bullet that still reads as no finding, with no path, no
   severity, no title, no why or no @Fix:@ line, is dropped and kept as
   written, so the others stand.
+* A finding in a file @## Coverage@ does not list is kept, and a number
+  given again is taken anew past the highest ('renumbered').
+* A verdict's reason loses a dash or a colon before it: @R1 Met - why@.
 * A path loses git's @a/@ or @b/@ diff prefix, unless the path as written
   is a diff file.
 * Under Findings or Requirements, an unindented line that opens with no
@@ -124,9 +125,9 @@ parseBlock diffFiles listed raw = do
         (Left . MalformedLine Findings)
         (find looksLikeFinding afterList)
     let (dropped, written) = partitionEithers bullets
-        findings = map (\f -> f {location = onPath (unprefixed diffFiles) f.location}) written
-    maybe (Right ()) (Left . RepeatedFinding) (firstRepeated (map (.id) findings))
-    maybe (Right ()) Left (listToMaybe (mapMaybe (outside coverage) findings))
+        findings =
+            renumbered
+                (map (\f -> f {location = onPath (unprefixed diffFiles) f.location}) written)
     requirements <- requirementsIn listed afterList
     pure ReviewBlock {coverage, findings, dropped, requirements}
   where
@@ -167,13 +168,19 @@ headingText = \case
     Findings -> "## Findings"
     Requirements -> "## Requirements"
 
--- | A finding whose file the reviewer did not list as covered.
-outside :: [Path] -> Finding FindingNo -> Maybe BlockError
-outside coverage finding
-    | path `elem` coverage = Nothing
-    | otherwise = Just (OutsideCoverage finding.id path)
+{- | The findings in order, each number a finding repeats taken anew from
+past the highest written, so a slip in numbering loses no finding.
+-}
+renumbered :: [Finding FindingNo] -> [Finding FindingNo]
+renumbered findings =
+    [ maybe f (\no -> f {id = no}) (Map.lookup at fresh)
+    | (at, f) <- zip [0 :: Int ..] findings
+    ]
   where
-    path = locationPath finding.location
+    nos = map (.id) findings
+    seenBefore = zipWith Set.member nos (scanl (flip Set.insert) Set.empty nos)
+    repeats = [at | (at, True) <- zip [0 ..] seenBefore]
+    fresh = Map.fromList (zip repeats (findingNosPast nos))
 
 {- | The finding bullets up to the first line that is not one, each read as
 a finding or kept as written, and the lines after them.
@@ -283,15 +290,19 @@ verdictOf line = maybe (Left (MalformedLine Requirements line)) Right $ do
             | judgement <- [minBound .. maxBound]
             , Just why <- [afterLabel (judgementLabel judgement)]
             ]
-    reason <- parseNonBlank (Text.strip why)
+    reason <-
+        parseNonBlank (Text.dropWhile (\c -> isSpace c || c `elem` separators) why)
     pure (requirement, (judgement, reason))
   where
     (rid, afterId) = word line
-    -- The label in any case, then a space: @Met@ never reads as @Metric@.
+    -- What reviewers put between the label and the reason: @Met - why@, @Met: why@.
+    separators = ['-', '–', '—', ':'] :: [Char]
+    -- The label in any case, then a space or a colon: @Met@ never reads as @Metric@.
     afterLabel label = case Text.splitAt (Text.length label) (Text.stripStart afterId) of
         (front, rest)
             | Text.toLower front == Text.toLower label
-            , Just (' ', why) <- Text.uncons rest ->
+            , Just (next, why) <- Text.uncons rest
+            , next == ' ' || next == ':' ->
                 Just why
         _ -> Nothing
 
@@ -340,16 +351,6 @@ renderBlockError = \case
             <> line
             <> "\". "
             <> shape section
-    RepeatedFinding no ->
-        "Two findings are numbered "
-            <> localId no
-            <> ". Number each finding once: F1, F2, F3."
-    OutsideCoverage no path ->
-        "Finding "
-            <> localId no
-            <> " is in "
-            <> code (pathText path)
-            <> ", which `## Coverage` does not list. List every file you read there."
     RepeatedRequirement rid ->
         requirementIdText rid <> " has two verdicts. Give each listed requirement one."
     UnlistedRequirement rid ->

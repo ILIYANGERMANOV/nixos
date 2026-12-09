@@ -609,6 +609,21 @@ spec = describe "State.Review.Log" $ do
                         , skipped = [lockfile]
                         }
 
+        it "shows a file read for context, outside the diff, as no file checked" $
+            fmap
+                (.checked)
+                ( view
+                    ( either (error . show) id $
+                        readAll
+                            Sharded
+                            [ (LaneId BlockersLane, Planned (shardId "db"), limiter)
+                            , (LaneId BlockersLane, Planned (shardId "db"), path "src/Context.hs")
+                            ]
+                            >>= gathered Gathered (DiffIndex limiterDiff)
+                    )
+                )
+                `shouldBe` Right (Map.singleton (LaneId BlockersLane) (Set.singleton limiter))
+
         it "shows the round after the latest that posted a finding" $
             fmap
                 (.round)

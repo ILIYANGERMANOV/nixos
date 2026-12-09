@@ -602,7 +602,10 @@ reviewView fuel run assessment verdicts slots log' =
         <$> settled log'
   where
     count = fromIntegral . Set.size
-    checked = Map.mapKeysWith Set.union (.reviewer) log'.coverage
+    -- The diff's files alone: a file read for context is no changed file checked.
+    checked =
+        Set.intersection (Set.fromList (map (.path) (diffFiles log')))
+            <$> Map.mapKeysWith Set.union (.reviewer) log'.coverage
 
 {- | The files each aspect's slots, of those given, leave unread
 ('remaining'), the packet's rule too: no aspect with none left.

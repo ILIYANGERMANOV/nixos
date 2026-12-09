@@ -521,7 +521,8 @@ reviews() {
 
 # Creates a review on PR $pr from the JSON body --input names, as
 # github-actions[bot], at its commit_id or else the head, under the lock like
-# create. Each comment opens a review thread. GitHub also refuses a comment
+# create. Each comment opens a review thread, from its start_line when it has
+# one, as GraphQL's startLine. GitHub also refuses a comment
 # whose line is outside the diff; that is not checked here, only seeded.
 create_review() {
   local request oid now url out
@@ -541,7 +542,7 @@ create_review() {
         body: ($r.body // ""), commit: {oid: $sha}, submittedAt: $now,
         state: {APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED"}[$r.event]} as $review
       | .reviews += [$review]
-      | .reviewThreads += [$r.comments // [] | .[] | {path, line, subjectType: "LINE", diffSide: (.side // "RIGHT"),
+      | .reviewThreads += [$r.comments // [] | .[] | {path, startLine: .start_line, line, subjectType: "LINE", diffSide: (.side // "RIGHT"),
           isResolved: false, isOutdated: false, comments: [{author: $review.author, createdAt: $now, body}]}]' \
       --slurpfile req /dev/stdin --arg bot "github-actions[bot]" --arg oid "$oid" --arg now "$now" <<<"$request"
     out=$(jq -c --arg url "$url" "$rest_review"'.reviews | length as $id | last | rest_review($id)' "$pr")
@@ -596,8 +597,8 @@ field() {
 # functions. The viewer is the owner, who posts every review a flow makes.
 # Comments are stored gh-shaped, {author: {login}, createdAt, body}; a stored
 # review has submittedAt instead, which stands for GitHub's createdAt. Review
-# threads are stored as {path, line, subjectType, diffSide, isResolved,
-# isOutdated, comments}.
+# threads are stored as {path, startLine, line, subjectType, diffSide,
+# isResolved, isOutdated, comments}.
 # shellcheck disable=SC2016 # jq functions, $owner is jq's
 graphql_shapes='
   def connection(f): {totalCount: length, nodes: map(f)};

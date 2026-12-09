@@ -69,7 +69,16 @@
             "required": ["path", "line", "body"],
             "properties": {
               "path": { "type": "string", "minLength": 1 },
-              "line": { "type": "integer", "minimum": 1 },
+              "line": {
+                "description": "The comment's last line, as GitHub's line.",
+                "type": "integer",
+                "minimum": 1
+              },
+              "startLine": {
+                "description": "The comment's first line, as GitHub's start_line: present only when below line.",
+                "type": "integer",
+                "minimum": 1
+              },
               "body": { "type": "string" }
             }
           }

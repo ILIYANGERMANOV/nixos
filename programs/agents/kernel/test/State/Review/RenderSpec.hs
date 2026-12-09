@@ -7,7 +7,7 @@ import Data.Maybe (mapMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Hedgehog (Gen, annotate, failure, forAll, (===))
+import Hedgehog (Gen, annotate, assert, failure, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Numeric.Natural (Natural)
@@ -26,11 +26,14 @@ import State.Review.Finding (
     Severity (..),
     atLine,
     lineNumber,
-    lineText,
     linesEnd,
+    linesStart,
+    linesText,
+    oneLine,
     parseMarker,
     pathText,
     roundNumber,
+    spanning,
  )
 import State.Review.FindingGen (
     genDecision,
@@ -71,7 +74,8 @@ spec = describe "State.Review.Render" $ do
     describe "placement" $ do
         it "posts a finding of this round on a line inside a hunk as an inline comment" $ do
             let review = render limiterHunks (viewOf [(resets, Kept Major)])
-            map (\c -> (c.path, c.line)) review.inline `shouldBe` [(limiter, line 42)]
+            map (\c -> (c.path, c.lines)) review.inline
+                `shouldBe` [(limiter, oneLine (line 42))]
             summaryOf review `shouldNotSatisfy` Text.isInfixOf "resets"
 
         it "lists a finding on a line outside every hunk in the summary" $ do
@@ -81,6 +85,28 @@ spec = describe "State.Review.Render" $ do
                         (viewOf [(resets {location = atLine limiter (line 12)}, Kept Major)])
             review.inline `shouldBe` []
             summaryOf review `shouldSatisfy` Text.isInfixOf "resets"
+
+        it "posts a range inside one hunk as one comment over its lines" $ do
+            let review =
+                    render limiterHunks (viewOf [(resets {location = limiterAt 40 44}, Kept Major)])
+            map (\c -> (c.path, c.lines)) review.inline
+                `shouldBe` [(limiter, spanning (line 40) (line 44))]
+            map (markdownText . (.body)) review.inline
+                `shouldSatisfy` all (Text.isPrefixOf "**Major** - regressions - lines 40-44\n\n")
+
+        it "posts a range across two hunks on its last line, the range in its text" $ do
+            let hunks = Map.fromList [(limiter, [Hunk 30 5, Hunk 40 10])]
+                review = render hunks (viewOf [(resets {location = limiterAt 32 44}, Kept Major)])
+            map (\c -> (c.path, c.lines)) review.inline
+                `shouldBe` [(limiter, oneLine (line 44))]
+            map (markdownText . (.body)) review.inline
+                `shouldSatisfy` all (Text.isPrefixOf "**Major** - regressions - lines 32-44\n\n")
+
+        it "lists a range whose last line is outside every hunk in the summary" $ do
+            let review =
+                    render limiterHunks (viewOf [(resets {location = limiterAt 44 52}, Kept Major)])
+            review.inline `shouldBe` []
+            summaryOf review `shouldSatisfy` Text.isInfixOf "`src/limiter.ts:44-52`"
 
         it "lists a finding beside a deletion-only hunk in the summary" $
             (render (Map.fromList [(limiter, [Hunk 42 0])]) (viewOf [(resets, Kept Major)])).inline
@@ -174,6 +200,25 @@ spec = describe "State.Review.Render" $ do
                 Set.fromList summaryIds === Set.fromList [f.id | f <- kept, not (anchored f)]
                 length inlineIds + length summaryIds === length kept
 
+        it
+            "spans each inline comment over lines one hunk holds, ending on its finding's" $
+            hedgehog $ do
+                (current, hunks, findings) <- forAll genReview
+                let review = render hunks (viewWith current findings)
+                    ends = Map.fromList [(f.id, f.location) | (f, Kept _) <- findings]
+                for_ review.inline $ \c -> do
+                    annotate (Text.unpack (markdownText c.body))
+                    let holds h l = h.start <= lineNumber l && lineNumber l < h.start + h.count
+                    assert $
+                        any
+                            (\h -> holds h (linesStart c.lines) && holds h (linesEnd c.lines))
+                            (Map.findWithDefault [] c.path hunks)
+                    case parseMarker (markdownText c.body) of
+                        Just (FindingMarker fid _) -> case Map.lookup fid ends of
+                            Just (AtLines file lines'') -> (file, linesEnd lines'') === (c.path, linesEnd c.lines)
+                            _ -> failure
+                        _ -> failure
+
         it "reads back each shown finding's own marker, whatever the reviewer wrote" $
             hedgehog $ do
                 (current, hunks, findings) <- forAll genReview
@@ -198,7 +243,8 @@ spec = describe "State.Review.Render" $ do
                 (current, hunks, findings) <- forAll genReview
                 let review = render hunks (viewWith current findings)
                     readBack =
-                        [ parseInline (atLine c.path c.line) (markdownText c.body)
+                        -- Gather reads a thread's last line alone.
+                        [ parseInline (atLine c.path (linesEnd c.lines)) (markdownText c.body)
                         | c <- review.inline
                         ]
                 for_ readBack $ \case
@@ -243,7 +289,7 @@ asFile review =
         "\n<!-- inline comment on "
             <> pathText c.path
             <> ":"
-            <> lineText c.line
+            <> linesText c.lines
             <> " -->\n\n"
             <> markdownText c.body
 
@@ -289,8 +335,10 @@ genReview = do
     genNear paths =
         Gen.choice
             [ InFile <$> Gen.element paths
-            , atLine <$> Gen.element paths <*> (line <$> Gen.integral (Range.linear 1 40))
+            , atLine <$> Gen.element paths <*> genLine'
+            , AtLines <$> Gen.element paths <*> (spanning <$> genLine' <*> genLine')
             ]
+    genLine' = line <$> Gen.integral (Range.linear 1 40)
     identify current (k, (finding, decision)) = do
         raised <- round' <$> Gen.integral (Range.linear 1 (roundNumber current))
         reviewer <- genReviewerId
@@ -324,6 +372,10 @@ viewWith current findings =
 limiter, apiTest :: Path
 limiter = path "src/limiter.ts"
 apiTest = path "src/api.test.ts"
+
+-- | Lines of the limiter, from one to the other.
+limiterAt :: Natural -> Natural -> Location
+limiterAt from to = AtLines limiter (spanning (line from) (line to))
 
 limiterHunks :: Hunks
 limiterHunks = Map.fromList [(limiter, [Hunk 30 20]), (apiTest, [Hunk 1 40])]
@@ -439,7 +491,7 @@ dontMergeView =
     findings =
         ( Finding
             { id = findingId "1.blockers.1"
-            , location = atLine limiter (line 35)
+            , location = limiterAt 35 37
             , severity = Blocker
             , title = text "The check compares the count with the wrong limit."
             , why =

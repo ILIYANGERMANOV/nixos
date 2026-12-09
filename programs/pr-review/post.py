@@ -27,7 +27,7 @@ import subprocess
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import NewType, cast
 
@@ -103,11 +103,13 @@ type Command = ProviderEnv | Posted | Redact | Post
 
 @dataclass(frozen=True)
 class Comment:
-    """An inline comment on a line of the diff's new side."""
+    """An inline comment on lines of the diff's new side: GitHub's `line`, the
+    last, and its optional `start_line`, always below `line` when given."""
 
     path: str
     line: int
     body: str
+    start_line: int | None = None
 
 
 @dataclass(frozen=True)
@@ -262,18 +264,21 @@ def provider(model: str) -> str:
 
 def post(repo: str, pr: int, report: Report) -> None:
     """Posts the report as one review on its head commit, unless ours is there.
-    After a 422 it posts once more with the inline comments in the body."""
+    After a 422 a review with a comment over lines posts once more with each
+    comment on its last line alone, as GitHub's rule for a range is not
+    documented; after a 422 on that, the inline comments go in the body."""
     if posted(repo, pr, report.head_sha):
         print(f"PR #{pr} already has our review of {report.head_sha}.", file=sys.stderr)
         return
-    match create_review(repo, pr, review_payload(report)):
-        case Created():
-            return
-        case Unprocessable(message):
-            print(
-                f"GitHub refused the review ({message}): posting the inline comments in its body.",
-                file=sys.stderr,
-            )
+    singled = last_lines(report)
+    tries = [report] if singled == report else [report, singled]
+    for attempt in tries:
+        match create_review(repo, pr, review_payload(attempt)):
+            case Created():
+                return
+            case Unprocessable(message):
+                print(f"GitHub refused the review ({message}).", file=sys.stderr)
+    print("Posting the inline comments in the review's body.", file=sys.stderr)
     match create_review(repo, pr, fallback_payload(report)):
         case Created():
             return
@@ -356,6 +361,13 @@ def review_payload(report: Report) -> dict[str, Json]:
     return payload(report.head_sha, fit(report.summary), report.inline)
 
 
+def last_lines(report: Report) -> Report:
+    """The report with each comment on its last line alone."""
+    return replace(
+        report, inline=tuple(replace(c, start_line=None) for c in report.inline)
+    )
+
+
 def fallback_payload(report: Report) -> dict[str, Json]:
     """The request after a 422: no inline comments, each one in the body."""
     return payload(report.head_sha, fit(fallback_summary(report)), ())
@@ -366,15 +378,24 @@ def payload(head_sha: Sha, body: str, comments: Iterable[Comment]) -> dict[str, 
         "commit_id": head_sha,
         "event": "COMMENT",
         "body": body,
-        "comments": [
-            {
-                "path": comment.path,
-                "line": comment.line,
-                "side": "RIGHT",
-                "body": comment.body,
-            }
-            for comment in comments
-        ],
+        "comments": [comment_json(comment) for comment in comments],
+    }
+
+
+def comment_json(comment: Comment) -> dict[str, Json]:
+    """A review comment as GitHub's REST API takes one, its start on the same
+    side as its line when it spans lines."""
+    start: dict[str, Json] = (
+        {}
+        if comment.start_line is None
+        else {"start_line": comment.start_line, "start_side": "RIGHT"}
+    )
+    return {
+        "path": comment.path,
+        **start,
+        "line": comment.line,
+        "side": "RIGHT",
+        "body": comment.body,
     }
 
 
@@ -390,13 +411,21 @@ def unplaced(comments: Sequence[Comment]) -> str:
         return ""
     count = f"{len(comments)} comment{'' if len(comments) == 1 else 's'}"
     items = "\n\n".join(
-        f"**`{comment.path}` line {comment.line}**\n\n{comment.body}"
+        f"**`{comment.path}` {lines_text(comment)}**\n\n{comment.body}"
         for comment in comments
     )
     return (
         f"<details><summary>{count} GitHub could not place on the diff</summary>\n\n"
         f"{items}\n\n</details>\n\n"
     )
+
+
+def lines_text(comment: Comment) -> str:
+    match comment.start_line:
+        case None:
+            return f"line {comment.line}"
+        case start:
+            return f"lines {start}-{comment.line}"
 
 
 def fit(summary: Summary) -> str:
@@ -448,16 +477,27 @@ def parse_summary(text: str) -> Summary:
 
 
 def parse_comment(item: Json) -> Comment:
+    """An inline comment, its `startLine` present only below its `line`."""
     match item:
         # bool is an int to Python, never a line.
-        case {"path": str() as path, "line": int() as line, "body": str() as body} if (
-            path and type(line) is int and line >= 1
-        ):
-            return Comment(path, line, body)
+        case {
+            "path": str() as path,
+            "line": int() as line,
+            "body": str() as body,
+            **rest,
+        } if path and type(line) is int and line >= 1:
+            match rest.get("startLine"):
+                case None:
+                    return Comment(path, line, body)
+                case int() as start if type(start) is int and 1 <= start < line:
+                    return Comment(path, line, body, start)
+                case _:
+                    pass
         case _:
-            raise UsageError(
-                f"malformed report: an inline comment is not path, line, body: {item!r}"
-            )
+            pass
+    raise UsageError(
+        f"malformed report: an inline comment is not path, line, body and a startLine below its line: {item!r}"
+    )
 
 
 # redact
@@ -577,8 +617,9 @@ def scrub_sqlite(file: Path, values: Sequence[str]) -> None:
                 for value in values:
                     _ = db.execute(
                         # Identifiers from the file's own schema, quoted; the value is bound.
-                        f"UPDATE {quoted(table)} SET {cell} = replace({cell}, ?1, ?2) WHERE typeof({cell}) = 'text' AND instr({cell}, ?1) > 0",  # noqa: S608
-                        (value, "*" * len(value)),
+                        # Plain `?` alone: some Python 3.12 releases warn on `?1` given a sequence.
+                        f"UPDATE {quoted(table)} SET {cell} = replace({cell}, ?, ?) WHERE typeof({cell}) = 'text' AND instr({cell}, ?) > 0",  # noqa: S608
+                        (value, "*" * len(value), value),
                     )
         for _name, sql in triggers:
             _ = db.execute(sql)
@@ -618,7 +659,7 @@ def cells_hold_any(file: Path, values: Sequence[str]) -> bool:
                 cell = quoted(column)
                 for value in values:
                     # Identifiers from the file's own schema, quoted; the value is bound.
-                    query = f"SELECT 1 FROM {quoted(table)} WHERE instr(CAST({cell} AS BLOB), CAST(?1 AS BLOB)) > 0 LIMIT 1"  # noqa: S608
+                    query = f"SELECT 1 FROM {quoted(table)} WHERE instr(CAST({cell} AS BLOB), CAST(? AS BLOB)) > 0 LIMIT 1"  # noqa: S608
                     if db.execute(query, (value,)).fetchone() is not None:
                         return True
     return False
