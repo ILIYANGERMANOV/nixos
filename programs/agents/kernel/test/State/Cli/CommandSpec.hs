@@ -445,18 +445,24 @@ spec = describe "State.Cli.Command" $ do
                 ["1.G1.1=gone", "1.G1.1=dropped:stale", "1.G1.1=kept:huge", "F1=kept:minor"]
                 `shouldBe` replicate 4 (Left "record triage.done")
 
-        it "drops a concern for each reason a new finding may be rejected for" . hedgehog $ do
-            reason <- forAll Gen.enumBounded
-            droppedBy
-                [ "--decide"
-                , "1.blockers.c1=dropped:" <> Review.dropReasonText (Review.Rejected reason)
-                ]
-                === Right [(Review.concernId "1.blockers.c1", reason)]
+        it "drops a concern for each reason a new finding may be rejected for"
+            . hedgehog
+            $ do
+                reason <- forAll Gen.enumBounded
+                droppedBy
+                    [ "--decide"
+                    , "1.blockers.c1=dropped:" <> Review.dropReasonText (Review.Rejected reason)
+                    ]
+                    === Right [(Review.concernId "1.blockers.c1", reason)]
 
-        it "refuses a concern kept, fixed or refuted: findings are raised from it instead" $
-            map
+        it
+            "refuses a concern kept, fixed or refuted: findings are raised from it instead"
+            $ map
                 (droppedBy . ("--decide" :) . pure)
-                ["1.blockers.c1=kept:minor", "1.blockers.c1=dropped:fixed", "1.blockers.c1=dropped:refuted"]
+                [ "1.blockers.c1=kept:minor"
+                , "1.blockers.c1=dropped:fixed"
+                , "1.blockers.c1=dropped:refuted"
+                ]
                 `shouldBe` replicate 3 (Left "record triage.done")
 
         it "refuses an option the event does not take" $

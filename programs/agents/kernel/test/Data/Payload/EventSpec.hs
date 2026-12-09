@@ -545,12 +545,14 @@ spec = describe "Data.Payload.Event" $ do
                     (atLine (Review.path "src/Main.hs") (Review.line 42))
                     Review.Blocker
             range = Review.spanning (Review.line 42) (Review.line 44)
-            row = eventRow (line 2 (FindingRaised (Log.ThisRound Log.WholeDiff) raised Nothing))
+            row =
+                eventRow (line 2 (FindingRaised (Log.ThisRound Log.WholeDiff) raised Nothing))
             decoded payload = (.event) <$> known (decodeRow shipped row {Row.payload = payload})
             fields =
                 "\"finding\":\"1.blockers.1\",\"location\":\"src/Main.hs:42\",\"severity\":\"blocker\",\"title\":\"the limiter resets on restart\",\"why\":\"its count lives in memory\",\"fix\":\"keep the count in the store\""
-        it "reads a finding logged before the posted and from_concern keys as raised this round by a reviewer" $
-            decoded ("{" <> fields <> "}")
+        it
+            "reads a finding logged before the posted and from_concern keys as raised this round by a reviewer"
+            $ decoded ("{" <> fields <> "}")
                 `shouldBe` Right (FindingRaised (Log.ThisRound Log.WholeDiff) raised Nothing)
         it "reads the concern a finding was raised from" $
             decoded ("{" <> fields <> ",\"from_concern\":\"1.blockers.c2\"}")
@@ -1621,7 +1623,9 @@ eventGoldens =
            | reason <- dropReasons
            ]
     , ConcernDropped (Review.concernId "1.blockers.c1") minBound
-        :| [ConcernDropped (Review.concernId "1.blockers.c1") reason | reason <- drop 1 [minBound ..]]
+        :| [ ConcernDropped (Review.concernId "1.blockers.c1") reason
+           | reason <- drop 1 [minBound ..]
+           ]
     , RequirementJudged
         (Slot (GroupId 1) (Log.Planned (shardId "api")))
         (requirementId 2)

@@ -314,8 +314,8 @@ import State.Protocol.Relay (ContextLimits)
 import State.Protocol.Relay qualified as Relay
 import State.Requirement (Requirements)
 import State.Requirement qualified as Requirement
-import State.Review.Gather qualified as Gather
 import State.Review.Finding (ConcernId, concernIdText)
+import State.Review.Gather qualified as Gather
 import State.Review.Handback (exampleBlock, findingBlocks, renderBlock)
 import State.Review.Log qualified as ReviewLog
 import State.Review.Report qualified as Review
@@ -6041,7 +6041,11 @@ gathering = \case
                     =<< Gh.graphql (Gather.similarPrsQuery pr.repo (fmap (.sha) found))
         let fromPr = Gather.fromPr reply
         mechanical diff reply.headOid fromPr.lastPosted similar fromPr.sources
-            <&> (<> [FindingRaised (ReviewLog.PostedIn e.posted) e.finding Nothing | e <- fromPr.earlier])
+            <&> ( <>
+                    [ FindingRaised (ReviewLog.PostedIn e.posted) e.finding Nothing
+                    | e <- fromPr.earlier
+                    ]
+                )
     ReviewsFrom base -> do
         head' <-
             maybe (throwIO (GatherFailed "HEAD has no commit")) pure =<< Git.headSha

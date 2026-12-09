@@ -1313,7 +1313,9 @@ applyArm g state n = \case
             <$> Bifunctor.first ReviewRefused (change state.review)
     -- The slot's attempt ended on this hand-back: its rejection logged, its concern opened.
     handedBack reviewer told moved =
-        (\ended -> ended {review = maybe id (Log.concerned reviewer) (concernOf told) ended.review})
+        ( \ended ->
+            ended {review = maybe id (Log.concerned reviewer) (concernOf told) ended.review}
+        )
             (endedWith reviewer (rejection told) moved)
     endedWith reviewer why moved = moved {review = Log.handedBack reviewer why moved.review}
     afterMove scoped fan task = \case

@@ -671,21 +671,37 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             (undecided.code, take 1 undecided.err)
                 `shouldBe` (2, [unsettledLine "1.blockers.c1"])
 
-        it "settles a concern by the findings raised from it, each naming it, then their triage" $ \world -> do
+        it "lists each open concern at the triage, with what its hand-back said" $ \world -> do
             atConcern world
-            raised <- stateIn world raisedBlock ["concern", "raise", "1.blockers.c1"]
-            undecided <- state world (["record", "triage.done"] <> verdicts)
-            _ <-
-                succeeded
-                    =<< state world (["record", "triage.done", "--decide", "1.blockers.1=kept:major"] <> verdicts)
-            rows <- logRows world
+            next <- succeeded =<< state world ["next"]
 
-            raised.code `shouldBe` 0
-            (undecided.code, take 1 undecided.err) `shouldBe` (2, [unsettledLine "1.blockers.1"])
-            map
-                (\row -> (payloadAt "finding" row, payloadAt "from_concern" row))
-                (ofType "finding" rows)
-                `shouldBe` [(Just (Aeson.String "1.blockers.1"), Just (Aeson.String "1.blockers.c1"))]
+            filter
+                (\l -> "1.blockers.c1" `Text.isInfixOf` l || "Unread" `Text.isInfixOf` l)
+                next
+                `shouldBe` [ "  1.blockers.c1 from blockers:"
+                           , "    Unread under `## Findings`: the limiter resets on restart"
+                           ]
+
+        it
+            "settles a concern by the findings raised from it, each naming it, then their triage"
+            $ \world -> do
+                atConcern world
+                raised <- stateIn world raisedBlock ["concern", "raise", "1.blockers.c1"]
+                undecided <- state world (["record", "triage.done"] <> verdicts)
+                _ <-
+                    succeeded
+                        =<< state
+                            world
+                            (["record", "triage.done", "--decide", "1.blockers.1=kept:major"] <> verdicts)
+                rows <- logRows world
+
+                raised.code `shouldBe` 0
+                (undecided.code, take 1 undecided.err)
+                    `shouldBe` (2, [unsettledLine "1.blockers.1"])
+                map
+                    (\row -> (payloadAt "finding" row, payloadAt "from_concern" row))
+                    (ofType "finding" rows)
+                    `shouldBe` [(Just (Aeson.String "1.blockers.1"), Just (Aeson.String "1.blockers.c1"))]
 
         it "settles a concern the triage drops, for its reason" $ \world -> do
             atConcern world
@@ -693,7 +709,9 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 succeeded
                     =<< state
                         world
-                        (["record", "triage.done", "--decide", "1.blockers.c1=dropped:out_of_scope"] <> verdicts)
+                        ( ["record", "triage.done", "--decide", "1.blockers.c1=dropped:out_of_scope"]
+                            <> verdicts
+                        )
             rows <- logRows world
 
             map
@@ -703,7 +721,8 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
 
         it "refuses a second raise from a settled concern, logging only its refusal" $ \world -> do
             atConcern world
-            _ <- succeeded =<< stateIn world raisedBlock ["concern", "raise", "1.blockers.c1"]
+            _ <-
+                succeeded =<< stateIn world raisedBlock ["concern", "raise", "1.blockers.c1"]
             before' <- logRows world
             again <- stateIn world raisedBlock ["concern", "raise", "1.blockers.c1"]
             after' <- logRows world
@@ -1197,7 +1216,9 @@ atTriage world = do
     editLog
         world
         (appendEvent (FindingRaised (Log.PostedIn (Review.round' 1)) earlier Nothing))
-    editLog world (appendEvent (FindingRaised (Log.ThisRound Log.WholeDiff) found Nothing))
+    editLog
+        world
+        (appendEvent (FindingRaised (Log.ThisRound Log.WholeDiff) found Nothing))
 
 {- | At @triage@: 'grouped', every reviewer sent and handed back clean but
 blockers, whose hand-back holds a line the kernel does not read: its

@@ -161,6 +161,7 @@ agentSupplied =
         , "harness|code|setup"
         , "met|not-met|unverified"
         , "finding-id"
+        , "concern-id"
         , "decision"
         , -- A decision's parts, as `kept:<severity>` and `dropped:<reason>`.
           "severity"

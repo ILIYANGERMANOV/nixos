@@ -564,7 +564,8 @@ concerned slot concern log' =
         ]
 
 -- | The lead drops the open concern for a reason. Refused for a concern no hand-back left, or one settled.
-concernDropped :: ConcernId -> NewReason -> ReviewLog -> Either Refusal ReviewLog
+concernDropped ::
+    ConcernId -> NewReason -> ReviewLog -> Either Refusal ReviewLog
 concernDropped cid reason = settlingConcern cid $ \case
     Open -> Right (DroppedFor reason)
     RaisedAs _ -> Left (ConcernSettled cid)

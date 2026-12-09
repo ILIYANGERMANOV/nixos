@@ -171,10 +171,13 @@ fence reads into a finding and one does at least.
 -}
 findingBlocks :: Set Path -> Text -> Either Text (NonEmpty (Finding FindingNo))
 findingBlocks diffFiles raw =
-    case partitionEithers (findingsIn diffFiles (filter (not . fence) (map Text.stripEnd (Text.lines raw)))) of
+    case partitionEithers
+        (findingsIn diffFiles (filter (not . fence) (map Text.stripEnd (Text.lines raw)))) of
         ([], findings) ->
             maybe
-                (Left "no finding block, F<k> <path>:<line> <Severity> <title>, with its why and Fix: lines indented")
+                ( Left
+                    "no finding block, F<k> <path>:<line> <Severity> <title>, with its why and Fix: lines indented"
+                )
                 Right
                 (nonEmpty findings)
         (errors, _) -> Left (Text.intercalate " " (map renderBlockError errors))

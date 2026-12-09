@@ -434,7 +434,10 @@ data Event
       refused. A finding the lead raised from a reviewer's concern names it
       (@state concern raise@), which settles the concern.
       -}
-      FindingRaised Log.RaisedIn (Review.Finding Review.FindingId) (Maybe Review.ConcernId)
+      FindingRaised
+        Log.RaisedIn
+        (Review.Finding Review.FindingId)
+        (Maybe Review.ConcernId)
     | -- | The lead's call on a raised finding from here on: the latest wins.
       FindingTriaged Review.FindingId Review.Decision
     | -- | The lead dropped an open concern at the triage, for this reason, which settles it.

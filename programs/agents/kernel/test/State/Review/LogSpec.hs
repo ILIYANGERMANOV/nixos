@@ -147,7 +147,11 @@ spec = describe "State.Review.Log" $ do
                 === Right (Just (Triaged (NonEmpty.last decisions)))
 
         it "refuses a finding raised this round under another round's id" $
-            raised (ThisRound WholeDiff) (findingAt "2.G1.1" (InFile api) Minor) Nothing empty
+            raised
+                (ThisRound WholeDiff)
+                (findingAt "2.G1.1" (InFile api) Minor)
+                Nothing
+                empty
                 `shouldBe` Left (NotThisRound (findingAt "2.G1.1" (InFile api) Minor).id)
 
         it
@@ -163,7 +167,9 @@ spec = describe "State.Review.Log" $ do
                         Dropped Refuted -> False
                 cover 10 "fixed or refuted" (not new)
                 ( fmap (.triage) . Map.lookup finding.id . (.found)
-                        <$> (raised (ThisRound WholeDiff) finding Nothing empty >>= triaged finding.id decision)
+                        <$> ( raised (ThisRound WholeDiff) finding Nothing empty
+                                >>= triaged finding.id decision
+                            )
                     )
                     === if new then Right (Just (Triaged decision)) else Left (NotNew finding.id)
 
@@ -262,7 +268,11 @@ spec = describe "State.Review.Log" $ do
 
         it "starts past the highest number the reviewer holds this round" $
             take 1 . freshFindingIds (GroupId 1)
-                <$> raised (ThisRound WholeDiff) (findingAt "1.G1.4" (InFile api) Minor) Nothing empty
+                <$> raised
+                    (ThisRound WholeDiff)
+                    (findingAt "1.G1.4" (InFile api) Minor)
+                    Nothing
+                    empty
                 `shouldBe` Right [(findingAt "1.G1.5" (InFile api) Minor).id]
 
     describe "a requirement's judgement" $ do
@@ -341,10 +351,16 @@ spec = describe "State.Review.Log" $ do
     describe "a reviewer's concern" $ do
         let concernOf = Concern ("the limiter resets on restart" :| [])
             cid reviewer k = ConcernId (round' 1) reviewer (no k)
-        it "numbers a reviewer's concerns of the round c1, c2, ..., and the review settles none open" $
-            let log' = concerned (Slot (GroupId 1) WholeDiff) concernOf (concerned (Slot (GroupId 1) WholeDiff) concernOf empty)
-             in settled log'
-                    `shouldBe` Left (Unsettled (OnConcern (cid (GroupId 1) 1) :| [OnConcern (cid (GroupId 1) 2)]))
+        it
+            "numbers a reviewer's concerns of the round c1, c2, ..., and the review settles none open"
+            $ let log' =
+                    concerned
+                        (Slot (GroupId 1) WholeDiff)
+                        concernOf
+                        (concerned (Slot (GroupId 1) WholeDiff) concernOf empty)
+               in settled log'
+                    `shouldBe` Left
+                        (Unsettled (OnConcern (cid (GroupId 1) 1) :| [OnConcern (cid (GroupId 1) 2)]))
 
         it
             "law: a concern raised from or dropped is settled, and refuses another drop, a dropped one a raise too"
@@ -366,7 +382,8 @@ spec = describe "State.Review.Log" $ do
                     Left refusal -> annotateShow refusal >> failure
                     Right once -> do
                         void (settled once) === Right ()
-                        concernDropped (cid reviewer 1) again once === Left (ConcernSettled (cid reviewer 1))
+                        concernDropped (cid reviewer 1) again once
+                            === Left (ConcernSettled (cid reviewer 1))
                         unless byRaise $
                             raiseFrom once === Left (ConcernSettled (cid reviewer 1))
 
@@ -374,13 +391,19 @@ spec = describe "State.Review.Log" $ do
             ( concernDropped (cid (GroupId 1) 1) NoRule empty
             , raised (ThisRound WholeDiff) resets (Just (cid (GroupId 1) 1)) empty
             )
-                `shouldBe` (Left (UnknownConcern (cid (GroupId 1) 1)), Left (UnknownConcern (cid (GroupId 1) 1)))
+                `shouldBe` ( Left (UnknownConcern (cid (GroupId 1) 1))
+                           , Left (UnknownConcern (cid (GroupId 1) 1))
+                           )
 
     describe "the round" $ do
         let postedIn n fid = raised (PostedIn (round' n)) (findingAt fid (InFile api) Minor) Nothing
         it "is the first while no earlier round posted a finding" $
             ( currentRound
-                <$> raised (ThisRound WholeDiff) (findingAt "1.G1.1" (InFile api) Minor) Nothing empty
+                <$> raised
+                    (ThisRound WholeDiff)
+                    (findingAt "1.G1.1" (InFile api) Minor)
+                    Nothing
+                    empty
             )
                 `shouldBe` Right (round' 1)
         it "is one past the latest round that posted a finding" $
@@ -405,7 +428,8 @@ spec = describe "State.Review.Log" $ do
             rounds <- forAll (traverse (const genRound) earlier)
             let logged =
                     gathered Gathered (diffPosted summary) empty
-                        >>= \log' -> foldM (\l (r, f) -> raised (PostedIn r) f Nothing l) log' (zip rounds earlier)
+                        >>= \log' ->
+                            foldM (\l (r, f) -> raised (PostedIn r) f Nothing l) log' (zip rounds earlier)
                 named = map roundNumber (maybe rounds (: rounds) summary)
             cover 10 "a summary posted" (isJust summary)
             (roundNumber . currentRound <$> logged)

@@ -806,7 +806,10 @@ spec = describe "Effects.Store.Projection" $ do
                     5
                     "a file read twice"
                     (repeated [(r, s, p) | FileReviewed r s p <- events])
-                cover 5 "a finding raised twice" (repeated [f.id | FindingRaised _ f _ <- events])
+                cover
+                    5
+                    "a finding raised twice"
+                    (repeated [f.id | FindingRaised _ f _ <- events])
                 cover
                     5
                     "a finding triaged twice"
@@ -961,7 +964,10 @@ reviewRun =
     blockers = LaneId BlockersLane
     libHs = Review.path "src/Lib.hs"
     raised shard fid location severity =
-        FindingRaised (Log.ThisRound shard) (Review.findingAt fid location severity) Nothing
+        FindingRaised
+            (Log.ThisRound shard)
+            (Review.findingAt fid location severity)
+            Nothing
 
 {- | Blockers' finding at the location, raised this round or posted by an
 earlier one, under each call the lead can make, and none.
