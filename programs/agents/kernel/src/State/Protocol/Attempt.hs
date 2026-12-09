@@ -136,7 +136,7 @@ blockEvents ctx block =
     | path <- Set.toList (Set.fromList block.coverage)
     ]
         <> zipWith
-            (\fid finding -> FindingRaised (ThisRound ctx.slot.shard) finding {id = fid})
+            (\fid finding -> FindingRaised (ThisRound ctx.slot.shard) finding {id = fid} Nothing)
             ctx.freshIds
             (sortOn (.id) block.findings)
         <> [ RequirementJudged ctx.slot rid judgement why

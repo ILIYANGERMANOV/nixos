@@ -581,7 +581,7 @@ eventData = \case
     ShardDropped shard -> "shard" .= shardIdText shard
     FileReviewed reviewer shard path ->
         reviewerIdData reviewer <> shardRefData shard <> "path" .= Review.pathText path
-    FindingRaised raisedIn finding ->
+    FindingRaised raisedIn finding from ->
         findingIdData finding.id
             <> raisedInData raisedIn
             <> locationData finding.location
@@ -589,12 +589,16 @@ eventData = \case
             <> "title" .= Artifact.nonBlankText finding.title
             <> "why" .= Artifact.nonBlankText finding.why
             <> "fix" .= Artifact.nonBlankText finding.fix
+            <> foldMap (("from_concern" .=) . Review.concernIdText) from
     FindingTriaged fid decision ->
         findingIdData fid
             <> "decision" .= Review.decisionCaseText (Review.decisionCase decision)
             <> case decision of
                 Review.Kept severity -> "severity" .= Review.severityName severity
                 Review.Dropped reason -> "reason" .= Review.dropReasonText reason
+    ConcernDropped cid reason ->
+        "concern" .= Review.concernIdText cid
+            <> "reason" .= Review.dropReasonText (Review.Rejected reason)
     RequirementJudged slot rid judgement reason ->
         slotData slot
             <> requirementIdData rid
@@ -830,6 +834,15 @@ eventOf kind obj = case kind of
                     <*> nonBlankAt "title"
                     <*> nonBlankAt "why"
                     <*> nonBlankAt "fix"
+                )
+            <*> (obj .:? "from_concern" >>= traverse concernIdNamed)
+    "concern_dropped" ->
+        ConcernDropped
+            <$> (obj .: "concern" >>= concernIdNamed)
+            <*> ( obj .: "reason" >>= named "drop reason" Review.parseDropReason >>= \case
+                    Review.Rejected reason -> pure reason
+                    Review.Fixed -> fail "a concern is dropped as a new finding is, never fixed"
+                    Review.Refuted -> fail "a concern is dropped as a new finding is, never refuted"
                 )
     "triaged" ->
         FindingTriaged
@@ -1209,6 +1222,9 @@ findingIdAt :: Object -> Parser Review.FindingId
 findingIdAt obj =
     obj .: "finding"
         >>= named "finding id, <round>.<reviewer>.<n>" Review.parseFindingId
+
+concernIdNamed :: Text -> Parser Review.ConcernId
+concernIdNamed = named "concern id, <round>.<reviewer>.c<n>" Review.parseConcernId
 
 findingSeverityAt :: Object -> Parser Review.Severity
 findingSeverityAt obj = obj .: "severity" >>= named "severity" (parseByName Review.severityName)

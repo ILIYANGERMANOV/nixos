@@ -341,7 +341,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     succeeded =<< state world (["record", "triage.done"] <> decisions <> verdicts)
                 editLog
                     world
-                    (appendEvent (FindingRaised (Log.ThisRound Log.WholeDiff) raisedLate))
+                    (appendEvent (FindingRaised (Log.ThisRound Log.WholeDiff) raisedLate Nothing))
                 refused <- state world ["record", "handback.done"]
 
                 (refused.code, take 1 refused.err) `shouldBe` (2, [unsettledLine "2.G1.1"])
@@ -663,6 +663,13 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                         )
                                    )
                                ]
+
+        it "refuses the triage while a reviewer's concern has no decision, naming it" $ \world -> do
+            atConcern world
+            undecided <- state world (["record", "triage.done"] <> verdicts)
+
+            (undecided.code, take 1 undecided.err)
+                `shouldBe` (2, [unsettledLine "1.blockers.c1"])
 
         it
             "fails a block the run refuses, saying why on its end, and its retry's brief says it too"
@@ -1136,8 +1143,30 @@ atTriage world = do
     for_ groupedReviewers (uncurry (handsBackReady world))
     editLog
         world
-        (appendEvent (FindingRaised (Log.PostedIn (Review.round' 1)) earlier))
-    editLog world (appendEvent (FindingRaised (Log.ThisRound Log.WholeDiff) found))
+        (appendEvent (FindingRaised (Log.PostedIn (Review.round' 1)) earlier Nothing))
+    editLog world (appendEvent (FindingRaised (Log.ThisRound Log.WholeDiff) found Nothing))
+
+{- | At @triage@: 'grouped', every reviewer sent and handed back clean but
+blockers, whose hand-back holds a line the kernel does not read: its
+concern @1.blockers.c1@.
+-}
+atConcern :: IORef World -> IO ()
+atConcern world = do
+    grouped world
+    handsBackReady world "a0" "house-rules"
+    handsBackReady world "a2" "G1"
+    spawnReviewer world "a1" "blockers"
+    _ <-
+        succeeded
+            =<< hook
+                world
+                "handback"
+                ( handedBackBy
+                    "blockers-reviewer"
+                    "a1"
+                    (cleanReview "blockers" <> "the limiter resets on restart\n")
+                )
+    pure ()
 
 {- | At @triage@ of round 2: 'grouped', every reviewer sent and handed
 back, the diff gathered at 'headSha' with one hunk, and a finding for each
@@ -1185,6 +1214,7 @@ atReportedTriage world = do
                         else Log.PostedIn finding.id.round
                     )
                     finding
+                    Nothing
                 )
             )
   where

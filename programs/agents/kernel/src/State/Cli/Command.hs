@@ -153,6 +153,7 @@ import State.Protocol.Record (
     recordFix,
     recordGone,
     recordables,
+    concernRaiseCommand,
     reviewPlanDone,
     shardDropCommand,
     slot,
@@ -162,7 +163,15 @@ import State.Protocol.Record (
     usageOf,
  )
 import State.Requirement qualified as Requirement
-import State.Review.Finding (findingIdText, pathText)
+import State.Review.Finding (
+    ConcernId,
+    Undecided (..),
+    concernIdText,
+    findingIdText,
+    parseConcernId,
+    pathText,
+    undecidedText,
+ )
 import State.Review.Log qualified as Log
 import State.Review.Report qualified as Review
 import State.Review.Seed (
@@ -365,6 +374,8 @@ data Command
       -}
       ChangeGap EventRef GapChange
     | OnRun RunCommand
+    | -- | The findings on stdin raised from this concern ('RaiseFrom').
+      ConcernRaise ConcernId
     | -- | A fixed report over every run, its rows in this window, as TSV.
       Report Report Window
     | -- | The report of the review run started last on this PR, in this format.
@@ -428,6 +439,8 @@ data RunCommand
       NoteOn Text Text (Set RunLabel) Tier
     | -- | An epic of the run opened, made ready for review or merged.
       MoveEpic EpicName EpicMove
+    | -- | The findings the lead raises from a reviewer's open concern: its finding blocks, as read from stdin.
+      RaiseFrom ConcernId Text
 
 {- | Where an artifact is, with a kind that fits it: a URL, or a file at a
 path, as typed until the shell reads it.
@@ -972,6 +985,10 @@ commandInfo steps scope argv =
                 "Add or drop a shard of the review's plan, at review_plan"
                 (Optparse.hsubparser (shardAdd <> shardDrop))
             , sub
+                "concern"
+                "Raise findings from a reviewer's concern, at triage"
+                (Optparse.hsubparser concernRaise)
+            , sub
                 "requirement"
                 "Add, change or drop a requirement, by its id R<number>"
                 (Optparse.hsubparser (requirementAdd <> requirementChange <> requirementDrop))
@@ -1380,6 +1397,18 @@ commandInfo steps scope argv =
                         "<id>,...|none"
                         "the shards added already whose findings its reviewers read first"
                     )
+    concernRaise =
+        sub
+            "raise"
+            "Raise the findings on stdin, as a reviewer's ## Findings holds them, from an open concern: that settles it"
+            $ ( \raw ->
+                    ConcernRaise
+                        <$> parsedOr
+                            ("concern " <> raw)
+                            "a concern id is <round>.<reviewer>.c<n>, as the triage lists it"
+                            (parseConcernId raw)
+              )
+                <$> textArgument "<concern-id>"
     shardDrop =
         sub "drop" "Drop a shard at review_plan, while no shard waits on it" $
             fmap (OnRun . Record . Plain . ShardDropped) . shardIdOf
@@ -2800,14 +2829,25 @@ explain g fuel at = \case
             refused
                 (findingIdText fid)
                 "it was raised this round, so nothing fixed or refuted it: keep it or reject it"
-                (decideFix (fid :| []))
-        Log.Unsettled fids ->
-            refused
+                (NonEmpty.head (settleFixes (OnFinding fid :| [])))
+        Log.Unsettled open ->
+            Failure
+                BadInput
                 "the findings decided"
-                ( "the review decides every finding, and these have no decision: "
-                    <> Text.unwords (map findingIdText (toList fids))
+                ( "the review decides every finding and concern, and these have no decision: "
+                    <> Text.unwords (map undecidedText (toList open))
                 )
-                (decideFix fids)
+                (settleFixes open)
+        Log.UnknownConcern cid ->
+            refused
+                (concernIdText cid)
+                "no reviewer's hand-back left this concern: state next lists each open one at the triage"
+                goOn
+        Log.ConcernSettled cid ->
+            refused
+                (concernIdText cid)
+                "the lead settled this concern already: it is raised or dropped once"
+                goOn
     -- The command that judges them varies by step: the requirements file names each to judge.
     Unjudged event missing ->
         refused
@@ -3118,20 +3158,36 @@ explain g fuel at = \case
                             then "no requirement is live: no group; with the switches it had"
                             else "one group of every live requirement; with the switches it had"
                         )
-    -- Every finding named decided, at the triage, so a run elsewhere is moved there first.
-    decideFix fids =
-        atStep
-            at
-            triageDone
-            ( \event ->
-                Text.unwords
-                    ( ["state record", eventText event]
-                        <> [ "--decide " <> findingIdText fid <> "=" <> slot DecisionSlot
-                           | fid <- toList fids
-                           ]
+    {- A concern whose text holds findings is raised first, each its own
+    line; then every one named decided at the triage, so a run elsewhere is
+    moved there first: each concern left dropped. -}
+    settleFixes undecided =
+        NonEmpty.prependList
+            [ concernRaiseCommand (concernIdText cid)
+                `commented` "when its text holds findings: the file holds them as a reviewer's ## Findings does"
+            | cid <- concerns
+            ]
+            ( pure
+                ( atStep
+                    at
+                    triageDone
+                    ( \event ->
+                        Text.unwords
+                            ( ["state record", eventText event]
+                                <> map decideFlag (toList undecided)
+                            )
                     )
+                    `commented` ( "each kept with a severity or dropped with a reason, as the triage step's task says"
+                                    <> (if null concerns then "" else ", each concern not raised dropped")
+                                    <> "; with the --verdict flags it had"
+                                )
+                )
             )
-            `commented` "each kept with a severity or dropped with a reason, as the triage step's task says; with the --verdict flags it had"
+      where
+        concerns = [cid | OnConcern cid <- toList undecided]
+    decideFlag = \case
+        OnFinding fid -> "--decide " <> findingIdText fid <> "=" <> slot DecisionSlot
+        OnConcern cid -> "--decide " <> concernIdText cid <> "=dropped:<reason>"
     reviewers = ("reviewers " <>) . Text.unwords . map slotText . toList
     -- A reviewer's plan is the kernel's: its fix waits on the review, but a group's reviewer is dropped.
     reviewerRefused = \case
@@ -3465,6 +3521,8 @@ refusalCode =
                 Log.NotThisRound {} -> "not_this_round"
                 Log.NotNew {} -> "not_new"
                 Log.Unsettled {} -> "findings_unsettled"
+                Log.UnknownConcern {} -> "unknown_concern"
+                Log.ConcernSettled {} -> "concern_settled"
             Unjudged {} -> "requirement_unjudged"
             Ungroupable _ inner -> case inner of
                 Requirement.NotLive {} -> "grouped_not_live"

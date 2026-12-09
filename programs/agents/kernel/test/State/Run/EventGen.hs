@@ -369,7 +369,9 @@ genEvent =
         , FindingRaised
             <$> genRaisedIn
             <*> Review.genFinding Review.genFindingId Review.genLocation
+            <*> Gen.maybe Review.genConcernId
         , FindingTriaged <$> Review.genFindingId <*> Review.genDecision
+        , ConcernDropped <$> Review.genConcernId <*> Gen.enumBounded
         , RequirementJudged
             <$> genSlot
             <*> genRequirementId

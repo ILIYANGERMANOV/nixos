@@ -19,6 +19,7 @@ module State.Review.Finding (
     FindingNo,
     findingNoFrom,
     findingNosPast,
+    findingNoPast,
     findingNoText,
     parseFindingNo,
     Line,
@@ -45,6 +46,12 @@ module State.Review.Finding (
     FindingId (..),
     findingIdText,
     parseFindingId,
+    ConcernId (..),
+    concernIdText,
+    parseConcernId,
+    Undecided (..),
+    undecidedText,
+    parseUndecided,
     Origin (..),
     origin,
     Finding (..),
@@ -79,6 +86,7 @@ module State.Review.Finding (
     fingerprint,
 ) where
 
+import Control.Applicative ((<|>))
 import Data.Char (isSpace)
 import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Semigroup qualified as Semigroup
@@ -154,7 +162,13 @@ parseFindingNo = fmap FindingNo . parsePositive
 
 -- | The numbers past all these, ascending from one past the highest: from 1 when none is.
 findingNosPast :: [FindingNo] -> [FindingNo]
-findingNosPast taken = map FindingNo [1 + maximum (0 : [n | FindingNo n <- taken]) ..]
+findingNosPast taken = map FindingNo [highest ..]
+  where
+    FindingNo highest = findingNoPast taken
+
+-- | One past the highest of these numbers: 1 when none is.
+findingNoPast :: [FindingNo] -> FindingNo
+findingNoPast taken = FindingNo (1 + maximum (0 : [n | FindingNo n <- taken]))
 
 {- | A line of a file on the diff's new (right) side, from 1, as a unified
 diff's @+start@ counts it.
@@ -303,6 +317,42 @@ parseFindingId :: Text -> Maybe FindingId
 parseFindingId raw = case Text.splitOn "." raw of
     [r, slot, k] -> FindingId <$> parseRound r <*> parseReviewerId slot <*> parseFindingNo k
     _ -> Nothing
+
+{- | A concern's id across the whole review: the round its hand-back came
+in, its reviewer, and its number among that reviewer's concerns there.
+Spelled @<round>.<reviewer>.c<k>@, @1.blockers.c1@: the @c@ keeps it apart
+from a 'FindingId'.
+-}
+data ConcernId = ConcernId {round :: Round, reviewer :: ReviewerId, n :: FindingNo}
+    deriving stock (Eq, Ord, Show)
+
+concernIdText :: ConcernId -> Text
+concernIdText cid =
+    Text.intercalate
+        "."
+        [roundText cid.round, reviewerIdText cid.reviewer, "c" <> findingNoText cid.n]
+
+parseConcernId :: Text -> Maybe ConcernId
+parseConcernId raw = case Text.splitOn "." raw of
+    [r, slot, k] ->
+        ConcernId
+            <$> parseRound r
+            <*> parseReviewerId slot
+            <*> (Text.stripPrefix "c" k >>= parseFindingNo)
+    _ -> Nothing
+
+-- | What the lead decides before a review settles: a finding, or a reviewer's concern.
+data Undecided = OnFinding FindingId | OnConcern ConcernId
+    deriving stock (Eq, Ord, Show)
+
+undecidedText :: Undecided -> Text
+undecidedText = \case
+    OnFinding fid -> findingIdText fid
+    OnConcern cid -> concernIdText cid
+
+parseUndecided :: Text -> Maybe Undecided
+parseUndecided raw =
+    OnFinding <$> parseFindingId raw <|> OnConcern <$> parseConcernId raw
 
 -- | Whether a finding was raised in the round under review or an earlier one.
 data Origin = ThisRound | Earlier Round

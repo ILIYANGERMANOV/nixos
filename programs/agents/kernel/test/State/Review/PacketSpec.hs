@@ -145,9 +145,11 @@ sharded =
            , FindingRaised
                 (ThisRound (Planned api))
                 (findingAt "1.blockers.1" (atLine (path "src/Api.hs") (line 3)) Major)
+                Nothing
            , FindingRaised
                 (ThisRound (Planned ui))
                 (findingAt "1.tests.1" (InFile (path "src/Ui.hs")) Minor)
+                Nothing
            ]
   where
     shard id' title why (assigned : more) context after =

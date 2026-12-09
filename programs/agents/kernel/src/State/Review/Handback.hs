@@ -10,6 +10,7 @@ module State.Review.Handback (
     concernItems,
     omission,
     parseBlock,
+    findingBlocks,
     renderBlockError,
     renderBlock,
     renderFinding,
@@ -21,7 +22,7 @@ import Control.Monad (guard)
 import Data.Char (isAlphaNum, isDigit, isSpace)
 import Data.Either (partitionEithers)
 import Data.List (find, partition)
-import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
@@ -162,6 +163,21 @@ parseBlock diffFiles listed raw =
     onPath f = \case
         InFile file -> InFile (f file)
         AtLines file lines'' -> AtLines (f file) lines''
+
+{- | The finding blocks the lead raises from a concern, as a reviewer writes
+them under @## Findings@, given the diff's files. Strict, unlike
+'parseBlock': refused, saying why, unless every non-blank line but a code
+fence reads into a finding and one does at least.
+-}
+findingBlocks :: Set Path -> Text -> Either Text (NonEmpty (Finding FindingNo))
+findingBlocks diffFiles raw =
+    case partitionEithers (findingsIn diffFiles (filter (not . fence) (map Text.stripEnd (Text.lines raw)))) of
+        ([], findings) ->
+            maybe
+                (Left "no finding block, F<k> <path>:<line> <Severity> <title>, with its why and Fix: lines indented")
+                Right
+                (nonEmpty findings)
+        (errors, _) -> Left (Text.intercalate " " (map renderBlockError errors))
 
 {- | The lines above the first section heading, then each heading's section
 with the lines under it, in order.

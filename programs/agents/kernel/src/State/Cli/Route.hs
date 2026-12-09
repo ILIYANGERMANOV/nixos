@@ -100,6 +100,7 @@ stateCalls steps cwd command =
         Reviewers {} -> False
         Next -> True
         HandbackOf {} -> True
+        ConcernRaise _ -> True
         Move _ -> True
         Tasks -> True
         -- It names its run and writes nothing, whatever directory it runs in.

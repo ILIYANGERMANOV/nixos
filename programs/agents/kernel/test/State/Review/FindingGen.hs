@@ -9,6 +9,7 @@ module State.Review.FindingGen (
     genLocation,
     genReviewerId,
     genFindingId,
+    genConcernId,
     genReviewText,
     genFinding,
     genDecision,
@@ -25,6 +26,7 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Numeric.Natural (Natural)
 import State.Review.Finding (
+    ConcernId (..),
     Coverage (..),
     Decision (..),
     DropReason (..),
@@ -109,6 +111,9 @@ genReviewerId =
 
 genFindingId :: Gen FindingId
 genFindingId = FindingId <$> genRound <*> genReviewerId <*> genFindingNo
+
+genConcernId :: Gen ConcernId
+genConcernId = ConcernId <$> genRound <*> genReviewerId <*> genFindingNo
 
 {- | One line of a reviewer's prose, words apart, with the Markdown and HTML a
 reviewer may write, forged markers included: reviewer text is untrusted.

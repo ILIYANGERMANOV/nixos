@@ -31,6 +31,11 @@ module State.Review.Log (
     shardOrder,
     reviewed,
     raised,
+    LoggedConcern (..),
+    ConcernState (..),
+    concerned,
+    concernDropped,
+    openConcerns,
     triaged,
     Settled,
     decided,
@@ -76,14 +81,18 @@ import State.Category.Fuel (Fuel)
 import State.Requirement.Id (RequirementId)
 import State.Review.BodyKind (BodyKind (..), bodyKindText)
 import State.Review.Finding (
+    ConcernId (..),
     Coverage (..),
     Decision (..),
     Finding (..),
     FindingId (..),
+    NewReason,
     Path,
     Round,
     Shortfall (..),
+    Undecided (..),
     enoughCoverage,
+    findingNoPast,
     findingNosPast,
     firstRound,
     newDecision,
@@ -92,6 +101,7 @@ import State.Review.Finding (
     parsePath,
     pathText,
  )
+import State.Review.Handback (Concern)
 import State.Review.Render (Hunk, Hunks, ReviewView (..))
 import State.Review.Reviewer (ReviewerId (..))
 import State.Review.Seed (Tiered)
@@ -110,6 +120,8 @@ data ReviewLog = ReviewLog
     , rejected :: Map Slot NonBlank
     -- ^ Why the kernel rejected each slot's latest hand-back: none once a later one is taken ('handedBack').
     , found :: Map FindingId Logged
+    , concerns :: Map ConcernId LoggedConcern
+    -- ^ What reviewers' hand-backs said that the kernel did not read: apart from 'found', as a concern has no place nor severity.
     , judged :: Map RequirementId (Judgement, NonBlank)
     -- ^ The latest reviewer's judgement of each requirement, and its reason.
     }
@@ -123,8 +135,20 @@ empty =
         , coverage = Map.empty
         , rejected = Map.empty
         , found = Map.empty
+        , concerns = Map.empty
         , judged = Map.empty
         }
+
+-- | A reviewer's concern as its hand-back left it, in the slot it came from, and how the lead settled it.
+data LoggedConcern = LoggedConcern {slot :: Slot, concern :: Concern, settling :: ConcernState}
+    deriving stock (Eq, Show)
+
+{- | Where the lead stands on a concern: not settled yet, settled by the
+findings it raised from it, or dropped for a reason, as a new finding is
+rejected.
+-}
+data ConcernState = Open | RaisedAs (NonEmpty FindingId) | DroppedFor NewReason
+    deriving stock (Eq, Show)
 
 -- | A finding as raised, where it was raised, and the lead's call on it.
 data Logged = Logged {finding :: Finding FindingId, raisedIn :: RaisedIn, triage :: Triage}
@@ -190,8 +214,12 @@ data Refusal
       changed since it was raised, so the lead keeps it or rejects it.
       -}
       NotNew FindingId
-    | -- | A triage or hand-back while these findings have no decision: the review decides each.
-      Unsettled (NonEmpty FindingId)
+    | -- | A triage or hand-back while these findings or concerns have no decision: the review decides each.
+      Unsettled (NonEmpty Undecided)
+    | -- | A raise from or a drop of a concern no reviewer's hand-back left.
+      UnknownConcern ConcernId
+    | -- | A raise from or a drop of a concern the lead settled already: it is settled once.
+      ConcernSettled ConcernId
     deriving stock (Eq, Show)
 
 {- | The source joins the log under its kind. The same source of the same
@@ -477,8 +505,13 @@ posted by an earlier round, which no shard of this one holds. The same
 finding again, as a retried write logs it, is a no-op: it keeps its
 decision.
 -}
-raised :: RaisedIn -> Finding FindingId -> ReviewLog -> Either Refusal ReviewLog
-raised raisedIn finding log' =
+raised ::
+    RaisedIn ->
+    Finding FindingId ->
+    Maybe ConcernId ->
+    ReviewLog ->
+    Either Refusal ReviewLog
+raised raisedIn finding from log' =
     inThisRound
         *> ( (\found -> log' {found})
                 <$> loggedOnce
@@ -488,12 +521,66 @@ raised raisedIn finding log' =
                     (Logged finding raisedIn Untriaged)
                     log'.found
            )
+        >>= maybe Right (`raisedFrom` finding.id) from
   where
     inThisRound = case raisedIn of
         ThisRound shard
             | finding.id.round /= currentRound log' -> Left (NotThisRound finding.id)
             | otherwise -> inPlan shard log'.plan
         PostedIn _ -> Right ()
+
+{- | The finding joins the findings the lead raised from the concern,
+which settles it. Each finding of one raise joins it, and the same again is
+a no-op; a second raise is refused by @state concern raise@, which reads the
+concern open first. Refused for a concern no hand-back left, or one dropped.
+-}
+raisedFrom :: ConcernId -> FindingId -> ReviewLog -> Either Refusal ReviewLog
+raisedFrom cid fid = settlingConcern cid $ \case
+    Open -> Right (RaisedAs (fid :| []))
+    RaisedAs fids
+        | fid `elem` fids -> Right (RaisedAs fids)
+        | otherwise -> Right (RaisedAs (fids <> (fid :| [])))
+    DroppedFor _ -> Left (ConcernSettled cid)
+
+{- | A slot's hand-back left this concern: it joins the log open, under the
+reviewer's next concern number this round.
+-}
+concerned :: Slot -> Concern -> ReviewLog -> ReviewLog
+concerned slot concern log' =
+    log'
+        { concerns =
+            Map.insert
+                (ConcernId round' slot.reviewer (findingNoPast taken))
+                (LoggedConcern slot concern Open)
+                log'.concerns
+        }
+  where
+    round' = currentRound log'
+    taken =
+        [ cid.n
+        | cid <- Map.keys log'.concerns
+        , cid.round == round'
+        , cid.reviewer == slot.reviewer
+        ]
+
+-- | The lead drops the open concern for a reason. Refused for a concern no hand-back left, or one settled.
+concernDropped :: ConcernId -> NewReason -> ReviewLog -> Either Refusal ReviewLog
+concernDropped cid reason = settlingConcern cid $ \case
+    Open -> Right (DroppedFor reason)
+    RaisedAs _ -> Left (ConcernSettled cid)
+    DroppedFor _ -> Left (ConcernSettled cid)
+
+-- | The concern's state moved so; refused for a concern no hand-back left.
+settlingConcern ::
+    ConcernId ->
+    (ConcernState -> Either Refusal ConcernState) ->
+    ReviewLog ->
+    Either Refusal ReviewLog
+settlingConcern cid move log' = case Map.lookup cid log'.concerns of
+    Nothing -> Left (UnknownConcern cid)
+    Just logged ->
+        (\settling -> log' {concerns = Map.insert cid logged {settling} log'.concerns})
+            <$> move logged.settling
 
 -- | Refused unless the shard is the whole diff of an empty plan, or one the plan holds.
 inPlan :: ShardRef -> Map ShardId Shard -> Either Refusal ()
@@ -529,16 +616,31 @@ newtype Settled = Settled [(Finding FindingId, Decision)]
 decided :: Settled -> [(Finding FindingId, Decision)]
 decided (Settled findings) = findings
 
--- | Refused, naming them, while any finding has no decision: a review decides each.
+{- | Refused, naming them, while any finding or concern has no decision: a
+review decides each, its findings first.
+-}
 settled :: ReviewLog -> Either Refusal Settled
 settled log' =
     case partitionEithers (map decision (Map.elems log'.found)) of
-        ([], findings) -> Right (Settled findings)
-        (first : rest, _) -> Left (Unsettled (first :| rest))
+        (undecided, findings) ->
+            case nonEmpty (map OnFinding undecided <> map (OnConcern . fst) (openConcerns log')) of
+                Nothing -> Right (Settled findings)
+                Just open -> Left (Unsettled open)
   where
     decision logged = case logged.triage of
         Untriaged -> Left logged.finding.id
         Triaged call -> Right (logged.finding, call)
+
+-- | The concerns the lead has not settled yet, by id: the ones 'settled' names after the findings.
+openConcerns :: ReviewLog -> [(ConcernId, LoggedConcern)]
+openConcerns log' =
+    [ (cid, logged)
+    | (cid, logged) <- Map.toList log'.concerns
+    , case logged.settling of
+        Open -> True
+        RaisedAs _ -> False
+        DroppedFor _ -> False
+    ]
 
 -- | The findings with no decision yet, by id: the ones 'settled' names.
 untriaged :: ReviewLog -> [Finding FindingId]

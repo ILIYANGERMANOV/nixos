@@ -305,6 +305,7 @@ import State.Protocol.Record (
     Option (..),
     Recording (..),
     commented,
+    concernRaiseCommand,
     failedHandback,
     recordGone,
     reviewPlanDone,
@@ -314,7 +315,8 @@ import State.Protocol.Relay qualified as Relay
 import State.Requirement (Requirements)
 import State.Requirement qualified as Requirement
 import State.Review.Gather qualified as Gather
-import State.Review.Handback (exampleBlock, renderBlock)
+import State.Review.Finding (ConcernId, concernIdText)
+import State.Review.Handback (exampleBlock, findingBlocks, renderBlock)
 import State.Review.Log qualified as ReviewLog
 import State.Review.Report qualified as Review
 import State.Review.Seed (Tiered (..), lockedNames, lockedReviewers)
@@ -2078,6 +2080,13 @@ execute steps = \case
                         Ran (Left failure) -> pure (Left failure)
                         Ran (Right (out, ended)) ->
                             Right . (out.text <>) <$> maybe (pure "") ownWorktreeRemoved ended
+    ConcernRaise cid -> saying $ do
+        input <- Console.readStdin
+        case decodeUtf8' input of
+            Left _ ->
+                pure
+                    (Left (Failure BadInput "the findings" "stdin is not UTF-8" (pure "state help")))
+            Right findings -> onRunCommand (RaiseFrom cid findings)
     -- The child's reopened first, then the lead's records of it.
     OnRun command@(Retry task Reopen why) ->
         saying $
@@ -2166,6 +2175,7 @@ execute steps = \case
         StopRun _ -> Nothing
         Pending -> Nothing
         ListRequirements -> Nothing
+        RaiseFrom _ _ -> Nothing
         NoteOn {} -> Nothing
         MoveEpic _ _ -> Nothing
 
@@ -3471,6 +3481,48 @@ reviewerAlready rejected reviewer move = case (move, Map.lookup reviewer rejecte
   where
     named what = "reviewer " <> slotText reviewer <> " " <> what
 
+{- | The findings the lead raises from an open concern, read strictly
+('findingBlocks'): under its reviewer's next ids this round, in its shard,
+each naming it. Refused, writing nothing, for blocks that do not all read,
+and for a concern no hand-back left or one settled already: a second raise
+or a retried one changes nothing.
+-}
+raisedFrom :: ReviewLog.ReviewLog -> ConcernId -> Text -> Either Unplanned Plan
+raisedFrom review cid input = case Map.lookup cid review.concerns of
+    Nothing -> refusedAs (ReviewLog.UnknownConcern cid)
+    Just logged -> case logged.settling of
+        ReviewLog.Open -> case findingBlocks diffPaths input of
+            Left why ->
+                Left
+                    ( Told
+                        ( Failure
+                            BadInput
+                            ("the findings of " <> concernIdText cid)
+                            why
+                            (pure (concernRaiseCommand (concernIdText cid)))
+                        )
+                    )
+            Right findings ->
+                Right
+                    ( Plan
+                        ( zipWith
+                            ( \fid finding ->
+                                FindingRaised
+                                    (ReviewLog.ThisRound logged.slot.shard)
+                                    (fid <$ finding)
+                                    (Just cid)
+                            )
+                            (ReviewLog.freshFindingIds logged.slot.reviewer review)
+                            (toList findings)
+                        )
+                        (const recorded)
+                    )
+        ReviewLog.RaisedAs _ -> refusedAs (ReviewLog.ConcernSettled cid)
+        ReviewLog.DroppedFor _ -> refusedAs (ReviewLog.ConcernSettled cid)
+  where
+    refusedAs = Left . Refusing . FoldRefused . Fold.ReviewRefused
+    diffPaths = Set.fromList (map (.path) (ReviewLog.diffFiles review))
+
 {- | Why a @review_plan.done@ planting these reviewers is refused: its plan
 of shards breaks a law ('ReviewLog.planHolds'), or its plants leave more
 live reviewers than the cap at the run's Fuel.
@@ -3631,6 +3683,7 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
     MoveEpic epic move ->
         Right
             (Plan [EpicMoved epic move] (\after _ -> printed (epicMoved after epic move)))
+    RaiseFrom cid findings -> raisedFrom state.review cid findings
     Override target why -> Right (Plan [Overridden target why] (const recorded))
     Void n why -> Right (Plan [Voided n why] (const recorded))
     AskOwn kind how text labels -> do
@@ -3888,10 +3941,13 @@ fileRead recording file = case recording of
     Triaging {} -> ([], "")
     Picking {} -> ([], "")
 
--- | The decisions a triage logs before its outcome, each its own @triaged@, in the order given.
+{- | The decisions a triage logs before its outcome, each its own event, in
+the order given: the findings', then the concerns' drops.
+-}
 decisionsOf :: Recording -> [Event]
 decisionsOf = \case
-    Triaging decisions _ _ -> map (uncurry FindingTriaged) decisions
+    Triaging decisions drops _ _ ->
+        map (uncurry FindingTriaged) decisions <> map (uncurry ConcernDropped) drops
     Plain _ -> []
     AtHead _ -> []
     NamesFile {} -> []
@@ -4049,7 +4105,7 @@ namedEvent g state reviewed judged worktreeHead n = \case
     AddsRequirement requirement ->
         Right (RequirementAdded (Requirement.nextId state.requirements) requirement)
     Judging verdicts event -> event <$> keyed verdicts
-    Triaging _ verdicts event -> event <$> keyed verdicts
+    Triaging _ _ verdicts event -> event <$> keyed verdicts
     Picking rows verdicts event ->
         event <$> case childPick of
             Just picks -> childPicked picks rows verdicts
@@ -4391,6 +4447,7 @@ dueBefore command stamp run = case command of
     ListRequirements -> none
     NoteOn {} -> none
     MoveEpic _ _ -> none
+    RaiseFrom _ _ -> none
   where
     none = ([], run)
     settledEvents =
@@ -4599,6 +4656,7 @@ heldFor command stamp run = case command of
     ListRequirements -> Nothing
     NoteOn {} -> Nothing
     MoveEpic _ _ -> Nothing
+    RaiseFrom _ _ -> untaken stamp run
 
 {- | A session that never took the run over, after its lead handed it over
 ('Hook.awaitsTakeOver'), neither advances nor records it: its @state init
@@ -5983,7 +6041,7 @@ gathering = \case
                     =<< Gh.graphql (Gather.similarPrsQuery pr.repo (fmap (.sha) found))
         let fromPr = Gather.fromPr reply
         mechanical diff reply.headOid fromPr.lastPosted similar fromPr.sources
-            <&> (<> [FindingRaised (ReviewLog.PostedIn e.posted) e.finding | e <- fromPr.earlier])
+            <&> (<> [FindingRaised (ReviewLog.PostedIn e.posted) e.finding Nothing | e <- fromPr.earlier])
     ReviewsFrom base -> do
         head' <-
             maybe (throwIO (GatherFailed "HEAD has no commit")) pure =<< Git.headSha

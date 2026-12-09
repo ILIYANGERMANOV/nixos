@@ -431,11 +431,14 @@ data Event
       FileReviewed ReviewerId Log.ShardRef Review.Path
     | {- | A finding raised by a reviewer in its shard, or posted by an
       earlier round: the same again is a no-op, another under its id is
-      refused.
+      refused. A finding the lead raised from a reviewer's concern names it
+      (@state concern raise@), which settles the concern.
       -}
-      FindingRaised Log.RaisedIn (Review.Finding Review.FindingId)
+      FindingRaised Log.RaisedIn (Review.Finding Review.FindingId) (Maybe Review.ConcernId)
     | -- | The lead's call on a raised finding from here on: the latest wins.
       FindingTriaged Review.FindingId Review.Decision
+    | -- | The lead dropped an open concern at the triage, for this reason, which settles it.
+      ConcernDropped Review.ConcernId Review.NewReason
     | {- | A reviewer's judgement of a requirement in its slot, and its
       reason: the latest per requirement wins.
       -}
@@ -839,6 +842,7 @@ labelsOf = \case
     FileReviewed {} -> mempty
     FindingRaised {} -> mempty
     FindingTriaged {} -> mempty
+    ConcernDropped {} -> mempty
     RequirementJudged {} -> mempty
     Observed _ -> mempty
     SelfResumed _ -> mempty
@@ -911,6 +915,7 @@ isObservation = \case
     FileReviewed {} -> False
     FindingRaised {} -> False
     FindingTriaged {} -> False
+    ConcernDropped {} -> False
     RequirementJudged {} -> False
     SelfResumed {} -> False
 

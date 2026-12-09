@@ -140,6 +140,7 @@ import State.Protocol.Record (
     Starts (..),
     capRecords,
     commandOption,
+    concernRaiseCommand,
     extendOption,
     failedCommand,
     fillWith,
@@ -157,8 +158,8 @@ import State.Protocol.Relay (childLeadRoom)
 import State.Protocol.Relay qualified as Relay
 import State.Requirement.Id (requirementIdText)
 import State.Review.BodyKind (bodyKindText)
-import State.Review.Finding (findingIdText)
-import State.Review.Handback (renderFinding)
+import State.Review.Finding (concernIdText, findingIdText)
+import State.Review.Handback (concernItems, renderFinding)
 import State.Review.Log (ReviewLog)
 import State.Review.Log qualified as Log
 import State.Review.Seed (
@@ -2499,14 +2500,29 @@ inheritedLines sources name =
     ]
 
 {- | The findings the triage still decides, each by the id its @--decide@
-names; the reviewers' hand-backs logged them ('Log.raised').
+names; the reviewers' hand-backs logged them ('Log.raised'). Then the
+concerns it still settles, each with what its hand-back said that the
+kernel did not read ('Log.concerned').
 -}
 triageLines :: ReviewLog -> [Text]
-triageLines review = case Log.untriaged review of
-    [] -> ["no finding is left to decide"]
-    findings ->
-        "decide each finding below with --decide <finding-id>=<decision>"
-            : concatMap (renderFinding findingIdText) findings
+triageLines review =
+    findingLines <> case Log.openConcerns review of
+        [] -> []
+        concerns ->
+            ( "settle each concern below: "
+                <> concernRaiseCommand (slotName IdSlot)
+                <> " raises the findings its text holds, or --decide <id>=dropped:<reason> drops it"
+            )
+                : concatMap concernLines concerns
+  where
+    findingLines = case Log.untriaged review of
+        [] -> ["no finding is left to decide"]
+        findings ->
+            "decide each finding below with --decide <finding-id>=<decision>"
+                : concatMap (renderFinding findingIdText) findings
+    concernLines (cid, logged) =
+        (concernIdText cid <> " from " <> slotText logged.slot <> ":")
+            : map ("  " <>) (toList (concernItems logged.concern))
 
 {- | How a review splits its diff, at @review_plan@, and the laws its plan
 keeps ("State.Review.Log.planHolds").
