@@ -371,7 +371,7 @@ spawnHeldText mode ending = \case
     Draining -> case mode of
         HandsOver HandedOn ->
             let (command, why) = endingCommand ending
-             in "state: the lead handed its run over, its context past its warn limit: it starts no new work\nfix: run `"
+             in "state: the lead handed its run over, its context past its handover limit: it starts no new work\nfix: run `"
                     <> command
                     <> "` in Bash, as written: "
                     <> why
@@ -384,7 +384,7 @@ spawnHeldText mode ending = \case
             <> " child leads are at work, the most at once\nfix: wait for one to hand back, then spawn"
   where
     drainingText =
-        "state: the lead hands its run over, its context past its warn limit: "
+        "state: the lead hands its run over, its context past its handover limit: "
             <> drainRule
             <> "\nfix: "
             <> drainFix
