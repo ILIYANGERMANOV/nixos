@@ -237,9 +237,9 @@ summaryOf view comments listed =
                | not (null more)
                ]
 
--- | What the kept findings say about merging.
+-- | What the kept findings and the requirement verdicts say about merging.
 verdictOf :: ReviewView -> MergeVerdict
-verdictOf = mergeVerdict . keptSeverities
+verdictOf view = mergeVerdict (keptSeverities view) (fst <$> view.requirements)
 
 keptSeverities :: ReviewView -> [Severity]
 keptSeverities view = [severity | (_, Kept severity) <- view.findings]
