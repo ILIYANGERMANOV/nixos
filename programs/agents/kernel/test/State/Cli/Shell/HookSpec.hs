@@ -5,7 +5,8 @@ binary.
 module State.Cli.Shell.HookSpec (spec) where
 
 import Control.Monad (void)
-import Data.Aeson (Value, object, (.=))
+import Data.Aeson (Value (Null, String), object, (.=))
+import Data.ByteString.Lazy qualified as LBS
 import Data.Foldable (for_)
 import Data.Functor ((<&>))
 import Data.IORef (IORef, modifyIORef', readIORef)
@@ -29,6 +30,8 @@ import State.Run.Event (
     Harness (..),
     Instruction (..),
     InstructionKind (GoalInstruction),
+    Model (..),
+    Provider (..),
     Session (..),
     SpanStart (..),
     Usage (..),
@@ -990,6 +993,25 @@ spec = describe "state-hook over the doubles" $ do
                 left <- fileBytes world goalStash
                 (goals, left) `shouldBe` ([], Nothing)
 
+            it
+                "logs the model the lead's session started with, before its run was, on its init's bind"
+                $ \world -> do
+                    _ <- succeeded =<< hook world "resume" (startedWith (Just leadModel))
+                    started <- state world ["init", "--notes", "/notes"]
+
+                    _ <- succeeded =<< hook world "bind" (leadInitRan (Text.unlines started.out))
+
+                    leadModels world `shouldReturn` [Just leadModel]
+
+            it "logs no model on the bind when the session's latest start named none" $ \world -> do
+                _ <- succeeded =<< hook world "resume" (startedWith (Just leadModel))
+                _ <- succeeded =<< hook world "resume" (startedWith Nothing)
+                started <- state world ["init", "--notes", "/notes"]
+
+                _ <- succeeded =<< hook world "bind" (leadInitRan (Text.unlines started.out))
+
+                leadModels world `shouldReturn` [Nothing]
+
             it "binds a take-over whose output a tail cut to its last line" $ \world -> do
                 run <- startedRun world
                 resumed <- succeeded =<< state world ["init", "--resume", run]
@@ -1595,6 +1617,30 @@ goalsLogged world =
         [ verbatimText text
         | envelope <- envelopes
         , Instructed (Instruction GoalInstruction text) _ <- [envelope.event]
+        ]
+
+-- | The model an OpenCode lead asks for in CI.
+leadModel :: Model
+leadModel = Model "deepseek-v4-pro" (Just (Provider "deepseek"))
+
+-- | The lead's session starting fresh, asking for this model, if any.
+startedWith :: Maybe Model -> LBS.ByteString
+startedWith model =
+    hookEvent
+        Null
+        [ "event" .= String "sessionStart"
+        , "source" .= String "startup"
+        , "request_model" .= ((.name) <$> model)
+        , "provider_name" .= (fmap (\(Provider name) -> name) . (.provider) =<< model)
+        ]
+
+-- | The model of each session start the world's run logged, oldest first.
+leadModels :: IORef World -> IO [Maybe Model]
+leadModels world =
+    logged world <&> \envelopes ->
+        [ started.model
+        | envelope <- envelopes
+        , SessionStarted started <- [envelope.event]
         ]
 
 -- | A researcher's spawn, as the hook records it at the gather's research state.

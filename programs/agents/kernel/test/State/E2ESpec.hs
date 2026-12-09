@@ -3983,6 +3983,31 @@ spec = describe "the state binary" $ do
                             `shouldReturn` ["request_model\tprovider_name", "claude-opus-5-5\tanthropic"]
 
                 it
+                    "keep the model the lead's session started with before its run in its session"
+                    $ \repo -> do
+                        _ <-
+                            succeeded
+                                =<< hook
+                                    hookBin
+                                    repo
+                                    "resume"
+                                    ( hookEvent
+                                        repo
+                                        Null
+                                        [ "event" .= String "sessionStart"
+                                        , "source" .= String "startup"
+                                        , "request_model" .= String "deepseek-v4-pro"
+                                        , "provider_name" .= String "deepseek"
+                                        ]
+                                    )
+                        _ <- initBound bin hookBin repo Null repo ["--notes", repo.notes]
+
+                        ( succeeded
+                                =<< state bin repo ["sql", "SELECT request_model, provider_name FROM v_sessions"]
+                            )
+                            `shouldReturn` ["request_model\tprovider_name", "deepseek-v4-pro\tdeepseek"]
+
+                it
                     "records failed agents' errors in their session's run, ending their spans, a foreground one's at its bind, then the session's end"
                     $ \repo -> do
                         run <- initBound bin hookBin repo Null repo ["--notes", repo.notes]

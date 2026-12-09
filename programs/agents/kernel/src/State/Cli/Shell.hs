@@ -221,7 +221,10 @@ import State.Protocol.Binding (
     goalFile,
     leadFile,
     ledFile,
+    modelFile,
+    modelIn,
     renderBinding,
+    renderModel,
     renderSpanLink,
     resolve,
     sessionDir,
@@ -356,6 +359,7 @@ import State.Run.Event (
     Instruction (..),
     InstructionKind (GoalInstruction),
     Label (..),
+    Model,
     NonBlank,
     Picks (..),
     RefusalCode (..),
@@ -821,6 +825,20 @@ stashGoal call typed =
                 Nothing -> FileSystem.removeFile (goalFile slot)
         Nothing -> pure ""
 
+{- | Keeps the model a session started with in the caller's slot, for the
+bind of its @state init@ to log ('sessionBound'): the session starts before
+its run does. A start that names none removes an older one. A disk error is
+told.
+-}
+stashModel :: (Shell es) => HookName -> Call -> Maybe Model -> Eff es Text
+stashModel name call model =
+    slotFor call.session (keyOf call.agent) >>= \case
+        Just slot ->
+            telling name Nothing . ("" <$) $ case model of
+                Just named -> writeWhole (modelFile slot) (renderModel named)
+                Nothing -> FileSystem.removeFile (modelFile slot)
+        Nothing -> pure ""
+
 -- | What an act says; a disk or git error is its text too, naming the run when one is known.
 telling :: HookName -> Maybe RunId -> Eff es Text -> Eff es Text
 telling name run act = try act <&> either (aboutKnown run . hookError name) id
@@ -934,7 +952,10 @@ wantAt steps name call want bound linked = case want of
     SpanHandback message usage ->
         maybe (pure "") (endLinked call.session (endingOf message) usage) linked
     Hook.HandedBack {} -> atRun steps name call want bound
-    ResumeRun _ -> atRun steps name call want bound
+    ResumeRun opened ->
+        (<>)
+            <$> stashModel name call opened.model
+            <*> atRun steps name call want bound
     -- The route hook denies an unbound lead's spawn: no agent runs, so its run records none.
     SpawnRole role spawn -> case bound of
         Just _ -> atRun steps name call want bound
@@ -1083,8 +1104,13 @@ bindAnswer steps name call bind slot bound = case bind of
                 (fmap (>>= parseVerbatim) . FileSystem.readText . goalFile)
                 slot
         briefed <- maybe (spawnBrief slot) (pure . Right . Just) typed
+        model <-
+            maybe
+                (pure Nothing)
+                (fmap (>>= modelIn) . FileSystem.readText . modelFile)
+                slot
         let (told, goal) = either (\failure -> (failureText "bind" failure, Nothing)) ("",) briefed
-        sessionBound steps call goal run >>= \case
+        sessionBound steps call model goal run >>= \case
             Right () -> told <$ traverse_ (FileSystem.removeFile . goalFile) slot
             Left failure -> pure (told <> failureText "bind" failure)
     BindSpawned child toolCall worker -> do
@@ -1148,7 +1174,8 @@ spawnBrief slot =
             ]
 
 {- | The caller's session started on the run its @state init@ bound it to,
-logged once, by the session's own facts ('initSession'). A new session lost
+logged once, by the session's own facts and the model its start asked for
+('stashModel', 'initSession'). A new session lost
 every agent the run had at work, as a fresh start does ('restartOf'): a resume
 from a session whose start hook read another worktree's run still sends them
 again. The goal the caller typed with its lead skill ('stashGoal'), else the
@@ -1158,8 +1185,13 @@ resumed run's own, wins.
 -}
 sessionBound ::
     (Shell es) =>
-    Steps -> Call -> Maybe Verbatim -> RunId -> Eff es (Either Failure ())
-sessionBound steps call typed run = Monad.void <$> onLog start run
+    Steps ->
+    Call ->
+    Maybe Model ->
+    Maybe Verbatim ->
+    RunId ->
+    Eff es (Either Failure ())
+sessionBound steps call model typed run = Monad.void <$> onLog start run
   where
     start stamp loaded =
         let events = started loaded <> goal loaded
@@ -1168,7 +1200,7 @@ sessionBound steps call typed run = Monad.void <$> onLog start run
                 loaded
                 (Cli <$ events)
                 (Right (Plan events (\_ _ -> mempty)))
-    started loaded = case initSession call loaded.logged of
+    started loaded = case initSession call model loaded.logged of
         Just session ->
             SessionStarted session
                 : maybeToList (restartOf steps Startup loaded.state)
