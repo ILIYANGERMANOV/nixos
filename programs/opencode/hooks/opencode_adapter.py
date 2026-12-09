@@ -13,7 +13,9 @@ The envelope, one JSON object. Ids are OpenCode's session ids:
     hook       before | after | message | command | idle
     sessionID  the session that called
     rootID     its root session, the lead's: sessionID itself for the lead
-    agent      the calling session's agent name, null when not yet known
+    agent      the calling session's agent name, null when not yet known; the
+               lead's is the one its first message ran as, the lead's
+               `lead_role` on every event of the lead
     directory  OpenCode's instance directory
     before:    tool, args, callID      tool.execute.before's
                history                 the session's earlier bash commands, oldest first
@@ -241,6 +243,7 @@ def parse_opencode(payload: Json, tools: ToolNames) -> Asked:
     match payload:
         case {"directory": str(directory)}:
             session, agent = parse_caller(payload)
+            led = started_as(payload)
             cwd = Path(directory)
         case _:
             raise ValueError("the envelope is no object with a directory")
@@ -266,6 +269,7 @@ def parse_opencode(payload: Json, tools: ToolNames) -> Asked:
                 if tool == Tool.SHELL
                 else (),
                 harness=HARNESS,
+                lead_role=led,
                 call=CallId(call),
             )
             return with_model(
@@ -292,6 +296,7 @@ def parse_opencode(payload: Json, tools: ToolNames) -> Asked:
                 output,
                 context_size(tokens),
                 harness=HARNESS,
+                lead_role=led,
                 call=CallId(call),
             )
             return tool_ran(ran, output.get("output"), running_ids(running), spent)
@@ -308,7 +313,7 @@ def parse_opencode(payload: Json, tools: ToolNames) -> Asked:
             still = running_ids(running)
             asked = model_ref(model)
             return started(
-                session, cwd, agent, asked, first=first, created=created
+                session, cwd, agent, led, asked, first=first, created=created
             ) + tuple(
                 event
                 for result in background_results(parts)
@@ -326,11 +331,17 @@ def parse_opencode(payload: Json, tools: ToolNames) -> Asked:
             # unknown here, so no goal is captured from them.
             return (
                 PromptExpansion(
-                    session, cwd, agent, SkillName(command), None, harness=HARNESS
+                    session,
+                    cwd,
+                    agent,
+                    SkillName(command),
+                    None,
+                    harness=HARNESS,
+                    lead_role=led,
                 ),
             )
         case {"hook": "idle", "running": list() as running}:
-            return idled(session, cwd, agent, running_ids(running))
+            return idled(session, cwd, agent, led, running_ids(running))
         case _:
             raise ValueError(
                 "not a before, after, message, command or idle envelope with its fields"
@@ -373,6 +384,18 @@ def parse_caller(payload: JsonObject) -> tuple[SessionId, Agent | None]:
             return SessionId(root), Agent(AgentId(own), None)
         case _:
             raise ValueError("the envelope names no sessionID, rootID and agent")
+
+
+def started_as(payload: JsonObject) -> Role | None:
+    """The agent the lead runs as, from its first message on (`opencode run
+    --agent`, else the default one); None for a child's envelope."""
+    match payload:
+        case {"sessionID": str(own), "rootID": str(root), "agent": str(role)} if (
+            own == root
+        ):
+            return Role(role)
+        case _:
+            return None
 
 
 def vendor_free(tools: ToolNames, name: str) -> Tool:
@@ -478,6 +501,7 @@ def started(  # noqa: PLR0913 - each a fact of the message that starts it
     session: SessionId,
     cwd: Path,
     agent: Agent | None,
+    lead_role: Role | None,
     model: Model | None,
     *,
     first: bool,
@@ -492,19 +516,38 @@ def started(  # noqa: PLR0913 - each a fact of the message that starts it
             return ()
         case True, None:
             source = Source.STARTUP if created else Source.RESUME
-            return (SessionStart(session, cwd, None, source, HARNESS, None, model),)
+            return (
+                SessionStart(
+                    session,
+                    cwd,
+                    None,
+                    source,
+                    HARNESS,
+                    None,
+                    model,
+                    lead_role=lead_role,
+                ),
+            )
         case True, Agent():
             return (AgentStart(session, cwd, agent, harness=HARNESS),)
 
 
 def idled(
-    session: SessionId, cwd: Path, agent: Agent | None, running: tuple[AgentId, ...]
+    session: SessionId,
+    cwd: Path,
+    agent: Agent | None,
+    lead_role: Role | None,
+    running: tuple[AgentId, ...],
 ) -> tuple[Event, ...]:
     """Only the lead going idle is a stop: a child stops when its result
     reaches its parent (task_ended)."""
     match agent:
         case None:
-            return (AgentStop(session, cwd, None, running, harness=HARNESS),)
+            return (
+                AgentStop(
+                    session, cwd, None, running, harness=HARNESS, lead_role=lead_role
+                ),
+            )
         case Agent():
             return ()
 

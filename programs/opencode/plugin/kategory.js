@@ -42,6 +42,8 @@
 // - No agentError and no sessionEnded: no hook runs when a request fails
 //   for good or a session ends.
 // - No retry waits: an agentStop's waits is always empty.
+// - The lead keeps the agent its first message ran as: a TUI switch to
+//   another agent later is not seen.
 import { spawnSync } from "node:child_process";
 
 // Parsed once, at load: the wrapper always sets it, so a missing or broken
@@ -181,11 +183,14 @@ export const Kategory = async ({ directory }) => {
       }
     },
 
-    "chat.message": async ({ sessionID, agent }, output) => {
+    "chat.message": async ({ sessionID }, output) => {
       const known = sessions.get(sessionID) ?? { created: false };
       sessions.set(sessionID, {
         ...known,
-        agent: known.agent ?? agent ?? null,
+        // A child's agent comes from session.created; the root has none
+        // there, so its first message's resolved agent names it: `run
+        // --agent`'s, else the default one.
+        agent: known.agent ?? output.message.agent ?? null,
         started: true,
       });
       const said = ask(sessionID, "message", {
