@@ -318,7 +318,9 @@ One review of a PR, or of the diff from a base, led by the review-lead:
 2. **Gather**: `state next` logs the PR, its diff and the repo's rules.
    The `context` loop's researchers read the code around the change. The
    `risk` loop is the risk block the engineer's `derisk` shares: a
-   skeptic's pre-mortem, then researchers.
+   skeptic's pre-mortem, then researchers. A child run of an engineer
+   inherits the parent's gather research as its context and its `derisk`
+   hand-backs as its risk, so those loops need no researcher.
 3. **Plan the review** at `review_plan`: the requirements (`R1`, `R2`,
    ...) in groups. A child run reads its parent's requirements. A
    standalone run adds them first, with `state requirement add`.
