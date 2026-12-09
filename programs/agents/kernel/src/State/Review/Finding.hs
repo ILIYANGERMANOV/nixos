@@ -29,6 +29,7 @@ module State.Review.Finding (
     pathText,
     parsePath,
     Location (..),
+    locationPath,
     locationText,
     parseLocation,
     FindingId (..),
@@ -53,19 +54,31 @@ module State.Review.Finding (
     MergeVerdict (..),
     severityVerdict,
     mergeVerdict,
+    Marker (..),
+    markerRound,
     renderMarker,
     parseMarker,
+    Fingerprint,
+    fingerprintText,
+    fingerprint,
 ) where
 
 import Data.Char (isSpace)
 import Data.Semigroup qualified as Semigroup
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding qualified as Text
 import Numeric.Natural (Natural)
+import State.Artifact (Sha256, sha256Of, sha256Text)
 import State.Category.Fuel (parseByName)
-import State.Review.Reviewer (ReviewerId, parseReviewerId, reviewerIdText)
+import State.Review.Reviewer (
+    ReviewerId,
+    parseReviewerId,
+    reviewerIdText,
+    ruleText,
+ )
 import State.Show (parsePositive, tshow)
-import State.Step.Artifact (NonBlank, breaksLine)
+import State.Step.Artifact (NonBlank, breaksLine, nonBlankText)
 
 -- | Ordered best to worst, like 'MergeVerdict', so the worst is the 'max'.
 data Severity = Nit | Minor | Major | Blocker
@@ -173,6 +186,12 @@ locationText :: Location -> Text
 locationText = \case
     InFile path -> pathText path
     AtLine path line -> pathText path <> ":" <> lineText line
+
+-- | The file a finding sits in, whether at a line or not.
+locationPath :: Location -> Path
+locationPath = \case
+    InFile path -> path
+    AtLine path _ -> path
 
 parseLocation :: Text -> Maybe Location
 parseLocation raw = case Text.breakOnEnd ":" raw of
@@ -309,22 +328,77 @@ severityVerdict = \case
 mergeVerdict :: (Foldable t) => t Severity -> MergeVerdict
 mergeVerdict = foldMap severityVerdict
 
-{- | The HTML comment that closes a posted finding: its id, and the round that
-posted it. @<!-- review:F2.blockers.1 round:3 -->@. No part holds @--@ or
-@>@, so the comment is well formed.
+{- | The tag that closes what a round posted, so a later round reads it back:
+a finding, by its id, or the round's summary. Each names the round that
+posted it.
 -}
-renderMarker :: FindingId -> Round -> Text
-renderMarker fid posted =
-    "<!-- review:F" <> findingIdText fid <> " round:" <> roundText posted <> " -->"
+data Marker = FindingMarker FindingId Round | SummaryMarker Round
+    deriving stock (Eq, Ord, Show)
+
+markerRound :: Marker -> Round
+markerRound = \case
+    FindingMarker _ posted -> posted
+    SummaryMarker posted -> posted
+
+{- | The marker as an HTML comment: @<!-- review:F2.blockers.1 round:3 -->@
+or @<!-- review:summary round:3 -->@. No part holds @--@ or @>@, so the
+comment is well formed.
+-}
+renderMarker :: Marker -> Text
+renderMarker marker =
+    "<!-- review:"
+        <> subject
+        <> " round:"
+        <> roundText (markerRound marker)
+        <> " -->"
+  where
+    subject = case marker of
+        FindingMarker fid _ -> "F" <> findingIdText fid
+        SummaryMarker _ -> "summary"
 
 {- | The marker on a comment body's last line that is not blank, and nothing
 else on it. A marker inside the reviewer's text above it is never read.
 -}
-parseMarker :: Text -> Maybe (FindingId, Round)
+parseMarker :: Text -> Maybe Marker
 parseMarker body = case reverse (filter (not . Text.all isSpace) (Text.lines body)) of
     final : _ -> do
-        inner <- Text.stripPrefix "<!-- review:F" final >>= Text.stripSuffix " -->"
+        inner <- Text.stripPrefix "<!-- review:" final >>= Text.stripSuffix " -->"
         case Text.splitOn " round:" inner of
-            [fid, posted] -> (,) <$> parseFindingId fid <*> parseRound posted
+            [subject, posted] -> do
+                round' <- parseRound posted
+                case Text.stripPrefix "F" subject of
+                    Just fid -> (`FindingMarker` round') <$> parseFindingId fid
+                    Nothing
+                        | subject == "summary" -> Just (SummaryMarker round')
+                        | otherwise -> Nothing
             _ -> Nothing
     [] -> Nothing
+
+{- | A finding's identity across rounds, for a tool that tracks it from one
+report to the next: the same file, rule and title give the same print,
+whatever its id, round, line, severity, why or fix. Recipe v1, frozen: the
+SHA-256 of the UTF-8 bytes of the path, the 'ruleText' and the title
+(case-folded, trimmed, inner whitespace one space), joined by NUL. A change
+to the recipe is a new version. The title is not NFC-normalised.
+-}
+newtype Fingerprint = Fingerprint Sha256
+    deriving stock (Eq, Show)
+
+-- | 64 lowercase hex digits.
+fingerprintText :: Fingerprint -> Text
+fingerprintText (Fingerprint digest) = sha256Text digest
+
+fingerprint :: Finding FindingId -> Fingerprint
+fingerprint finding =
+    Fingerprint
+        ( sha256Of
+            ( Text.encodeUtf8
+                ( Text.intercalate
+                    "\NUL"
+                    [ pathText (locationPath finding.location)
+                    , ruleText (lane finding)
+                    , Text.unwords (Text.words (Text.toCaseFold (nonBlankText finding.title)))
+                    ]
+                )
+            )
+        )

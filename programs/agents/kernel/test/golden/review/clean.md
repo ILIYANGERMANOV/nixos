@@ -32,7 +32,7 @@ Read 2 changed files for 6 aspects.
 <details><summary>Requirements: 2 met</summary>
 
 - R1 Met: Each client gets its own limit.
-- R2 Met: A client over the limit gets a 429 reply.
+- R2 Met
 
 </details>
 
@@ -41,3 +41,5 @@ Read 2 changed files for 6 aspects.
 Round 3 · Fuel Max · 1 shard · 6 reviewers · run `8f3c2a1e`
 
 </details>
+
+<!-- review:summary round:3 -->

@@ -4476,6 +4476,45 @@ spec = describe "the state binary" $ do
                         replyField "reason" said
                             `shouldSatisfy` maybe False ("fix: state init --notes \"$PWD\" --flow 10x" `Text.isInfixOf`)
 
+                it
+                    "deny the edit of a root session started as review-lead before its state init, naming the review's init"
+                    $ \repo -> do
+                        said <-
+                            succeeded
+                                =<< hook hookBin repo "route" (startedAs "review-lead" (edited repo Null))
+
+                        replyField "decision" said `shouldBe` Just "deny"
+                        replyField "reason" said
+                            `shouldSatisfy` maybe
+                                False
+                                ( "fix: state init --notes \"/tmp/review-<owner>-<repo>-<slug>/\" --flow review --pr \"<pr-url>\"\n"
+                                    `Text.isSuffixOf`
+                                )
+
+                it "let a root review-lead edit once its state init bound it" $ \repo -> do
+                    _ <-
+                        initBound
+                            bin
+                            hookBin
+                            repo
+                            Null
+                            repo
+                            ["--notes", repo.notes, "--flow", "review", "--base", "main"]
+
+                    said <-
+                        succeeded
+                            =<< hook hookBin repo "route" (startedAs "review-lead" (edited repo Null))
+
+                    said `shouldBe` []
+
+                it
+                    "let a root session started as a role that leads no flow edit, as OpenCode's build"
+                    $ \repo -> do
+                        said <-
+                            succeeded =<< hook hookBin repo "route" (startedAs "build" (edited repo Null))
+
+                        said `shouldBe` []
+
                 it "log the goal typed with /engineer as its run's goal, which the packet shows" $ \repo -> do
                     _ <-
                         succeeded
@@ -5174,6 +5213,14 @@ edited repo agent =
         , "usage" .= Null
         ]
 
+-- | The lead's event, its root session started as this role (@claude --agent <role>@): its @lead_role@.
+startedAs :: Text -> String -> String
+startedAs role event = case Aeson.decodeStrictText (Text.pack event) of
+    Just (Object fields) ->
+        Text.unpack . decodeUtf8 . LBS8.toStrict . encode $
+            Object (KeyMap.insert "lead_role" (String role) fields)
+    _ -> error ("no hook event: " <> event)
+
 -- | This subagent starting, its hook firing in the repo's worktree.
 agentStarted :: Repo -> Value -> String
 agentStarted repo agent = hookEvent repo agent ["event" .= String "agentStart"]
@@ -5203,6 +5250,7 @@ hookEventIn session repo agent fields =
             ( [ "session" .= String session
               , "cwd" .= repo.work
               , "agent" .= agent
+              , "lead_role" .= Null
               , "harness" .= String "claude-code"
               , "transcript_path" .= transcriptOf repo
               , "launch_dir" .= repo.work

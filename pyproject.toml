@@ -1,6 +1,6 @@
 # Tool config only: ruff, basedpyright and pytest for every .py in this repository.
-# No Python package lives here, and every script stays stdlib-only: pytest and
-# hypothesis exist only inside the checks. Enforced by `just tech python`; see
+# No Python package lives here, and every script stays stdlib-only: pytest,
+# hypothesis and jsonschema exist only inside the checks. Enforced by `just tech python`; see
 # docs/adr/0009-tech-checks.md.
 [tool.ruff]
 target-version = "py313"

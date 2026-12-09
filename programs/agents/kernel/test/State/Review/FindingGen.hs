@@ -11,6 +11,7 @@ module State.Review.FindingGen (
     genReviewText,
     genFinding,
     genDecision,
+    genMarker,
     genMergeVerdict,
 ) where
 
@@ -29,6 +30,7 @@ import State.Review.Finding (
     FindingNo,
     Line,
     Location (..),
+    Marker (..),
     MergeVerdict,
     Path,
     Round,
@@ -124,6 +126,11 @@ genFinding genId genAt =
         <*> genReviewText
         <*> genReviewText
         <*> genReviewText
+
+genMarker :: Gen Marker
+genMarker =
+    Gen.choice
+        [FindingMarker <$> genFindingId <*> genRound, SummaryMarker <$> genRound]
 
 genDecision :: Gen Decision
 genDecision =

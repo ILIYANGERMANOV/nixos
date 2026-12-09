@@ -6,6 +6,8 @@
   kategory,
   # name -> tier, null where the role inherits its spawner's model.
   tiers,
+  # The roles that lead a flow.
+  leadRoles,
   # The profile's skill names.
   skills,
   # A rendered role that may only read.
@@ -23,6 +25,7 @@ pkgs.runCommand "opencode-check"
       plugin = "${kategory.configDir}/plugin/kategory.js";
       read_only_role = readOnlyRole;
       tiers = builtins.toJSON tiers;
+      lead_roles = builtins.toJSON leadRoles;
       skills = builtins.toJSON skills;
     };
   }

@@ -21,13 +21,16 @@ from agent_hook import (
     AgentId,
     Allow,
     BeforeTool,
+    Caller,
     ContextSize,
     Deny,
     Harness,
     JsonObject,
     Note,
     Role,
+    Root,
     SessionId,
+    Spawned,
     Tool,
     Verdict,
     emit_event,
@@ -43,7 +46,8 @@ type Case[T, W = Decision] = tuple[W, str, T]
 
 SESSION = SessionId("s1")
 HARNESS = Harness("claude-code")
-SUBAGENT = Agent(AgentId("a1b2"), Role("implementer"))
+LEAD = Root(None)
+SUBAGENT = Spawned(Agent(AgentId("a1b2"), Role("implementer")))
 
 
 def shell_event(
@@ -51,12 +55,12 @@ def shell_event(
     *,
     background: bool = False,
     cwd: str = "/",
-    agent: Agent | None = None,
+    caller: Caller = LEAD,
     history: Sequence[str] = (),
 ) -> str:
     """The event a guard gets for a shell call."""
     tool_input: JsonObject = {"command": command, "run_in_background": background}
-    return tool_event(Tool.SHELL, tool_input, cwd=cwd, agent=agent, history=history)
+    return tool_event(Tool.SHELL, tool_input, cwd=cwd, caller=caller, history=history)
 
 
 def tool_event(
@@ -64,7 +68,7 @@ def tool_event(
     tool_input: JsonObject,
     *,
     cwd: str = "/",
-    agent: Agent | None = None,
+    caller: Caller = LEAD,
     history: Sequence[str] = (),
 ) -> str:
     """The beforeTool event a guard gets for a call of `tool`."""
@@ -72,7 +76,7 @@ def tool_event(
         BeforeTool(
             SESSION,
             Path(cwd),
-            agent,
+            caller,
             tool,
             tool_input,
             tuple(history),
@@ -81,13 +85,13 @@ def tool_event(
     )
 
 
-def after_tool_event(context: ContextSize | None, agent: Agent | None = None) -> str:
-    """The afterTool event of a shell call by `agent`, with the context it reports."""
+def after_tool_event(context: ContextSize | None, caller: Caller = LEAD) -> str:
+    """The afterTool event of a shell call by `caller`, with the context it reports."""
     return emit_event(
         AfterTool(
             SESSION,
             Path("/"),
-            agent,
+            caller,
             Tool.SHELL,
             {"command": "ls"},
             "",

@@ -560,7 +560,10 @@ eventData = \case
         "source" .= sourceKindText (sourceKind source)
             <> "origin" .= sourceOriginText origin
             <> case source of
-                Log.DiffIndex files -> pair "files" (list diffFileEncoding files)
+                Log.DiffIndex diff ->
+                    foldMap (("head_sha" .=) . Field.encode Field.sha) diff.headSha
+                        <> foldMap (("posted" .=) . Review.roundNumber) diff.lastPosted
+                        <> pair "files" (list diffFileEncoding diff.files)
                 Log.Body _ body -> "body" .= body
     ShardPlanned shard ->
         "shard" .= shardIdText shard.id
@@ -781,7 +784,13 @@ eventOf kind obj = case kind of
         ReviewGathered
             <$> (obj .: "origin" >>= named "source origin" (parseByName sourceOriginText))
             <*> ( obj .: "source" >>= named "source" (parseByName sourceKindText) >>= \case
-                    DiffIndexKind -> Log.DiffIndex <$> (obj .: "files" >>= traverse diffFileOf)
+                    DiffIndexKind ->
+                        Log.DiffIndex
+                            <$> ( Log.Diff
+                                    <$> (obj .:? "head_sha" >>= traverse (named "head sha" (Field.decode Field.sha)))
+                                    <*> (obj .:? "posted" >>= traverse roundOf)
+                                    <*> (obj .: "files" >>= traverse diffFileOf)
+                                )
                     BodyOf bodyKind -> Log.Body bodyKind <$> obj .: "body"
                 )
     "shard" ->
@@ -1119,11 +1128,12 @@ raisedInAt obj =
         Just n
             | KeyMap.member "shard" obj ->
                 fail "a finding posted by an earlier round names no shard"
-            | otherwise ->
-                PostedIn
-                    <$> ( ijsonNatural n
-                            >>= maybe (fail "a posted round counts from 1") pure . Review.roundFrom
-                        )
+            | otherwise -> PostedIn <$> roundOf n
+
+roundOf :: Natural -> Parser Review.Round
+roundOf n =
+    ijsonNatural n
+        >>= maybe (fail "a posted round counts from 1") pure . Review.roundFrom
 
 shardIdNamed :: Text -> Parser ShardId
 shardIdNamed = either (fail . Text.unpack) pure . newShardId

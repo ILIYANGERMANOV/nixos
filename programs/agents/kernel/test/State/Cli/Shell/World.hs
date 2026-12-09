@@ -846,6 +846,7 @@ hookEventIn cwd agent fields =
             ( [ "session" .= String "s1"
               , "cwd" .= cwd
               , "agent" .= agent
+              , "lead_role" .= Null
               , "harness" .= String "claude-code"
               , "transcript_path" .= transcriptFile
               , "launch_dir" .= cwd

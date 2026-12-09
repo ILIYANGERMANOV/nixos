@@ -218,7 +218,10 @@ import State.Step.Fuel (Outcome (LevelSet), Sing (Fuel))
 import State.Step.Gather (Outcome (..))
 import State.Step.Plan (Outcome (..), Sing (PlanS))
 import State.Step.Review (Outcome (..))
-import State.Step.ReviewRun (Outcome (GatherSourcesDone))
+import State.Step.ReviewRun (
+    Outcome (GatherSourcesDone, HandBackDone),
+    Sing (HandBack),
+ )
 import State.Step.Ship (Outcome (..), Sing (SimplifyPR))
 import State.Step.Ticket (Outcome (..))
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
@@ -435,7 +438,9 @@ spec = describe "State.Run.Fold" $ do
                     []
             gathered events = (.review.sources) <$> replay gatherGraph (logOf (started :| written events))
             mechanical =
-                ReviewGathered Log.Gathered (Log.DiffIndex [])
+                ReviewGathered
+                    Log.Gathered
+                    (Log.DiffIndex Log.Diff {headSha = Nothing, lastPosted = Nothing, files = []})
                     : [ ReviewGathered Log.Gathered (Log.Body kind "")
                       | kind <-
                             [Log.PrBody, Log.LinkedIssue, Log.RepoRules, Log.SimilarPrs, Log.EarlierThreads]
@@ -1109,6 +1114,17 @@ spec = describe "State.Run.Fold" $ do
             securityRun (toSecurity <> [stepTook (PickFinal picked)]) `shouldSatisfy` \case
                 Left (NoEdge _ _) -> True
                 _ -> False
+
+    describe "a review's hand-back" $ do
+        let handBackGraph = either (error . show) id (graph (Do HandBack))
+            handedBack assessment =
+                (.assessment)
+                    <$> replay handBackGraph (logOf (started :| [stepTook (HandBackDone assessment)]))
+        it "keeps the assessment it gives, for the report" $
+            handedBack (Just (Review.text "the limiter is sound"))
+                `shouldBe` Right (Just (Review.text "the limiter is sound"))
+        it "keeps none when it gives none" $
+            handedBack Nothing `shouldBe` Right Nothing
 
     describe "a choice's pick" $ do
         let routeRun flowGraph events = replay flowGraph (logOf (started :| events))

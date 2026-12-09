@@ -74,6 +74,7 @@ in
     inherit pkgs lib;
     inherit (local) kategory;
     tiers = lib.mapAttrs (_: role: role.tier) agents.roles;
+    inherit (local) leadRoles;
     inherit (local.profile) skills;
     # A role that may only read, rendered as the real ones are: none of them
     # is that narrow, as every one may run a shell.

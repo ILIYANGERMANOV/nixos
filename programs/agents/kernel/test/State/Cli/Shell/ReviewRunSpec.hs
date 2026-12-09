@@ -7,6 +7,7 @@ module State.Cli.Shell.ReviewRunSpec (spec) where
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as BS
 import Data.Entity.Event (EventRow (..))
 import Data.Foldable (for_)
 import Data.IORef (IORef)
@@ -14,14 +15,15 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import State.Cli.Shell.World
 import State.Review.Finding (
-    Finding,
-    FindingId,
-    Location (InFile),
-    Severity (Major, Minor),
+    Finding (..),
+    FindingId (..),
+    Location (AtLine, InFile),
+    Severity (Major, Minor, Nit),
  )
 import State.Review.Fixtures qualified as Review
 import State.Review.Log qualified as Log
-import State.Run.Event (Event (FindingRaised))
+import State.Review.Render (Hunk (..))
+import State.Run.Event (Event (FindingRaised, ReviewGathered), Sha (..))
 import Test.Hspec (
     Spec,
     before,
@@ -551,6 +553,85 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                ]
                            )
 
+    describe "state report review" $ do
+        it
+            "prints a finished review's report, as text, JSON and the posted summary, exit 0"
+            $ \world -> do
+                atReportedTriage world
+                _ <-
+                    succeeded
+                        =<< state
+                            world
+                            ( ["record", "triage.done"]
+                                <> concatMap (\d -> ["--decide", d]) reportedDecisions
+                                <> ["--row", "B1"]
+                                <> verdicts
+                            )
+                _ <-
+                    succeeded
+                        =<< state world ["record", "handback.done", "--assessment", "Fix the parser first."]
+                run <- runOf world
+                plain <- state world ["report", "review", "--pr", prUrl]
+                json <- state world ["report", "review", "--pr", prUrl, "--json"]
+                markdown <- state world ["report", "review", "--pr", prUrl, "--markdown"]
+                expectedJson <- BS.readFile "test/golden/report/review-report.json"
+                expectedMarkdown <- BS.readFile "test/golden/report/review-summary.md"
+
+                (plain.code, plain.out, plain.err)
+                    `shouldBe` ( 0
+                               ,
+                                   [ "review run " <> run <> ": finished"
+                                   , "pr: " <> prUrl
+                                   , "head: " <> headSha
+                                   , "round: 2"
+                                   , "verdict: dont_merge"
+                                   , "findings: 4 kept, 3 dropped"
+                                   ]
+                               , []
+                               )
+                (json.code, json.stdout, json.err) `shouldBe` (0, expectedJson, [])
+                (markdown.code, markdown.stdout, markdown.err)
+                    `shouldBe` (0, expectedMarkdown, [])
+
+        it "prints an unfinished review's report and says why it is not final, exit 3" $ \world -> do
+            atTriage world
+            run <- runOf world
+            ran <- state world ["report", "review", "--pr", prUrl, "--json"]
+
+            (ran.code, ran.err)
+                `shouldBe` ( 3
+                           ,
+                               [ "state report review: run "
+                                    <> run
+                                    <> " is active - its review is final once the run finishes"
+                               ]
+                           )
+            Aeson.decodeStrict @Aeson.Value ran.stdout
+                `shouldBe` Just
+                    ( Aeson.object
+                        [ "version" Aeson..= (1 :: Int)
+                        , "run"
+                            Aeson..= Aeson.object ["id" Aeson..= run, "status" Aeson..= ("active" :: Text)]
+                        , "pr" Aeson..= prUrl
+                        , "headSha" Aeson..= Aeson.Null
+                        , "round" Aeson..= (2 :: Int)
+                        ]
+                    )
+
+        it "refuses a PR no review run reviews, exit 3, printing nothing" $ \world -> do
+            ran <- state world ["report", "review", "--pr", prUrl]
+
+            (ran.code, ran.out, ran.err)
+                `shouldBe` ( 3
+                           , []
+                           ,
+                               [ "state report: --pr "
+                                    <> prUrl
+                                    <> " - no review run of this PR is in the run store"
+                               , "fix: state init --notes \"/tmp/review-<owner>-<repo>-<slug>/\" --flow review --pr \"<pr-url>\""
+                               ]
+                           )
+
 -- | A Balanced review of a PR at @review_plan@, with requirements R1 and R2.
 atPlanWithRequirements :: IORef World -> IO ()
 atPlanWithRequirements world = do
@@ -579,6 +660,84 @@ atTriage world = do
         world
         (appendEvent (FindingRaised (Log.PostedIn (Review.round' 1)) earlier))
     editLog world (appendEvent (FindingRaised (Log.ThisRound Log.WholeDiff) found))
+
+{- | At @triage@ of round 2: 'grouped', both reviewers sent and handed
+back, the diff gathered at 'headSha' with one hunk, and a finding for each
+way the report states one ('reportedDecisions'), logged by hand.
+-}
+atReportedTriage :: IORef World -> IO ()
+atReportedTriage world = do
+    grouped world
+    for_ [("a1", "blockers"), ("a2", "G1")] $ \(agent, reviewer) -> do
+        spawnReviewer world agent reviewer
+        succeeded
+            =<< hook
+                world
+                "handback"
+                (handedBackBy (reviewerRole reviewer) agent "READY\nOk.\n")
+    editLog
+        world
+        ( appendEvent
+            ( ReviewGathered
+                Log.Gathered
+                ( Log.DiffIndex
+                    Log.Diff
+                        { headSha = Just (Sha headSha)
+                        , lastPosted = Just (Review.round' 1)
+                        , files =
+                            [ Log.DiffFile
+                                { path = api
+                                , change = Log.Modified
+                                , generated = False
+                                , hunks = [Hunk {start = 10, count = 5}]
+                                }
+                            ]
+                        }
+                )
+            )
+        )
+    for_ reported $ \finding ->
+        editLog
+            world
+            ( appendEvent
+                ( FindingRaised
+                    ( if finding.id.round == Review.round' 2
+                        then Log.ThisRound Log.WholeDiff
+                        else Log.PostedIn finding.id.round
+                    )
+                    finding
+                )
+            )
+  where
+    api = Review.path "src/Api.hs"
+    reported =
+        [ Review.findingAt "2.blockers.1" (AtLine api (Review.line 12)) Major
+        , Review.findingAt "2.blockers.2" (InFile api) Minor
+        , Review.findingAt "2.G1.1" (InFile (Review.path "src/Ui.hs")) Major
+        , Review.findingAt "1.tests.1" (InFile api) Nit
+        , Review.findingAt "1.tests.2" (InFile api) Minor
+        , Review.findingAt "1.tests.3" (InFile api) Major
+        , Review.findingAt "1.tests.4" (InFile api) Minor
+        ]
+
+{- | The lead's call on each of 'atReportedTriage''s findings: kept inline
+and in the summary, rejected, kept at its posted severity and at another,
+fixed and refuted.
+-}
+reportedDecisions :: [Text]
+reportedDecisions =
+    [ "2.blockers.1=kept:blocker"
+    , "2.blockers.2=kept:minor"
+    , "2.G1.1=dropped:duplicate"
+    , "1.tests.1=kept:nit"
+    , "1.tests.2=kept:major"
+    , "1.tests.3=dropped:fixed"
+    , "1.tests.4=dropped:refuted"
+    ]
+
+-- | The commit 'atReportedTriage''s diff ends at.
+headSha :: Text
+headSha = "0123456789abcdef0123456789abcdef01234567"
 
 {- | An earlier round's finding, this round's (round 2) and one raised after
 the triage, logged by hand: no command raises one until k6 parses the

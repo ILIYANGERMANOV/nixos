@@ -109,6 +109,7 @@ library
     State.Review.Handback
     State.Review.Log
     State.Review.Render
+    State.Review.Report
     State.Review.Reviewer
     State.Review.Seed
     State.Role
@@ -280,6 +281,8 @@ test-suite state-test
     State.Review.HandbackSpec
     State.Review.LogSpec
     State.Review.RenderSpec
+    State.Review.ReportSpec
+    State.Review.ReviewerSpec
     State.Review.SeedSpec
     State.RoleSpec
     State.Run.AskSpec

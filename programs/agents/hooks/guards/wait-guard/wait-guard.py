@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from enum import Enum, auto
 from itertools import dropwhile, pairwise
 
-from agent_hook import Agent, BeforeTool, Deny, Tool, emit_result, parse_event
+from agent_hook import BeforeTool, Deny, Spawned, Tool, emit_result, parse_event
 from bash_commands import Loop, Parsed, Simple, Unparsable, is_tail_follow, parse
 
 MIN_SLEEP = 10
@@ -92,16 +92,16 @@ def main() -> None:
         match parse_event(sys.stdin.read()):
             case BeforeTool(
                 tool=Tool.SHELL,
-                agent=agent,
+                caller=caller,
                 input={"command": str(command)} as shell,
                 history=history,
             ):
                 background = shell.get("run_in_background") is True
                 waits = is_wait(command)
-                polls = agent is not None and polls_ci(command, history)
+                polls = isinstance(caller, Spawned) and polls_ci(command, history)
             case BeforeTool(
                 tool=Tool.DELEGATE,
-                agent=Agent(),
+                caller=Spawned(),
                 input={"run_in_background": True},
             ):
                 print(emit_result(Deny(SPAWN_HINT)))

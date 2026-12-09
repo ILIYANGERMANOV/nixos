@@ -3,9 +3,9 @@
 A hook is a program. It reads one event as JSON on stdin and prints one result
 as JSON on stdout, or nothing, which allows:
 
-    stdin:  {event, session, cwd, agent: {id, role} | null, harness, transcript_path,
-             launch_dir, tool, call, input, output, source, request_model, provider_name,
-             history, context,
+    stdin:  {event, session, cwd, agent: {id, role} | null, lead_role, harness,
+             transcript_path, launch_dir, tool, call, input, output, source,
+             request_model, provider_name, history, context,
              skill, running, usage, final_message, error_type, detail, reason,
              context_peak_tokens, waits}
     stdout: beforeTool: {decision: allow | deny, reason, context, updatedInput}
@@ -13,7 +13,11 @@ as JSON on stdout, or nothing, which allows:
             agentStop, agentError, sessionEnded: dropped
 
 `agent` is null for the lead; a subagent's `id` is null when its agent gives
-none, and its `role` null when its agent names none. `tool` is `other` for a tool the vocabulary has no name for, which
+none, and its `role` null when its agent names none. `lead_role` is the role
+the lead's session was started as (Claude Code's `--agent`, OpenCode's
+`run --agent`), OpenTelemetry's `gen_ai.agent.name`: null when it was started
+as none, and on every event `agent` names, an agentStart and a sessionEnded.
+It is no `agent`: the lead stays the lead. `tool` is `other` for a tool the vocabulary has no name for, which
 only a hook declared with no tools sees. A backend fills two facts from what
 the agent has done so far, so a hook needs no state of its own:
 
@@ -189,6 +193,27 @@ class Agent:
 
 
 @dataclass(frozen=True, slots=True)
+class Root:
+    """The lead: the session's own agent, which no agent spawned. `role` is the
+    role it was started as (Claude Code's `--agent`, OpenCode's
+    `run --agent`), None when it was started as none."""
+
+    role: Role | None
+
+
+@dataclass(frozen=True, slots=True)
+class Spawned:
+    """A subagent another agent spawned."""
+
+    agent: Agent
+
+
+# Who makes an event, the kernel's `Caller = Root | Spawned`. On the wire it
+# is two keys: `agent` (null for Root) and `lead_role` (null for Spawned).
+type Caller = Root | Spawned
+
+
+@dataclass(frozen=True, slots=True)
 class ContextSize:
     """Tokens of context: what the newest model call sent, and what the last
     earlier call that ran a tool sent, None when there is no such call."""
@@ -244,11 +269,12 @@ class Model:
 class SessionStart:
     """A session starts. `transcript` and `launch_dir` are absolute; they and
     `model` are None when the harness gives none. Every other event names
-    `harness`, `transcript` and `launch_dir` too."""
+    `harness`, `transcript` and `launch_dir` too, and every event of an agent
+    its `caller`."""
 
     session: SessionId
     cwd: Path
-    agent: Agent | None
+    caller: Caller
     source: Source
     harness: Harness
     transcript: Path | None
@@ -266,7 +292,7 @@ class BeforeTool:
 
     session: SessionId
     cwd: Path
-    agent: Agent | None
+    caller: Caller
     tool: Tool
     input: JsonObject
     history: tuple[str, ...] = ()
@@ -285,7 +311,7 @@ class AfterTool:
 
     session: SessionId
     cwd: Path
-    agent: Agent | None
+    caller: Caller
     tool: Tool
     input: JsonObject
     output: Json
@@ -316,7 +342,7 @@ class PromptExpansion:
 
     session: SessionId
     cwd: Path
-    agent: Agent | None
+    caller: Caller
     skill: SkillName
     args: str | None
     harness: Harness = field(kw_only=True)
@@ -326,7 +352,7 @@ class PromptExpansion:
 
 @dataclass(frozen=True, slots=True)
 class AgentStop:
-    """An agent stops, the lead when `agent` is None. `running` is the
+    """An agent stops, the lead when `caller` is Root. `running` is the
     session's background agents still running, maybe the stopping one;
     `usage` the tokens its own requests used, None when unknown;
     `final_message` its closing text, None when it left none or the harness
@@ -335,7 +361,7 @@ class AgentStop:
 
     session: SessionId
     cwd: Path
-    agent: Agent | None
+    caller: Caller
     running: tuple[AgentId, ...]
     harness: Harness = field(kw_only=True)
     transcript: Path | None = field(default=None, kw_only=True)
@@ -347,13 +373,13 @@ class AgentStop:
 
 @dataclass(frozen=True, slots=True)
 class AgentError:
-    """An agent's request failed for good, the lead's when `agent` is None: it
+    """An agent's request failed for good, the lead's when `caller` is Root: it
     stops with no hand-back, and no AgentStop follows. `detail` is the
     harness's error text, "" when it gives none."""
 
     session: SessionId
     cwd: Path
-    agent: Agent | None
+    caller: Caller
     kind: ErrorKind
     detail: str
     harness: Harness = field(kw_only=True)
@@ -646,13 +672,14 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "harness": str(harness),
             "transcript_path": transcript,
             "launch_dir": launch_dir,
+            "lead_role": lead_role,
             "source": str(source),
             "request_model": model,
         } as wire:
             return SessionStart(
                 SessionId(session),
                 Path(cwd),
-                parse_agent(agent),
+                parse_caller(agent, lead_role),
                 Source(source),
                 Harness(harness),
                 parse_transcript(transcript),
@@ -667,6 +694,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "harness": str(harness),
             "transcript_path": transcript,
             "launch_dir": launch_dir,
+            "lead_role": lead_role,
             "tool": str(tool),
             "call": None | str() as call,
             "input": dict() as tool_input,
@@ -676,7 +704,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             return BeforeTool(
                 SessionId(session),
                 Path(cwd),
-                parse_agent(agent),
+                parse_caller(agent, lead_role),
                 Tool(tool),
                 tool_input,
                 tuple(as_str(command) for command in history),
@@ -697,6 +725,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "harness": str(harness),
             "transcript_path": transcript,
             "launch_dir": launch_dir,
+            "lead_role": lead_role,
             "tool": str(tool),
             "call": None | str() as call,
             "input": dict() as tool_input,
@@ -706,7 +735,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             return AfterTool(
                 SessionId(session),
                 Path(cwd),
-                parse_agent(agent),
+                parse_caller(agent, lead_role),
                 Tool(tool),
                 tool_input,
                 output,
@@ -724,6 +753,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "harness": str(harness),
             "transcript_path": transcript,
             "launch_dir": launch_dir,
+            "lead_role": None,
         }:
             return AgentStart(
                 SessionId(session),
@@ -741,13 +771,14 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "harness": str(harness),
             "transcript_path": transcript,
             "launch_dir": launch_dir,
+            "lead_role": lead_role,
             "skill": str(skill),
             "args": str() | None as args,
         }:
             return PromptExpansion(
                 SessionId(session),
                 Path(cwd),
-                parse_agent(agent),
+                parse_caller(agent, lead_role),
                 SkillName(skill),
                 args,
                 harness=Harness(harness),
@@ -762,6 +793,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "harness": str(harness),
             "transcript_path": transcript,
             "launch_dir": launch_dir,
+            "lead_role": lead_role,
             "running": list() as running,
             "usage": usage,
             "final_message": None | str() as final_message,
@@ -770,7 +802,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             return AgentStop(
                 SessionId(session),
                 Path(cwd),
-                parse_agent(agent),
+                parse_caller(agent, lead_role),
                 tuple(AgentId(as_str(agent_id)) for agent_id in running),
                 harness=Harness(harness),
                 transcript=parse_transcript(transcript),
@@ -787,13 +819,14 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "harness": str(harness),
             "transcript_path": transcript,
             "launch_dir": launch_dir,
+            "lead_role": lead_role,
             "error_type": str(kind),
             "detail": str(detail),
         }:
             return AgentError(
                 SessionId(session),
                 Path(cwd),
-                parse_agent(agent),
+                parse_caller(agent, lead_role),
                 ErrorKind(kind),
                 detail,
                 harness=Harness(harness),
@@ -808,6 +841,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "harness": str(harness),
             "transcript_path": transcript,
             "launch_dir": launch_dir,
+            "lead_role": None,
             "reason": str(reason),
             "context_peak_tokens": peak,
         }:
@@ -826,12 +860,18 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             )
 
 
-def parse_agent(agent: Json) -> Agent | None:
-    match agent:
-        case None:
-            return None
+def parse_caller(agent: Json, lead_role: Json) -> Caller:
+    """The wire's two keys as one caller: the lead names no agent, a subagent
+    no lead role."""
+    match agent, lead_role:
+        case None, None:
+            return Root(None)
+        case None, str(role):
+            return Root(Role(role))
+        case _, None:
+            return Spawned(parse_subagent(agent))
         case _:
-            return parse_subagent(agent)
+            raise ValueError(f"lead_role {lead_role!r} is no lead's role")
 
 
 def parse_subagent(agent: Json) -> Agent:
@@ -995,7 +1035,7 @@ def emit_event(event: Event) -> str:  # noqa: PLR0911 - one return per event
         "event": event_name(event).value,
         "session": event.session,
         "cwd": str(event.cwd),
-        "agent": emit_agent(caller(event)),
+        **emit_caller(caller(event)),
         "harness": event.harness,
         "transcript_path": None if event.transcript is None else str(event.transcript),
         "launch_dir": None if event.launch_dir is None else str(event.launch_dir),
@@ -1059,21 +1099,22 @@ def emit_event(event: Event) -> str:  # noqa: PLR0911 - one return per event
             )
 
 
-def caller(event: Event) -> Agent | None:
-    """The agent an event is of: a session's end is no agent's."""
+def caller(event: Event) -> Caller | None:
+    """Who an event is of: a session's end is no agent's."""
     match event:
         case SessionEnded():
             return None
+        case AgentStart(agent=agent):
+            return Spawned(agent)
         case (
             SessionStart()
             | BeforeTool()
             | AfterTool()
-            | AgentStart()
             | PromptExpansion()
             | AgentStop()
             | AgentError()
         ):
-            return event.agent
+            return event.caller
 
 
 def emit_model(model: Model | None) -> JsonObject:
@@ -1084,12 +1125,15 @@ def emit_model(model: Model | None) -> JsonObject:
             return {"request_model": name, "provider_name": provider}
 
 
-def emit_agent(agent: Agent | None) -> Json:
-    match agent:
+def emit_caller(caller: Caller | None) -> JsonObject:
+    """The wire's `agent` and `lead_role`; both null for no caller."""
+    match caller:
         case None:
-            return None
-        case Agent(id=agent_id, role=role):
-            return {"id": agent_id, "role": role}
+            return {"agent": None, "lead_role": None}
+        case Root(role=role):
+            return {"agent": None, "lead_role": role}
+        case Spawned(agent=Agent(id=agent_id, role=role)):
+            return {"agent": {"id": agent_id, "role": role}, "lead_role": None}
 
 
 def emit_usage(usage: Usage | None) -> Json:

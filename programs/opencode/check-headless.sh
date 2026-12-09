@@ -14,7 +14,8 @@
 #   its models: the lead, on the first, spawns one reviewer, which runs a shell
 #   call on the second, and the lead prints its final text;
 # - the adapter tells the kernel each model: the lead's sessionStart names
-#   the lead's, the spawn's beforeTool the worker's, each with its provider.
+#   the lead's, the spawn's beforeTool the worker's, each with its provider;
+#   every event of the lead names the agent it runs as (`lead_role`).
 set -euo pipefail
 
 export HOME=$PWD/home
@@ -123,5 +124,9 @@ jq -se --arg model "$lead_model" \
 jq -se --arg model "$worker_model" \
   'any(.[]; .tool == "delegate" and .input.model == $model and .provider_name == "deepseek")' \
   <<<"$spawned" >/dev/null || fail "no spawn named the worker's model: $spawned"
+# The lead runs as OpenCode's default agent, which its first message names:
+# the plugin sends it, so every lead event names it as `lead_role`.
+jq -se 'all(.[]; .agent != null or .lead_role == "build") and any(.[]; .agent == null)' \
+  <<<"$started$spawned" >/dev/null || fail "a lead event named no lead_role build: $started$spawned"
 
 echo "opencode-headless-check: all good"

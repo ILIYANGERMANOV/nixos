@@ -67,10 +67,12 @@ import State.Review.Finding (
     Finding (..),
     FindingId,
     Location (..),
+    Marker (..),
     Round,
     findingIdText,
     lineFrom,
     locationText,
+    markerRound,
     parseMarker,
     parsePath,
     roundText,
@@ -333,7 +335,12 @@ bodyOf o = Text.replace "\r\n" "\n" <$> o .: "body"
 {- | The PR's three sources, and our earlier findings: what triage decides
 this round.
 -}
-data FromPr = FromPr {sources :: [Source], earlier :: [Earlier]}
+data FromPr = FromPr
+    { sources :: [Source]
+    , earlier :: [Earlier]
+    , lastPosted :: Maybe Round
+    -- ^ The latest round any of our markers names: none before our first review.
+    }
     deriving stock (Eq, Show)
 
 -- | A finding an earlier round posted, and the latest round that posted it.
@@ -345,8 +352,9 @@ inline thread's first comment, or a bullet of a summary review. Each reads
 back into a finding, once per id: an inline thread's text wins over the
 bullets that raised it again. Its round is the latest of every marker that
 posted it, so a round that only raised earlier findings again still counts.
-A comment that does not read back is no finding: its text stays in the
-@earlier_threads@ body for the lead to read. Everything else anyone wrote on
+A summary's own marker counts its round too, so a round that kept no
+finding still counts. A comment that does not read back is no finding: its
+text stays in the @earlier_threads@ body for the lead to read. Everything else anyone wrote on
 the PR or its issues is untrusted text, in the @pr_body@ and @linked_issue@
 bodies, and never a finding.
 -}
@@ -371,6 +379,14 @@ fromPr reply =
                         [(b.id, Earlier b.posted (summaryFinding b)) | b <- bullets]
                     )
                 )
+        , lastPosted =
+            fmap maximum . NonEmpty.nonEmpty $
+                [posted | (_, (_, posted), _) <- threads]
+                    <> [b.posted | b <- bullets]
+                    <> [ markerRound marker
+                       | Comment {author = Viewer, body} <- reply.reviews.nodes
+                       , Just marker <- [parseMarker body]
+                       ]
         }
   where
     threads =
@@ -394,7 +410,10 @@ prKinds = [PrBody, LinkedIssue, EarlierThreads]
 -- | Our thread's first comment and the marker it ends in.
 ourMarker :: Thread -> Maybe (Text, (FindingId, Round))
 ourMarker thread = case thread.comments.nodes of
-    Comment {author = Viewer, body} : _ -> (body,) <$> parseMarker body
+    Comment {author = Viewer, body} : _ -> case parseMarker body of
+        Just (FindingMarker fid posted) -> Just (body, (fid, posted))
+        Just (SummaryMarker _) -> Nothing
+        Nothing -> Nothing
     Comment {author = Login _} : _ -> Nothing
     [] -> Nothing
 

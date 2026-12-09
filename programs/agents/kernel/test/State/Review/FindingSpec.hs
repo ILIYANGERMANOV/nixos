@@ -2,15 +2,22 @@
 module State.Review.FindingSpec (spec) where
 
 import Data.Text qualified as Text
-import Hedgehog (assert, forAll, tripping, (===))
+import Hedgehog (Gen, assert, forAll, tripping, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Review.Finding (
+    Finding (..),
     FindingId (..),
+    Location (..),
+    Marker (..),
     MergeVerdict (..),
     Origin (..),
+    Path,
     Severity (..),
     findingIdText,
+    fingerprint,
+    fingerprintText,
+    locationPath,
     locationText,
     mergeVerdict,
     origin,
@@ -29,16 +36,28 @@ import State.Review.Finding (
     severityText,
  )
 import State.Review.FindingGen (
+    genFinding,
     genFindingId,
     genLocation,
+    genMarker,
     genMergeVerdict,
+    genPath,
     genReviewText,
+    genReviewerId,
     genRound,
     genSeverity,
  )
-import State.Review.Fixtures (findingId, no, round')
-import State.Review.Reviewer (Lane (..), ReviewerId (..))
-import State.Step.Artifact (nonBlankText)
+import State.Review.Fixtures (
+    findingAt,
+    findingId,
+    line,
+    no,
+    path,
+    round',
+    text,
+ )
+import State.Review.Reviewer (Lane (..), ReviewerId (..), ruleText)
+import State.Step.Artifact (NonBlank, nonBlankText)
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
 
@@ -133,21 +152,25 @@ spec = describe "State.Review.Finding" $ do
                 `shouldBe` [Nothing, Nothing, Nothing, Nothing]
 
     describe "marker" $ do
-        it "reads its id and round back" . hedgehog $ do
-            (fid, posted) <- forAll ((,) <$> genFindingId <*> genRound)
-            parseMarker (renderMarker fid posted) === Just (fid, posted)
+        it "reads a finding's or a summary's marker back" . hedgehog $ do
+            marker <- forAll genMarker
+            parseMarker (renderMarker marker) === Just marker
 
         it "is spelled as the posted review carries it" $
-            renderMarker (findingId "2.blockers.1") round2
-                `shouldBe` "<!-- review:F2.blockers.1 round:2 -->"
+            map
+                renderMarker
+                [FindingMarker (findingId "2.blockers.1") round2, SummaryMarker round2]
+                `shouldBe` [ "<!-- review:F2.blockers.1 round:2 -->"
+                           , "<!-- review:summary round:2 -->"
+                           ]
 
         it "reads only the body's trailing marker, whatever the reviewer wrote above it"
             . hedgehog
             $ do
-                (fid, posted) <- forAll ((,) <$> genFindingId <*> genRound)
+                marker <- forAll genMarker
                 above <- forAll (Gen.list (Range.linear 0 4) genReviewText)
-                let body = Text.unlines (map nonBlankText above <> ["", renderMarker fid posted, ""])
-                parseMarker body === Just (fid, posted)
+                let body = Text.unlines (map nonBlankText above <> ["", renderMarker marker, ""])
+                parseMarker body === Just marker
 
         it "reads no marker that is not on the last line" $
             parseMarker "<!-- review:F1.blockers.1 round:1 -->\nThe reviewer's last word."
@@ -155,6 +178,47 @@ spec = describe "State.Review.Finding" $ do
 
         it "reads no marker with text around it on its line" $
             parseMarker "See <!-- review:F1.blockers.1 round:1 -->" `shouldBe` Nothing
+
+        it "reads no marker of an unknown subject" $
+            map
+                parseMarker
+                ["<!-- review:Summary round:1 -->", "<!-- review:summary round:0 -->"]
+                `shouldBe` [Nothing, Nothing]
+
+    describe "fingerprint" $ do
+        it "is the same across rounds whatever the id, line, severity, why or fix"
+            . hedgehog
+            $ do
+                finding <- forAll (genFinding genFindingId genLocation)
+                other <- forAll (genFinding genFindingId genLocation)
+                reviewer <- forAll (sameRule finding.id.reviewer)
+                title <- forAll (respelled finding.title)
+                let again =
+                        other
+                            { id = other.id {reviewer}
+                            , location = atPath (locationPath finding.location) other.location
+                            , title
+                            }
+                fingerprint again === fingerprint finding
+
+        it "differs when the path, the rule or the title differs" . hedgehog $ do
+            finding <- forAll (genFinding genFindingId genLocation)
+            path' <- forAll (Gen.filter (/= locationPath finding.location) genPath)
+            reviewer <- forAll (otherRule finding.id.reviewer)
+            let moved = finding {location = atPath path' finding.location}
+                ruled = finding {id = finding.id {reviewer}}
+                retitled = finding {title = text (nonBlankText finding.title <> " also")}
+            assert (all ((/= fingerprint finding) . fingerprint) [moved, ruled, retitled])
+
+        it "is the SHA-256 of path, rule and folded title joined by NUL, frozen as v1" $
+            fingerprintText
+                ( fingerprint
+                    (findingAt "2.G3.1" (AtLine (path "src/a.ts") (line 4)) Major)
+                        { title = text "  Leaks   the KEY "
+                        }
+                )
+                -- printf 'src/a.ts\0requirements\0leaks the key' | sha256sum
+                `shouldBe` "179db7f084faf9fb7285330019382de87911456b893e77d247c6f1dfda8421bd"
 
     describe "origin" $ do
         it "is this round for an id raised in it, else the round that raised it" $ do
@@ -164,3 +228,28 @@ spec = describe "State.Review.Finding" $ do
   where
     round1 = round' 1
     round2 = round' 2
+
+-- | Another reviewer of the same rule: the lane itself, or any group.
+sameRule :: ReviewerId -> Gen ReviewerId
+sameRule = \case
+    LaneId lane -> pure (LaneId lane)
+    GroupId _ -> GroupId <$> Gen.integral (Range.linear 1 12)
+
+-- | A reviewer of another rule.
+otherRule :: ReviewerId -> Gen ReviewerId
+otherRule reviewer = Gen.filter ((/= ruleText reviewer) . ruleText) genReviewerId
+
+-- | The same title in other case and spacing: each word upper or lower, any run of blanks around it.
+respelled :: NonBlank -> Gen NonBlank
+respelled title = do
+    words' <- traverse cased (Text.words (nonBlankText title))
+    gaps <- traverse (const blanks) (() : map (const ()) words')
+    pure (text (mconcat (zipWith (<>) gaps (words' <> [""]))))
+  where
+    cased word = Gen.element [word, Text.toUpper word, Text.toLower word]
+    blanks = Gen.text (Range.linear 1 3) (Gen.element [' ', '\t'])
+
+atPath :: Path -> Location -> Location
+atPath to = \case
+    InFile _ -> InFile to
+    AtLine _ n -> AtLine to n

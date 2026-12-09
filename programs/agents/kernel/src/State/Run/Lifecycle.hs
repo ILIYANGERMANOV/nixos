@@ -9,17 +9,31 @@ Nothing leaves 'RunFinished'.
 -}
 module State.Run.Lifecycle (
     Standing (..),
+    StatusCase (..),
+    statusName,
     Effect (..),
     Barred (..),
     effectOf,
     transition,
 ) where
 
+import Data.Text (Text)
 import State.Run.Event (Event (..), Stop)
 
 -- | Where a run stands: it goes on, it stopped, or it left its flow.
 data Standing = RunActive | RunStopped Stop | RunFinished
     deriving stock (Eq, Show)
+
+-- | A 'Standing''s case alone, with the stop dropped.
+data StatusCase = ActiveCase | StoppedCase | FinishedCase
+    deriving stock (Eq, Show, Enum, Bounded)
+
+-- | As the store's @run_states.status@ and the review report spell it.
+statusName :: StatusCase -> Text
+statusName = \case
+    ActiveCase -> "active"
+    StoppedCase -> "stopped"
+    FinishedCase -> "finished"
 
 -- | What an event does to the run's standing.
 data Effect

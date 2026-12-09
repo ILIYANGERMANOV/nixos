@@ -36,8 +36,7 @@ module State.Cli.Command (
     resumeInit,
     reopenInit,
     rerunWith,
-    tenXInitFix,
-    architectInitFix,
+    initLineOf,
     reviewInitFix,
     untargetedReview,
     CommandRefusal (..),
@@ -162,6 +161,7 @@ import State.Protocol.Record (
 import State.Requirement qualified as Requirement
 import State.Review.Finding (findingIdText)
 import State.Review.Log qualified as Log
+import State.Review.Report qualified as Review
 import State.Review.Reviewer (ReviewerId, parseReviewerId, reviewerIdText)
 import State.Review.Seed (
     GroupCount (..),
@@ -358,6 +358,8 @@ data Command
     | OnRun RunCommand
     | -- | A fixed report over every run, its rows in this window, as TSV.
       Report Report Window
+    | -- | The report of the review run started last on this PR, in this format.
+      ReportReview Artifact.Url Review.Format
     | -- | One read-only SELECT over the run store, its rows as TSV.
       Sql Text
     | {- | The locked reviewers a review at this Fuel spawns on a diff of this
@@ -591,6 +593,14 @@ from a base with @--base <ref>@.
 -}
 reviewInitFix :: Text
 reviewInitFix = notesInit "review" <> " --flow review --pr " <> slot PrSlot
+
+-- | The @state init@ line that starts a new run of this flow, as its lead names it.
+initLineOf :: FlowName -> Text
+initLineOf = \case
+    EngineerFlow -> initFix
+    TenXFlow -> tenXInitFix
+    ArchitectFlow -> architectInitFix
+    ReviewFlow -> reviewInitFix
 
 -- | A review run's @state init@ that names nothing to review.
 untargetedReview :: Failure
@@ -1072,8 +1082,31 @@ commandInfo steps scope argv =
             , Optparse.command
                 "report"
                 ( Optparse.info
-                    (Optparse.hsubparser (foldMap reportOf [minBound .. maxBound]))
-                    (Optparse.progDesc "Print a fixed report over every run, as TSV")
+                    ( Optparse.hsubparser
+                        ( foldMap reportOf [minBound .. maxBound]
+                            <> sub
+                                "review"
+                                "A PR's latest review run: exit 0 once it finished, else 3"
+                                ( (\pr format -> (`ReportReview` format) <$> reviewedPr pr)
+                                    <$> textOption "pr" "<url>" "the PR the review run reviews"
+                                    <*> ( Optparse.flag'
+                                            Review.Json
+                                            ( Optparse.long "json"
+                                                <> Optparse.help "the versioned JSON: review-report.v1.schema.json"
+                                            )
+                                            <|> Optparse.flag'
+                                                Review.MarkdownSummary
+                                                ( Optparse.long "markdown"
+                                                    <> Optparse.help "the summary the review posts"
+                                                )
+                                            <|> pure Review.PlainText
+                                        )
+                                )
+                        )
+                    )
+                    ( Optparse.progDesc
+                        "Print a fixed report as TSV, or a PR's review"
+                    )
                 )
             , -- A statement may open with a comment's dashes.
               freeText
@@ -1120,6 +1153,7 @@ commandInfo steps scope argv =
             )
             Right
             (parseSince raw)
+    reviewedPr raw = parsedOr ("--pr " <> raw) ("the PR is " <> prUrlRule) (parsePrUrl raw)
     moved ref move = ChangeGap ref (Gap.Moves move)
     byPr move =
         (\raw pr -> moved <$> gapAt raw <*> (move <$> prUri pr))
@@ -1450,6 +1484,7 @@ commandInfo steps scope argv =
         , "areas (--touches): " <> choices areaText
         , ""
         , "Exit 0 ok; 2 bad usage, a bad log line or a refused event; 1 a git or disk failure."
+        , "Exit 3: state report review's run is not finished, or no run reviews the PR."
         , "A refusal prints `state <command>: what - why`, then `fix: <command>`."
         , "Run 'state <command> --help' for a command's arguments."
         ]

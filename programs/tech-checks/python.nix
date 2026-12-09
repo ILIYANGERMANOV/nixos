@@ -35,6 +35,9 @@ let
           "snapshot.json"
           # test_live.py checks one recorded live probe run.
           "live-run.json"
+          # test_review_report_schema.py validates the kernel's golden report.
+          "review-report.v1.schema.json"
+          "review-report.json"
         ]
       ) root)
     ];

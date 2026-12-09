@@ -13,6 +13,9 @@ module State.Review.Render (
     Markdown,
     markdownText,
     render,
+    verdictOf,
+    Placement (..),
+    placement,
     PostedBullet (..),
     parseBullets,
     parseInline,
@@ -21,6 +24,7 @@ module State.Review.Render (
 import Control.Monad (guard)
 import Data.Char (toLower)
 import Data.Either (partitionEithers)
+import Data.Foldable (toList)
 import Data.List (sortOn)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -39,6 +43,7 @@ import State.Review.Finding (
     FindingId,
     Line,
     Location (..),
+    Marker (..),
     MergeVerdict (..),
     NewReason (..),
     Origin (..),
@@ -87,9 +92,11 @@ data ReviewView = ReviewView
     , run :: Text
     , shards :: Natural
     , reviewers :: Natural
-    , assessment :: NonBlank
+    , assessment :: Maybe NonBlank
+    -- ^ None when the lead handed back without one.
     , findings :: [(Finding FindingId, Decision)]
-    , requirements :: Map RequirementId (Judgement, NonBlank)
+    , requirements :: Map RequirementId (Judgement, Maybe NonBlank)
+    -- ^ Each requirement's verdict, and the reviewers' reason for it when they gave one.
     , checked :: Map ReviewerId (Set Path)
     -- ^ The files each aspect's reviewers read.
     , skipped :: [Path]
@@ -117,9 +124,9 @@ markdownText (Markdown text) = text
 -- | A kept finding with the severity the lead kept it at.
 type Kept = (Finding FindingId, Severity)
 
-{- | The summary and the inline comments. A kept finding of this round on a
-line inside a hunk becomes an inline comment; every other kept finding is a
-summary bullet, since one bad anchor makes GitHub refuse the whole review.
+{- | The summary and the inline comments, each kept finding where
+'placement' puts it. The summary ends with the round's marker, so a later
+round counts this one even when it kept no finding.
 -}
 render :: Hunks -> ReviewView -> RenderedReview
 render hunks view =
@@ -133,13 +140,26 @@ render hunks view =
   where
     (anchored, listed) =
         partitionEithers
-            [ place (finding, severity)
+            [ case placement hunks view.round finding of
+                Inline path line -> Left (path, line, kept)
+                InSummary -> Right kept
             | (finding, Kept severity) <- view.findings
+            , let kept = (finding, severity)
             ]
-    place kept@(finding, _) = case (origin view.round finding.id, finding.location) of
-        (ThisRound, AtLine path line)
-            | inHunks hunks path line -> Left (path, line, kept)
-        _ -> Right kept
+
+-- | Where the posted review shows a kept finding: on its line, or in the summary.
+data Placement = Inline Path Line | InSummary
+    deriving stock (Eq, Show)
+
+{- | Inline when the finding is this round's and its line is inside a hunk;
+every other kept finding is a summary bullet, since one bad anchor makes
+GitHub refuse the whole review.
+-}
+placement :: Hunks -> Round -> Finding FindingId -> Placement
+placement hunks current finding = case (origin current finding.id, finding.location) of
+    (ThisRound, AtLine path line)
+        | inHunks hunks path line -> Inline path line
+    _ -> InSummary
 
 inHunks :: Hunks -> Path -> Line -> Bool
 inHunks hunks path line = any holds (Map.findWithDefault [] path hunks)
@@ -154,7 +174,7 @@ visibleBullets = 5
 summaryOf :: ReviewView -> Int -> [Kept] -> Text
 summaryOf view comments listed =
     Text.intercalate "\n\n" $
-        [verdictHeading verdict, reviewerText view.assessment]
+        (verdictHeading verdict : map reviewerText (toList view.assessment))
             <> findingsPart
             <> [coverageLine view]
             <> concat
@@ -170,10 +190,11 @@ summaryOf view comments listed =
                 , dropped new
                 , requirementsBlock view.requirements
                 , [collapsed "How this review ran" [howItRan view]]
+                , [renderMarker (SummaryMarker view.round)]
                 ]
   where
-    verdict = mergeVerdict kept
-    kept = [severity | (_, Kept severity) <- view.findings]
+    verdict = verdictOf view
+    kept = keptSeverities view
     (new, earlier) =
         partitionEithers
             [ case origin view.round finding.id of
@@ -195,6 +216,13 @@ summaryOf view comments listed =
                | not (null more)
                ]
 
+-- | What the kept findings say about merging.
+verdictOf :: ReviewView -> MergeVerdict
+verdictOf = mergeVerdict . keptSeverities
+
+keptSeverities :: ReviewView -> [Severity]
+keptSeverities view = [severity | (_, Kept severity) <- view.findings]
+
 verdictHeading :: MergeVerdict -> Text
 verdictHeading = \case
     DontMerge -> "## 🔴 Don't merge"
@@ -214,7 +242,7 @@ bullet posted (finding, severity) =
         <> " "
         <> codeSpan (locationText finding.location)
         <> "\n  "
-        <> renderMarker finding.id posted
+        <> renderMarker (FindingMarker finding.id posted)
   where
     again = case origin posted finding.id of
         ThisRound -> ""
@@ -228,7 +256,7 @@ inlineBody posted (finding, severity) =
         , "**" <> reviewerText finding.title <> "**"
         , reviewerText finding.why
         , "**Fix:** " <> reviewerText finding.fix
-        , renderMarker finding.id posted
+        , renderMarker (FindingMarker finding.id posted)
         ]
         <> "\n"
 
@@ -249,16 +277,16 @@ marker is a bullet's.
 -}
 parseBullets :: Text -> [Either Text PostedBullet]
 parseBullets summary =
-    [ maybe (Left (above <> "\n" <> below)) Right (parseBullet marker above)
+    [ maybe (Left (above <> "\n" <> below)) Right (parseBullet fid posted above)
     | (above, below) <- zip lines' (drop 1 lines')
-    , Just marker <- [parseMarker (Text.strip below)]
+    , Just (FindingMarker fid posted) <- [parseMarker (Text.strip below)]
     ]
   where
     lines' = Text.lines summary
 
 -- | 'bullet' undone.
-parseBullet :: (FindingId, Round) -> Text -> Maybe PostedBullet
-parseBullet (fid, posted) line = do
+parseBullet :: FindingId -> Round -> Text -> Maybe PostedBullet
+parseBullet fid posted line = do
     rest <- Text.stripPrefix "- **" line
     let (named, afterSeverity) = Text.breakOn "** - " rest
     severity <- severityNamed named
@@ -280,7 +308,7 @@ the comment sits on, with the round that posted it: 'inlineBody' undone.
 parseInline :: Location -> Text -> Maybe (Finding FindingId, Round)
 parseInline location body = case Text.splitOn "\n\n" (Text.strip body) of
     [heading, bold, why', fix', marker] -> do
-        (fid, posted) <- parseMarker marker
+        FindingMarker fid posted <- parseMarker marker
         (named, laneShown) <- Text.breakOn "** - " <$> Text.stripPrefix "**" heading
         severity <- severityNamed named
         title <-
@@ -371,7 +399,7 @@ dropReasonText = \case
     Fixed -> "Fixed"
     Refuted -> "Refuted"
 
-requirementsBlock :: Map RequirementId (Judgement, NonBlank) -> [Text]
+requirementsBlock :: Map RequirementId (Judgement, Maybe NonBlank) -> [Text]
 requirementsBlock requirements
     | Map.null requirements = []
     | otherwise =
@@ -385,8 +413,7 @@ requirementsBlock requirements
                 <> requirementIdText rid
                 <> " "
                 <> judgementLabel judgement
-                <> ": "
-                <> reviewerText why
+                <> foldMap ((": " <>) . reviewerText) why
             | (rid, (judgement, why)) <- Map.toList requirements
             ]
         ]
