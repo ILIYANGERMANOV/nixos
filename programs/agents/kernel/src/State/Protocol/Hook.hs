@@ -362,12 +362,14 @@ sessionOf call opened =
         }
 
 {- | The session a bind by @state init@ starts on its run: the caller's, by
-its own facts, unless the caller names no session or the run's latest bind
-is the caller's already ('latestClaim'). A bind after another session's
-takes the run over from it, so it is logged again.
+its own facts and the model its session started with, unless the caller
+names no session or the run's latest bind is the caller's already
+('latestClaim'). A bind after another session's takes the run over from it,
+so it is logged again.
 -}
-initSession :: (Foldable t) => Call -> t Envelope -> Maybe Session
-initSession call logged = case call.session of
+initSession ::
+    (Foldable t) => Call -> Maybe Model -> t Envelope -> Maybe Session
+initSession call model logged = case call.session of
     Just session
         | ((.session) <$> latestClaim logged) /= Just session ->
             Just
@@ -376,7 +378,7 @@ initSession call logged = case call.session of
                     , transcript = call.transcript
                     , launchDir = call.launchDir
                     , trigger = ByInit
-                    , model = Nothing
+                    , model
                     }
     _ -> Nothing
 
