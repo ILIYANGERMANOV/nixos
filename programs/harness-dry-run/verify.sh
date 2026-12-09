@@ -1,28 +1,31 @@
 # shellcheck shell=bash
-# `harness-dry-run-verify [--10x | --architect] [--unhappy] <run-dir>`: the
-# pass checks over a dry run's dir, as harness-dry-run.sh lays it out: the
-# kernel store under state/, the fake gh's calls.log, checks.log and
-# prs/<n>.json under gh/, the bare origin.git and the lead's repo/. Prints
-# PASS or FAIL per check and exits 1 on any FAIL. The run checked is the root
-# run, the one with no parent: the store also holds its child runs. `--10x`
-# checks a 10x run's root: its tasks, its drain and its PRs, in place of an
-# engineer's. `--architect` checks an architect run that ended on a doc, and
-# no self-resume: a short architect run may never cross its context limits.
-# `state` is the caller's: the kernel of the harness under test, which wrote
-# the store.
+# `harness-dry-run-verify [--10x | --architect | --review] [--unhappy] <run-dir>`:
+# the pass checks over a dry run's dir, as harness-dry-run.sh lays it out: the
+# kernel store under state/, the fake gh's calls.log, writes.log, checks.log
+# and prs/<n>.json under gh/, the bare origin.git, the lead's repo/ and the
+# driver's sessions/. Prints PASS or FAIL per check and exits 1 on any FAIL.
+# The run checked is the root run, the one with no parent: the store also
+# holds its child runs. `--10x` checks a 10x run's root: its tasks, its drain
+# and its PRs, in place of an engineer's. `--architect` checks an architect
+# run that ended on a doc, and no self-resume: a short architect run may never
+# cross its context limits. `--review` checks a review run of the one PR in
+# gh/prs: its report, at the head origin's pull ref holds, and no write to
+# GitHub; it prints the shards the lead planned, ungated. `state` is the
+# caller's: the kernel of the harness under test, which wrote the store.
 
 usage() {
-  echo "usage: harness-dry-run-verify [--10x | --architect] [--unhappy] <run-dir>" >&2
+  echo "usage: harness-dry-run-verify [--10x | --architect | --review] [--unhappy] <run-dir>" >&2
   exit 2
 }
 
-# The run's kind, which picks its checks: engineer, 10x or architect.
+# The run's kind, which picks its checks: engineer, 10x, architect or review.
 kind=engineer
 unhappy=false
 while [[ ${1-} == --* ]]; do
   case $kind:$1 in
     engineer:--10x) kind=10x ;;
     engineer:--architect) kind=architect ;;
+    engineer:--review) kind=review ;;
     *:--unhappy) unhappy=true ;;
     *) usage ;;
   esac
@@ -168,6 +171,39 @@ doc_path() {
   esac
 }
 
+# `state report review` of PR $1 on the run's store, in format $2.
+review_report() {
+  XDG_STATE_HOME="$dir/state" state report review --pr "$1" "$2"
+}
+
+# true when the jq condition $2, with the jq arguments after it, holds on the
+# JSON $1, else false: a report that is no JSON fails every condition.
+holds() {
+  local json=$1
+  shift
+  if jq -e "$@" <<<"$json" >/dev/null 2>&1; then echo true; else echo false; fi
+}
+
+# The fake gh's writes and unserved calls, joined by "; ". No log is none.
+gh_writes() {
+  if [[ -f $dir/gh/writes.log ]]; then
+    jq -R -s -r 'rtrimstr("\n") | split("\n") | join("; ")' "$dir/gh/writes.log"
+  fi
+}
+
+# The count of the sessions the driver ran.
+session_count() {
+  local results=("$dir"/sessions/*.json)
+  if [[ -f ${results[0]} ]]; then echo "${#results[@]}"; else echo 0; fi
+}
+
+# The count of the root run's shards planned and not dropped, seams included.
+shards_planned() {
+  sql "SELECT count(DISTINCT json_extract(data, '\$.shard')) FROM events
+    WHERE run_id = '$root' AND type = 'shard' AND json_extract(data, '\$.shard') NOT IN
+      (SELECT json_extract(data, '\$.shard') FROM events WHERE run_id = '$root' AND type = 'shard_dropped')"
+}
+
 roots=$(sql "SELECT id FROM runs WHERE parent_run_id IS NULL")
 case $roots in
   "" | *$'\n'*)
@@ -222,6 +258,29 @@ case $kind in
     doc=$(doc_path)
     check "doc.written logged" "$docs" -ge 1
     check "the doc doc.written names is not empty: ${doc:-none}" -s "$doc"
+    ;;
+  review)
+    # The one PR the world seeded, at the head its pull ref holds.
+    seeded=("$dir"/gh/prs/*.json)
+    url=$(jq -r .url "${seeded[0]}")
+    number=$(jq -r .number "${seeded[0]}")
+    head=$(git -C "$dir/origin.git" rev-parse "refs/pull/$number/head")
+    reported=0
+    json=$(review_report "$url" --json) || reported=$?
+    markdown=$(review_report "$url" --markdown) || true
+    writes=$(gh_writes)
+    sessions=$(session_count)
+    check "state report review --pr $url exits 0" "$reported" -eq 0
+    check "the report's pr is the PR's URL" "$(holds "$json" '.pr == $url' --arg url "$url")" = true
+    check "the report's headSha is the PR's head $head" "$(holds "$json" '.headSha == $head' --arg head "$head")" = true
+    check "the report's verdict is mergeable, changes_needed or dont_merge" \
+      "$(holds "$json" '.verdict | IN("mergeable", "changes_needed", "dont_merge")')" = true
+    check "the report leaves no file uncovered" "$(holds "$json" '.uncovered == {}')" = true
+    check "the report's findings are a list" "$(holds "$json" '.findings | type == "array"')" = true
+    check "the markdown report starts with a ## heading" "${markdown:0:3}" = "## "
+    check "gh wrote nothing to GitHub and served every call${writes:+: $writes}" -z "$writes"
+    check "the run took at most 3 sessions: $sessions" "$sessions" -le 3
+    echo "INFO shards planned, seams included: $(shards_planned)"
     ;;
   engineer)
     self_resumed
