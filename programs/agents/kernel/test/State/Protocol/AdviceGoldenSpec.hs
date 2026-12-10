@@ -51,6 +51,7 @@ import State.Review.Seed (
     Triviality (..),
  )
 import State.Review.Slot (wholeDiff)
+import State.Review.Log (BodyKind (PrBody, RepoRules), Source (Body), SourceOrigin (Gathered))
 import State.Run.Ask (Kind (..), Op (Spawner), QId (..), Question (..))
 import State.Run.Event (
     AgentRole (..),
@@ -214,6 +215,8 @@ spec = describe "the advice at every state" $ do
                             Nothing
                         )
                         :| [ fuelSet Balanced
+                           , ReviewGathered Gathered (Body PrBody "# Limit requests\n\nAdds a limiter.")
+                           , ReviewGathered Gathered (Body RepoRules "CLAUDE.md\n")
                            , Overridden (StateName "review_plan") "the sources are gathered"
                            , ReviewerPlanted (wholeDiff (Locked HouseRules))
                            , ReviewerPlanted (wholeDiff (Locked (Blockers Standard)))

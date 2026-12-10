@@ -172,7 +172,7 @@ spec = describe "the advice lint" $ do
 
 -- | An advice whose first line takes this action, nothing else: for a lint of hand-written lines.
 stub :: Action -> Advice
-stub action = Advice action [] ("at plan: a step you run" :| []) Nothing [] [] "" False
+stub action = Advice action [] ("at plan: a step you run" :| []) Nothing [] [] "" False []
 
 -- | How a session in handover mode ends, one of each kind.
 endings :: [Relay.Ending]

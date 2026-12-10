@@ -9,6 +9,7 @@ import Data.Maybe (mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Hedgehog (Gen, cover, forAll, (===))
+import Hedgehog qualified
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Golden (golden)
@@ -26,9 +27,11 @@ import State.Review.Log (
     Shard (..),
     ShardRef (..),
     Source (..),
+    SourceKind (..),
     SourceOrigin (..),
  )
 import State.Review.Packet (fenced, packet)
+import State.Review.Packet qualified as Packet
 import State.Review.Render (Hunk (..))
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
 import State.Review.Slot (Slot (..))
@@ -110,6 +113,31 @@ spec = describe "State.Review.Packet" $ do
         pieces <- forAll (Gen.list (Range.linear 0 12) genPiece)
         cover 30 "the text holds a closing tag" (any isRight pieces)
         closingTags (fenced "pr_body" (foldMap (either id id) pieces)) === 1
+
+    it
+        "fits the sources it frames in the characters given, each fence closed once, and cuts only what does not fit"
+        . hedgehog
+        $ do
+            budget <- forAll (Gen.int (Range.linear 0 1500))
+            texts <-
+                forAll
+                    ( traverse
+                        (const (foldMap (either id id) <$> Gen.list (Range.linear 0 15) genPiece))
+                        kinds
+                    )
+            let gathered = logged [ReviewGathered Gathered (Body kind t) | (kind, t) <- zip kinds texts]
+                (lines', cut) = Packet.framedSources budget (map BodyOf kinds) gathered
+                (whole, _) = Packet.framedSources maxBound (map BodyOf kinds) gathered
+                shown = Text.unlines lines'
+            cover 20 "a source is cut" (not (null cut))
+            cover 20 "every source fits" (null cut)
+            Hedgehog.assert (Text.length shown <= budget)
+            closingTags shown === length (fencedSources shown)
+            null cut === (lines' == whole)
+
+-- | The sources the lead reads at review_plan.
+kinds :: [BodyKind]
+kinds = [PrBody, LinkedIssue, RepoRules]
 
 -- | The blockers lane's slot on this shard.
 blockersOn :: ShardRef -> Slot

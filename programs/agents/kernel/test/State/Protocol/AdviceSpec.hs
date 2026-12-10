@@ -38,6 +38,7 @@ import State.Run.EventGen (
     genAgentGone,
     genRunFlow,
     genSaid,
+    genSha,
     genShape,
     genStart,
     genStopgapEvent,
@@ -168,7 +169,7 @@ spec = describe "State.Protocol.Advice" $ do
                 , PrViewFailed
                     "error connecting to api.github.com\ncheck your internet connection\n"
                 , PrViewPrinted
-                    "{\"url\":\"u\",\"baseRefName\":\"main\",\"headRefName\":\"b\",\"isDraft\":false,\"state\":\"LOCKED\"}"
+                    "{\"url\":\"u\",\"baseRefName\":\"main\",\"baseRefOid\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"headRefName\":\"b\",\"isDraft\":false,\"state\":\"LOCKED\"}"
                 ]
                 `shouldBe` [ Left "gh pr view timed out after 10s"
                            , Left "gh pr view: error connecting to api.github.com"
@@ -717,13 +718,13 @@ spec = describe "State.Protocol.Advice" $ do
 
         it "records the draft PR GitHub already has" $
             due
-                withPr {pr = Just (PullRequest draftPr IsDraft)}
+                withPr {pr = Just (prOf IsDraft)}
                 (runAt (knobs Balanced <> take 15 happyPath))
                 `shouldBe` Just (stepTook (DraftDone draftPr))
 
         it "takes a merged or closed PR on the branch for an old one, not the draft" $
             [ due
-                withPr {pr = Just (PullRequest draftPr over)}
+                withPr {pr = Just (prOf over)}
                 (runAt (knobs Balanced <> take 15 happyPath))
             | over <- [IsMerged, IsClosed]
             ]
@@ -734,7 +735,7 @@ spec = describe "State.Protocol.Advice" $ do
                 `shouldBe` AwaitOn (CiOn (PrsKnown (prUrl :| [])))
 
         it "records ready once GitHub says the PR is ready" $
-            due withPr {pr = Just (PullRequest draftPr IsReady)} atReady
+            due withPr {pr = Just (prOf IsReady)} atReady
                 `shouldBe` Just (stepTook (ReadyDone prUrl))
 
         it "asks the user to confirm a user's round's plan, as before targets" $ do
@@ -747,7 +748,7 @@ spec = describe "State.Protocol.Advice" $ do
         it
             "records a user's round's PR in review as its draft, and skips ready though GitHub says it is ready"
             $ [ due
-                    withPr {pr = Just (PullRequest draftPr IsReady)}
+                    withPr {pr = Just (prOf IsReady)}
                     (runUnder userRound (knobs Balanced <> take n happyPath))
               | n <- [15, 29]
               ]
@@ -1417,6 +1418,7 @@ spec = describe "State.Protocol.Advice" $ do
                         []
                         ""
                         False
+                        []
             [ deliverMore Nothing from (beside first)
               | (from, first) <-
                     [ (start, AwaitAnswer which)
@@ -1461,6 +1463,7 @@ spec = describe "State.Protocol.Advice" $ do
                     ["fuel: balanced"]
                     ""
                     False
+                    []
         it
             "holds a hand-back to a parent while a worker is at work, naming it in house format"
             $ heldBy child fixer finished
@@ -1571,7 +1574,8 @@ spec = describe "State.Protocol.Advice" $ do
         "notify the user, then write the question as your final text, with no tool call after it; then state answer r7f2:1 <answer>"
     askUser = "ASK user: " <> asText
     noFacts = nothingRead
-    withPr = noFacts {pr = Just (PullRequest draftPr IsDraft)}
+    withPr = noFacts {pr = Just (prOf IsDraft)}
+    prOf = PullRequest draftPr (Sha (Text.replicate 40 "a"))
     prUrl = Url "https://pr/1"
     draftPr = DraftPr prUrl (Branch "main") (Branch "b")
     userRound = start {principal = ByUser (RoundOn prUrl)}
@@ -1766,6 +1770,7 @@ genPullRequest :: Gen PullRequest
 genPullRequest =
     PullRequest
         <$> (DraftPr . Url <$> genText <*> pure (Branch "main") <*> pure (Branch "b"))
+        <*> genSha
         <*> Gen.element [IsDraft, IsReady, IsMerged, IsClosed]
 
 {- | The principal with the plan left to its run: a plan its parent decided is advice of its own.

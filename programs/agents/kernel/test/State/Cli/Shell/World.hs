@@ -64,6 +64,7 @@ module State.Cli.Shell.World (
     prOn,
     onGitHub,
     prDiff,
+    prReplyOf,
     prReplyWith,
     prHead,
     editLog,
@@ -191,6 +192,7 @@ import Doubles.Git (
     runGitMissing,
     runGitScripted,
  )
+import Effects.Git (Since (..))
 import Doubles.Log (
     Access (..),
     Runs,
@@ -404,10 +406,8 @@ worktreeOf w =
         , head = Just (headOf w.commits)
         , branch = w.branch
         , numstats =
-            [
-                ( Branch "main"
-                , if w.commits == 0 then "" else Text.pack (show w.commits) <> "\t0\tchange.txt\n"
-                )
+            [ (since, if w.commits == 0 then "" else Text.pack (show w.commits) <> "\t0\tchange.txt\n")
+            | since <- [OriginBranch (Branch "main"), BaseCommit (headOf 0)]
             ]
         , origin = w.origin
         , history = map headOf [0 .. w.commits - 1]
@@ -881,9 +881,10 @@ prUrl = "https://github.com/o/r/pull/1"
 draftPr :: Readiness -> PrView
 draftPr = prOn "main"
 
--- | What @gh pr view@ prints for the branch's PR into this base.
+-- | What @gh pr view@ prints for the branch's PR into this base, at @main@'s first commit.
 prOn :: Text -> Readiness -> PrView
-prOn base = printedPr . PullRequest (DraftPr (Url prUrl) (Branch base) (Branch "feat"))
+prOn base =
+    printedPr . PullRequest (DraftPr (Url prUrl) (Branch base) (Branch "feat")) (headOf 0)
 
 -- | GitHub holding the PR at 'prUrl', origin both its commits, and ctx their diff, 'prDiff'.
 onGitHub :: World -> World
@@ -902,17 +903,23 @@ onGitHub w =
 prDiff :: CtxDiff
 prDiff = CtxDiff (DiffFolder "" "" "" "") "CLAUDE.md\n" ""
 
--- | GitHub's Gather reply for the PR at 'prUrl': its body and refs, these reviews, no issue or thread.
+-- | GitHub's Gather reply for the PR at 'prUrl': its title, body and refs, these reviews, no issue or thread.
 prReplyWith :: [Value] -> Value
-prReplyWith reviews =
+prReplyWith = prReplyOf "Fixes the parser."
+
+-- | 'prReplyWith', with this body.
+prReplyOf :: Text -> [Value] -> Value
+prReplyOf body reviews =
     object
         [ "data"
             .= object
                 [ "repository"
                     .= object
-                        [ "pullRequest"
+                        [ "nameWithOwner" .= ("o/r" :: Text)
+                        , "pullRequest"
                             .= object
-                                [ "body" .= ("Fixes the parser." :: Text)
+                                [ "title" .= ("Parse the config" :: Text)
+                                , "body" .= body
                                 , "baseRefOid" .= hexBase
                                 , "headRefOid" .= hexHead
                                 , "comments" .= none

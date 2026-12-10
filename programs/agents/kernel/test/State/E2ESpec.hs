@@ -6223,7 +6223,9 @@ pullRequest :: Bool -> String -> String
 pullRequest isDraft prState =
     "{\"url\":\""
         <> prUrlString
-        <> "\",\"baseRefName\":\"main\",\"headRefName\":\"feat\",\"isDraft\":"
+        <> "\",\"baseRefName\":\"main\",\"baseRefOid\":\""
+        <> replicate 40 '0'
+        <> "\",\"headRefName\":\"feat\",\"isDraft\":"
         <> (if isDraft then "true" else "false")
         <> ",\"state\":\""
         <> prState
@@ -6286,7 +6288,7 @@ withRepo test = withSystemTempDirectory "state-e2e" $ \root -> do
     -- on a detached HEAD.
     writeExecutable (bin </> "gh") . unlines $
         [ "#!" <> sh
-        , "case \"$3\" in https://*) printf '{\"url\":\"%s\",\"baseRefName\":\"main\",\"headRefName\":\"feat\",\"isDraft\":false,\"state\":\"OPEN\"}' \"$3\"; exit 0;; esac"
+        , "case \"$3\" in https://*) printf '{\"url\":\"%s\",\"baseRefName\":\"main\",\"baseRefOid\":\"%s\",\"headRefName\":\"feat\",\"isDraft\":false,\"state\":\"OPEN\"}' \"$3\" \"$(git rev-parse main)\"; exit 0;; esac"
         , "if ! git symbolic-ref -q HEAD >/dev/null; then echo 'could not determine current branch: failed to run git: not on any branch' >&2; exit 1; fi"
         , "if [ -f '" <> prJson <> "' ]; then cat '" <> prJson <> "'"
         , "else echo 'no pull requests found for branch \"feat\"' >&2; exit 1; fi"

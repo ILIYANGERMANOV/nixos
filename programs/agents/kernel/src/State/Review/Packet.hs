@@ -5,9 +5,11 @@ packet.
 -}
 module State.Review.Packet (
     packet,
+    framedSources,
     fenced,
 ) where
 
+import Data.Bifunctor (first)
 import Data.Char (isSpace)
 import Data.List.NonEmpty (toList)
 import Data.Map.Strict qualified as Map
@@ -147,19 +149,47 @@ sources log'
     | Map.null log'.sources = []
     | otherwise =
         "## Gathered sources"
-            : concat
-                [ ["", "### " <> sourceKindText kind, ""] <> framed kind (sourceText source)
-                | (kind, (_, source)) <- Map.toList log'.sources
-                ]
+            : fst (framedSources maxBound (Map.keys log'.sources) log')
 
-{- | A source as the reviewer reads it, every kind fenced: the PR's author
-can write any of them, the repo's rules and the context researchers quote
-from the PR's head included.
+{- | The gathered sources of these kinds, in the order given, each under its
+heading and fenced as a reviewer reads it, in at most this many characters
+of lines. The first source past what is left is cut, its text escaped first
+so its fence still closes once, and the rest are left out: the kinds given
+back. A kind not gathered shows nothing.
+-}
+framedSources :: Int -> [SourceKind] -> ReviewLog -> ([Text], [SourceKind])
+framedSources budget kinds log' =
+    go
+        budget
+        [ (kind, escapeClosing (sourceText source))
+        | kind <- kinds
+        , Just (_, source) <- [Map.lookup kind log'.sources]
+        ]
+  where
+    go left = \case
+        [] -> ([], [])
+        (kind, text) : rest
+            | size whole <= left -> first (whole <>) (go (left - size whole) rest)
+            | otherwise ->
+                ( [line | shown > 0, line <- framed kind (Text.take shown text)]
+                , kind : map fst rest
+                )
+          where
+            whole = framed kind text
+            -- The lines around the text: a text of one character adds one.
+            shown = left - (size (framed kind "x") - 1)
+    size = Text.length . Text.unlines
+
+{- | A source as the reviewer reads it under its heading, every kind fenced:
+the PR's author can write any of them, the repo's rules and the context
+researchers quote from the PR's head included.
 -}
 framed :: SourceKind -> Text -> [Text]
-framed kind text
-    | Text.all isSpace text = ["None found."]
-    | otherwise = Text.lines (fenced (sourceKindText kind) text)
+framed kind text =
+    ["", "### " <> sourceKindText kind, ""]
+        <> if Text.all isSpace text
+            then ["None found."]
+            else Text.lines (fenced (sourceKindText kind) text)
 
 sourceText :: Source -> Text
 sourceText = \case

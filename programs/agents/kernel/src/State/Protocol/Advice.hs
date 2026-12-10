@@ -172,11 +172,12 @@ import State.Protocol.Record (
 import State.Protocol.Relay (childLeadRoom)
 import State.Protocol.Relay qualified as Relay
 import State.Requirement.Id (requirementIdText)
-import State.Review.BodyKind (bodyKindText)
+import State.Review.BodyKind (BodyKind (LinkedIssue, PrBody, RepoRules), bodyKindText)
 import State.Review.Finding (concernIdText, findingIdText)
 import State.Review.Handback (concernItems, renderFinding)
 import State.Review.Log (ReviewLog)
 import State.Review.Log qualified as Log
+import State.Review.Packet (framedSources)
 import State.Review.Seed (
     Tier (Code),
     Triviality (Trivial),
@@ -314,8 +315,10 @@ import State.Show (firstLine, tshow)
 import State.Step.Artifact (
     Label (..),
     Picks (..),
+    Sha,
     VerdictKey (..),
     judgementText,
+    parseSha,
     shaText,
     verdictKeyText,
  )
@@ -462,7 +465,12 @@ changedLinesOf = sum . map counted . Text.lines
                 || ".lock" `Text.isSuffixOf` name
         [] -> False
 
-data PullRequest = PullRequest {draft :: DraftPr, readiness :: Readiness}
+data PullRequest = PullRequest
+    { draft :: DraftPr
+    , baseOid :: Sha
+    -- ^ The commit the PR's base branch points at: it outlives a deleted branch.
+    , readiness :: Readiness
+    }
     deriving stock (Eq, Show)
 
 -- | Where the PR stands on GitHub: open as a draft or ready for review, or over.
@@ -498,7 +506,7 @@ prRef flow runShape = case flow of
 
 -- | The fields 'pullRequestOf' reads, as @gh pr view --json@ takes them.
 prViewFields :: Text
-prViewFields = "url,baseRefName,headRefName,isDraft,state"
+prViewFields = "url,baseRefName,baseRefOid,headRefName,isDraft,state"
 
 -- | The branch's PR, 'Nothing' when it has none, or why GitHub was not read.
 pullRequestOf :: PrView -> Either Text (Maybe PullRequest)
@@ -517,9 +525,11 @@ pullRequestOf = \case
                     <$> o .: "url"
                     <*> (Branch <$> o .: "baseRefName")
                     <*> (Branch <$> o .: "headRefName")
+            rawOid <- o .: "baseRefOid"
+            baseOid <- maybe (fail ("not a commit sha: " <> Text.unpack rawOid)) pure (parseSha rawOid)
             isDraft <- o .: "isDraft"
             prState <- o .: "state"
-            PullRequest draft <$> case (prState :: Text, isDraft) of
+            PullRequest draft baseOid <$> case (prState :: Text, isDraft) of
                 ("OPEN", True) -> pure IsDraft
                 ("OPEN", False) -> pure IsReady
                 ("MERGED", _) -> pure IsMerged
@@ -545,6 +555,11 @@ data Advice = Advice
     , facts :: [Text]
     , prompt :: Text
     , notify :: Bool
+    , gathered :: [Text]
+    {- ^ At @review_plan@, the PR's text and the repo's rule files the review
+    gathered, fenced as untrusted data ('planSources'). Only @state next@
+    prints them, after the prompt; no slot in them is filled.
+    -}
     }
     deriving stock (Eq, Show)
 
@@ -743,6 +758,7 @@ advise steps g facts state =
             (factLines g facts state)
             prompt
             notify
+            (planSources state)
   where
     (at, missed) = atLine steps g state action more
     plain next = (next, "")
@@ -2679,6 +2695,41 @@ shardsLines =
         <> shardDropUsage
         <> " takes one back"
     ]
+
+{- | At @review_plan@, the sources the lead writes requirements and shards
+from: the PR's title, text and trusted conversation, its linked issues and
+the repo's rule files, fenced as a reviewer's packet fences them
+("State.Review.Packet"). Nothing anywhere else.
+-}
+planSources :: RunState -> [Text]
+planSources state = case (state.stopped, state.at) of
+    (Nothing, At place) | place.name == stepName ReviewPlanS -> case shown of
+        ([], []) -> []
+        (lines', cut) ->
+            "## Gathered sources"
+                : lines'
+                    <> case cut of
+                        [] -> []
+                        kinds ->
+                            [ ""
+                            , Text.intercalate ", " (map Log.sourceKindText kinds)
+                                <> " cut to fit: gh pr view holds the PR's whole text"
+                            ]
+    _ -> []
+  where
+    shown =
+        framedSources
+            planSourcesCap
+            (map Log.BodyOf [PrBody, LinkedIssue, RepoRules])
+            state.review
+
+{- | The most characters of source lines 'planSources' prints: a harness
+that cuts a long output keeps its tail (OpenCode past 50 KiB), so the
+action line above must survive, and a long conversation must not crowd out
+the rest.
+-}
+planSourcesCap :: Int
+planSourcesCap = 16000
 
 {- | The one line that says how to record by hand what a hook missed: the
 worker's spawn when the step names the command that records it, then its
