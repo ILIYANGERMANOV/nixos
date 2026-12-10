@@ -540,24 +540,20 @@ spec = describe "State.Review.Handback" $ do
 
         it
             "keeps a line that looks like a finding header as an error, with its indented lines"
-            $ map
-                (parseBlock diff none . handback . (coverage <>) . withHeader)
-                [ "1. F1 src/a.ts:42 Major A blank name no longer falls back"
-                , "### F1 src/a.ts:42 Major A blank name no longer falls back"
-                , "`F1` src/a.ts:42 Major A blank name no longer falls back"
-                , "f1 src/a.ts:42 Major A blank name no longer falls back"
-                ]
-                `shouldBe` map
-                    ( \header ->
-                        ( clean []
-                        , [MalformedLine Findings (Text.intercalate "\n" (header : drop 2 finding))]
-                        )
-                    )
+            $ let headers =
                     [ "1. F1 src/a.ts:42 Major A blank name no longer falls back"
                     , "### F1 src/a.ts:42 Major A blank name no longer falls back"
                     , "`F1` src/a.ts:42 Major A blank name no longer falls back"
                     , "f1 src/a.ts:42 Major A blank name no longer falls back"
                     ]
+               in map (parseBlock diff none . handback . (coverage <>) . withHeader) headers
+                    `shouldBe` map
+                        ( \header ->
+                            ( clean []
+                            , [MalformedLine Findings (Text.intercalate "\n" (header : drop 2 finding))]
+                            )
+                        )
+                        headers
 
         it "reads a finding past a line of prose, the prose an error" $
             parseBlock

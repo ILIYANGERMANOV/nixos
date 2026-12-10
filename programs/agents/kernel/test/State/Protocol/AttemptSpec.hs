@@ -50,20 +50,7 @@ spec = describe "State.Protocol.Attempt" $ do
     it
         "takes a READY block: each file read, each finding under the next free id in F<k> order"
         $ settle (lane NeverHandsOver) taken (twoFindings "READY")
-            `shouldBe` Accepted
-                [ FileReviewed blockers (Planned api) (path "src/Api.hs")
-                , FileReviewed blockers (Planned api) (path "src/Types.hs")
-                , FindingRaised
-                    (ThisRound (Planned api))
-                    (raised "1.blockers.4" (atLine (path "src/Api.hs") (line 3)) Major "the first")
-                    Nothing
-                , FindingRaised
-                    (ThisRound (Planned api))
-                    (raised "1.blockers.5" (InFile (path "src/Types.hs")) Minor "the second")
-                    Nothing
-                ]
-                ReadyWord
-                Nothing
+            `shouldBe` Accepted twoRaised ReadyWord Nothing
 
     it "reads a hand-back with no token as READY, so its block is taken too" $
         settle (lane NeverHandsOver) taken (twoFindings "Done.")

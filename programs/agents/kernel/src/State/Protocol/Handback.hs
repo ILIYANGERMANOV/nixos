@@ -25,7 +25,6 @@ module State.Protocol.Handback (
     Typed (..),
     typeHandback,
     stepArea,
-    handbackGaps,
     handbackEnding,
     handbackWord,
     typeDirectHandback,
@@ -322,7 +321,7 @@ when the rest of the hand-back does not parse.
 lineOneWord :: Text -> Maybe TokenWord
 lineOneWord = tokenWordOf . fst . lineOne
 
--- | The gaps a hand-back's @Gap:@ lines log, as 'handbackGaps', also when the rest of it does not parse.
+-- | The gaps a hand-back's @Gap:@ lines log, as 'typeHandback' logs them, also when the rest of it does not parse.
 messageGaps :: GapArea -> AgentRole -> Text -> [Event]
 messageGaps here agent = gapEvents here agent . gapLines . snd . lineOne
 
@@ -524,21 +523,18 @@ typeHandback steps g state worktreeHead next agent agentId slice message handbac
     closed more typed = typed {events = typed.events <> more <> gaps}
     ending = handbackEnding handback.token message
     gaps =
-        handbackGaps
+        gapEvents
             ( stepArea
                 (maybe (askedAt state) (placeName . fst) (stepHere steps g state agent))
             )
             agent
-            handback
+            handback.gaps
 
 -- | Where a gap was met: the step's name, on one line.
 stepArea :: StateName -> GapArea
 stepArea = GapArea . flattened . stateNameText
 
 -- | The gaps a hand-back's @Gap:@ lines log, in order, met here by the worker that sent it.
-handbackGaps :: GapArea -> AgentRole -> Handback -> [Event]
-handbackGaps here agent handback = gapEvents here agent handback.gaps
-
 gapEvents :: GapArea -> AgentRole -> [GapLine] -> [Event]
 gapEvents here agent = map (Gapped . lineGap here agent)
 

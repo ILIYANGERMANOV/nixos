@@ -343,7 +343,7 @@ parseConcernId raw = case Text.splitOn "." raw of
 
 -- | What the lead decides before a review settles: a finding, or a reviewer's concern.
 data Undecided = OnFinding FindingId | OnConcern ConcernId
-    deriving stock (Eq, Ord, Show)
+    deriving stock (Eq, Show)
 
 undecidedText :: Undecided -> Text
 undecidedText = \case
