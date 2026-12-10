@@ -306,6 +306,7 @@ test-suite state-test
     State.Run.RunGen
     State.Run.StallSpec
     State.Run.StopgapSpec
+    State.Run.StrictnessSpec
     State.Run.WakeSpec
     State.Run.Work.ReviewerSpec
     State.Run.Work.SliceSpec

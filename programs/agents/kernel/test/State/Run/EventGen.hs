@@ -1031,6 +1031,7 @@ genStart =
         <*> genSet Gen.enumBounded
         <*> genAbsPath
         <*> Gen.maybe genRepo
+        <*> Gen.maybe genTime
 
 -- | Who starts a run: the user, a parent run of any link, or a caller.
 genPrincipal :: Gen Principal
@@ -1469,6 +1470,7 @@ start =
         (ByUser OwnPr)
         (Set.fromList [AskUser, Hooks])
         (absolutePath "/work")
+        Nothing
         Nothing
 
 started :: Event

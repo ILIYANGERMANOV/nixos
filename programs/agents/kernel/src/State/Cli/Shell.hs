@@ -386,6 +386,7 @@ import State.Run.Event (
     TaskId,
     Verbatim,
     artifactsOf,
+    epochDeadline,
     parseRunId,
     parseSessionId,
     parseVerbatim,
@@ -777,6 +778,37 @@ spawnHeld session run spawned toolCall = do
             (Relay.modeOf session (keptLines loaded))
             (relayEnding launcher loaded.state (keptEvents loaded))
             <$> spawnRefusalIn session loaded spawned toolCall
+
+{- | The deadline @REVIEW_DEADLINE@ gives the run: none when unset. A
+value that is no deadline is refused, never read as none: a run would
+then outlive its job.
+-}
+runDeadline :: (Environment :> es) => Eff es (Either Failure (Maybe UTCTime))
+runDeadline =
+    lookupEnv "REVIEW_DEADLINE" <&> \case
+        Nothing -> Right Nothing
+        Just raw -> case epochDeadline (Text.pack raw) of
+            Just deadline -> Right (Just deadline)
+            Nothing ->
+                Left
+                    ( Failure
+                        BadInput
+                        ("REVIEW_DEADLINE " <> Text.pack raw)
+                        "it is no whole number of seconds since the Unix epoch"
+                        ( pure
+                            "unset REVIEW_DEADLINE  # a run with no deadline; else export it as epoch seconds"
+                        )
+                    )
+
+{- | 'Spawner' when the harness names its spawner tool in @STATE_SPAWNER@:
+the tool's name, which only the harness knows, is read where it is
+printed.
+-}
+spawnerOffered :: (Environment :> es) => Eff es (Set Ask.Op)
+spawnerOffered =
+    lookupEnv "STATE_SPAWNER" <&> \case
+        Just (_ : _) -> Set.singleton Ask.Spawner
+        _ -> Set.empty
 
 -- | The launcher @AGENT_RELAY@ names, which starts a successor session: none when unset or empty.
 relayLauncher :: (Shell es) => Eff es (Maybe Text)
@@ -5245,9 +5277,11 @@ initRun here args = do
     began <- startOf args
     repo <- originRepoHere
     home <- stateHomeHere
-    case (,) <$> topPath here <*> began of
+    budget <- runDeadline
+    offered <- spawnerOffered
+    case (,,) <$> topPath here <*> began <*> budget of
         Left failure -> pure (Left failure)
-        Right (worktree, Begin {principal, flow, fuel}) -> case notesHeld home worktree inThese of
+        Right (worktree, Begin {principal, flow, fuel}, deadline) -> case notesHeld home worktree inThese of
             Left failure -> pure (Left failure)
             -- A retry after the parent's spawned or the worktree's add failed does it now.
             Right (Just (run, at)) -> do
@@ -5264,9 +5298,10 @@ initRun here args = do
                             { flow
                             , notes = notes
                             , principal
-                            , interface = interfaceOf principal
+                            , interface = interfaceOf principal <> offered
                             , worktree = at
                             , repo
+                            , deadline
                             }
                     -- The goal is the user's first instruction. The run starts at
                     -- its root's Fuel step: a Fuel given takes it at once.
@@ -5321,7 +5356,7 @@ initRun here args = do
     -- A subagent has no wakes, notifications or background of its own (#351 s4). Hooks
     -- run in it, but a child's hand-back is its own state's to record in the parent.
     interfaceOf = \case
-        ByUser _ -> Set.fromList [minBound .. maxBound]
+        ByUser _ -> Set.fromList [Ask.AskUser, Ask.Await, Ask.Notify, Ask.Hooks, Ask.Background]
         ByRole {} -> Set.empty
         ByCaller _ -> Set.empty
     -- Where the new run starts, by 'Place.place': its own worktree needs the kernel's directory.

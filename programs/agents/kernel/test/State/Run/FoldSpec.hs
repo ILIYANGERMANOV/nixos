@@ -3599,7 +3599,15 @@ problems s = Map.map (fmap (.found)) s.rounds
 
 -- | A run of this flow under this principal, with no ops.
 startOf :: LedFlow -> Principal -> Start
-startOf flow principal = Start (Leads flow) "notes" principal Set.empty (absolutePath "/work") Nothing
+startOf flow principal =
+    Start
+        (Leads flow)
+        "notes"
+        principal
+        Set.empty
+        (absolutePath "/work")
+        Nothing
+        Nothing
 
 {- | Up to 60 tries at an ask event on a run of the engineer or the 10x flow,
 one per rung that rules, under the user or a parent, keeping those the fold

@@ -166,6 +166,7 @@ import State.Run.Event (
         QuestionParked,
         RuledOn,
         ShardPlanned,
+        SpanStarted,
         Spawned,
         Started,
         TaskMoved,
@@ -179,6 +180,7 @@ import State.Run.Event (
     Repo (..),
     RunId,
     Said (Ended),
+    SessionId (..),
     Source (..),
     SpanEnding (..),
     SpanStart (..),
@@ -750,6 +752,23 @@ spec = describe "Effects.Store.Projection" $ do
                                        )
                                    , (17, "stop", Just "blocked", Just "out of options")
                                    ]
+
+            it
+                "v_spans: each span's gen_ai.conversation.id is the lead's session that started it, a nested span's too"
+                $ withSystemTempDirectory "state-store"
+                $ \dir ->
+                    opened
+                        dir
+                        shippedProjections
+                        ( \store -> do
+                            appendedAll store (fmap rooted contextRun)
+                            query_
+                                store.connection
+                                "SELECT id, agent_role, conversation_id FROM v_spans ORDER BY id"
+                        )
+                        `shouldReturn` [ (3 :: Int, "researcher" :: Text, Just ("root" :: Text))
+                                       , (4, "researcher", Just "root")
+                                       ]
 
             it "v_sessions: each session's lines, hand-overs and harness" $
                 viewed "SELECT session_id, event_count, handover_count, harness FROM v_sessions"
@@ -1643,3 +1662,9 @@ childRun = lineOf c1 1 started :| []
 -- | The user's instruction of this kind, in these words, retiring the one at this seq if named.
 instructed :: Event.InstructionKind -> Text -> Maybe Natural -> Event
 instructed kind words' = Event.Instructed (Event.Instruction kind (verbatim words'))
+
+-- | The line as the lead's root session writes it, when it starts a span.
+rooted :: Envelope -> Envelope
+rooted e = case e.event of
+    SpanStarted _ -> e {session = Just (SessionId "root")}
+    _ -> e

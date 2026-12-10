@@ -860,6 +860,14 @@ SELECT
   ), 0) END AS agent_seconds            -- span time inside the visit, summed over parallel agents:
                                         -- it can pass duration_seconds. NULL while open
 FROM step_visits;
+CREATE VIEW v_spans AS
+-- Each subagent span with the conversation it belongs to. The columns of spans, then:
+SELECT
+  spans.*,
+  events.session_id AS conversation_id  -- gen_ai.conversation.id: the lead's harness session that spawned it.
+                                        -- NULL: the line that started it named no session
+FROM spans
+JOIN events ON events.run_id = spans.run_id AND events.seq = spans.id;
 CREATE VIEW v_coverage AS
 -- What a run's review covered: one row per file a reviewer read in a shard.
 SELECT

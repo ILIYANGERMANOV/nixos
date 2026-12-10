@@ -23,6 +23,8 @@ module State.Run.Event (
     Digest (..),
     Event (..),
     Start (..),
+    epochDeadline,
+    childDeadline,
     Handover (..),
     HandoverReason (..),
     AgentGone (..),
@@ -118,14 +120,15 @@ module State.Run.Event (
     placeOf,
 ) where
 
-import Data.Char (isAlphaNum, isAscii, isSpace)
+import Data.Char (isAlphaNum, isAscii, isDigit, isSpace)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Set (Set)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Time (UTCTime)
+import Data.Time (UTCTime, addUTCTime, diffUTCTime)
+import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Numeric.Natural (Natural)
 import State.Artifact (AbsPath, Artifact, Uri)
 import State.Category.Effect (Waiting (..))
@@ -206,6 +209,7 @@ import State.Step.Artifact (
     tasksInOrder,
  )
 import State.Step.Catalog (AnyOutcome, KnownLayer, outcome, outcomeEvent)
+import Text.Read (readMaybe)
 
 {- | The id is not stored: a CLI record's is its run and seq, so only a hook
 record carries one of its own.
@@ -473,8 +477,31 @@ data Start = Start
     -- ^ The git top of the directory @init@ ran in.
     , repo :: Maybe Repo
     -- ^ The worktree's GitHub repo, when its @origin@ names one.
+    , deadline :: Maybe UTCTime
+    {- ^ When the job that runs it is killed, as @REVIEW_DEADLINE@ told
+    @init@: none for a run with no time budget.
+    -}
     }
     deriving stock (Eq, Show)
+
+{- | A run's deadline from @REVIEW_DEADLINE@'s text: whole seconds since
+the Unix epoch, digits only. Any other text is none, which @init@ refuses.
+-}
+epochDeadline :: Text -> Maybe UTCTime
+epochDeadline raw
+    -- readMaybe alone takes a sign and spaces.
+    | Text.all isDigit raw =
+        posixSecondsToUTCTime . fromInteger <$> readMaybe (Text.unpack raw)
+    | otherwise = Nothing
+
+{- | When each child of a run that started at this time must have ended,
+under the run's deadline: three quarters of the way there, so the lead
+keeps the last quarter to triage and report. A deadline already past gives
+one past too.
+-}
+childDeadline :: UTCTime -> UTCTime -> UTCTime
+childDeadline started deadline =
+    addUTCTime (diffUTCTime deadline started * 3 / 4) started
 
 -- | A hand-over to a fresh agent: why, where the work stands, and what to do next.
 data Handover = Handover
