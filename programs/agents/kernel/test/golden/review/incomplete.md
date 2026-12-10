@@ -1,31 +1,60 @@
 ## ❓ Review incomplete
 
 This review gives no verdict: it lacks the data one needs.
-- No plan: the review went past its plan step.
-- blockers failed: its retries or successors ran out, and its files stay unread.
-- G1 never handed back.
+
+- The review skipped its plan step.
+- 1 reviewer failed, so its files stay unread.
+- 1 reviewer never handed back.
 - Read 2 of 5 files to review: a verdict needs 90%.
+
+**1 finding** · read 2 of 5 files
+
+- 🟠 Major · 💬 Other
+  [The limit resets when the server restarts.](https://github.com/o/r/pull/1/files#diff-e5dc3bf6eb0828c0f06d81c0870634da77211acd0505554d93c3e268999e3fccR42) · New
+  <!-- review-location: src/limiter.ts:42 -->
+  <!-- review:F1.regressions.1 round:1 -->
+
+<details><summary>What this PR does</summary>
 
 The limiter resets on restart; the review read too little.
 
-I left 1 comment on the diff.
+</details>
 
-Read 2 changed files for 6 aspects.
+<details><summary>Why this verdict</summary>
 
-<details><summary>What I checked</summary>
+- 🔴 Blocker: don't merge
 
-- blockers: 2 files
-- regressions: 2 files
-- house-rules: 2 files
-- data-model: 2 files
-- scream: 2 files
-- tests: 2 files
+- 🟠 Major: changes needed
+
+- 🟡 Minor: mergeable
+
+- ⚪ Nit: mergeable
+
+- A requirement not met: changes needed
+
+- Confirmed: an input traced, by reading the code, to a wrong result. Potential: the code allows an input that can reach a failure, under a stated assumption.
+
+- No verdict while a reviewer failed or the review read under 90% of its files.
+
+</details>
+
+<details><summary>Files not read (3)</summary>
+
+- `docs/guide.md`
+
+- `src/server.ts`
+
+- `src/store.ts`
 
 </details>
 
 <details><summary>How this review ran</summary>
 
-Round 1 · Fuel Max · 1 shard · 6 reviewers · run `8f3c2a1e`
+Round 1 · Fuel Max · 12m 34s
+
+4 reviewers: 2 on claude-opus-4-5 · 1 on claude-sonnet-4-5 · 1 on the default model
+
+Reviewer tokens: 182400 in · 9310 out
 
 </details>
 
@@ -34,12 +63,19 @@ Round 1 · Fuel Max · 1 shard · 6 reviewers · run `8f3c2a1e`
 
 <!-- inline comment on src/limiter.ts:42 -->
 
-**Major** - regressions
+🟠 Major · 💬 Other
 
 **The limit resets when the server restarts.**
 
-The counter lives in memory. After a deploy, every client gets a fresh quota.
+The counter lives in memory.
 
 **Fix:** Keep the counter in Redis.
 
+<details><summary>Why this was flagged</summary>
+
+After a deploy, every client gets a fresh quota.
+
+</details>
+
+<!-- review-location: src/limiter.ts:42 -->
 <!-- review:F1.regressions.1 round:1 -->

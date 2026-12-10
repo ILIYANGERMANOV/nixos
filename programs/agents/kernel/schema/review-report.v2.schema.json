@@ -74,11 +74,15 @@
       }
     },
     "rendered": {
-      "description": "What the review posts: its summary and its inline comments.",
+      "description": "What the review posts: its summary and its inline comments, and the summary it posts alone when GitHub refuses the review.",
       "type": "object",
-      "required": ["summary", "inline"],
+      "required": ["summary", "inline", "fallback"],
       "properties": {
         "summary": { "type": "string" },
+        "fallback": {
+          "description": "The summary with no inline comment, every kept finding a bullet, an inline one's bullet holding its why and fix, within the body limit: what to post when GitHub refuses the review's inline anchors (HTTP 422).",
+          "type": "string"
+        },
         "inline": {
           "type": "array",
           "items": {
@@ -258,7 +262,7 @@
               "minLength": 1
             },
             "placement": {
-              "description": "Where the posted review shows it: inline on its line, a summary bullet, or nowhere once dropped.",
+              "description": "Where the posted review shows it: inline on its line and as a summary bullet, a summary bullet alone, or unposted once dropped. A finding dropped as discarded still shows as a line of the summary's collapsed Discarded section, with no marker to read back.",
               "enum": ["inline", "summary", "unposted"]
             },
             "category": {

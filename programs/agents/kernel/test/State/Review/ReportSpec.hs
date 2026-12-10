@@ -5,7 +5,9 @@ import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Foldable (toList)
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Hedgehog (annotateShow, cover, forAll, (===))
@@ -35,17 +37,27 @@ import State.Review.Finding (
  )
 import State.Review.FindingGen (genSeverity, genShortfall)
 import State.Review.Fixtures (
+    bareRun,
     findingAt,
     findingId,
     known,
     line,
     path,
+    prUrl,
     reviewFacts,
     rid,
     round',
     text,
  )
-import State.Review.Render (Hunk (..), Placement (..), ReviewView (..))
+import State.Review.Render (
+    Hunk (..),
+    Placement (..),
+    ReviewView (..),
+    RunFacts (..),
+    Tokens (..),
+    bodyBytes,
+    bodyLimit,
+ )
 import State.Review.Report (
     BaselineState (..),
     Format (..),
@@ -57,11 +69,24 @@ import State.Review.Report (
     level,
     printed,
     reported,
+    runFacts,
  )
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
-import State.Run.Id (parseRunId)
-import State.Show (jsonText)
-import State.Step.Artifact (Url (..))
+import State.Run.Event (
+    AgentRole (..),
+    Event (..),
+    Harness (..),
+    Model (..),
+    SpanEnding (..),
+    SpanStart (..),
+    TokenWord (..),
+    Told (..),
+    Usage (..),
+    unreported,
+ )
+import State.Run.EventGen (logOf)
+import State.Run.Id (SpanId (..), parseRunId)
+import State.Show (jsonText, tshow)
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
 import Test.Hspec.Hedgehog (hedgehog)
 
@@ -78,6 +103,19 @@ spec = describe "State.Review.Report" $ do
                 `shouldBe` [ Reported New Major (Posted Other (Inline (path "src/a.ts") (oneLine (line 4))))
                            , Reported New Major (Posted Other Summary)
                            ]
+
+        it
+            "states a finding whose inline comment would be over the limit in the summary"
+            $ ( reported
+                    hunks
+                    (round' 2)
+                    ( (findingAt "2.blockers.1" inHunk Minor)
+                        { why = text (Text.replicate 7000 "The counter lives in memory. ")
+                        }
+                    , Kept Major Other
+                    )
+              ).shown
+                `shouldBe` Posted Other Summary
 
         it "states a range posted over its lines, or on its last line across hunks" $
             map
@@ -216,6 +254,96 @@ spec = describe "State.Review.Report" $ do
             "is an error for a blocker or major, a warning for a minor and a note for a nit"
         $ map level [Blocker, Major, Minor, Nit] `shouldBe` [Error, Error, Warning, Note]
 
+    describe "runFacts" $ do
+        it
+            "states each reviewer once with its spans' models, the wall time and the reviewers' tokens"
+            $ runFacts
+                ( logOf
+                    ( spawned reviewer "Reviewer: G1" (Just "claude-opus-4-5")
+                        :| [ spawned reviewer "Reviewer: tests@api" (Just "claude-sonnet-4-5")
+                           , spawned reviewer "Reviewer: tests@ui" Nothing
+                           , spawned (AgentRole "implementer") "Reviewer: G2" Nothing
+                           , ended 0 (counts 1200 80)
+                           , ended 1 (counts 300 20)
+                           , ended 2 (counts 500 0)
+                           , ended 3 unreported
+                           ]
+                    )
+                )
+                `shouldBe` RunFacts
+                    { reviewers =
+                        Map.fromList
+                            [ (GroupId 1, Set.singleton (text "claude-opus-4-5"))
+                            , (LaneId TestsLane, Set.singleton (text "claude-sonnet-4-5"))
+                            ]
+                    , wallTime = 7
+                    , reviewerTokens = Just Tokens {input = 2000, output = 100}
+                    }
+
+        it "states no reviewers' tokens when one reviewer span reported none" $
+            ( runFacts
+                ( logOf
+                    ( spawned reviewer "Reviewer: G1" Nothing
+                        :| [ spawned reviewer "Reviewer: G2" Nothing
+                           , ended 0 (counts 1200 80)
+                           , ended 1 unreported {inputTokens = Just 300}
+                           ]
+                    )
+                )
+            ).reviewerTokens
+                `shouldBe` Nothing
+
+        it "states no reviewers' tokens when no reviewer ran" $
+            ( runFacts
+                ( logOf
+                    (spawned (AgentRole "implementer") "build" Nothing :| [ended 0 (counts 1 1)])
+                )
+            ).reviewerTokens
+                `shouldBe` Nothing
+
+    describe "the fallback" $ do
+        it "bullets every kept finding, the inline ones too, in the summary alone" $
+            fmap
+                ( \fallback ->
+                    [ fid
+                    | fid <- ["2.blockers.1", "2.blockers.2"]
+                    , Text.isInfixOf ("review:F" <> fid <> " ") fallback
+                    ]
+                )
+                ( fallbackOf
+                    ( finished
+                        [ findingAt "2.blockers.1" inHunk Major
+                        , findingAt "2.blockers.2" outsideHunk Minor
+                        ]
+                    )
+                )
+                `shouldBe` Just ["2.blockers.1", "2.blockers.2"]
+
+        it "holds an inline finding's why and fix, which its comment no longer carries" $
+            fmap
+                ( \fallback ->
+                    map
+                        (`Text.isInfixOf` fallback)
+                        ["its count lives in memory", "**Fix:** keep the count in the store"]
+                )
+                (fallbackOf (finished [findingAt "2.blockers.1" inHunk Major]))
+                `shouldBe` Just [True, True]
+
+        it "fits an oversized review within the limit" $
+            fmap
+                ( \fallback -> (bodyBytes fallback <= bodyLimit, Text.isInfixOf "more not shown." fallback)
+                )
+                ( fallbackOf
+                    ( finished
+                        [ (findingAt ("2.tests." <> tshow k) inHunk Minor)
+                            { title = text (Text.replicate 50 "The limit resets. ")
+                            }
+                        | k <- [1 .. 200 :: Int]
+                        ]
+                    )
+                )
+                `shouldBe` Just (True, True)
+
     describe "printed" $
         it "writes an inline comment's startLine only when it spans more than its line" $ do
             let json =
@@ -223,7 +351,7 @@ spec = describe "State.Review.Report" $ do
                         Json
                         ReviewReport
                             { run = known (parseRunId "00010203")
-                            , pr = Url "https://github.com/o/r/pull/1"
+                            , pr = prUrl
                             , headSha = Nothing
                             , round = round' 2
                             , outcome =
@@ -323,11 +451,30 @@ spec = describe "State.Review.Report" $ do
                     <> KeyMap.filterWithKey (\key _ -> key == "taxa") result
                 )
             )
+    reviewer = AgentRole "reviewer"
+    spawned role brief model =
+        SpanStarted
+            ( SpanStart
+                role
+                role
+                (Harness "claude-code")
+                brief
+                Nothing
+                ((`Model` Nothing) <$> model)
+            )
+    ended span' = SpanEnded (SpanId span') (WithHandback (Told ReadyWord) "READY")
+    counts input output = unreported {inputTokens = Just input, outputTokens = Just output}
+    -- The summary the report states it posts when GitHub refuses the review.
+    fallbackOf view = do
+        Aeson.Object json <- Aeson.decodeStrictText (printed Json (reportOf view))
+        Aeson.Object rendered <- KeyMap.lookup "rendered" json
+        Aeson.String fallback <- KeyMap.lookup "fallback" rendered
+        pure fallback
     -- Round 2's report of this view, on the one hunk.
     reportOf view =
         ReviewReport
             { run = known (parseRunId "00010203")
-            , pr = Url "https://github.com/o/r/pull/1"
+            , pr = prUrl
             , headSha = Nothing
             , round = round' 2
             , outcome = Finished hunks view
@@ -343,15 +490,16 @@ spec = describe "State.Review.Report" $ do
     finished findings =
         ReviewView
             { round = round' 2
+            , pr = prUrl
             , fuel = Balanced
-            , run = "00010203"
-            , shards = 1
-            , reviewers = 1
+            , ran = bareRun
             , assessment = Nothing
             , findings = [(f, Kept f.severity Other) | f <- findings]
+            , discardedConcerns = []
             , requirements = Map.empty
             , checked = Map.empty
             , uncovered = Map.empty
+            , toCover = Set.empty
             , skipped = []
             , filesRead = Coverage {read = 1, total = 1}
             , shortfalls = []

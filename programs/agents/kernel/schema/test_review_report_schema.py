@@ -72,6 +72,14 @@ def test_a_finished_report_without_its_findings_is_invalid() -> None:
     assert not valid(report)
 
 
+def test_a_finished_report_without_its_fallback_summary_is_invalid() -> None:
+    report = golden()
+    rendered = cast("dict[str, Json]", report["rendered"])
+    del rendered["fallback"]
+
+    assert not valid(report)
+
+
 def incomplete(shortfalls: list[Json]) -> dict[str, Json]:
     """The golden report, its verdict incomplete, with these shortfalls."""
     report = golden()

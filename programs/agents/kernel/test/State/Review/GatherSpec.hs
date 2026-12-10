@@ -26,6 +26,7 @@ import State.Review.Finding (
     atLine,
     pathText,
     roundNumber,
+    spanning,
  )
 import State.Review.Finding qualified as Finding
 import State.Review.FindingGen (genPath)
@@ -328,6 +329,27 @@ spec = describe "State.Review.Gather" $ do
         it "reads our inline thread back into its finding at the thread's line" $
             earlierOf [] [thread [ours inlineResets]] `shouldBe` Right [resets]
 
+        it "reads an outdated thread, which has no line, at the lines its marker names" $
+            earlierOf
+                []
+                [ thread'
+                    ["line" .= Null, "isOutdated" .= True]
+                    [ours (Text.replace "limiter.ts:42 " "limiter.ts:40-44 " inlineResets)]
+                ]
+                `shouldBe` Right
+                    [ resets
+                        { Finding.location =
+                            AtLines (path "src/limiter.ts") (spanning (line 40) (line 44))
+                        }
+                    ]
+
+        it
+            "reads an inline comment an older renderer posted as a thread not read as a finding"
+            $ do
+                earlierOf [] [thread [ours oldInlineResets]] `shouldBe` Right []
+                threadsText [] [thread [ours oldInlineResets]]
+                    `shouldSatisfy` Text.isInfixOf "not read as a finding"
+
         it "reads our inline thread whose reply GitHub listed before it" $
             earlierOf [] [thread [comment False "alice" 60 "Why?", ours inlineResets]]
                 `shouldBe` Right [resets]
@@ -397,7 +419,7 @@ spec = describe "State.Review.Gather" $ do
             lastPostedOf [theirs "<!-- review:summary round:7 -->"] []
                 `shouldBe` Right Nothing
 
-        it "strips Raised again from a bullet alone" $
+        it "reads a still open bullet's title without its tag" $
             fmap (map (.title)) (earlierOf [ours raisedAgain] [])
                 `shouldBe` Right [text "The limit resets."]
 
@@ -823,6 +845,11 @@ isTimelineOf source given = do
 -- | An inline comment as round 1 posted it.
 inlineResets :: Text
 inlineResets =
+    "🟠 Major · 💬 Other\n\n**The limit resets.**\n\nThe counter lives in memory.\n\n**Fix:** Keep the counter in Redis.\n\n<!-- review-location: src/limiter.ts:42 -->\n<!-- review:F1.regressions.1 round:1 -->\n"
+
+-- | 'inlineResets' as a renderer before the location marker wrote it.
+oldInlineResets :: Text
+oldInlineResets =
     "**Major** - regressions\n\n**The limit resets.**\n\nThe counter lives in memory.\n\n**Fix:** Keep the counter in Redis.\n\n<!-- review:F1.regressions.1 round:1 -->\n"
 
 resets :: Finding FindingId
@@ -838,12 +865,12 @@ resets =
 
 summaryWithTestGap :: Text
 summaryWithTestGap =
-    "## ⚠️ Changes needed\n\nThis PR adds rate limiting.\n\n- **Minor** - No test covers the 429 reply. `src/api.test.ts`\n  <!-- review:F1.tests.1 round:1 -->\n\nRead 2 changed files for 6 aspects."
+    "## 🟠 Changes needed\n\nThis PR adds rate limiting.\n\n**1 finding** · read 2 of 2 files\n\n- 🟡 Minor · 🧪 Tests\n  [No test covers the 429 reply.](https://github.com/o/r/pull/1/files#diff-0a1b) · New\n  <!-- review-location: src/api.test.ts -->\n  <!-- review:F1.tests.1 round:1 -->"
 
 -- | Round 2's summary, listing round 1's inline finding again.
 raisedAgain :: Text
 raisedAgain =
-    "## ⚠️ Changes needed\n\n- **Major** - Raised again: The limit resets. `src/limiter.ts:42`\n  <!-- review:F1.regressions.1 round:2 -->"
+    "## 🟠 Changes needed\n\n- 🟠 Major · 🐛 Bug · Confirmed\n  [The limit resets.](https://github.com/o/r/pull/1/files#diff-0a1bR42) · Still open\n  <!-- review-location: src/limiter.ts:42 -->\n  <!-- review:F1.regressions.1 round:2 -->"
 
 -- * Similar PRs
 

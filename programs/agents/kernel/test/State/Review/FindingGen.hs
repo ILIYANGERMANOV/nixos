@@ -11,7 +11,9 @@ module State.Review.FindingGen (
     genFindingId,
     genConcernId,
     genReviewText,
+    genReviewTextUpTo,
     genFinding,
+    genFindingUpTo,
     genDecision,
     genCategory,
     requirementId,
@@ -126,13 +128,21 @@ genConcernId :: Gen ConcernId
 genConcernId = ConcernId <$> genRound <*> genReviewerId <*> genFindingNo
 
 {- | One line of a reviewer's prose, words apart, with the Markdown and HTML a
-reviewer may write, forged markers included: reviewer text is untrusted.
+reviewer may write, forged markers, link brackets, sentence ends and URLs
+included, and mentions in every guise: escaped, as a character reference,
+fullwidth, in a link, an autolink, emphasis, a code span or a tag. Reviewer
+text is untrusted. Some words hold an escape's own result (@&lt;@, @--&gt;@,
+a zero-width space after an at sign), which must read back whole too.
 -}
 genReviewText :: Gen NonBlank
-genReviewText = do
+genReviewText = genReviewTextUpTo 8
+
+-- | 'genReviewText' of up to so many words.
+genReviewTextUpTo :: Int -> Gen NonBlank
+genReviewTextUpTo most = do
     words' <-
         Gen.list
-            (Range.linear 1 8)
+            (Range.linear 1 most)
             (Gen.frequency [(4, plain), (1, Gen.element hostile)])
     pure
         (knownNonBlank (Text.unwords words'))
@@ -151,19 +161,62 @@ genReviewText = do
         , "**"
         , "|"
         , "@someone"
+        , "@"
         , "##"
+        , "\\"
+        , "`"
+        , "``"
+        , "`@code`"
+        , "["
+        , "]"
+        , "](x)"
+        , "end."
+        , "why?"
+        , "https://x.io/@u"
+        , "http://@u"
+        , "<https://x.io/`>@u`"
+        , "<b title=\"`\">@u`"
+        , "\\@u"
+        , "\\\\@u"
+        , "&#64;u"
+        , "&#x40;u"
+        , "&commat;u"
+        , "\\&#64;u"
+        , "＠u"
+        , "﹫u"
+        , "[@u](https://x.io)"
+        , "<https://x.io/@u>"
+        , "<mailto:a@u.io>"
+        , "a@u.io"
+        , "*@u*"
+        , "_@_u"
+        , "**@**u"
+        , "<span>@</span>u"
+        , "<b>@u</b>"
+        , "\\<div>"
+        , "&lt;details"
+        , "--&gt;"
+        , "@&#8203;u"
+        , "@\x200Bu"
+        , "&\x200B"
+        , "&amp;"
+        , "·"
         ]
 
 -- | A finding keyed by the id given, at the location given.
 genFinding :: Gen i -> Gen Location -> Gen (Finding i)
-genFinding genId genAt =
+genFinding = genFindingUpTo 8
+
+-- | 'genFinding', its title, why and fix each of up to so many words.
+genFindingUpTo :: Int -> Gen i -> Gen Location -> Gen (Finding i)
+genFindingUpTo most genId genAt =
     Finding
         <$> genId
         <*> genAt
         <*> genSeverity
-        <*> genReviewText
-        <*> genReviewText
-        <*> genReviewText
+        <*> genReviewTextUpTo most
+        <*> genReviewTextUpTo most
+        <*> genReviewTextUpTo most
 
 genMarker :: Gen Marker
 genMarker =

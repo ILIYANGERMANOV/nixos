@@ -46,6 +46,7 @@ module State.Review.Finding (
     locationText,
     parseLocation,
     readLocation,
+    readLines,
     FindingId (..),
     findingIdText,
     parseFindingId,
@@ -76,6 +77,7 @@ module State.Review.Finding (
     parseNewDecision,
     Category (..),
     Confidence (..),
+    categoryConfidence,
     confidenceText,
     CweId,
     cweIdFrom,
@@ -91,6 +93,7 @@ module State.Review.Finding (
     group,
     MergeVerdict (..),
     severityVerdict,
+    judgementVerdict,
     mergeVerdict,
     Verdict (..),
     verdictFrom,
@@ -563,6 +566,19 @@ failure, under a stated assumption.
 -}
 data Confidence = Confirmed | Potential
     deriving stock (Eq, Ord, Show, Enum, Bounded)
+
+-- | A category's confidence: none for one that is not proven or reachable.
+categoryConfidence :: Category -> Maybe Confidence
+categoryConfidence = \case
+    Bug confidence -> Just confidence
+    Security confidence _ -> Just confidence
+    DataIntegrity confidence -> Just confidence
+    Requirement _ -> Nothing
+    Performance -> Nothing
+    Design -> Nothing
+    Rule _ -> Nothing
+    Tests -> Nothing
+    Other -> Nothing
 
 -- | As the CLI, the log and SARIF properties spell it: @potential@.
 confidenceText :: Confidence -> Text

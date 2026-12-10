@@ -33,19 +33,10 @@ from typing import NewType, cast
 
 type Json = None | bool | int | float | str | list[Json] | dict[str, Json]
 
-# The prefix of the marker line the kernel ends every review summary with, such
-# as `<!-- review:summary round:2 -->`. Its format is the kernel's:
-# programs/agents/kernel/src/State/Review/Render.hs.
+# The prefix of the marker line the kernel ends every review body with, such
+# as `<!-- review:summary round:2 -->`: `posted` finds our review by it. Its
+# format is the kernel's: programs/agents/kernel/src/State/Review/Render.hs.
 SUMMARY_MARKER = "<!-- review:summary"
-# The summary's count of inline comments, as Render.hs words it. It writes the
-# sentence only when it placed at least one comment.
-COUNT_SENTENCE = re.compile(r"I left \d+ comments? on the diff\.")
-NO_COMMENTS = "I left 0 comments on the diff."
-
-# GitHub's limit on a review body is undocumented: reports say 65535 or 65536
-# characters, so this keeps a margin.
-BODY_LIMIT = 65000
-TRUNCATED = "\n\n_This review is cut short here: GitHub refuses a longer one._\n\n"
 
 # The author of every review GITHUB_TOKEN posts.
 BOT = "github-actions[bot]"
@@ -63,6 +54,9 @@ SQLITE_HEADER = b"SQLite format 3\x00"
 
 # A commit's full id, as `sha` parses it: 40 lowercase hex digits.
 Sha = NewType("Sha", str)
+
+# A review body whose last line is the summary marker, as `marked` parses it.
+MarkedBody = NewType("MarkedBody", str)
 
 
 class UsageError(Exception):
@@ -113,19 +107,15 @@ class Comment:
 
 
 @dataclass(frozen=True)
-class Summary:
-    """A review summary split before its marker line: `head + marker` is the
-    whole text, so a body built from it keeps the marker last, where the
-    kernel's next round reads it."""
-
-    head: str
-    marker: str
-
-
-@dataclass(frozen=True)
 class Report:
+    """The kernel's review, its bodies already fitted to GitHub's limit and
+    each ending in its summary marker line. `fallback` is the body to post
+    alone when GitHub refuses the inline comments: each finding as a bullet,
+    an inline one with its why and fix."""
+
     head_sha: Sha
-    summary: Summary
+    summary: MarkedBody
+    fallback: MarkedBody
     inline: tuple[Comment, ...]
 
 
@@ -266,7 +256,7 @@ def post(repo: str, pr: int, report: Report) -> None:
     """Posts the report as one review on its head commit, unless ours is there.
     After a 422 a review with a comment over lines posts once more with each
     comment on its last line alone, as GitHub's rule for a range is not
-    documented; after a 422 on that, the inline comments go in the body."""
+    documented; after a 422 on that, the report's fallback posts alone."""
     if posted(repo, pr, report.head_sha):
         print(f"PR #{pr} already has our review of {report.head_sha}.", file=sys.stderr)
         return
@@ -278,7 +268,7 @@ def post(repo: str, pr: int, report: Report) -> None:
                 return
             case Unprocessable(message):
                 print(f"GitHub refused the review ({message}).", file=sys.stderr)
-    print("Posting the inline comments in the review's body.", file=sys.stderr)
+    print("Posting the fallback review, its findings in the body.", file=sys.stderr)
     match create_review(repo, pr, fallback_payload(report)):
         case Created():
             return
@@ -358,7 +348,7 @@ def review_payload(report: Report) -> dict[str, Json]:
     """The create-review request: the kernel's summary and inline comments as
     its report gives them. The kernel already anchors a comment only on a line
     of the diff."""
-    return payload(report.head_sha, fit(report.summary), report.inline)
+    return payload(report.head_sha, report.summary, report.inline)
 
 
 def last_lines(report: Report) -> Report:
@@ -369,8 +359,8 @@ def last_lines(report: Report) -> Report:
 
 
 def fallback_payload(report: Report) -> dict[str, Json]:
-    """The request after a 422: no inline comments, each one in the body."""
-    return payload(report.head_sha, fit(fallback_summary(report)), ())
+    """The request after a 422: the kernel's fallback body, no inline comment."""
+    return payload(report.head_sha, report.fallback, ())
 
 
 def payload(head_sha: Sha, body: str, comments: Iterable[Comment]) -> dict[str, Json]:
@@ -399,44 +389,6 @@ def comment_json(comment: Comment) -> dict[str, Json]:
     }
 
 
-def fallback_summary(report: Report) -> Summary:
-    """The summary with the inline comments in a block before its marker, and
-    their count 0, since none is on the diff any more."""
-    head = COUNT_SENTENCE.sub(NO_COMMENTS, report.summary.head, count=1)
-    return Summary(head + unplaced(report.inline), report.summary.marker)
-
-
-def unplaced(comments: Sequence[Comment]) -> str:
-    if not comments:
-        return ""
-    count = f"{len(comments)} comment{'' if len(comments) == 1 else 's'}"
-    items = "\n\n".join(
-        f"**`{comment.path}` {lines_text(comment)}**\n\n{comment.body}"
-        for comment in comments
-    )
-    return (
-        f"<details><summary>{count} GitHub could not place on the diff</summary>\n\n"
-        f"{items}\n\n</details>\n\n"
-    )
-
-
-def lines_text(comment: Comment) -> str:
-    match comment.start_line:
-        case None:
-            return f"line {comment.line}"
-        case start:
-            return f"lines {start}-{comment.line}"
-
-
-def fit(summary: Summary) -> str:
-    """The summary within BODY_LIMIT code points, cut before its marker."""
-    whole = summary.head + summary.marker
-    if len(whole) <= BODY_LIMIT:
-        return whole
-    room = max(BODY_LIMIT - len(TRUNCATED) - len(summary.marker), 0)
-    return summary.head[:room] + TRUNCATED + summary.marker
-
-
 def read_report(path: Path) -> Report:
     try:
         text = path.read_text(encoding="utf-8")
@@ -455,25 +407,32 @@ def parse_report(text: str) -> Report:
     match data:
         case {
             "headSha": str() as head_sha,
-            "rendered": {"summary": str() as summary, "inline": list() as inline},
+            "rendered": {
+                "summary": str() as summary,
+                "fallback": str() as fallback,
+                "inline": list() as inline,
+            },
         }:
             return Report(
-                sha(head_sha), parse_summary(summary), tuple(map(parse_comment, inline))
+                sha(head_sha),
+                marked("summary", summary),
+                marked("fallback", fallback),
+                tuple(map(parse_comment, inline)),
             )
         case _:
             raise UsageError(
-                "malformed report: it needs headSha and rendered.summary and .inline"
+                "malformed report: it needs headSha and rendered.summary, .fallback and .inline"
             )
 
 
-def parse_summary(text: str) -> Summary:
-    start = text.rstrip().rfind("\n") + 1
-    summary = Summary(text[:start], text[start:])
-    if not summary.marker.startswith(SUMMARY_MARKER):
+def marked(field: str, text: str) -> MarkedBody:
+    """`text` when its last line is the summary marker, which `posted` finds
+    our review by: a body without it would post twice."""
+    if not text.rstrip().rpartition("\n")[2].startswith(SUMMARY_MARKER):
         raise UsageError(
-            f"malformed report: the summary's last line is not {SUMMARY_MARKER} ..."
+            f"malformed report: the last line of rendered.{field} is not {SUMMARY_MARKER} ..."
         )
-    return summary
+    return MarkedBody(text)
 
 
 def parse_comment(item: Json) -> Comment:

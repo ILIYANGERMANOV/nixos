@@ -72,12 +72,9 @@ import State.Review.BodyKind (BodyKind (..))
 import State.Review.Finding (
     Finding (..),
     FindingId,
-    Location (..),
     Marker (..),
     Round,
-    atLine,
     findingIdText,
-    lineFrom,
     locationText,
     markerRound,
     parseMarker,
@@ -521,8 +518,9 @@ fromPr reply =
                        ]
         }
   where
+    -- The comment's own location marker places it, not the line GitHub shows it on, which an outdated thread loses.
     threads =
-        [ (thread, marker, readInline thread first)
+        [ (thread, marker, fst <$> parseInline first)
         | thread <- reply.threads.nodes
         , Just (first, marker) <- [ourMarker thread]
         ]
@@ -548,14 +546,6 @@ ourMarker thread = case thread.comments.nodes of
         Nothing -> Nothing
     Comment {author = Login _} : _ -> Nothing
     [] -> Nothing
-
-readInline :: Thread -> Text -> Maybe (Finding FindingId)
-readInline thread body = do
-    path <- parsePath thread.path
-    let location = case thread.anchor of
-            OnLine n | Just line <- lineFrom n -> atLine path line
-            _ -> InFile path
-    fst <$> parseInline location body
 
 -- | A bullet shows no why nor fix: the finding points at the summary that listed it.
 summaryFinding :: PostedBullet -> Finding FindingId

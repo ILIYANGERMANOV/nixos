@@ -129,13 +129,13 @@ import State.Review.Finding (
     pathText,
  )
 import State.Review.Handback (Concern)
-import State.Review.Render (Hunk, Hunks, ReviewView (..))
+import State.Review.Render (Hunk, Hunks, ReviewView (..), RunFacts)
 import State.Review.Reviewer (ReviewerId (..))
 import State.Review.Seed (Tiered, reachOf)
 import State.Review.Skip (Filter, Skip (..))
 import State.Review.Slot (ShardRef (..), Slot (..), shardRefText, slotReads)
 import State.Run.Id (ShardId, seamsShard)
-import State.Step.Artifact (Branch, Judgement, NonBlank, Sha)
+import State.Step.Artifact (Branch, Judgement, NonBlank, Sha, Url)
 
 -- | A review run's log of its review: empty before its first review event.
 data ReviewLog = ReviewLog
@@ -921,36 +921,41 @@ data SlotStanding
       LiveUnsettled
     deriving stock (Eq, Show)
 
-{- | The view the posted review shows: the fuel, run, the lead's
-assessment, the requirements' verdicts and the review's staffing, given, and
-the rest, the round too, from the log. A verdict shows the reason of the
-latest reviewer that judged its requirement ('judged'), alone when none did.
-The shards and reviewers counted are those that read a file. Refused, as
+{- | The view the posted review shows: the PR, the fuel, the run's facts,
+the lead's assessment, the requirements' verdicts and the review's staffing,
+given, and the rest, the round too, from the log. A verdict shows the reason
+of the latest reviewer that judged its requirement ('judged'), alone when
+none did. Refused, as
 'settled' is, while any finding or concern has no decision: the review shows
 a decision on each, so no 'Shortfall' names an undecided one.
 -}
 reviewView ::
+    Url ->
     Fuel ->
-    Text ->
+    RunFacts ->
     Maybe NonBlank ->
     Map RequirementId Judgement ->
     Staffing ->
     ReviewLog ->
     Either Refusal ReviewView
-reviewView fuel run assessment verdicts staffing log' =
+reviewView pr fuel ran assessment verdicts staffing log' =
     ( \review ->
         ReviewView
             { round = currentRound log'
+            , pr
             , fuel
-            , run
-            , shards = count (Set.map (.shard) (Map.keysSet log'.coverage))
-            , reviewers = count (Map.keysSet log'.coverage)
+            , ran
             , assessment
             , findings = decided review
+            , discardedConcerns =
+                [ (logged.concern, discard)
+                | logged@LoggedConcern {settling = DroppedFor discard} <- Map.elems log'.concerns
+                ]
             , requirements =
                 Map.mapWithKey (\rid j -> (j, snd <$> Map.lookup rid log'.judged)) verdicts
             , checked
             , uncovered = uncovered (map fst staffing.live) log'
+            , toCover = Set.fromList (toCover log')
             , skipped =
                 [ (file.path, why)
                 | file <- diffFiles log'
@@ -963,7 +968,6 @@ reviewView fuel run assessment verdicts staffing log' =
     )
         <$> settled log'
   where
-    count = fromIntegral . Set.size
     -- The diff's files alone: a file read for context is no changed file checked.
     checked =
         Set.intersection (Set.fromList (map (.path) (diffFiles log')))
