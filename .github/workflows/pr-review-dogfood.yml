@@ -11,7 +11,7 @@ on:
         type: string
         required: true
       debug:
-        description: Also upload OpenCode's database and logs, redacted, kept 1 day.
+        description: Show the lead's output live in the public log, and upload OpenCode's database and logs, redacted, kept 1 day.
         type: boolean
         default: false
       budget-minutes:
