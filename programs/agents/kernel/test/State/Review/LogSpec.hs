@@ -879,9 +879,27 @@ spec = describe "State.Review.Log" $ do
                     , [LowCoverage (Coverage {read = 1, total = 2})]
                     )
 
+        it "falls short with no diff gathered, though no file is left to read" $
+            fmap (\v -> (v.filesRead, v.shortfalls)) (view empty)
+                `shouldBe` Right (Coverage {read = 0, total = 0}, [NoDiff])
+
+        it "reads a gathered diff with no file to review whole" $
+            fmap
+                (.shortfalls)
+                ( view
+                    ( either (error . show) id $
+                        gathered
+                            Gathered
+                            (DiffIndex Diff {headSha = Nothing, lastPosted = Nothing, files = []})
+                            empty
+                    )
+                )
+                `shouldBe` Right []
+
     describe "the shortfalls" $ do
         it "names no plan when an override went past the plan step" $
-            shortfalls (staffed []) {tiered = Nothing} (Coverage 3 3) `shouldBe` [NoPlan]
+            shortfalls (staffed []) {tiered = Nothing} (Just (Coverage 3 3))
+                `shouldBe` [NoPlan]
 
         it "names each failed and each unsettled reviewer once, failed first" $
             shortfalls
@@ -893,13 +911,13 @@ spec = describe "State.Review.Log" $ do
                         , (Slot (GroupId 2) WholeDiff, LiveSettled)
                         ]
                     }
-                (Coverage 3 3)
+                (Just (Coverage 3 3))
                 `shouldBe` [SlotFailed (LaneId BlockersLane), SlotUnsettled (GroupId 1)]
 
         it
             "falls short under 90% of the files to review read, never at it, nor with none to read"
             $ map
-                (shortfalls (staffed []))
+                (shortfalls (staffed []) . Just)
                 [Coverage 8 9, Coverage 9 10, Coverage 0 0, Coverage 0 1]
                 `shouldBe` [ [LowCoverage (Coverage 8 9)]
                            , []
@@ -914,7 +932,7 @@ spec = describe "State.Review.Log" $ do
                 total <- forAll (Gen.integral (Range.linear 0 200))
                 fewer <- forAll (Gen.integral (Range.linear 0 total))
                 more <- forAll (Gen.integral (Range.linear fewer total))
-                let short read' = shortfalls (staffed []) (Coverage read' total)
+                let short read' = shortfalls (staffed []) (Just (Coverage read' total))
                 cover 10 "the fewer fall short" (not (null (short fewer)))
                 short total === []
                 assert (length (short more) <= length (short fewer))

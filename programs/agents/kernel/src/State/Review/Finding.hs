@@ -495,6 +495,8 @@ data Shortfall
       SlotFailed ReviewerId
     | -- | A reviewer's slot no worker settled.
       SlotUnsettled ReviewerId
+    | -- | No diff was gathered: an override went past gather, so no file counts.
+      NoDiff
     | -- | The reviewers read too few of the files to review.
       LowCoverage Coverage
     deriving stock (Eq, Ord, Show)

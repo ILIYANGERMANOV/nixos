@@ -352,6 +352,7 @@ shortfallJson = \case
     NoPlan -> object ["kind" .= ("no_plan" :: Text)]
     SlotFailed reviewer -> slotJson "slot_failed" reviewer
     SlotUnsettled reviewer -> slotJson "slot_unsettled" reviewer
+    NoDiff -> object ["kind" .= ("no_diff" :: Text)]
     LowCoverage _ -> object ["kind" .= ("low_coverage" :: Text)]
   where
     slotJson kind reviewer =

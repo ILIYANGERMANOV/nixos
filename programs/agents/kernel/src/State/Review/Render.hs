@@ -280,6 +280,7 @@ shortfallText = \case
         aspectText reviewer
             <> " failed: its retries or successors ran out, and its files stay unread."
     SlotUnsettled reviewer -> aspectText reviewer <> " never handed back."
+    NoDiff -> "No diff: the review went past gathering it, so no changed file was read."
     LowCoverage coverage ->
         "Read "
             <> tshow coverage.read

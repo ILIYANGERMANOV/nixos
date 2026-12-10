@@ -33,7 +33,7 @@
       "enum": ["mergeable", "changes_needed", "dont_merge", "incomplete"]
     },
     "shortfalls": {
-      "description": "Each way the review falls short of the data a verdict needs, by its `kind`: `no_plan`, the run went past its plan step; `slot_failed`, a reviewer's slot whose retries or successors ran out; `slot_unsettled`, a reviewer's slot no worker settled; `low_coverage`, the reviewers read under 90% of the files to review (`coverage`). Empty exactly when the verdict is judged.",
+      "description": "Each way the review falls short of the data a verdict needs, by its `kind`: `no_plan`, the run went past its plan step; `slot_failed`, a reviewer's slot whose retries or successors ran out; `slot_unsettled`, a reviewer's slot no worker settled; `no_diff`, the run gathered no diff, so `coverage` counts no file; `low_coverage`, the reviewers read under 90% of the files to review (`coverage`). Empty exactly when the verdict is judged.",
       "type": "array",
       "items": { "$ref": "#/$defs/shortfall" }
     },
@@ -281,6 +281,11 @@
             "kind": { "const": "slot_unsettled" },
             "reviewer": { "$ref": "#/$defs/reviewer" }
           }
+        },
+        {
+          "type": "object",
+          "required": ["kind"],
+          "properties": { "kind": { "const": "no_diff" } }
         },
         {
           "type": "object",

@@ -87,6 +87,7 @@ def test_an_incomplete_report_with_its_shortfalls_validates() -> None:
                 {"kind": "no_plan"},
                 {"kind": "slot_failed", "reviewer": "blockers"},
                 {"kind": "slot_unsettled", "reviewer": "G1"},
+                {"kind": "no_diff"},
                 {"kind": "low_coverage"},
             ]
         )
@@ -105,6 +106,10 @@ def test_a_judged_report_with_a_shortfall_is_invalid() -> None:
     report["shortfalls"] = [{"kind": "no_plan"}]
 
     assert not valid(report)
+
+
+def test_a_shortfall_of_an_unknown_kind_is_invalid() -> None:
+    assert not valid(incomplete([{"kind": "no_reason"}]))
 
 
 def test_a_slot_shortfall_without_its_reviewer_is_invalid() -> None:

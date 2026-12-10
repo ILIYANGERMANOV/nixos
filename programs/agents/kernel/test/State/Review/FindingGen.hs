@@ -64,6 +64,7 @@ genShortfall =
         [ pure NoPlan
         , SlotFailed <$> genReviewerId
         , SlotUnsettled <$> genReviewerId
+        , pure NoDiff
         , do
             total <- Gen.integral (Range.linear 1 50)
             read' <- Gen.integral (Range.linear 0 total)

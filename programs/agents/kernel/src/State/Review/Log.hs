@@ -746,7 +746,7 @@ reviewView fuel run assessment verdicts staffing log' =
                 , not (any (Set.member file.path) checked)
                 ]
             , filesRead
-            , shortfalls = shortfalls staffing filesRead
+            , shortfalls = shortfalls staffing (filesRead <$ diffOf log')
             }
     )
         <$> settled log'
@@ -759,16 +759,19 @@ reviewView fuel run assessment verdicts staffing log' =
     filesRead = coverageOf (Set.unions checked) log'
 
 {- | Each way the review falls short of the data a verdict needs, in order:
-no plan, each failed and each unsettled reviewer once, too few files read
-('enoughCoverage'). None: the kept findings and the requirement verdicts
-judge it.
+no plan, each failed and each unsettled reviewer once, no diff gathered, or
+too few of its files read ('enoughCoverage'). None: the kept findings and the
+requirement verdicts judge it. A gathered diff with no file to review is
+read whole; one never gathered is not.
 -}
-shortfalls :: Staffing -> Coverage -> [Shortfall]
-shortfalls staffing coverage =
+shortfalls :: Staffing -> Maybe Coverage -> [Shortfall]
+shortfalls staffing diffRead =
     [NoPlan | Nothing <- [staffing.tiered]]
         <> map SlotFailed (reviewersOf LiveFailed)
         <> map SlotUnsettled (reviewersOf LiveUnsettled)
-        <> [LowCoverage coverage | not (enoughCoverage coverage)]
+        <> case diffRead of
+            Nothing -> [NoDiff]
+            Just coverage -> [LowCoverage coverage | not (enoughCoverage coverage)]
   where
     reviewersOf standing =
         Set.toAscList
