@@ -277,13 +277,28 @@
           }
           # `<factory>-activation`: that the factory's home activation runs the
           # relink: a farm factory-gc may collect is otherwise never moved off.
+          # And the hardening only a host shows: the deploy token readable by
+          # root alone, and NoNewPrivileges on the Remote Control units.
           # The only checks that evaluate a host, so `just quick-check` pays for
           # them.
           // pkgs.lib.mapAttrs' (
             host: _:
+            let
+              inherit (self.nixosConfigurations.${host}) config;
+              factory = config.home-manager.users.factory;
+            in
             pkgs.lib.nameValuePair "${host}-activation" (
-              assert pkgs.lib.hasInfix "factory-relink-skills"
-                self.nixosConfigurations.${host}.config.home-manager.users.factory.home.activation.relinkClaudeSkills.data;
+              assert pkgs.lib.hasInfix "factory-relink-skills" factory.home.activation.relinkClaudeSkills.data;
+              assert pkgs.lib.assertMsg (
+                config.sops.secrets.factory-deploy-token.owner == "root"
+              ) "${host}: the deploy token must be root-only";
+              assert pkgs.lib.assertMsg (pkgs.lib.all
+                (unit: factory.systemd.user.services.${unit}.Service.NoNewPrivileges)
+                [
+                  "claude-rc@"
+                  "claude-rc-admin"
+                ]
+              ) "${host}: the Remote Control units must set NoNewPrivileges";
               pkgs.emptyFile
             )
           ) factories

@@ -16,6 +16,11 @@ let
   factory = import ./. { inherit pkgs lib; };
 
   policy = factory.managedSettingsValue;
+  mainPushDeny = [
+    "Bash(git push * main)"
+    "Bash(git push * main:**)"
+    "Bash(git push * *:main)"
+  ];
   policyAssertions = [
     {
       ok = policy.forceLoginMethod == "claudeai";
@@ -32,6 +37,16 @@ let
     {
       ok = policy.permissions.defaultMode == "auto";
       msg = "sessions must start in auto mode";
+    }
+    {
+      ok = policy.permissions.denyInsteadOfPrompting;
+      msg = "denyInsteadOfPrompting must be set, or a session waits overnight on a prompt nobody answers";
+    }
+    {
+      # Force pushes are allowed, so these alone keep `main` from the obvious
+      # push.
+      ok = lib.all (r: lib.elem r policy.permissions.deny) mainPushDeny;
+      msg = "the deny rules must keep every push to main";
     }
     {
       # Claude Code reads a trailing `:*` as the legacy prefix form, where an

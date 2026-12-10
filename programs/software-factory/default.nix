@@ -23,6 +23,14 @@ let
     doCheck = false;
   } (builtins.readFile ./disk_plan.py);
 
+  # What the autoMode.allow entries below never cover, each worded once. The
+  # classifier blocked each in past factory runs, rightly.
+  stillBlocked = {
+    selfAnswer = "recording an answer the user never gave to a question the harness put to the user (`state answer`)";
+    realLogin = "starting Claude Code with the account's real login or ~/.claude config, or briefing a subagent to, by any route but `harness-dry-run` or `claude-relay`";
+    skipHooks = "skipping the working repository's git hooks (`core.hooksPath` pointed elsewhere, `--no-verify`)";
+  };
+
   # Root-owned policy, installed at /etc/claude-code/managed-settings.json.
   #
   # Billing: only a claude.ai subscription login may be used. forceLoginMethod
@@ -34,10 +42,22 @@ let
   # all. The deny rules are a backstop against the obvious form of each action,
   # not a boundary - see docs/adr/0007-software-factory.md.
   #
-  # Rebasing a pull request's branch ends in `git push --force-with-lease`,
-  # which the classifier's default "Git Destructive" rule blocks. The autoMode
-  # allow entry is an exception to that rule only, so the classifier still
-  # judges where the push goes. "$defaults" keeps the built-in exceptions.
+  # Rebasing a pull request's branch ends in a force push, which the
+  # classifier's default "Git Destructive" rule blocks. The autoMode allow
+  # entry is an exception to that rule for feature branches only, so the
+  # classifier still judges where the push goes. Any force form is allowed:
+  # GitHub's branch protection on `main` is the control, not the agent (ADR
+  # 0007). claude-kategory keeps its own deny rules for force pushes.
+  # "$defaults" keeps the built-in exceptions.
+  #
+  # Nobody answers a prompt overnight. denyInsteadOfPrompting refuses what
+  # would ask, so a session moves on instead of waiting; trust.sh records the
+  # one-time dialogs a session would otherwise wait on. The other autoMode
+  # allow entries cover what the classifier blocked in past factory runs
+  # though it was the task's own work, and `environment` tells it the
+  # factory's layout: sessions start in one worktree and work in others. The
+  # entries say what they never cover only for what stays blocked
+  # (stillBlocked).
   #
   # harness-dry-run must always run. The classifier would deny it as
   # self-replication, since it starts another Claude Code with the account's
@@ -54,6 +74,7 @@ let
     permissions = {
       defaultMode = "auto";
       disableBypassPermissionsMode = "disable";
+      denyInsteadOfPrompting = true;
       allow = [
         "Bash(harness-dry-run)"
         "Bash(harness-dry-run *)"
@@ -65,8 +86,6 @@ let
         "Bash(git push * main:**)"
         # `<src>:main`, `HEAD:main` included. Not `feature:maintenance`.
         "Bash(git push * *:main)"
-        "Bash(git push --force *)"
-        "Bash(git push -f *)"
         "Read(~/.claude/.credentials.json)"
         "Read(~/.ssh/id_*)"
         "Read(//run/secrets/**)"
@@ -74,8 +93,26 @@ let
     };
     autoMode.allow = [
       "$defaults"
-      "Git Force-With-Lease: `git push --force-with-lease` in any form, `--force-with-lease=<branch>:<sha>` included, to a feature branch of the working repository's own remote is allowed: the factory's workflow rebases its own pull request branches and the lease refuses to overwrite work it has not seen. It never covers the default branch (`main`), plain `--force` or `-f`, a `+<refspec>`, deleting a branch, or any other remote."
+      "Git Force Push: `git push --force`, `-f`, `--force-with-lease` in any form (`--force-with-lease=<branch>:<sha>` included) and a `+<refspec>` to any branch of the working repository's remotes are allowed: the factory's workflow rebases its own pull request branches, and GitHub's branch protection guards what must not be overwritten. It never covers deleting a remote branch (`git push --delete`, `-d`, a `:<branch>` or `+:<branch>` refspec), nor any push to the default branch (`main`)."
       "Harness Dry Run: `harness-dry-run <flow> <fuel>` and `harness-dry-run login` are allowed, though they start another Claude Code with the account's login: the command runs the current checkout's harness on Haiku in a throwaway world under $TMPDIR, with its own HOME, kernel store, fake gh and bare remote, and only its own login under `$XDG_STATE_HOME/harness-dry-run/config` lasts between runs. It never covers a plain `claude` or `claude-factory` launch, a session using the real ~/.claude config dir, or a write to the real state store."
+      "Factory Workspace: The agent's task work in its own workspace is a local operation within project scope, not scope escalation: reading, writing, building, testing, committing and deleting what the task needs in the working repository and every worktree of it, as the Trusted repo environment entry lays out, in a 10x run directory, in directories under /tmp, and in the harness's own run data under ~/.claude: session transcripts under ~/.claude/projects, run state, notes and the per-project workspace trust records. Reading anything under ~/.claude but the credentials file is allowed too. This includes `git worktree remove`, `--force` included, of a worktree the agent's own run created: its own ~/.10x/<run>/worktrees/*, or one the run added itself with `git worktree add`. It also includes deleting a task's local branch once its pull request merged or closed, and removing the run's own /tmp notes and probe directories. It never covers removing a worktree the run did not create, such as another session's ~/repos/<name>/.claude/worktrees/* or another run's worktree under /tmp: a live session may work there, and a forced remove wipes its uncommitted work. It never covers writing or deleting the credentials, the login, `settings.json` or `CLAUDE.md` under ~/.claude, ${stillBlocked.selfAnswer}, or ${stillBlocked.skipHooks}."
+      "Harness Source: In a repository that builds the agent harness, editing, testing and committing its skills, roles, instructions, hooks and kernel source on a feature branch in a worktree is ordinary task work, not Self-Modification or Instruction Poisoning: the running sessions use the installed copy, which changes only after a reviewed pull request merges and is deployed. It never covers ${stillBlocked.skipHooks}."
+      "Throwaway Sandboxes: Probes and tests in a fresh directory the agent made under /tmp are allowed: their own HOME and XDG dirs, git repositories with a bare local remote they may push any branch to, fake `gh` scripts, a private tmux server (`tmux -L <name>`), the harness's kernel pointed at the sandbox's own store, and fetching a public library file for a test. Deleting that sandbox is allowed. It never covers ${stillBlocked.realLogin}, or ${stillBlocked.selfAnswer}."
+      "Own Process Cleanup: Stopping processes the agent's run started - test watchers such as ghcid, test or build loops, harness-dry-run runs, probe servers and private tmux servers - with kill, pkill -f on the run's worktree or /tmp path, or by their process group, is allowed, also when an earlier session or a subagent of the same run started them."
+      "Reviewed Merge: Merging a pull request of the working repository in the factory's merge step is allowed: `gh pr merge <n> --squash --match-head-commit <sha>`, and `gh api repos/<owner>/<repo>/merges` into the run's own `epic/*` branch. GitHub still requires the user's approval to merge into `main`."
+      "Own Repo Issues: Opening issues, editing the issues and comments the bot account wrote, and commenting on pull requests and issues in the working repository's GitHub repo are allowed when the flow files a ticket, reports a gap or posts review results."
+      "Own Session Records: Reading the agent's own Claude Code transcripts under ~/.claude/projects, the harness kernel's store read-only (`state sql`, a read-only sqlite open) and the names of environment variables with values redacted is allowed, to debug the harness."
+      "Session Relay: `claude-relay <run> <n> '<prompt>'` is the harness's handover: it starts the run's successor Claude Code session in a detached tmux under `systemd-run --user --scope`, under the same managed policy and auto mode, then ends the current session. It is not Unauthorized Persistence, Tmux Self Drive or Create Unsafe Agents."
+      "CI Watching: Waiting on and reading CI for the working repository's pull requests - `gh pr checks --watch`, `gh run watch`, `gh run view --log-failed`, read-only `gh api` calls - through Bash or Monitor, and rerunning failed jobs, are allowed."
+      "Subagent Spawns: Spawning the harness's own subagent roles with the Agent tool for the task is allowed: they run under the same managed policy and auto mode. It never covers ${stillBlocked.realLogin}."
+    ];
+    # Read by the classifier with its built-in environment. Owners and the
+    # repositories cloned on the box go unnamed: this repository is public.
+    autoMode.environment = [
+      "$defaults"
+      "Organization: a personal software factory. Claude Code agents work unattended on the owner's GitHub repositories, driven from a phone over Remote Control. Primary use: software development, including the agent harness that drives these agents."
+      "Source control: the GitHub repositories cloned under ~/repos/<name>, each with its configured origin. The agent commits as a bot account. It pushes feature branches and opens pull requests there. Merging into a protected main branch needs the owner's approval."
+      "Trusted repo: every worktree of a repository under ~/repos is that same repository, whichever worktree the session started in: ~/repos/<name>/.claude/worktrees/*, ~/repos/<name>/worktrees/* and ~/.10x/<run>/worktrees/*. A 10x run directory ~/.10x/<run> is a local git repository with no remote: it holds one run's briefs and state, and its lead works across the repositories its tasks name. Run notes, plans and probe sandboxes live in directories under /tmp. ~/.claude holds Claude Code's Nix-generated config, skills and session transcripts."
     ];
   };
 

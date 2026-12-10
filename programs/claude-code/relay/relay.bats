@@ -62,11 +62,24 @@ trust_dir() {
   work=$(pwd -P)
   # The session's name, its middle dot as bytes.
   name="worktree "$'\xc2\xb7'" restart 3"
-  jq -e --arg dir "$work" '.projects[$dir].hasTrustDialogAccepted and .remoteDialogSeen and .oauthAccount.id == 1' \
+  jq -e --arg dir "$work" '.projects[$dir].hasTrustDialogAccepted and .remoteDialogSeen and .hasSeenAutoModeOutsideReadPrompt and .oauthAccount.id == 1' \
     "$config" >/dev/null || fail "the worktree was not trusted, or the user's keys were lost"
   grep -qxF "state relay successor --session-name $name --tmux-session claude-relay-run1-3 --platform linux" "$CALLS" ||
     fail "the kernel was not asked: $(cat "$CALLS")"
   grep -qx "tmux -L claude-relay-run1-3 new-session -d -s claude-relay-run1-3 -c $work -x 200 -y 50 claude --remote-control $name /engineer resume run1" "$CALLS" ||
+    fail "the successor did not start: $(cat "$CALLS")"
+}
+
+@test "an already-trusted worktree still gets the global answers before the successor starts" {
+  repo_with_worktree
+  trust_dir "$WORK/worktree"
+  cd "$WORK/worktree"
+
+  CLAUDE_PID=$$ relay run1 2 "/engineer resume run1"
+
+  jq -e '.remoteDialogSeen and .hasSeenAutoModeOutsideReadPrompt and .oauthAccount.id == 1' "$config" >/dev/null ||
+    fail "the global answers were not recorded, or the user's keys were lost: $(cat "$config")"
+  grep -q '^tmux -L claude-relay-run1-2 new-session ' "$CALLS" ||
     fail "the successor did not start: $(cat "$CALLS")"
 }
 

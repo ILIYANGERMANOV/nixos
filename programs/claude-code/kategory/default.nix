@@ -19,7 +19,7 @@
   # name -> the role's rendered agents/<name>.md.
   roleSources,
   # Permission deny rules that hold off the factory too: no push to main, no
-  # force push, no reading credentials or keys.
+  # reading credentials or keys.
   deny,
   # The gh on the harness's PATH, ahead of the caller's: programs/harness-dry-run
   # swaps in its fake.
@@ -54,10 +54,17 @@ let
     lib.filter (lib.hasInfix "~/.claude/") deny
   );
 
+  # The factory leaves force pushes to GitHub's branch protection (ADR 0007).
+  # That choice is the factory's alone: this flavor keeps denying them.
+  forcePushDeny = [
+    "Bash(git push --force *)"
+    "Bash(git push -f *)"
+  ];
+
   target = mkTarget wakeSleep {
     inherit name profile;
     settings = lib.recursiveUpdate (removeAttrs settings userKeys) {
-      permissions.deny = settings.permissions.deny ++ deny ++ denyHere;
+      permissions.deny = settings.permissions.deny ++ deny ++ forcePushDeny ++ denyHere;
       # The harness's own files: what link.sh writes in the config dir, and
       # the store its skills and roles link into and its instructions name.
       # Only these: the rest of the config dir holds secrets (.claude.json

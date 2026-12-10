@@ -66,11 +66,13 @@ On the box:
     endpoint. The units also unset those variables.
   - Sessions start in auto mode, where a classifier reviews actions, and bypass
     mode cannot be entered.
-  - Deny rules cover pushing to `main`, plain force pushes and reading the
-    credentials.
-  - An `autoMode.allow` exception lets the classifier pass
-    `git push --force-with-lease` to a feature branch, which rebasing a pull
-    request needs. The classifier still judges where the push goes.
+  - Deny rules cover pushing to `main` and reading the credentials.
+  - An `autoMode.allow` exception lets the classifier pass any force push,
+    `--force-with-lease`, `--force`, `-f` or a `+<refspec>`, to a feature
+    branch, which rebasing a pull request needs. The classifier still judges
+    where the push goes. This replaces the choice of #294, which allowed only
+    `--force-with-lease` and denied plain force pushes: GitHub's branch
+    protection is the control, not the agent.
   - An allow rule and an `autoMode.allow` exception both pass
     `harness-dry-run`, which the classifier would deny as self-replication.
     It runs the harness on Haiku in a throwaway HOME under `$TMPDIR`. Neither
@@ -83,6 +85,27 @@ On the box:
   `secrets/hosts/software-factory.yaml` and nothing else in `secrets/`.
 - Memory is capped per account and oomd kills the heaviest build first, so
   runaway compilation cannot starve the services that keep the box reachable.
+
+## No session waits overnight
+
+Nobody answers a prompt on an unattended run, so sessions stay in auto mode
+and never wait on one:
+
+- `permissions.denyInsteadOfPrompting` refuses what would ask. The session
+  moves on, and a refusal reaches the agent as a tool error.
+- `trust.sh` records the one-time dialogs a session would wait on, auto mode's
+  first read outside the working directory among them.
+- The `autoMode.allow` entries cover what the classifier blocked in past runs
+  though it was the task's own work: a session starts in one worktree and works
+  in others, in `~/.10x` and in `/tmp`. `autoMode.environment` describes that
+  layout. Both keep `"$defaults"`.
+- Three things stay blocked: an agent answering its own question to the user,
+  a launch with the real login outside `harness-dry-run` and `claude-relay`,
+  and skipping git hooks.
+- `soft_deny` and `hard_deny` keep their defaults.
+- The deploy token is readable by root alone. `NoNewPrivileges` on the Remote
+  Control units is defence in depth, not a boundary: `systemd-run --user`
+  starts processes outside them.
 
 ## Billing
 
