@@ -37,6 +37,12 @@ on:
           files under it. A line with a space or a leading ! is refused.
         type: string
         default: ""
+      runner:
+        description: >-
+          The review job's runner label: Linux and ephemeral, x64 or arm64.
+          The post job stays on ubuntu-24.04.
+        type: string
+        default: ubuntu-24.04
       extra-nix-config:
         description: Lines added to nix.conf, such as your own binary caches.
         type: string
@@ -57,9 +63,11 @@ on:
         default: 120
       debug:
         description: >-
-          Also upload OpenCode's database and logs and the kernel's bindings,
-          redacted. Kept 1 day on a public repository, where anyone signed in
-          can read them, and 14 days on a private one.
+          Show the review lead's output live in the Review step's log, which
+          anyone can read on a public repository and only GitHub's masking
+          covers. Also upload OpenCode's database and logs and the kernel's
+          bindings, redacted. Kept 1 day on a public repository, where anyone
+          signed in can read them, and 14 days on a private one.
         type: boolean
         default: false
     secrets:
@@ -74,7 +82,7 @@ permissions: {}
 
 jobs:
   review:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.runner }}
     # A cold build takes 6-10 minutes and a max review runs many reviewers.
     timeout-minutes: ${{ inputs.budget-minutes }}
     # One review of a pull request at a time. A group apart from the post
@@ -205,8 +213,8 @@ jobs:
           skipPush: ${{ !inputs.cachix-push }}
 
       # Its own step, so a build error shows in the log, which the review
-      # step's does not hold. Then the review gets the minutes left before
-      # the reserve.
+      # step's holds only with `debug`. Then the review gets the minutes left
+      # before the reserve.
       - name: Build the tool
         id: build
         if: steps.gate.outputs.run == 'true'
@@ -244,6 +252,7 @@ jobs:
           KATEGORY_LEAD_MODEL: ${{ inputs.lead-model }}
           KATEGORY_WORKER_MODEL: ${{ inputs.worker-model }}
           FUEL: ${{ inputs.fuel }}
+          LIVE_LOG: ${{ inputs.debug }}
           # Through env only, never spliced into the script: ctx reads it.
           REVIEW_NOISE: ${{ inputs.noise }}
           PR_URL: ${{ steps.gate.outputs.url }}
@@ -262,11 +271,20 @@ jobs:
           tool="github:$TOOL_REPO/$TOOL_SHA"
           report="$RUNNER_TEMP/pr-review-report"
           mkdir -p "$report"
-          # The agents' output goes to a file in the redacted artifact, never
-          # to the public log, where the runner would run a `::command::` line
-          # they print. Without these variables they cannot set the env, PATH
-          # or outputs of later steps the plain way.
+          # The agents' output goes to a file in the redacted artifact, not
+          # to the public log. Without the variables that tool_run unsets they
+          # cannot set the env, PATH or outputs of later steps the plain way.
           log="$report/run.log"
+          if [ "$LIVE_LOG" = true ]; then
+            : >>"$log"
+            # The runner would run a `::command::` line the agents print, so turn
+            # commands off for the rest of the step: our own ::error:: lines
+            # show as plain text too. tail follows the file and ends with this shell,
+            # so it changes no exit code and nothing waits on it.
+            token="$(cat /proc/sys/kernel/random/uuid)"
+            echo "::stop-commands::$token"
+            tail -n +1 -f --pid="$$" "$log" &
+          fi
           tool_run() {
             env -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STATE -u GITHUB_STEP_SUMMARY \
               nix run "$@" 2>>"$log"

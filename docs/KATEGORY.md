@@ -220,8 +220,9 @@ jobs:
       extra-nix-config: |         # other caches, read-only
         extra-substituters = https://cache.example.org
         extra-trusted-public-keys = cache.example.org-1:<key>
+      runner: ubuntu-24.04-arm    # the review job's runner; default ubuntu-24.04
       budget-minutes: 60          # the review job's timeout; default 120
-      debug: true                 # also upload OpenCode's data, redacted
+      debug: true                 # a live log, and OpenCode's data, redacted
     secrets:
       api-key: ${{ secrets.LLM_API_KEY }}
       cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }} # optional
@@ -258,6 +259,10 @@ jobs:
   least a read token. `extra-nix-config` for other caches, read-only.
   Defaults: `cachix-name` empty (no Cachix), `cachix-push` false,
   `extra-nix-config` empty. The secret `cachix-auth-token` is optional.
+- `runner` is the review job's runner label. Use a Linux runner, x64 or
+  arm64, that is ephemeral: the agents run the pull request's code on it. The
+  post job stays on `ubuntu-24.04`. A label no runner serves leaves the job
+  queued.
 - One review of a pull request runs at a time. A second dispatch waits.
 - `budget-minutes` is the review job's timeout, at least 11. The build and
   the review step time out first, the review 5 minutes before the job, so
@@ -270,8 +275,13 @@ jobs:
   posts nothing.
 - Each run uploads the artifact `pr-review-<pr>-<attempt>` for 14 days: the
   run store, the lead's notes, `review.json`, `review.md` and `run.log`, the
-  agents' output, kept out of the public job log. The key and the tokens are
-  replaced by `*` first.
+  agents' output, kept out of the job log unless `debug` is on. The key and
+  the tokens are replaced by `*` first.
+- `debug: true` shows the review lead's output live in the Review step's log.
+  It can stay quiet for minutes while reviewers run: their output is not in
+  it. **On a public repository anyone can read that log, and only GitHub's
+  secret masking covers it**, which misses a key an agent re-encodes. The
+  step's own warnings and errors show there as plain text.
 - `debug: true` also uploads `pr-review-debug-<pr>-<attempt>`, redacted the
   same way: OpenCode's database and logs, the kernel's bindings and
   `models.tsv`, each session's model, tokens and cost. It holds the
