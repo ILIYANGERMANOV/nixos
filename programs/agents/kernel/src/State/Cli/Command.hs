@@ -40,6 +40,7 @@ module State.Cli.Command (
     reviewInitFix,
     untargetedReview,
     CommandRefusal (..),
+    hatchOf,
     refusedNote,
     noteLines,
     explainRefusal,
@@ -65,7 +66,7 @@ import Data.ByteString (ByteString)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
-import Data.Maybe (fromMaybe, isJust)
+import Data.Maybe (fromMaybe, isJust, listToMaybe, maybeToList)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -91,7 +92,9 @@ import State.Artifact (
     urlKindText,
  )
 import State.Category.Flow (
+    Name,
     ScopePath,
+    nameText,
     namedState,
     qualify,
     qualifyEvent,
@@ -108,11 +111,12 @@ import State.Category.Fuel (
  )
 import State.Category.Graph (
     Cap (..),
-    Edge,
+    Edge (..),
     Node (..),
     OpenGraph (..),
     Place (..),
     atStepOf,
+    outOf,
     placeName,
     places,
  )
@@ -150,6 +154,8 @@ import State.Protocol.Record (
     depsOf,
     extend,
     extendOption,
+    failedHandback,
+    failedPipe,
     gapSourceUsage,
     recordCommand,
     recordFix,
@@ -160,6 +166,7 @@ import State.Protocol.Record (
     slot,
     slotName,
     spawnChildOption,
+    stopOption,
     triageDone,
     usageOf,
  )
@@ -234,7 +241,8 @@ import State.Run.Event (
         ShardPlanned,
         SliceAdded,
         SliceDropped,
-        TaskDropped
+        TaskDropped,
+        Took
     ),
     FlowName (..),
     Handover (..),
@@ -263,6 +271,7 @@ import State.Run.Event (
     runFlowName,
     runIdText,
  )
+import State.Run.Event qualified as Event
 import State.Run.Feedback qualified as Feedback
 import State.Run.Fold (
     Answer (about, given),
@@ -288,6 +297,14 @@ import State.Run.Id (
  )
 import State.Run.Job (BriefPart (..))
 import State.Run.SelfResume (Successor (..))
+import State.Run.Strictness (
+    Hatch (HandSpawn, PipedHandback),
+    Strictness (..),
+    byHand,
+    outcomeHatch,
+    strictness,
+ )
+import State.Run.Strictness qualified as Strictness
 import State.Run.Tier (Tier, tierChoice, tierMeaning, tierText)
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
@@ -321,6 +338,7 @@ import State.Step.Artifact (
  )
 import State.Step.Artifact qualified as Artifact
 import State.Step.Catalog (shownEdges)
+import State.Step.Catalog qualified as Catalog
 import State.Step.Fan (implementer)
 import State.Table (Steps, agentRoles, families, familyOf)
 import System.FilePath (dropTrailingPathSeparator, normalise)
@@ -2240,17 +2258,184 @@ data CommandRefusal
       are planted as that step ends, so a shard changed later has none.
       -}
       ShardOutsidePlan
+    | -- | An escape hatch ('hatchOf') in a strict run: its hooks and edges alone move it.
+      StrictHatch Hatch
+    | {- | A strict review's research loop's @enough@ while none of its
+      researchers handed back @READY@ with facts ('Fold.qualifies'): the loop.
+      -}
+      UnreadyResearch Name
+    | {- | A review's research loop's @research@, a respawn, once its gather
+      made this many, its cap ('Fold.researchRespawnCap'): the run stops.
+      -}
+      ResearchSpent Natural
     deriving stock (Eq, Show)
 
+{- | The escape hatch a command is, if any: a move the run's hooks or its
+graph's edges make, made by hand. A strict run refuses each one
+('StrictHatch'), and no fix line a strict run prints names one. A worker's
+spawn and hand-back recorded by hand are hatches whatever recorded them
+before: the hook records both.
+-}
+hatchOf :: Command -> Maybe Hatch
+hatchOf = \case
+    HandbackOf {} -> Just PipedHandback
+    OnRun command -> case command of
+        Override {} -> Just Strictness.Override
+        Void {} -> Just Strictness.Void
+        Record recording -> recordingHatch recording
+        RecordUnknown {} -> Nothing
+        Brief {} -> Nothing
+        BriefSelf -> Nothing
+        ShowRun -> Nothing
+        AskOwn {} -> Nothing
+        AskFrom {} -> Nothing
+        RuleOn {} -> Nothing
+        Forward {} -> Nothing
+        Retry {} -> Nothing
+        Answer {} -> Nothing
+        Park {} -> Nothing
+        StopRun {} -> Nothing
+        Pending -> Nothing
+        ListRequirements -> Nothing
+        NoteOn {} -> Nothing
+        MoveEpic {} -> Nothing
+        RaiseFrom {} -> Nothing
+    Init {} -> Nothing
+    InitResume {} -> Nothing
+    Next -> Nothing
+    Render {} -> Nothing
+    RenderFuel {} -> Nothing
+    Help -> Nothing
+    ListRoles -> Nothing
+    Move {} -> Nothing
+    Dump {} -> Nothing
+    Tasks -> Nothing
+    HandOver {} -> Nothing
+    RelaySuccessor {} -> Nothing
+    RelayEnded -> Nothing
+    Wake {} -> Nothing
+    ShowArtifact {} -> Nothing
+    Register {} -> Nothing
+    Resume {} -> Nothing
+    ChangeGap {} -> Nothing
+    Report {} -> Nothing
+    ReportReview {} -> Nothing
+    Sql {} -> Nothing
+    Reviewers {} -> Nothing
+    ConcernRaise {} -> Nothing
+
+-- | The hatch a @state record@ is: a worker's spawn or hand-back the hook records.
+recordingHatch :: Recording -> Maybe Hatch
+recordingHatch = \case
+    Plain event -> eventHatch event
+    MovesSlice _ move -> case move 1 of
+        WorkerSent _ -> Just HandSpawn
+        WorkerEnded {} -> Just PipedHandback
+        WorkerStopped -> Nothing
+        SliceMerged _ -> Nothing
+    AtHead {} -> Nothing
+    NamesFile _ _ event -> eventHatch event
+    Filing {} -> Nothing
+    OnTask {} -> Nothing
+    OnChild {} -> Nothing
+    AddsTask {} -> Nothing
+    ChangesTask {} -> Nothing
+    HeadOf {} -> Nothing
+    OnTasks {} -> Nothing
+    NeedDone {} -> Nothing
+    MovesTask {} -> Nothing
+    ChangesSlice {} -> Nothing
+    AddsRequirement {} -> Nothing
+    Judging {} -> Nothing
+    Picking {} -> Nothing
+    Triaging {} -> Nothing
+
+{- | The hatch an event recorded by hand is: a step's spawn or hand-back, or
+a reviewer's. Of the many events a command records, only these are the
+hooks' to record.
+-}
+eventHatch :: Event -> Maybe Hatch
+eventHatch = \case
+    Took _ outcome -> outcomeHatch (Catalog.outcomeEvent outcome).outcome
+    ReviewerMoved _ move -> case move of
+        ReviewerSent -> Just HandSpawn
+        ReviewerHandedBack {} -> Just PipedHandback
+    Event.Started {} -> Nothing
+    Event.Extended {} -> Nothing
+    Event.Gapped {} -> Nothing
+    Event.Stopped {} -> Nothing
+    Event.Reopened {} -> Nothing
+    Event.Overridden {} -> Nothing
+    Event.Refused {} -> Nothing
+    Event.Asked {} -> Nothing
+    Event.RetaggedSecurity {} -> Nothing
+    Event.RuledOn {} -> Nothing
+    Event.Forwarded {} -> Nothing
+    Event.Answered {} -> Nothing
+    Event.QuestionParked {} -> Nothing
+    Event.Spawning {} -> Nothing
+    Event.Spawned {} -> Nothing
+    Event.Resumed {} -> Nothing
+    Event.Gone {} -> Nothing
+    Event.HandedBack {} -> Nothing
+    Event.TaskMoved {} -> Nothing
+    Event.Held {} -> Nothing
+    Event.ActedOn {} -> Nothing
+    Event.TaskAdded {} -> Nothing
+    Event.TaskChanged {} -> Nothing
+    Event.TaskDropped {} -> Nothing
+    Event.Restarted {} -> Nothing
+    Event.WorkerHandedBack {} -> Nothing
+    Event.AgentEnded {} -> Nothing
+    Event.Voided {} -> Nothing
+    Event.WorktreeMoved {} -> Nothing
+    Event.ArtifactLogged {} -> Nothing
+    Event.Noted {} -> Nothing
+    Event.Retiered {} -> Nothing
+    Event.HandedOver {} -> Nothing
+    Event.SessionStarted {} -> Nothing
+    Event.GapMoved {} -> Nothing
+    Event.GapSourced {} -> Nothing
+    Event.SpanStarted {} -> Nothing
+    Event.SpanEnded {} -> Nothing
+    Event.EpicMoved {} -> Nothing
+    Event.TaskHead {} -> Nothing
+    Event.TaskBaseChanged {} -> Nothing
+    Event.Instructed {} -> Nothing
+    Event.UserNeeded {} -> Nothing
+    Event.UserNeededDone {} -> Nothing
+    Event.StopgapSet {} -> Nothing
+    Event.StopgapUnset {} -> Nothing
+    Event.SliceAdded {} -> Nothing
+    Event.SliceChanged {} -> Nothing
+    Event.SliceDropped {} -> Nothing
+    Event.SliceMoved {} -> Nothing
+    Event.RequirementAdded {} -> Nothing
+    Event.RequirementChanged {} -> Nothing
+    Event.RequirementDropped {} -> Nothing
+    Event.FedBack {} -> Nothing
+    Event.ReviewerPlanted {} -> Nothing
+    Event.ReviewerDropped {} -> Nothing
+    Event.ReviewGathered {} -> Nothing
+    Event.ShardPlanned {} -> Nothing
+    Event.ShardDropped {} -> Nothing
+    Event.FileReviewed {} -> Nothing
+    Event.ConcernDropped {} -> Nothing
+    Event.FindingRaised {} -> Nothing
+    Event.FindingTriaged {} -> Nothing
+    Event.RequirementJudged {} -> Nothing
+    Event.Observed {} -> Nothing
+    Event.SelfResumed {} -> Nothing
+
 -- | A refusal as the log keeps it, for @next@ and @show@ to warn of.
-refusedNote :: OpenGraph -> Fuel -> Node -> CommandRefusal -> Note
-refusedNote g fuel at refusal =
+refusedNote :: OpenGraph -> Strictness -> Fuel -> Node -> CommandRefusal -> Note
+refusedNote g strict fuel at refusal =
     Note
         (refusalCode refusal)
         (failure.what <> " - " <> failure.why)
         (Text.intercalate noteFixSeparator (toList failure.fixes))
   where
-    failure = explainRefusal g fuel at refusal
+    failure = explainRefusal g strict fuel at refusal
 
 -- | A logged refusal as the reader sees it: what was refused, then its fixes.
 noteLines :: Note -> [Text]
@@ -2275,9 +2460,16 @@ fixLines = map ("fix: " <>) . toList
 commands to run instead, each one shell line with every value the kernel
 knows filled in, and only a 'Slot' for the agent's own.
 -}
-explainRefusal :: OpenGraph -> Fuel -> Node -> CommandRefusal -> Failure
-explainRefusal g fuel at = \case
-    FoldRefused refusal -> explain g fuel at refusal
+explainRefusal ::
+    OpenGraph -> Strictness -> Fuel -> Node -> CommandRefusal -> Failure
+explainRefusal g strict fuel at = \case
+    FoldRefused refusal -> explain g strict fuel at refusal
+    StrictHatch hatch ->
+        Failure
+            BadInput
+            (hatchText hatch)
+            "a review run the user started is strict: its hooks and its graph's edges alone move it"
+            (pure (goOn `commented` hatchFix hatch))
     -- No command makes a file: the reader writes it, or names another.
     FileUnreadable path ->
         Failure
@@ -2327,7 +2519,7 @@ explainRefusal g fuel at = \case
                 <> tshow past.cap
                 <> " at the run's Fuel"
             )
-            ( ( atStep at reviewPlanDone (recordPlan [])
+            ( ( atStep g at reviewPlanDone (recordPlan [])
                     `commented` "with fewer requirement groups after it, and the switches it had"
               )
                 :| [ shardDropCommand (slot IdSlot)
@@ -2340,6 +2532,42 @@ explainRefusal g fuel at = \case
             "a shard"
             "a review adds and drops its shards at review_plan, before review_plan.done plants their reviewers"
             (pure (goOn `commented` "a shard planned later gets no reviewer"))
+    UnreadyResearch loop ->
+        Failure
+            BadInput
+            (nameText loop <> ".enough")
+            "a review the user started plans on research: no researcher of the loop handed back READY with its facts after line 1"
+            ( pure
+                ( goOn
+                    `commented` "end your turn while a researcher of the loop runs; else it spawns one again"
+                )
+            )
+    ResearchSpent respawns ->
+        Failure
+            BadInput
+            "the research"
+            (Fold.researchSpentText respawns <> ": it spawns none again")
+            (pure (stopOption slot).command)
+
+-- | A hatch as the refusal names it.
+hatchText :: Hatch -> Text
+hatchText = \case
+    Strictness.Override -> "state override"
+    Strictness.Void -> "state void"
+    HandSpawn -> "a spawn recorded by hand"
+    PipedHandback -> "a hand-back given by hand"
+
+{- | Why @state next@ is the way on from a refused hatch: the move the run
+takes instead, legal in a strict run.
+-}
+hatchFix :: Hatch -> Text
+hatchFix = \case
+    Strictness.Override -> "it names the edge the run takes from where it is"
+    Strictness.Void -> "a logged line stays: it names the move on from it"
+    HandSpawn -> "spawn the agent its SPAWN names: the spawn hook records it"
+    PipedHandback ->
+        "the hand-back hook records each one; "
+            <> failedHandback Strict (failedPipe "state handback <role>")
 
 {- | A need's close naming a line outside the caller's run tree, told with
 its code, as no run logs it.
@@ -2382,8 +2610,8 @@ run's Fuel would take: a hand-back is never named, as its hand-back records it.
 Where the remedy is to go on with the run or wait for a worker, the fix is
 @state next@.
 -}
-explain :: OpenGraph -> Fuel -> Node -> Refusal -> Failure
-explain g fuel at = \case
+explain :: OpenGraph -> Strictness -> Fuel -> Node -> Refusal -> Failure
+explain g strict fuel at = \case
     NotStarted -> notStarted
     StartedTwice -> refused "started" "the run has started already" goOn
     OtherRun run ->
@@ -2432,7 +2660,7 @@ explain g fuel at = \case
                 <> tshow allowed
                 <> " at this Fuel, all spent"
             )
-            (atPlace (\place -> capFixes g place cap.atCap))
+            (atPlace (\place -> capFixes strict g place cap.atCap))
     StillOpen open ->
         refused
             ("leaving " <> atText at)
@@ -2890,7 +3118,7 @@ explain g fuel at = \case
         refused
             "the requirement groups"
             "a trivial diff at Low takes no group: house-rules reviews it alone and you judge every requirement"
-            ( atStep at reviewPlanDone (recordPlan [])
+            ( atStep g at reviewPlanDone (recordPlan [])
                 `commented` "with the switches it had"
             )
     NotAtFan ->
@@ -2910,7 +3138,7 @@ explain g fuel at = \case
                 "it is the run's started line: the log without it has no run"
                 (goOn `commented` "the run keeps its started line")
         Fold.BreaksAt later refusal ->
-            let broken = explain g fuel at refusal
+            let broken = explain g strict fuel at refusal
              in refused
                     ("the void of " <> tshow n)
                     ( "the log without it does not replay: line "
@@ -3034,6 +3262,7 @@ explain g fuel at = \case
         | (event, edge) <- shownEdges g place
         , fuelTakes fuel place.name event
         , event.outcome /= handedBackOutcome
+        , byHand strict event.outcome
         , recordable g place edge
         ]
     -- Past the flow, or where it records nothing, the run's next says what is left.
@@ -3149,6 +3378,7 @@ explain g fuel at = \case
     plan step records it, so a run elsewhere is moved there first. -}
     regroupFix live =
         atStep
+            g
             at
             reviewPlanDone
             ( recordPlan
@@ -3170,6 +3400,7 @@ explain g fuel at = \case
             ]
             ( pure
                 ( atStep
+                    g
                     at
                     triageDone
                     ( \event ->
@@ -3260,13 +3491,24 @@ explain g fuel at = \case
                     ("a successor for " <> reviewer one)
                     ("version " <> versionText v <> " spent its successors at the run's Fuel")
                     goOn
+            Work.OutOfAttempts one most ->
+                refused
+                    ("a worker for " <> reviewer one)
+                    ("it failed: it took its " <> tshow most <> " workers, the first included")
+                    goOn
             Work.NeverSent one v ->
                 refused
                     ("the hand-back of " <> reviewer one)
                     ("no worker of version " <> versionText v <> " was sent")
-                    ( "state reviewer spawned "
-                        <> slotText one
-                            `commented` "if its spawn went unrecorded"
+                    ( case strict of
+                        Lenient ->
+                            "state reviewer spawned "
+                                <> slotText one
+                                    `commented` "if its spawn went unrecorded"
+                        -- A strict run records a spawn by its hook alone.
+                        Strict ->
+                            goOn
+                                `commented` "the reviewer counts unsent: spawn the reviewer its SPAWN names"
                     )
             Work.EndedAlready one v ->
                 refused
@@ -3368,6 +3610,11 @@ explain g fuel at = \case
                 ("a successor for " <> slice one)
                 ("version " <> versionText v <> " spent its successors at the run's Fuel")
                 (replan one)
+        Work.OutOfAttempts one most ->
+            choose
+                ("a worker for " <> slice one)
+                ("it took its " <> tshow most <> " workers, the first included")
+                (replan one)
         Work.NeverSent one v ->
             refused
                 ("the hand-back of " <> slice one)
@@ -3387,18 +3634,26 @@ explain g fuel at = \case
                ]
 
 {- | The line that records this outcome of a review run's step, at that
-step, scoped as the run stands: a run elsewhere is moved there first.
+step, scoped as the run stands. A run one legal edge away, as a triage is
+from its plan (@triage.regroup@), takes that edge first. It never moves
+the run by @state override@: where no edge leads to the step, as from the
+hand-back to the triage, the line alone is printed and is refused there.
 -}
-atStep :: Node -> EventName -> (EventName -> Text) -> Text
-atStep at done line =
-    Text.intercalate
-        " && "
-        ([override (stateNameText event.step) | not (atStepOf done at)] <> [line event])
+atStep :: OpenGraph -> Node -> EventName -> (EventName -> Text) -> Text
+atStep g at done line = Text.intercalate " && " (maybeToList route <> [line event])
   where
     event = case at of
         At place -> qualifyEvent place.scope done
         Out -> done
         Exit -> done
+    route = case at of
+        At place
+            | not (atStepOf done at) ->
+                listToMaybe
+                    [recordFix e | (e, edge) <- outOf place g.edges, atStepOf done edge.to]
+        At _ -> Nothing
+        Out -> Nothing
+        Exit -> Nothing
 
 -- | The move to this state, outside the graph's edges.
 override :: Text -> Text
@@ -3556,6 +3811,9 @@ refusalCode =
         ReReviewLeft {} -> "re_review_left"
         ReviewersPastCap {} -> "reviewers_past_cap"
         ShardOutsidePlan -> "shard_outside_plan"
+        StrictHatch {} -> "strict_hatch"
+        UnreadyResearch {} -> "unready_research"
+        ResearchSpent {} -> "research_spent"
 
 {- | The code of a work graph's refusal: an edit of the plan's names the
 kind (@task_cycle@, @slice_cycle@), a worker's is alike for every kind.
@@ -3594,6 +3852,7 @@ spanCode noun = \case
     Work.VersionDone {} -> "version_done"
     Work.OutOfRetries {} -> "out_of_retries"
     Work.OutOfSuccessors {} -> "out_of_successors"
+    Work.OutOfAttempts {} -> "out_of_attempts"
     Work.NeverSent {} -> "never_sent"
     Work.EndedAlready {} -> "ended_already"
 
@@ -3640,6 +3899,7 @@ unknownEvent g state name = case Fold.forkingFlow g state.at of
             | (event, edge) <- shownEdges g place
             , fuelTakes (Fold.fuelOf state) place.name event
             , recordable g place edge
+            , byHand (strictness state.start) event.outcome
             ]
         Out -> []
         Exit -> []
@@ -3700,7 +3960,7 @@ retryOf retrying state task = case ( Task.lookupTask fan task
                 ( refused
                     ( tshow (Work.tries Task.kind fan task)
                         <> " tries (children and reopens), "
-                        <> retriesSpent (atFuel (Fold.fuelOf state) Task.kind.retries)
+                        <> retriesSpent (atFuel (Fold.fuelOf state) Task.kind.runsAs.retries)
                     )
                     -- A Stuck question with its retry spent is the user's ('Ask.OneRetry'): forwarded, never ruled here.
                     ( "state ask --kind Stuck --from "

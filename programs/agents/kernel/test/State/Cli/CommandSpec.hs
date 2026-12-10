@@ -131,6 +131,7 @@ import State.Run.RunGen (
     sha,
  )
 import State.Run.Stopgap (StopgapAt (..), stopgapKeyRule)
+import State.Run.Strictness (Strictness (..))
 import State.Run.Tier (Tier (Archive, Core, Useful))
 import State.Run.Tier qualified as Item
 import State.Run.Work qualified as Work
@@ -1279,7 +1280,13 @@ spec = describe "State.Cli.Command" $ do
         it
             "explains a void that breaks the replay by what breaks, fixing it by voiding the later line first"
             $ (\failure -> (failure.why, failure.fixes))
-                (explain g Balanced (runAt fueled).at (VoidBreaks 5 (BreaksAt 6 StartedTwice)))
+                ( explain
+                    g
+                    Lenient
+                    Balanced
+                    (runAt fueled).at
+                    (VoidBreaks 5 (BreaksAt 6 StartedTwice))
+                )
                 `shouldBe` ( "the log without it does not replay: line 6 refuses, started - the run has started already"
                            , pure
                                 "state void 6 \"<why>\" && state void 5 \"<why>\"  # the later line that needs it first"
@@ -1287,7 +1294,7 @@ spec = describe "State.Cli.Command" $ do
 
         it "refuses a void of the started line for good, the run going on" $
             (\failure -> (failure.why, failure.fixes))
-                (explain g Balanced (runAt fueled).at (VoidBreaks 0 StartGone))
+                (explain g Lenient Balanced (runAt fueled).at (VoidBreaks 0 StartGone))
                 `shouldBe` ( "it is the run's started line: the log without it has no run"
                            , pure "state next  # the run keeps its started line"
                            )
@@ -1296,6 +1303,7 @@ spec = describe "State.Cli.Command" $ do
             "fixes a question past the gather's questions by extending, or going back to the gather's pick"
             $ ( explain
                     g
+                    Lenient
                     Balanced
                     (runAt interviewing).at
                     (OutOfBudget (capOf "Interview questions") 30)
@@ -1303,12 +1311,19 @@ spec = describe "State.Cli.Command" $ do
                 `shouldBe` ("state record extend \"<why>\"" :| ["state record interview.asked"])
 
         it "fixes a researcher past the cap at the research state by extending" $
-            (explain g Balanced (runAt researching).at (OutOfBudget (capOf "Researchers") 5)).fixes
+            ( explain
+                g
+                Lenient
+                Balanced
+                (runAt researching).at
+                (OutOfBudget (capOf "Researchers") 5)
+            ).fixes
                 `shouldBe` ("state record extend \"<why>\"" :| ["state record gather/research.spawned"])
 
         it "fixes a plan round past the cap by stopping" $
             ( explain
                 g
+                Lenient
                 Balanced
                 (runAt (planned <> [stepTook ConfirmAdjusted])).at
                 (OutOfBudget (capOf "Plan rounds") 5)
@@ -1316,13 +1331,25 @@ spec = describe "State.Cli.Command" $ do
                 `shouldBe` pure "state stop rounds \"<why>\""
 
         it "fixes a question past the cap by extending, confirming or adjusting" $
-            (explain g Balanced (runAt planned).at (OutOfBudget (capOf "Questions") 10)).fixes
+            ( explain
+                g
+                Lenient
+                Balanced
+                (runAt planned).at
+                (OutOfBudget (capOf "Questions") 10)
+            ).fixes
                 `shouldBe` ( "state record extend \"<why>\""
                                 :| ["state record confirm.adjusted", "state record confirm.confirmed"]
                            )
 
         it "fixes a re-review past the cap by the loop's exit alone" $
-            (explain g Balanced (runAt picking).at (OutOfBudget (capOf "Re-reviews") 3)).fixes
+            ( explain
+                g
+                Lenient
+                Balanced
+                (runAt picking).at
+                (OutOfBudget (capOf "Re-reviews") 3)
+            ).fixes
                 `shouldBe` pure
                     "state record pick.final  # with --row, --verdict as it needs"
 
@@ -1330,6 +1357,7 @@ spec = describe "State.Cli.Command" $ do
             "fixes a breakdown refused while agents work by the in-place edit at its own fan-out"
             $ ( explain
                     g
+                    Lenient
                     Balanced
                     (At (Place [] (scopePath "a/b") (StateName "breakdown")))
                     (FanRefused (Task.WorkRefused (Work.Busy (TaskId "t1" :| []))))
@@ -1338,12 +1366,13 @@ spec = describe "State.Cli.Command" $ do
                     "state override a/b/engineers \"<why>\"  # then edit the breakdown in place: add, change, drop or park a task"
 
         it "explains an extend where no budget asks the user to go on" $
-            (explain g Balanced (runAt fueled).at NothingToExtend).fixes
+            (explain g Lenient Balanced (runAt fueled).at NothingToExtend).fixes
                 `shouldBe` pure "state next"
 
         it "fixes an event with no arrow by the events out of the step the Fuel takes" $
             [ ( explain
                     g
+                    Lenient
                     fuel
                     (runAt skipping).at
                     (NoEdge (runAt skipping).at (outcomeEvent (outcome (ReviewClean sha))))
@@ -1358,6 +1387,7 @@ spec = describe "State.Cli.Command" $ do
             "fixes an event with no arrow at the gather's pick by its picks, a researcher open or not: a hand-back is no pick"
             $ [ ( explain
                     g
+                    Lenient
                     Balanced
                     (runAt events).at
                     (NoEdge (runAt events).at (outcomeEvent (outcome (ReviewClean sha))))

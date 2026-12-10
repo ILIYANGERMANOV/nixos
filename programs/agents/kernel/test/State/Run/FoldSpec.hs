@@ -909,7 +909,7 @@ spec = describe "State.Run.Fold" $ do
             after reviewAgents (planted <> reviewed g1 <> reviewed g2)
                 `shouldBe` Right (Just (StateName "refactor"))
         it
-            "leaves the review agents' await once a reviewer's retries are spent, settled as dropped"
+            "leaves the review agents' await once a reviewer took its 4 workers, settled as dropped"
             $ let rejected times =
                     concat
                         ( replicate
@@ -920,9 +920,24 @@ spec = describe "State.Run.Fold" $ do
                                 (ReviewerHandedBack (Rejected (titled "no ## Coverage")) Nothing)
                             ]
                         )
-               in -- Max, the Fuel of a run that recorded none, retries a reviewer twice.
-                  map (after reviewAgents . ((planted <> reviewed g1) <>) . rejected) [2, 3]
+               in map (after reviewAgents . ((planted <> reviewed g1) <>) . rejected) [3, 4]
                     `shouldBe` [Right (Just (StateName "review_agents")), Right (Just (StateName "refactor"))]
+        it
+            "refuses a lead's 5th worker on a slot as it records it, though a replay of an old log takes it"
+            $ let failed =
+                    concat
+                        ( replicate
+                            4
+                            [ ReviewerMoved g2 ReviewerSent
+                            , ReviewerMoved g2 (ReviewerHandedBack (Told FailedWord) Nothing)
+                            ]
+                        )
+                  fifth = ReviewerMoved g2 ReviewerSent
+                  replayed events = replay (awaiting reviewAgents) (logOf (started :| planted <> events))
+               in ( isLeft . (`reviewerRefused` fifth) <$> replayed failed
+                  , atName <$> replayed (failed <> [fifth])
+                  )
+                    `shouldBe` (Right True, Right (Just (StateName "review_agents")))
         it
             "leaves the review agents' await at a real hand-back that replaces a closing message"
             $ let reviewer = AgentRole "reviewer"

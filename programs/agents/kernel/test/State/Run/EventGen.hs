@@ -1112,6 +1112,7 @@ templates =
     , outcome (ReviewPlanDone (Tiered (Code NotTrivial) noFacts) [])
     , outcome ReviewGroupDone
     , outcome (TriageDone Map.empty)
+    , outcome TriageRegroup
     , outcome (HandBackDone Nothing)
     , outcome (DescribeDone (Sha ""))
     , outcome (VisualDone (Sha ""))
@@ -1214,6 +1215,7 @@ likeIn = \case
                 <*> Gen.list (Range.linear 0 3) (Gen.nonEmpty (Range.linear 1 3) genRequirementId)
         ReviewGroupDone -> pure ReviewGroupDone
         TriageDone _ -> TriageDone <$> genVerdicts
+        TriageRegroup -> pure TriageRegroup
         HandBackDone _ -> HandBackDone <$> Gen.maybe genNonBlank
     ShipLayer -> \case
         DescribeDone _ -> DescribeDone <$> genSha

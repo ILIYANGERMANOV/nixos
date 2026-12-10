@@ -63,7 +63,7 @@ import State.Run.Work (
  )
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer (
-    Lifecycle (..),
+    Lifecycle (Done, Planned, Running),
     PastCap (..),
     Refusal (..),
     ReviewerWork,
@@ -235,23 +235,19 @@ spec = describe "State.Run.Work.Reviewer" $ do
 
     describe "the slots the await waits on" $ do
         let alone = planting [Placed (Locked Tests) api []]
-            endedTwice ending =
-                foldM
-                    ( \work () ->
-                        Work.sent Reviewer.kind Low (Slot tests api) (Revision 1) work
-                            >>= Work.ended Reviewer.kind (Slot tests api) (Revision 1) ending
-                    )
-                    alone
-                    [(), ()]
         it
-            "settles a slot whose retries are spent at the Fuel as dropped, and waits on one with a retry left"
-            $ ((,) <$> Reviewer.unsettled Low <*> Reviewer.unsettled Max)
-                <$> endedTwice Failed
-                `shouldBe` Right ([], [Slot tests api])
-        it "settles a slot whose successors are spent at the Fuel as dropped" $
-            ((,) <$> Reviewer.unsettled Low <*> Reviewer.unsettled Max)
-                <$> endedTwice HandedOver
-                `shouldBe` Right ([], [Slot tests api])
+            "settles a slot that took its 4 workers as dropped, and waits on one with a worker left"
+            $ map (fmap (Reviewer.unsettled Max) . endedTimes Low Failed alone) [4, 3]
+                `shouldBe` [Right [], Right [Slot tests api]]
+        it "counts a hand-over toward the slot's 4 workers, as a failure" $
+            map (fmap (Reviewer.unsettled Low) . endedTimes Low HandedOver alone) [4, 3]
+                `shouldBe` [Right [], Right [Slot tests api]]
+        it "waits on a slot whose 4th worker still runs" $
+            Reviewer.unsettled Low
+                <$> ( endedTimes Low Failed alone 3
+                        >>= Work.sent Reviewer.kind Low (Slot tests api) (Revision 1)
+                    )
+                `shouldBe` Right [Slot tests api]
         it "waits on a slot no worker was sent to, and settles one completed" $
             ( Reviewer.unsettled Low alone
             , Reviewer.unsettled Low
@@ -286,21 +282,13 @@ spec = describe "State.Run.Work.Reviewer" $ do
                                , Right [Slot tests seams]
                                )
 
-        it "frees the slots waiting on one whose retries are spent at the Fuel" $
+        it "frees the slots waiting on one that failed, and sends it no worker again" $
             let waiting =
                     planting
                         [Placed (Locked Tests) api [], Placed (Locked Tests) seams [Slot tests api]]
-                failedTwice =
-                    foldM
-                        ( \work () ->
-                            Work.sent Reviewer.kind Low (Slot tests api) (Revision 1) work
-                                >>= Work.ended Reviewer.kind (Slot tests api) (Revision 1) Failed
-                        )
-                        waiting
-                        [(), ()]
-                sendable fuel = map placedSlot . Reviewer.sendable fuel
-             in ((,) <$> sendable Low <*> sendable Max) <$> failedTwice
-                    `shouldBe` Right ([Slot tests seams], [Slot tests api])
+                sendable = map placedSlot . Reviewer.sendable Max
+             in map (fmap sendable . endedTimes Max Failed waiting) [4, 3]
+                    `shouldBe` [Right [Slot tests seams], Right [Slot tests api]]
 
         it "sends at most 24 at once, less those running" $
             let thirty = planted (groupsTo 30)
@@ -351,19 +339,50 @@ spec = describe "State.Run.Work.Reviewer" $ do
                            , ReviewerPlanted (wholeDiff (Grouped 4 (r 2 :| [r 3])))
                            ]
 
-    describe "a reviewer's lifecycle" $
+    describe "a reviewer's lifecycle" $ do
         it "is planned, running once a worker is sent, done once it completed" $
             let one = planted [Locked Tests]
                 sent = fromRight' (Work.sent Reviewer.kind Low testsSlot (Revision 1) one)
                 done = fromRight' (Work.ended Reviewer.kind testsSlot (Revision 1) Completed sent)
-             in ( map (`Reviewer.lifecycle` testsSlot) [one, sent, done]
+             in ( map (\work -> Reviewer.lifecycle Low work testsSlot) [one, sent, done]
                 , Work.settled Reviewer.kind done
-                , map (`Reviewer.reviewerLine` wholeDiff (Locked Tests)) [one, done]
+                , map
+                    (\work -> Reviewer.reviewerLine Low work (wholeDiff (Locked Tests)))
+                    [one, done]
                 )
                     `shouldBe` ( [Planned, Running, Done]
                                , True
                                , ["tests (locked): planned", "tests (locked): done"]
                                )
+        it "fails once its 4th worker ended with none completing it" $
+            let failing =
+                    scanl
+                        (\work op -> fromRight' (op work))
+                        (planted [Locked Tests])
+                        ( concat
+                            ( replicate
+                                4
+                                [ Reviewer.sent Low testsSlot
+                                , Reviewer.ended testsSlot NoHandback
+                                ]
+                            )
+                        )
+             in ( map (\work -> Reviewer.lifecycle Low work testsSlot) (drop 6 failing)
+                , Reviewer.reviewerLine Low (last failing) (wholeDiff (Locked Tests))
+                , Reviewer.sent Low testsSlot (last failing)
+                )
+                    `shouldBe` ( [Planned, Running, Reviewer.Failed]
+                               , "tests (locked): failed"
+                               , Left (SpanRefused (OutOfAttempts testsSlot 4))
+                               )
+
+    describe "a slot's attempts" $
+        it "counts a respawn while its worker runs as the slot's next attempt" $
+            length . (`Work.attemptsOf` testsSlot)
+                <$> ( Reviewer.sent Low testsSlot (planted [Locked Tests])
+                        >>= Reviewer.sent Low testsSlot
+                    )
+                `shouldBe` Right 2
 
     describe "over the run's log" $ do
         it "folds plants and drops into the run's reviewers" $
@@ -436,8 +455,11 @@ spec = describe "State.Run.Work.Reviewer" $ do
             cover 10 "a spawn taken" (isRight (spawn work))
             cover 5 "a hand-back taken" (isRight (spawn work >>= handback))
             sameWhereReached (spawn work) (spawn work >>= spawn)
-            sameWhereReached (spawn work) (spawn work >>= spanStart)
-            sameWhereReached (spawn work) (spanStart work >>= spawn)
+            {- The lead's record after a span holds. Each span is a worker of its
+            own, so a span after the lead's record is not checked: the lead
+            records a spawn only when its hook missed it. The fold skips a span
+            on a slot the plan lacks, which the lead's record refuses. -}
+            sameWhereReached (spawn work >> spanStart work) (spanStart work >>= spawn)
             sameWhereReached
                 (spawn work >>= handback)
                 (spawn work >>= handback >>= handback)
@@ -481,6 +503,46 @@ spec = describe "State.Run.Work.Reviewer" $ do
             cover 10 "a regroup" (any regroup ops)
             lockedKept trail
 
+    it
+        "law: a slot takes at most 4 workers, its count never drops, and once failed it stays failed"
+        . hedgehog
+        $ do
+            fuel <- forAll Gen.enumBounded
+            ops <- forAll (Gen.list (Range.linear 10 80) genAttemptOp)
+            let trail =
+                    scanl
+                        (\work (n, op) -> fromRight work (operated fuel n op work))
+                        (planted [Locked Tests, group 1 [1]])
+                        (zip [1 ..] ops)
+                pairs = zip trail (drop 1 trail)
+                attempts work slot = length (Work.attemptsOf work slot)
+                failedIn work slot = Reviewer.lifecycle fuel work slot == Reviewer.Failed
+                twoSlots = [testsSlot, g1]
+            cover
+                10
+                "a slot took 4 workers"
+                (any (\slot -> attempts (last trail) slot == 4) twoSlots)
+            cover 5 "a slot failed" (any (failedIn (last trail)) twoSlots)
+            cover 5 "a respawn while a worker runs" (any respawnsRunning (zip trail ops))
+            ( [ (slot, attempts work slot)
+                | work <- trail
+                , slot <- twoSlots
+                , attempts work slot > 4
+                ]
+                , [ slot
+                  | (before, after) <- pairs
+                  , slot <- twoSlots
+                  , attempts after slot < attempts before slot
+                  ]
+                , [ slot
+                  | (before, after) <- pairs
+                  , slot <- twoSlots
+                  , failedIn before slot
+                  , not (failedIn after slot)
+                  ]
+                )
+                === ([], [], [])
+
 -- | Two works alike, where both are reached.
 sameWhereReached ::
     Either Reviewer.Refusal ReviewerWork ->
@@ -513,6 +575,12 @@ data Op
     | Send Slot
     | End Slot Ending
     | Halt Slot
+    | -- | A worker's span started on the slot: its hook's record.
+      Start Slot
+    | -- | A worker's span ended so: its hook's record.
+      Stop Slot SpanEnding
+    | -- | The lead's session started afresh.
+      Restart
     deriving stock (Show)
 
 -- | An op on a few slots, so plants wait on slots planted before, and ops meet them.
@@ -537,6 +605,43 @@ genOp =
             (Range.linear 1 3)
             (requirementId <$> Gen.integral (Range.linear 1 5))
 
+{- | An op on a worker of the tests lane's or group 1's slot on the whole
+diff, by its hook or the lead: a start or a respawn, a hand-back, a failure,
+a stop or a restart.
+-}
+genAttemptOp :: Gen Op
+genAttemptOp =
+    Gen.frequency
+        [ (4, Start <$> genId)
+        , (1, Send <$> genId)
+        , (3, Stop <$> genId <*> genSpanEnding)
+        , (1, End <$> genId <*> Gen.element [Completed, Failed, HandedOver, Halted])
+        , (1, Halt <$> genId)
+        , (1, pure Restart)
+        ]
+  where
+    genId = Gen.element [testsSlot, g1]
+    -- A hand-back mostly not READY, so a slot spends its workers.
+    genSpanEnding =
+        Gen.frequency
+            [ (1, (`WithHandback` "") . Told <$> Gen.enumBounded)
+            , (2, pure NoHandback)
+            , (1, pure (FinalMessage "done"))
+            ]
+
+-- | Whether the op starts a worker on a slot whose worker runs.
+respawnsRunning :: (ReviewerWork, Op) -> Bool
+respawnsRunning = \case
+    (work, Start slot) -> Work.spanning work slot
+    (_, Plant _) -> False
+    (_, Drop _) -> False
+    (_, Regroup _) -> False
+    (_, Send _) -> False
+    (_, End _ _) -> False
+    (_, Halt _) -> False
+    (_, Stop _ _) -> False
+    (_, Restart) -> False
+
 -- | The op on the reviewers at seq @n@: a regroup's events folded in order, refused whole if one is.
 operated ::
     Fuel -> Natural -> Op -> ReviewerWork -> Either Reviewer.Refusal ReviewerWork
@@ -553,6 +658,9 @@ operated fuel n op work = case op of
     Halt reviewer ->
         spanned
             (either (Left . SpanGraph) Right (Work.halt Reviewer.kind reviewer work))
+    Start reviewer -> Reviewer.sent fuel reviewer work
+    Stop reviewer ending -> Reviewer.ended reviewer ending work
+    Restart -> Right (Work.restarted work)
   where
     spanned = either (Left . SpanRefused) Right
     eventOf now = \case
@@ -569,6 +677,9 @@ lockedDrop = \case
     Send _ -> False
     End _ _ -> False
     Halt _ -> False
+    Start _ -> False
+    Stop _ _ -> False
+    Restart -> False
 
 regroup :: Op -> Bool
 regroup = \case
@@ -578,6 +689,9 @@ regroup = \case
     Send _ -> False
     End _ _ -> False
     Halt _ -> False
+    Start _ -> False
+    Stop _ _ -> False
+    Restart -> False
 
 -- | The reviewers planted in order on the whole diff, from an empty plan.
 planted :: [Reviewer] -> ReviewerWork
@@ -589,6 +703,18 @@ planting =
     fromRight'
         . foldM (\work (n, placed) -> Reviewer.planted n placed work) Work.empty
         . zip [1 ..]
+
+-- | The work after this many workers on the tests lane's slot on @api@, each sent at version 1 and ended so.
+endedTimes ::
+    Fuel -> Ending -> ReviewerWork -> Int -> Either (SpanRefusal Slot) ReviewerWork
+endedTimes fuel ending work times =
+    foldM
+        ( \before () ->
+            Work.sent Reviewer.kind fuel (Slot tests api) (Revision 1) before
+                >>= Work.ended Reviewer.kind (Slot tests api) (Revision 1) ending
+        )
+        work
+        (replicate times ())
 
 -- | Groups 1 to @n@, each of one requirement.
 groupsTo :: Natural -> [Reviewer]

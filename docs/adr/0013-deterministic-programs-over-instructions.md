@@ -53,3 +53,5 @@ exists.
 ## History
 
 - #319, #324, #326: `ctx diff` and this rule.
+- #805: a strict review run limits the lead on purpose
+  ([ADR 0026](0026-strict-review-runs.md)).

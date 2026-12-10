@@ -81,6 +81,7 @@ import State.Flow.Combinator (choice, choiceLoop, nameOf, parallel, upTo)
 import State.Flow.Triage (Sing (..), TriageStep (..))
 import State.FlowName (FlowName (EngineerFlow))
 import State.Role (RoleDef (..), SomeFlow (..), roles)
+import State.Run.Work qualified as Work
 import State.Step.Build (BuildStep (..), Sing (..))
 import State.Step.Catalog (termSkips)
 import State.Step.Fuel (FuelStep, Sing (Fuel, Skip))
@@ -350,7 +351,7 @@ spec = describe "laws" $ do
 
         it
             "allows each level at least the work graph's caps of the level below, in every kind"
-            $ [name | (name, limit) <- workCaps, not (monotone (<=) limit)] `shouldBe` []
+            $ [cap.name | cap <- workCaps, not (monotone (<=) cap.limit)] `shouldBe` []
 
         -- Keep: Fuel skips only what may go; the kept steps run at every level.
         it "never lets a Fuel level skip a kept step, in every role's flow" $

@@ -102,6 +102,7 @@ gather =
         gatherName
         Research
         gatherResearchers
+        Extend
         (#interview :-> Capped questionLimit Extend (Step Interview) :& End)
   where
     -- The questions the user is asked in an interview, by Fuel.
@@ -126,6 +127,7 @@ derisk :: Flow DeriskS 'Ctx 'Nothing 'Ctx
 derisk =
     risk
         deriskName
+        Extend
         ( #interview
             :-> Capped (halved 5 planQuestions) Extend (Step DeriskInterview)
             :& End
@@ -140,7 +142,7 @@ type DeriskS = RiskS '[ '("interview", 'Ctx)] '[CappedS (DoS DeriskInterview)]
 {- | The pre-mortem named @name@: assume the work failed and ask why. Its
 first spawn is a skeptic, then researchers for the facts it opens, then the
 other actions. Its researcher cap is half the gathering's ('halved'), so it
-cannot drift from its source.
+cannot drift from its source; at that cap it acts as @atCap@ says.
 -}
 risk ::
     ( Summands ('("enough", 'Ctx) ': '("research", 'Ctx) ': ss)
@@ -151,6 +153,7 @@ risk ::
     , Typeable ss
     ) =>
     Name ->
+    AtCap ->
     Branches bs ss 'Nothing 'Ctx ->
     Flow (RiskS ss bs) 'Ctx 'Nothing 'Ctx
 risk name = researchLoop name DeriskResearch (halved 1 gatherResearchers)
@@ -171,9 +174,14 @@ reviewRun =
     Handle PickHandler $
         Do Fuel
             :> reviewGather
-            :> Do ReviewPlanS
-            :> parallel reviewers (Do ReviewGroup)
-            :> Do TriageS
+            :> Loop
+                "regroup"
+                ( Do ReviewPlanS
+                    :> parallel reviewers (Do ReviewGroup)
+                    -- Stop, not Refuse: at the cap a stale plan's triage.done
+                    -- is refused too, so refusing the regroup is a dead end.
+                    :> Capped (upToByFuel 1 2 3) Stop (Step TriageS)
+                )
             :> Do HandBack
   where
     -- The run's reviewers: the await waits on them too ('Fan.awaitedNamed').
@@ -184,9 +192,11 @@ type ReviewRunS =
         PickE
         ( DoS Fuel
             :>> ReviewGatherS
-            :>> DoS ReviewPlanS
-            :>> ParallelS (DoS ReviewGroup)
-            :>> DoS TriageS
+            :>> LoopS
+                    ( DoS ReviewPlanS
+                        :>> ParallelS (DoS ReviewGroup)
+                        :>> CappedS (DoS TriageS)
+                    )
             :>> DoS HandBack
         )
 
@@ -195,13 +205,15 @@ every source the shell reads; researchers then read the code around the
 change, and a pre-mortem asks how the change could fail. Each loop's notes
 log its researchers' hand-backs as a source ("State.Run.Fold"'s
 'State.Run.Fold.gatheredBy'), and the pre-mortem's end the gather: every
-kind of source logged. Both loops' caps are half the engineer's gathering.
+kind of source logged. Both loops' caps are half the engineer's gathering,
+and at a cap the run stops: a review asks no user to extend, as a headless
+one has none to ask.
 -}
 reviewGather :: Flow ReviewGatherS 'Ctx 'Nothing 'Ctx
 reviewGather =
     Do GatherSources
-        :> researchLoop contextLoop Research (halved 1 gatherResearchers) End
-        :> risk riskLoop End
+        :> researchLoop contextLoop Research (halved 1 gatherResearchers) Stop End
+        :> risk riskLoop Stop End
 
 type ReviewGatherS =
     DoS GatherSources :>> ResearchLoopS Research '[] '[] :>> RiskS '[] '[]
@@ -234,6 +246,7 @@ discuss name actions =
         name
         Research
         designResearcherLimit
+        Extend
         (#discuss :-> Capped designQuestionLimit Extend (Step Discuss) :& actions)
   where
     -- The researchers a design spawns, by Fuel: the architect's discussion.
@@ -246,8 +259,8 @@ type DiscussS ss bs =
     ResearchLoopS Research ('("discuss", 'Ctx) ': ss) (CappedS (DoS Discuss) ': bs)
 
 {- | A 'choiceLoop' named @name@ whose first action, @research@, spawns
-researchers by the step @r@ up to the cap and whose @enough@ merges their
-notes, both in its scope, then the other actions. The name is the pick's
+researchers by the step @r@ up to the cap, where @atCap@ acts, and whose
+@enough@ merges their notes, both in its scope, then the other actions. The name is the pick's
 state and the researchers' scope; @r@ names the prose and the meter.
 -}
 researchLoop ::
@@ -263,13 +276,15 @@ researchLoop ::
     Name ->
     Sing (r :: GatherStep) ->
     PerFuel Limit ->
+    AtCap ->
     Branches bs ss 'Nothing 'Ctx ->
     Flow (ResearchLoopS r ss bs) 'Ctx 'Nothing 'Ctx
-researchLoop name research cap actions = choiceLoop name merged (#research :-> researchersOf :& actions)
+researchLoop name research cap atCap actions =
+    choiceLoop name merged (#research :-> researchersOf :& actions)
   where
     -- Researchers up to the cap: each spawn starts a child of the group. In
     -- the choice's scope, as one flow may hold two choices that research.
-    researchersOf = Scope name (Capped cap Extend (ForkOf researchers research))
+    researchersOf = Scope name (Capped cap atCap (ForkOf researchers research))
     -- Every researcher's hand-back, awaited, then merged into the notes: a choice's @enough@.
     merged = Scope name (Await researchers :> Do Notes)
     -- The researchers a choice spawns, each handing back its facts: the group's state is its 'Await'.

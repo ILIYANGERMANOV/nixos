@@ -11,6 +11,7 @@ module State.Step.ReviewRun (
     Outcome (..),
     contextLoop,
     riskLoop,
+    researchLoops,
     loopSource,
 ) where
 
@@ -20,6 +21,7 @@ import Data.Bool (bool)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Map.Strict (Map)
 import State.Category.Flow (Name)
+import State.Category.Meter (Meter (..), Spend (..))
 import State.Category.Step
 import State.Category.Ty (TyOf (..))
 import State.Requirement.Id (RequirementId)
@@ -54,7 +56,7 @@ instance StepSet ReviewRunStep where
     type Sig GatherSources = '( 'Ctx, 'Nothing, 'Ctx)
     type Sig ReviewPlanS = '( 'Ctx, 'Nothing, 'List 'Diff)
     type Sig ReviewGroup = '( 'Diff, 'Nothing, 'Findings)
-    type Sig TriageS = '( 'List 'Findings, 'Nothing, 'Findings)
+    type Sig TriageS = '( 'List 'Findings, 'Just 'Findings, 'Ctx)
     type Sig HandBack = '( 'Findings, 'Nothing, 'Findings)
 
     data Sing s where
@@ -82,7 +84,9 @@ instance StepSet ReviewRunStep where
         write, and a verdict per live requirement. The judgement's rows are
         the log's kept findings ('State.Run.Fold.picksFrom').
         -}
-        TriageDone :: Map VerdictKey Judgement -> Outcome TriageS 'Continued
+        TriageDone :: Map VerdictKey Judgement -> Outcome TriageS 'Exited
+        -- \| Back to the plan: the groups no longer partition the live requirements.
+        TriageRegroup :: Outcome TriageS 'Continued
         -- \| The hand-back, with the lead's assessment the posted review shows, when given.
         HandBackDone :: Maybe NonBlank -> Outcome HandBack 'Continued
 
@@ -115,7 +119,7 @@ instance StepSet ReviewRunStep where
         GatherSources -> Continues (OutcomeName "done")
         ReviewPlanS -> Continues (OutcomeName "done")
         ReviewGroup -> ChildDone (OutcomeName "done")
-        TriageS -> Continues (OutcomeName "done")
+        TriageS -> ExitsOr (OutcomeName "done") (OutcomeName "regroup")
         HandBack -> Continues (OutcomeName "done")
 
     pack = \case
@@ -123,6 +127,7 @@ instance StepSet ReviewRunStep where
         o@(ReviewPlanDone _ _) -> packed ReviewPlanS o
         o@ReviewGroupDone -> packed ReviewGroup o
         o@(TriageDone _) -> packed TriageS o
+        o@TriageRegroup -> packed TriageS o
         o@(HandBackDone _) -> packed HandBack o
 
     encodeOutcome = \case
@@ -136,6 +141,7 @@ instance StepSet ReviewRunStep where
                 <> "groups" .= map requirementGroupData groups
         ReviewGroupDone -> mempty
         TriageDone verdicts -> verdictsData verdicts
+        TriageRegroup -> mempty
         HandBackDone assessment -> foldMap (("assessment" .=) . nonBlankText) assessment
 
     decoders =
@@ -143,6 +149,7 @@ instance StepSet ReviewRunStep where
         , Decoder ReviewPlanS reviewPlanOf
         , Decoder ReviewGroup (const (pure ReviewGroupDone))
         , Decoder TriageS (fmap TriageDone . verdictsOf)
+        , Decoder TriageS (const (pure TriageRegroup))
         , Decoder HandBack handBackOf
         ]
 
@@ -189,12 +196,24 @@ its researchers' hand-backs become its @risk@, and its notes end the gather.
 riskLoop :: Name
 riskLoop = "risk"
 
+-- | The research loops of a review's gather, in the order it runs them.
+researchLoops :: [Name]
+researchLoops = [contextLoop, riskLoop]
+
 -- | The source a loop of a review's gather writes from its researchers' hand-backs.
 loopSource :: Name -> Maybe BodyKind
 loopSource loop
     | loop == contextLoop = Just CodeContext
     | loop == riskLoop = Just Risk
     | otherwise = Nothing
+
+-- | A regroup: each @triage.regroup@ spends one.
+instance Meter TriageS where
+    meterName TriageS = "Regroups"
+    spends TriageS = \case
+        Ends _ TriageRegroup -> 1
+        Ends _ (TriageDone _) -> 0
+        Asks -> 0
 
 deriving stock instance Show (Sing (s :: ReviewRunStep))
 deriving stock instance Show (Outcome (s :: ReviewRunStep) l)

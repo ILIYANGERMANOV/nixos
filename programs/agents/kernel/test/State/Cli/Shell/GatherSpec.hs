@@ -15,15 +15,14 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Text.Encoding (encodeUtf8)
 import Effects.Ctx (CtxDiff (..))
 import State.Category.Graph (Node (At), OpenGraph (..), graph)
 import State.Cli.Shell qualified as Shell
-import State.Cli.Shell.World (World (..), headOf, inWorld, newWorld)
+import State.Cli.Shell.World (World (..), headOf, inWorld, newWorld, onGitHub)
 import State.Cli.Shell.World qualified as World
 import State.Flow.Block qualified as Block
 import State.Review.Finding (Finding (..), findingIdText)
-import State.Review.Gather (DiffFolder (..), gatherQuery, similarPrsQuery)
+import State.Review.Gather (similarPrsQuery)
 import State.Review.Log qualified as Log
 import State.Run.Event (
     Branch (..),
@@ -35,7 +34,7 @@ import State.Run.Event (
  )
 import State.Run.EventGen (logOf, start, started)
 import State.Run.Fold (RunState (..), replay)
-import State.Step.Artifact (PrAddress (..), ReviewTarget (..), parseRepo)
+import State.Step.Artifact (ReviewTarget (..), parseRepo)
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
 
 spec :: Spec
@@ -69,7 +68,9 @@ spec = describe "State.Cli.Shell gather" $ do
                 _ -> False
     it "logs a diff with no PR's three PR sources empty, and asks GitHub nothing" $ do
         world <- newWorld
-        modifyIORef' world (\w -> w {ctxDiffs = [((Branch "main", headOf 0), diff)]})
+        modifyIORef'
+            world
+            (\w -> w {ctxDiffs = [((Branch "main", headOf 0), World.prDiff)]})
         gathered <-
             inWorld world (Shell.gatherSources (atGather (ReviewsFrom (Branch "main"))))
         fmap sourcesOf gathered
@@ -105,23 +106,17 @@ spec = describe "State.Cli.Shell gather" $ do
             World.addRequirements world
             fuel <- ran ["record", "fuel.set", "balanced"]
             gathered <- ran ["next"]
-            planned <-
-                traverse
-                    (ran . ("record" :))
-                    [ ["context.enough"]
-                    , ["context/notes.done"]
-                    , ["risk.enough"]
-                    , ["risk/notes.done"]
-                    , ["review_plan.done", "code", "R1,R2"]
-                    ]
+            researched <- World.researchedLoops world
+            plannedReview <- ran ["record", "review_plan.done", "code", "R1,R2"]
+            let planned = researched <> [plannedReview]
             tasks <- ran ["tasks"]
-            for_ (World.plantedReviewers tasks) $ \reviewer -> do
-                _ <- ran ["reviewer", "spawned", reviewer]
-                World.succeeded
-                    =<< World.stateIn
-                        world
-                        (encodeUtf8 (World.cleanHandback tasks reviewer))
-                        ["handback", World.reviewerRole reviewer, "--reviewer", reviewer]
+            -- Each reviewer's spawn and hand-back recorded by its hook, as a strict run takes them.
+            for_ (zip [0 :: Int ..] (World.plantedReviewers tasks)) $ \(n, reviewer) ->
+                World.reviewerHandsBack
+                    world
+                    ("a" <> Text.pack (show n))
+                    reviewer
+                    (World.cleanHandback tasks reviewer)
             -- The earlier round's finding the gather read is decided, or the triage is refused.
             judged <-
                 ran
@@ -217,7 +212,8 @@ atGather target = Shell.AtGather target mempty
 
 -- | GitHub's reply holding our round 1 summary, its one bullet a finding.
 withEarlier :: World -> World
-withEarlier w = w {graphql = [(query, replyWith [summary]) | (query, _) <- w.graphql]}
+withEarlier w =
+    w {graphql = [(query, World.prReplyWith [summary]) | (query, _) <- w.graphql]}
   where
     summary =
         object
@@ -231,36 +227,15 @@ withEarlier w = w {graphql = [(query, replyWith [summary]) | (query, _) <- w.gra
             ]
 
 pr :: Url
-pr = Url "https://github.com/o/r/pull/1"
+pr = Url World.prUrl
 
-hexBase, hexHead :: Text
-hexBase = Text.replicate 40 "a"
-hexHead = Text.replicate 40 "b"
-
-base, head' :: Sha
-base = Sha hexBase
-head' = Sha hexHead
-
--- | GitHub holding the PR, origin both its commits, and ctx their diff.
-onGitHub :: World -> World
-onGitHub w =
-    w
-        { graphql = [(gatherQuery (PrAddress repo 1), reply)]
-        , origin = Just "https://github.com/o/r"
-        , originShas = [base]
-        , originPulls = [(1, head')]
-        , ctxDiffs = [((Branch hexBase, head'), diff)]
-        }
-  where
-    repo = fromMaybe (error "a repo") (parseRepo "o/r")
-
-{- | GitHub giving the Gather reply partial: an execution error at this path,
+{- | GitHub giving each reply partial: an execution error at this path,
 as when the token may not read what sits there.
 -}
 refusing :: [Text] -> World -> World
-refusing path w = w {graphql = [(query, partial) | (query, _) <- w.graphql]}
+refusing path w = w {graphql = [(query, partial reply) | (query, reply) <- w.graphql]}
   where
-    partial = case reply of
+    partial = \case
         Object o ->
             Object
                 ( KeyMap.insert
@@ -282,7 +257,9 @@ withSimilar :: World -> World
 withSimilar w =
     w
         { ctxDiffs =
-            [((Branch hexBase, head'), diff {similar = hexEarlier <> " Add a limiter\n"})]
+            [ (pair, diff {similar = hexEarlier <> " Add a limiter\n"})
+            | (pair, diff) <- w.ctxDiffs
+            ]
         , graphql =
             w.graphql
                 <> [(similarPrsQuery repo (Sha hexEarlier :| []), similarReply)]
@@ -326,38 +303,6 @@ withSimilar w =
             ]
     page :: [Value] -> Value
     page nodes = object ["totalCount" .= length nodes, "nodes" .= nodes]
-
--- | ctx's folder for a diff of no file, under one rule file, with no earlier commit.
-diff :: CtxDiff
-diff = CtxDiff (DiffFolder "" "" "" "") "CLAUDE.md\n" ""
-
--- | GitHub's Gather reply: the PR's body and refs, no issue, review or thread.
-reply :: Value
-reply = replyWith []
-
--- | 'reply', with these reviews.
-replyWith :: [Value] -> Value
-replyWith reviews =
-    object
-        [ "data"
-            .= object
-                [ "repository"
-                    .= object
-                        [ "pullRequest"
-                            .= object
-                                [ "body" .= ("Fixes the parser." :: Text)
-                                , "baseRefOid" .= hexBase
-                                , "headRefOid" .= hexHead
-                                , "comments" .= none
-                                , "closingIssuesReferences" .= none
-                                , "reviews" .= object ["totalCount" .= length reviews, "nodes" .= reviews]
-                                , "reviewThreads" .= none
-                                ]
-                        ]
-                ]
-        ]
-  where
-    none = object ["totalCount" .= (0 :: Int), "nodes" .= ([] :: [Value])]
 
 -- | Each gathered source's kind and body, in order: a diff index shows none.
 sourcesOf :: [Event] -> [(Text, Text)]

@@ -98,7 +98,7 @@ Loop `state next`, do what it says and record the outcome, until `DONE` or
 | review_plan | you | done: review_group |
 | review_group | reviewer | each_done: review_agents; spawned: review_group |
 | review_agents | await | done: triage; handed_back: review_agents |
-| triage | you | done: handback |
+| triage | you | done: handback; regroup: review_plan |
 | handback | you | done: end |
 
 `state next` takes gather itself. `review_plan.done` lands at
@@ -107,7 +107,9 @@ review_group says.
 
 The `context` and `risk` loops research what a decision still needs,
 within your Researchers and Derisk researchers rows: `enough` when nothing
-is open.
+is open. At a row's cap, or once 3 respawns of researchers or skeptics
+handed back no facts, `state next` offers `state stop rounds <why>`: the
+run stops.
 
 **Without a run.** With no `state init` line, `--fixes` included, you run
 no run. A `--fixes` prompt is a re-review, below. Otherwise run gather,
@@ -389,9 +391,9 @@ once. A slot is one reviewer on one shard.
 |---|---|---|---|
 | Researchers | 1 for all | up to 5 | one per group |
 | Derisk researchers | the skeptic alone | up to 5 | half the open groups |
+| Regroups | up to 1 | up to 2 | up to 3 |
 | Reviewers per plan | up to 8 | up to 24 | up to 80 |
-| Retries per reviewer | up to 1 | up to 1 | up to 2 |
-| Successors per reviewer | up to 1 | up to 2 | up to 3 |
+| Attempts per reviewer | 4 attempts (1 + 3 respawns) | 4 attempts (1 + 3 respawns) | 4 attempts (1 + 3 respawns) |
 | Reviewers in flight | up to 24 | up to 24 | up to 24 |
 | Files per shard | up to 12 | up to 12 | up to 12 |
 | Requirement groups | up to 1 | up to 4 | all |

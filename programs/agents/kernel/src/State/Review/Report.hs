@@ -142,7 +142,7 @@ reviewReport pr state =
                         state.review
   where
     standing slot
-        | slot `elem` Reviewer.failed (fuelOf state) state.reviewers = Log.LiveFailed
+        | Reviewer.failed (fuelOf state) state.reviewers slot = Log.LiveFailed
         | slot `elem` Reviewer.unsettled (fuelOf state) state.reviewers =
             Log.LiveUnsettled
         | otherwise = Log.LiveSettled

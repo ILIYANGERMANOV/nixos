@@ -246,11 +246,15 @@ spawnRows = \case
             ]
 
 -- | A work kind's caps, each a row: one alike at every level too, such as its nodes in flight.
-capRows :: [(Text, PerFuel Natural)] -> [FuelRow]
-capRows caps =
-    [ FuelRow name (fmap (("up to " <>) . tshow) limit)
-    | (name, limit) <- caps
-    ]
+capRows :: [Work.Cap] -> [FuelRow]
+capRows caps = [FuelRow cap.name (fmap (capCell cap.bounds) cap.limit) | cap <- caps]
+
+-- | A cap's cell: @up to 3@, or a node's workers in all, @4 attempts (1 + 3 respawns)@.
+capCell :: Work.Bounds -> Natural -> Text
+capCell bounds limit = case bounds of
+    Work.UpTo -> "up to " <> tshow limit
+    Work.Attempts ->
+        tshow limit <> " attempts (1 + " <> tshow (toInteger limit - 1) <> " respawns)"
 
 -- | The optional blocks of the flow, with the levels that skip each.
 flowSkips :: FlowName -> [(Name, PerFuel SkipWhen)]
@@ -264,7 +268,7 @@ varies values = length (nub (toList values)) > 1
 {- | Every work kind's caps per Fuel, each named as its row: the engineer's
 slices, a review's reviewers, then the 10x's tasks.
 -}
-workCaps :: [(Text, PerFuel Natural)]
+workCaps :: [Work.Cap]
 workCaps =
     Work.spanCaps Slice.kind <> Work.spanCaps Reviewer.kind <> Work.caps Task.kind
 

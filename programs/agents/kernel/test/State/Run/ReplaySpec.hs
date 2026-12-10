@@ -31,6 +31,7 @@ import Data.Text.Encoding (decodeUtf8)
 import Data.Text.IO qualified as Text
 import Effects.Log (Logged (..), loggedUntil, shipped)
 import Effects.Store.Projected (inserted)
+import State.Category.Fuel (Fuel (Max))
 import State.Category.Graph (Node (Out), OpenGraph)
 import State.Category.Step (eventText)
 import State.Cli.Packet (utf8Bytes)
@@ -61,6 +62,8 @@ import State.Run.Fold (
     unvoided,
  )
 import State.Run.RunGen (architectGraph, g, loadSteps, reviewGraph, tenXGraph)
+import State.Run.Work qualified as Work
+import State.Run.Work.Reviewer qualified as Reviewer
 import State.Step.Artifact (Url (..))
 import State.Step.Review (Outcome (PickFinal))
 import State.Step.Ship (Outcome (GapsDone))
@@ -162,6 +165,37 @@ spec = describe "an in-flight log, as stored" $ do
                         ]
                     )
                 )
+    {- A review run at Max under the caps before a reviewer's 4 workers in
+    all: 5 workers on its group's slot, 3 handed over and 2 failed, written
+    by hand in the dump's shape.
+    -}
+    fiveSpans <- runIO (stored "review-five-spans")
+    it
+        "replays a slot's 5th worker past today's cap: the slot failed at 4, sent no more"
+        $ ( \state ->
+                ( [ ( length (Work.attemptsOf state.reviewers slot)
+                    , Reviewer.lifecycle Max state.reviewers slot
+                    )
+                  | slot <- Reviewer.liveSlots state.reviewers
+                  ]
+                , Reviewer.sendable Max state.reviewers
+                )
+          )
+            <$> replay reviewGraph (logOf fiveSpans)
+            `shouldBe` Right ([(4, Reviewer.Failed)], [])
+    -- The same run's first 4 workers, its 5th recorded by the lead as a hook missed it.
+    fiveSent <- runIO (stored "review-five-sent")
+    it
+        "replays a slot's 5th worker the lead recorded past today's cap: the slot failed at 4"
+        $ ( \state ->
+                [ ( length (Work.attemptsOf state.reviewers slot)
+                  , Reviewer.lifecycle Max state.reviewers slot
+                  )
+                | slot <- Reviewer.liveSlots state.reviewers
+                ]
+          )
+            <$> replay reviewGraph (logOf fiveSent)
+            `shouldBe` Right [(4, Reviewer.Failed)]
     it "prints for each pinned run an advice no lint rule flags" $
         [ violation
         | (graph, rows) <-

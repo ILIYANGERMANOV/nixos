@@ -15,7 +15,7 @@ import Data.Aeson (Value (..), decodeStrictText)
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString (ByteString)
 import Data.Foldable (for_)
-import Data.IORef (IORef)
+import Data.IORef (IORef, modifyIORef')
 import Data.List (sort)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -529,9 +529,25 @@ goingOn =
                 ]
         )
     ,
-        ( "shard_reviewed"
+        ( "strict_hatch"
         , \code world -> do
             _ <- startedIn world ["--flow", "review", "--pr", prUrl]
+            fixedAfter world code ["override", "review_plan", "the sources are gathered"]
+        )
+    ,
+        ( "unready_research"
+        , \code world -> do
+            modifyIORef' world onGitHub
+            _ <- startedIn world ["--flow", "review", "--pr", prUrl]
+            for_
+                [["record", "fuel.set", "balanced"], ["next"], ["record", "context.research"]]
+                (succeeded <=< state world)
+            fixedAfter world code ["record", "context.enough"]
+        )
+    ,
+        ( "shard_reviewed"
+        , \code world -> do
+            _ <- startedIn world lenientReview
             _ <-
                 succeeded
                     =<< state world ["override", "review_plan", "the sources are gathered"]
@@ -744,19 +760,12 @@ goingOn =
             fixedAfter world code ["reviewer", "spawned", "G1"]
         )
     ,
-        ( "out_of_retries"
+        ( "out_of_attempts"
         , \code world -> do
-            -- Balanced allows a reviewer's version one retry.
+            -- A reviewer takes 4 workers in all, however each ended.
             grouped world
             reviewerEnded world 2 "FAILED\nIt broke.\n"
-            fixedAfter world code ["reviewer", "spawned", "G1"]
-        )
-    ,
-        ( "out_of_successors"
-        , \code world -> do
-            -- Balanced allows a reviewer's version two successors.
-            grouped world
-            reviewerEnded world 3 "AWAIT ci\nWaiting.\n"
+            reviewerEnded world 2 "AWAIT ci\nWaiting.\n"
             fixedAfter world code ["reviewer", "spawned", "G1"]
         )
     ,
@@ -810,6 +819,14 @@ neverReached =
         , "only a child's own init logs its spawn, under the fresh id it just made"
         )
     , ("unsettled", "nothing builds it: Work.leave, its only maker, no step calls")
+    ,
+        ( "out_of_retries"
+        , "a reviewer's workers are capped in all (out_of_attempts), and a slice's fix re-plans it"
+        )
+    ,
+        ( "out_of_successors"
+        , "a reviewer's workers are capped in all (out_of_attempts), and a slice's fix re-plans it"
+        )
     ,
         ( "reviewer_exists"
         , "the kernel plants reviewers: a lane's is kept, a group's numbered past every group the plan had"
@@ -868,10 +885,12 @@ ruling qid = ["rule", qid, "--answer", "yes", "--why", "it fits", "--cost", "non
 grouped :: IORef World -> IO ()
 grouped world = groupedIn world ["R1,R2"]
 
--- | 'grouped' into these groups.
+{- | 'grouped' into these groups, in a review a subagent started: it keeps
+the hatches whose fix lines these cases run, which a strict run refuses.
+-}
 groupedIn :: IORef World -> [Text] -> IO ()
 groupedIn world groups = do
-    _ <- startedIn world ["--flow", "review", "--pr", prUrl]
+    _ <- startedIn world lenientReview
     for_
         [ ["record", "fuel.set", "balanced"]
         , ["override", "review_plan", "the sources are gathered"]
@@ -881,6 +900,10 @@ groupedIn world groups = do
     _ <-
         succeeded =<< state world (["record", "review_plan.done", "code"] <> groups)
     pure ()
+
+-- | The init of a review of the PR a subagent starts (@--child@): not strict, so it keeps its hatches.
+lenientReview :: [Text]
+lenientReview = ["--child", "--flow", "review", "--pr", prUrl]
 
 -- | A review at its triage: 'grouped', each reviewer handed back.
 judging :: IORef World -> IO ()

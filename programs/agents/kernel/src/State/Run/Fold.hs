@@ -74,6 +74,7 @@ module State.Run.Fold (
     rungOf,
     correction,
     skipRefused,
+    reviewerRefused,
     Stuck (..),
     stuck,
     stuckExits,
@@ -105,11 +106,18 @@ module State.Run.Fold (
     plantedBy,
     gatheredBy,
     inheritedSources,
+    qualifies,
+    unreadyResearch,
+    researchStops,
+    unreadyAt,
+    researchRespawnCap,
+    researchSpentText,
+    spentResearch,
     picksFrom,
 ) where
 
 import Control.Applicative ((<|>))
-import Control.Monad (foldM, void)
+import Control.Monad (foldM, mfilter, void)
 import Data.Bifunctor qualified as Bifunctor
 import Data.Foldable (for_, maximumBy, toList, traverse_)
 import Data.Functor ((<&>))
@@ -118,7 +126,7 @@ import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Ord (comparing)
 import Data.Set (Set)
 import Data.Set qualified as Set
@@ -131,6 +139,7 @@ import State.Category.Flow (
     Name (..),
     Runner (..),
     ScopePath,
+    enoughOutcome,
     fanEvent,
     nameText,
     namedState,
@@ -174,6 +183,7 @@ import State.Category.Path (awaitDone, forkPasses, joinPasses, step)
 import State.Category.Step (
     EventName (..),
     Outcome,
+    OutcomeName (..),
     SomeOutcome (..),
     SomeStep (..),
     StepSet (stepName),
@@ -257,12 +267,14 @@ import State.Run.Event (
     TaskId,
     TaskRef (..),
     TaskState (Delivered, InCi, InReview, Kept, Merged, Parked),
+    TokenWord (ReadyWord),
     Url,
     Usage,
     Verbatim,
     VerdictKey (..),
     eventId,
     runFlowName,
+    toldWord,
     tookEvent,
     unreported,
  )
@@ -286,6 +298,7 @@ import State.Run.Work.Slice (SliceWork)
 import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
+import State.Show (tshow)
 import State.Step.Artifact (NonBlank)
 import State.Step.Build (BuildStep, Outcome (..))
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..), stepNamed)
@@ -307,7 +320,13 @@ import State.Step.Review (
     ReviewStep (Review),
     Sing (PickRows, Review),
  )
-import State.Step.ReviewRun (Outcome (..), ReviewRunStep, loopSource, riskLoop)
+import State.Step.ReviewRun (
+    Outcome (..),
+    ReviewRunStep,
+    loopSource,
+    researchLoops,
+    riskLoop,
+ )
 import State.Step.Ship (Outcome (..), ShipStep, Sing (Ready))
 import State.Step.Ticket (Outcome (..), TicketStep)
 
@@ -1172,7 +1191,9 @@ applyArm g state n = \case
                 ( (\moved -> moved {workers = state.workers <> [worker]})
                     <$> case worker.node of
                         OnSlice slice -> Right state {endedUnreported = Map.delete slice state.endedUnreported}
-                        OnReviewer reviewer -> inReviewers (Reviewer.sent (fuelOf state) reviewer)
+                        OnReviewer reviewer ->
+                            Right
+                                state {reviewers = Reviewer.spanned (fuelOf state) reviewer state.reviewers}
                         OnNoNode -> Right state
                 )
     SpanEnded ended ending _ -> going $ case break (isSpan ended) state.workers of
@@ -1282,7 +1303,7 @@ applyArm g state n = \case
                     Event.ReviewerHandedBack told _ -> handedBack reviewer told
                     Event.ReviewerSent -> id
               )
-                <$> inReviewers (Reviewer.moved (fuelOf state) reviewer move)
+                <$> inReviewers (Reviewer.recorded (fuelOf state) reviewer move)
             )
     -- A review's event is taken at any step: its steps log what their workers did.
     ReviewGathered origin source -> going (inReview (Log.gathered origin source))
@@ -2014,12 +2035,14 @@ reviewingBy = \case
     ReviewPlanDone tiered groups -> Just (Partitions tiered groups)
     ReviewGroupDone -> Nothing
     TriageDone _ -> Just StillPartitions
+    TriageRegroup -> Nothing
     HandBackDone _ -> Nothing
 
 -- | A review run's outcome that needs every finding decided.
 settlingBy :: Outcome (s :: ReviewRunStep) l -> Maybe Settling
 settlingBy = \case
     TriageDone verdicts -> Just (Triages verdicts)
+    TriageRegroup -> Nothing
     HandBackDone assessment -> Just (HandingBack assessment)
     GatherSourcesDone -> Nothing
     ReviewPlanDone _ _ -> Nothing
@@ -2241,25 +2264,152 @@ handbacksIn :: [Envelope] -> Name -> Text
 handbacksIn logged loop =
     Text.intercalate
         "\n\n"
-        [ "## " <> roleText start.role <> "\n\n" <> text
-        | (spawn, line) <- zip logged (drop 1 logged)
-        , spawn.seq + 1 == line.seq
-        , spawnedIn spawn.seq spawn.event == Just loop
-        , SpanStarted start <- [line.event]
-        , Just text <- [handbackOf (SpanId line.seq)]
+        [ "## " <> roleText researcher.role <> "\n\n" <> text
+        | researcher <- researchersIn logged loop
+        , Just (_, WithHandback _ text) <- [researcher.ended]
         ]
+
+-- | A researcher of a research loop: its role, its spawn's seq, and its span's end with that end's seq, if it ended.
+data Researcher = Researcher
+    { role :: AgentRole
+    , spawnedAt :: Natural
+    , ended :: Maybe (Natural, SpanEnding)
+    }
+
+{- | Each researcher of a research loop, in the order they were spawned. A
+researcher is the loop's by the spawn logged with its span, on the line
+before it, as the spawn hook writes both. The last end counts: a real
+hand-back replaces a closing message.
+-}
+researchersIn :: [Envelope] -> Name -> [Researcher]
+researchersIn logged loop =
+    [ Researcher start.role spawn.seq (endingOf (SpanId line.seq))
+    | (spawn, line) <- zip logged (drop 1 logged)
+    , spawn.seq + 1 == line.seq
+    , spawnedIn spawn.seq spawn.event == Just loop
+    , SpanStarted start <- [line.event]
+    ]
   where
     spawnedIn seq' spawn = do
         (scope, outcome) <- outcomeOf spawn
         (effects seq' scope outcome).spawnsIn
-    -- The last hand-back that ended the span: a real one replaces a closing message.
-    handbackOf span' =
+    endingOf span' =
         listToMaybe . reverse $
-            [ text
+            [ (line.seq, ending)
             | line <- logged
-            , SpanEnded ended (WithHandback _ text) _ <- [line.event]
+            , SpanEnded ended ending _ <- [line.event]
             , ended == span'
             ]
+
+{- | A researcher's end a strict review plans on: a @READY@ hand-back with
+facts after its line 1. An empty or failed one, or none, is no research.
+-}
+qualifies :: SpanEnding -> Bool
+qualifies = \case
+    WithHandback told text ->
+        toldWord told == ReadyWord
+            && not (Text.null (Text.strip (Text.drop 1 (Text.dropWhile (/= '\n') text))))
+    NoHandback -> False
+    FinalMessage _ -> False
+
+-- | The researcher ended in a hand-back the review plans on ('qualifies').
+qualified :: Researcher -> Bool
+qualified researcher = maybe False (qualifies . snd) researcher.ended
+
+{- | The review's research loop whose @enough@ the event is, while none of
+its researchers qualifies ('qualifies'): no research to plan on yet.
+-}
+unreadyResearch :: [Envelope] -> Event -> Maybe Name
+unreadyResearch logged event =
+    mfilter
+        (not . any qualified . researchersIn logged)
+        (researchTaking enoughOutcome event)
+
+{- | The review's research loop the run stands at the pick of, not stopped,
+while none of its researchers qualifies ('qualifies'): its @enough@ is
+'unreadyResearch'.
+-}
+unreadyAt :: [Envelope] -> RunState -> Maybe Name
+unreadyAt logged state = case (state.stopped, state.at) of
+    (Nothing, At place) ->
+        find
+            ( \loop ->
+                namedState loop == place.name && not (any qualified (researchersIn logged loop))
+            )
+            researchLoops
+    (Nothing, Out) -> Nothing
+    (Nothing, Exit) -> Nothing
+    (Just _, _) -> Nothing
+
+{- | Whether a review's gather stops the run here: it stands at a research
+loop's pick ('unreadyAt'), each of the loop's researchers ended with no
+facts, and the next is a respawn past 'researchRespawnCap'. A loop with a
+researcher that qualifies, or one still running, never stops. Derived from
+the log alone, as no event counts respawns.
+-}
+researchStops :: [Envelope] -> RunState -> Bool
+researchStops logged state = case unreadyAt logged state of
+    Just loop ->
+        let researchers = researchersIn logged loop
+         in not (null researchers)
+                && all (isJust . (.ended)) researchers
+                && respawns logged >= researchRespawnCap
+    Nothing -> False
+
+{- | The respawns so far, when the event picks a research loop's @research@
+whose researchers missed already, past 'researchRespawnCap': a respawn the
+review's gather may not make. A loop's first researchers are no respawn.
+-}
+spentResearch :: [Envelope] -> Event -> Maybe Natural
+spentResearch logged event = do
+    loop <- researchTaking (OutcomeName "research") event
+    _ <- find missed (researchersIn logged loop)
+    mfilter (>= researchRespawnCap) (Just (respawns logged))
+
+-- | The research loop of a review's gather whose outcome of this name the event takes.
+researchTaking :: OutcomeName -> Event -> Maybe Name
+researchTaking name event =
+    listToMaybe
+        [ loop
+        | Took scope outcome <- [event]
+        , loop <- researchLoops
+        , tookEvent scope outcome == EventName (namedState loop) name
+        ]
+
+{- | The respawns a review's gather makes before it stops, researcher's and
+skeptic's alike: one count across its context and risk loops.
+-}
+researchRespawnCap :: Natural
+researchRespawnCap = 3
+
+-- | Why a review's gather spawns no researcher again, past this many respawns.
+researchSpentText :: Natural -> Text
+researchSpentText n =
+    "the review's researchers handed back no facts to plan on, "
+        <> tshow n
+        <> " respawns spent"
+
+{- | A gather's respawns across both research loops: each researcher spawned
+after another of its loop ended with no facts. Researchers spawned at once
+are none, so a loop's first wave is never charged.
+-}
+respawns :: [Envelope] -> Natural
+respawns logged =
+    genericLength
+        [ ()
+        | loop <- researchLoops
+        , let researchers = researchersIn logged loop
+        , researcher <- researchers
+        , any (missedBefore researcher.spawnedAt) researchers
+        ]
+  where
+    missedBefore at other = case other.ended of
+        Just (endedAt, ending) -> endedAt < at && not (qualifies ending)
+        Nothing -> False
+
+-- | The researcher ended with no facts to plan on.
+missed :: Researcher -> Bool
+missed researcher = maybe False (not . qualifies . snd) researcher.ended
 
 -- | The spawn of a research loop's researcher.
 spawnOf :: Outcome (s :: GatherStep) l -> Maybe ()
@@ -2396,6 +2546,86 @@ skipRefused state n event = case outcomeOf event of
         , not (fuelSkips state when) ->
             notSkippable scope (nameText name)
     _ -> Right ()
+
+{- | A new lead's record of a reviewer's worker its slot takes no more, which
+the shell refuses before it appends: the fold alone takes one past the cap
+as moving none ('Reviewer.recorded'), so an older log still replays.
+-}
+reviewerRefused :: RunState -> Event -> Either Refusal ()
+reviewerRefused state = \case
+    ReviewerMoved reviewer move ->
+        void
+            ( Bifunctor.first
+                ReviewerRefused
+                (Reviewer.moved (fuelOf state) reviewer move state.reviewers)
+            )
+    Started _ -> Right ()
+    Extended _ -> Right ()
+    Gapped _ -> Right ()
+    Took _ _ -> Right ()
+    Stopped _ -> Right ()
+    Reopened _ -> Right ()
+    Overridden _ _ -> Right ()
+    Refused _ -> Right ()
+    Asked _ _ -> Right ()
+    RetaggedSecurity _ -> Right ()
+    RuledOn _ _ -> Right ()
+    Forwarded _ _ -> Right ()
+    Answered {} -> Right ()
+    QuestionParked _ _ -> Right ()
+    Spawning _ -> Right ()
+    Spawned _ -> Right ()
+    Resumed _ _ -> Right ()
+    Gone _ _ -> Right ()
+    HandedBack {} -> Right ()
+    TaskMoved _ _ -> Right ()
+    Held _ _ -> Right ()
+    ActedOn _ _ -> Right ()
+    TaskAdded _ _ -> Right ()
+    TaskChanged _ _ -> Right ()
+    TaskDropped _ -> Right ()
+    Restarted -> Right ()
+    WorkerHandedBack _ _ -> Right ()
+    AgentEnded _ -> Right ()
+    Voided _ _ -> Right ()
+    WorktreeMoved _ _ -> Right ()
+    ArtifactLogged {} -> Right ()
+    Noted {} -> Right ()
+    Retiered _ _ -> Right ()
+    HandedOver _ -> Right ()
+    SessionStarted _ -> Right ()
+    GapMoved _ _ -> Right ()
+    GapSourced _ _ -> Right ()
+    SpanStarted _ -> Right ()
+    SpanEnded {} -> Right ()
+    EpicMoved _ _ -> Right ()
+    TaskHead _ _ -> Right ()
+    TaskBaseChanged {} -> Right ()
+    Instructed _ _ -> Right ()
+    UserNeeded _ -> Right ()
+    UserNeededDone _ _ -> Right ()
+    StopgapSet {} -> Right ()
+    StopgapUnset _ _ -> Right ()
+    SliceAdded _ -> Right ()
+    SliceChanged _ -> Right ()
+    SliceDropped _ -> Right ()
+    SliceMoved _ _ -> Right ()
+    RequirementAdded _ _ -> Right ()
+    RequirementChanged _ _ -> Right ()
+    RequirementDropped _ -> Right ()
+    FedBack _ _ -> Right ()
+    ReviewerPlanted _ -> Right ()
+    ReviewerDropped _ -> Right ()
+    ReviewGathered _ _ -> Right ()
+    ShardPlanned _ -> Right ()
+    ShardDropped _ -> Right ()
+    FileReviewed {} -> Right ()
+    FindingRaised _ _ -> Right ()
+    FindingTriaged _ _ -> Right ()
+    ConcernDropped _ _ -> Right ()
+    RequirementJudged {} -> Right ()
+    Observed _ -> Right ()
+    SelfResumed _ -> Right ()
 
 -- | The run's Fuel lets the agent, or the changed lines, skip the block.
 fuelSkips :: RunState -> PerFuel SkipWhen -> Bool

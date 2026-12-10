@@ -1008,10 +1008,12 @@ def review_run(
     command: JsonObject = {"command": shlex.join(["state", *init])}
     _ = answer(after("bash", command, started, directory=repo))
     step("fuel.set", "balanced")
-    step("context.enough")
-    step("context/notes.done")
-    step("risk.enough")
-    step("risk/notes.done")
+    # A strict run plans on research: each loop's agent hands back READY with facts.
+    for loop, role in [("context", "researcher"), ("risk", "skeptic")]:
+        step(f"{loop}.research")
+        research(repo, role)
+        step(f"{loop}.enough")
+        step(f"{loop}/notes.done")
     _ = state("requirement", "add", "--source", "pr_body", "a is 2")
     for shard, path in SHARDS.items():
         add = ["shard", "add", shard, "--title", shard, "--why", shard]
@@ -1028,6 +1030,19 @@ def review_run(
     report = tmp_path / "review.json"
     _ = report.write_text(state("report", "review", "--pr", PR_URL, "--json"))
     return ReviewRun(env, batches, report)
+
+
+def research(repo: Path, role: str) -> None:
+    """A research loop's agent of `role` spawned by its task call, then
+    handing back READY with facts after its line 1."""
+    args: JsonObject = {
+        "description": role,
+        "prompt": "Fuel: Balanced\nResearch the diff.",
+        "subagent_type": role,
+    }
+    _ = answer(before("task", args, directory=repo, call=f"call_{role}"))
+    text = task_output("completed", "READY\nThe facts.\n", child=f"ses_{role}")
+    _ = answer(after("task", args, text, directory=repo, call=f"call_{role}"))
 
 
 def review(repo: Path, batch: dict[str, str]) -> None:
@@ -1104,12 +1119,15 @@ def reviewer_spans(
     state_home: Path,
 ) -> dict[str, tuple[datetime, datetime | None]]:
     """Each reviewer's span in the run store, by the slot its brief names:
-    when it started, and when it ended if it did."""
+    when it started, and when it ended if it did. The gather's researchers
+    are no reviewer."""
     store = state_home / "state" / "kernel-v2.db"
     with closing(sqlite3.connect(store)) as db:
         rows = cast(
             "list[tuple[str, str, str | None]]",
-            db.execute("SELECT brief, started_at, ended_at FROM spans").fetchall(),
+            db.execute(
+                "SELECT brief, started_at, ended_at FROM spans WHERE agent_role NOT IN ('researcher', 'skeptic')"
+            ).fetchall(),
         )
     return {
         slot_of(brief): (

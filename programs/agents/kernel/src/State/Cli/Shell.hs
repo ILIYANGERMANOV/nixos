@@ -130,6 +130,7 @@ import State.Cli.Command (
     explain,
     explainRefusal,
     failureText,
+    hatchOf,
     help,
     initFix,
     initLineOf,
@@ -307,6 +308,7 @@ import State.Protocol.Record (
     commented,
     concernRaiseCommand,
     failedHandback,
+    failedPipe,
     recordGone,
     reviewPlanDone,
  )
@@ -437,6 +439,7 @@ import State.Run.Stall (
     stallAfter,
     stalls,
  )
+import State.Run.Strictness (Hatch, Strictness (..), strictness)
 import State.Run.Tier (Tier (..), tierChoice)
 import State.Run.Wake qualified as Wake
 import State.Run.Work qualified as Work
@@ -769,6 +772,7 @@ spawnHeld session run spawned toolCall = do
   where
     heldText launcher loaded =
         Relay.spawnHeldText
+            (strictness loaded.state.start)
             (Relay.modeOf session (keptLines loaded))
             (relayEnding launcher loaded.state (keptEvents loaded))
             <$> spawnRefusalIn session loaded spawned toolCall
@@ -1664,17 +1668,19 @@ runAnswer steps call found want = case want of
                             (commit stamp run (spanStarted run parent spawn))
                         , failureText "spawn" (explainIn run.g run.state refusal)
                         )
-                 in case ( reviewerUnplanned run spawn
+                 in case ( reviewerSpent run spawn
+                         , reviewerUnplanned run spawn
                          , commit
                             stamp
                             run
                             (opening <> spanStarted run parent spawn <> sliceSent run spawn)
                          ) of
+                        (Just refusal, _, _) -> ([], failureText "spawn" (explainIn run.g run.state refusal))
                         {- A refused opening (a budget used up), slice's worker or
                         reviewer's slot still records its span: the agent runs either way. -}
-                        (Just refusal, _) -> spanAlone refusal
-                        (Nothing, Left refusal) -> spanAlone refusal
-                        (Nothing, Right (written, after)) ->
+                        (Nothing, Just refusal, _) -> spanAlone refusal
+                        (Nothing, Nothing, Left refusal) -> spanAlone refusal
+                        (Nothing, Nothing, Right (written, after)) ->
                             let opened = take (length opening) written
                                 (new, action, out) = adviceOf steps facts told Nothing stamp after
                                 warning = case (action, spawned) of
@@ -1870,10 +1876,22 @@ runAnswer steps call found want = case want of
     reviewerUnplanned run spawn =
         listToMaybe
             [ Fold.ReviewerRefused refusal
-            | Just started <- [spawn]
-            , Just slot <- [Reviewer.briefSlot (familyOf steps started.role) started.brief]
+            | Just slot <- [spawnSlot spawn]
             , Just refusal <- [Reviewer.unplanned slot run.state.reviewers]
             ]
+    {- A reviewer's worker its slot takes no more, as one past its cap of
+    workers, refused as it starts and never logged: the fold skips such a
+    span ('Reviewer.spanned'), so an older log written under looser caps
+    replays. -}
+    reviewerSpent run spawn =
+        listToMaybe
+            [ Fold.ReviewerRefused refusal
+            | Just slot <- [spawnSlot spawn]
+            , Left refusal <- [Reviewer.sent (Fold.fuelOf run.state) slot run.state.reviewers]
+            ]
+    spawnSlot spawn = do
+        started <- spawn
+        Reviewer.briefSlot (familyOf steps started.role) started.brief
     -- The caller's own span is the parent only in this run: a span names none of another.
     spanStarted run parent spawn =
         [ ( spanStartedSource run.state.run started.toolCall
@@ -2066,11 +2084,17 @@ execute steps = \case
                                 []
                                 stamp
                                 run
-                                ( unlogged $ case worked of
-                                    Just (WorkedReviewer reviewer) ->
-                                        Right (reviewerHandback stamp run role reviewer message)
-                                    Just (WorkedSlice slice) -> workerHandback (Just slice)
-                                    Nothing -> workerHandback Nothing
+                                ( maybe
+                                    (Right ())
+                                    (Left . Refusing . StrictHatch)
+                                    (strictHatch run.state.start (HandbackOf role child worked))
+                                    *> unlogged
+                                        ( case worked of
+                                            Just (WorkedReviewer reviewer) ->
+                                                Right (reviewerHandback stamp run role reviewer message)
+                                            Just (WorkedSlice slice) -> workerHandback (Just slice)
+                                            Nothing -> workerHandback Nothing
+                                        )
                                 )
                     )
                     >>= \case
@@ -2926,7 +2950,11 @@ drainsWhileAtWork state agents =
         (concatMap released agents)
   where
     released = \case
-        Relay.WorkerAtWork worker -> [failedHandback (Advice.workerHandback worker)]
+        Relay.WorkerAtWork worker ->
+            [ failedHandback
+                (strictness state.start)
+                (failedPipe (Advice.workerHandback worker))
+            ]
         Relay.ChildLeadAtWork task ->
             [ recordGone child.child.run
             | Just child <- [Work.runningOn Task.kind task (Fold.taskFan state task)]
@@ -3549,6 +3577,10 @@ planOf ::
     RunCommand ->
     Either Unplanned Plan
 planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mode next = \case
+    -- A strict run moves by its hooks and edges alone: no hatch, whatever the hook logged before.
+    command
+        | Just hatch <- strictHatch state.start (OnRun command) ->
+            Left (Refusing (StrictHatch hatch))
     -- A review run under a parent reviews the parent's requirements: it edits none of its own.
     Record (AddsRequirement _) | ParentLog _ <- reviewing -> Left (Told parentsRequirements)
     Record (Plain (RequirementChanged _ _))
@@ -3612,8 +3644,19 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
             n = first + genericLength registered
         event <-
             unlogged (recordedEvent g state reviewed judged worktreeHead n recording)
-        unlogged (heldInHandover mode event)
+        unlogged (heldInHandover (strictness state.start) mode event)
+        -- A strict review plans on research: a loop's enough waits for a READY researcher with facts.
+        case (strictness state.start, Fold.unreadyResearch kept event) of
+            (Strict, Just loop) -> Left (Refusing (UnreadyResearch loop))
+            (Strict, Nothing) -> Right ()
+            (Lenient, _) -> Right ()
+        -- A review's gather that spent its misses spawns no researcher again: the run stops.
+        maybe
+            (Right ())
+            (Left . Refusing . ResearchSpent)
+            (Fold.spentResearch kept event)
         Bifunctor.first (Refusing . FoldRefused) (Fold.skipRefused state n event)
+        Bifunctor.first (Refusing . FoldRefused) (Fold.reviewerRefused state event)
         -- The fold checks a run's own requirements as it appends; a parent's, the shell here.
         case reviewing of
             OwnLog -> Right ()
@@ -4262,13 +4305,17 @@ handbackPlan steps worktreeHead g state next role agent child slice message = do
                 recordGone
                 (find (isJust . Fold.childRefIn state) (named <|> child))
         Why _ -> "state help"
+    -- The hook calls this too: a strict run's fix pipes nothing in.
     again what =
-        "state handback "
-            <> roleText role
-            <> foldMap ((" --child " <>) . runIdText) child
-            <> " < <the hand-back, "
-            <> what
-            <> ">"
+        failedHandback
+            (strictness state.start)
+            ( "state handback "
+                <> roleText role
+                <> foldMap ((" --child " <>) . runIdText) child
+                <> " < <the hand-back, "
+                <> what
+                <> ">"
+            )
 
 {- | What @state next@ records and prints, and the advice's action: what GitHub
 and the run's Fuel already decide is recorded first, then the advice: its line,
@@ -4368,11 +4415,21 @@ settledAdvice steps facts stamp run =
                 (not . Fold.leadsChildRuns settled.g . (.family))
                 (Hook.atWork steps settled.state)
             )
-            (advise steps settled.g facts settled.state)
+            (researchStoppedIf (advise steps settled.g facts settled.state))
         )
     )
   where
     (new, settled, unsynced) = settledRun facts stamp run
+    researchStoppedIf advice =
+        case ( Fold.researchStops (keptLines settled) settled.state
+             , strictness settled.state.start
+             , Fold.unreadyAt (keptLines settled) settled.state
+             ) of
+            (True, _, _) -> Advice.researchStopped advice
+            -- A strict review refuses the enough of a loop with no research to plan on.
+            (False, Strict, Just loop) -> Advice.unreadyDropped loop advice
+            (False, Strict, Nothing) -> advice
+            (False, Lenient, _) -> advice
     -- A lead in handover mode starts no new work ("State.Protocol.Relay").
     drainedIf advice = case Relay.modeOf stamp.session (keptLines settled) of
         Relay.Leads -> advice
@@ -4586,31 +4643,38 @@ record stamp run sources = \case
                 Cli
                 run.state.run
                 (nextSeq run)
-                (Refused (refusedNote g fuel at refusal))
+                (Refused (refusedNote g strict fuel at refusal))
             ]
-        , Left (explainRefusal g fuel at refusal)
+        , Left (explainRefusal g strict fuel at refusal)
         )
     g = run.g
+    strict = strictness run.state.start
     fuel = Fold.fuelOf run.state
     at = run.state.at
 
+-- | The hatch a command is ('hatchOf'), in a strict run alone: every other run keeps its hatches.
+strictHatch :: Start -> Command -> Maybe Hatch
+strictHatch start command = case strictness start of
+    Strict -> hatchOf command
+    Lenient -> Nothing
+
 -- | Why the fold refused, told from where the run is and at its Fuel.
 explainIn :: OpenGraph -> RunState -> Fold.Refusal -> Failure
-explainIn g state = explain g (Fold.fuelOf state) state.at
+explainIn g state = explain g (strictness state.start) (Fold.fuelOf state) state.at
 
 {- | A task's @spawning@ is refused in handover mode: the spawn hook refuses
 that spawn, so the record would hold the drain on an agent never sent.
 The successor session spawns the task.
 -}
-heldInHandover :: Relay.Mode -> Event -> Either Failure ()
-heldInHandover mode event = case (mode, event) of
+heldInHandover :: Strictness -> Relay.Mode -> Event -> Either Failure ()
+heldInHandover strict mode event = case (mode, event) of
     (Relay.HandsOver _, Spawning ref) ->
         Left
             ( Failure
                 BadInput
                 ("spawning " <> taskIdText ref.task)
                 "the lead hands its run over, its context past its handover limit: it spawns no new task"
-                (pure Relay.drainFix)
+                (pure (Relay.drainFix strict))
             )
     (Relay.HandsOver _, _) -> Right ()
     (Relay.Leads, _) -> Right ()
@@ -5112,7 +5176,9 @@ replayedBy replaying run logged@(first :| _) = case Fold.runStart first.event of
          in case replaying current logged of
                 Right state -> Right (current, state)
                 -- Any Fuel: only what and why are read.
-                Left refusal -> Left (unreplayed run (explain current unrecorded Out refusal))
+                Left refusal ->
+                    Left
+                        (unreplayed run (explain current (strictness start) unrecorded Out refusal))
 
 {- | @state init@: idempotent, as a retried brief runs it again: the live
 run in these notes at this worktree, or at its own ('Place.childWorktree'),
