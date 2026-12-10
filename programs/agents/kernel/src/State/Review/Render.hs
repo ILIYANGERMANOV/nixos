@@ -15,6 +15,7 @@ module State.Review.Render (
     markdownText,
     render,
     verdictOf,
+    Kept (..),
     Placement (..),
     placement,
     PostedBullet (..),
@@ -192,12 +193,11 @@ render hunks view =
             [ comment
             | kept <- keptFindings view
             , Just comment <- [inlineComment hunks view.round kept]
-            , bodyBytes (markdownText comment.body) <= bodyLimit
             ]
         }
 
 inlineComment :: Hunks -> Round -> Kept -> Maybe InlineComment
-inlineComment hunks current kept = case placement hunks current kept.finding of
+inlineComment hunks current kept = case placement hunks current kept of
     Inline path lines' -> Just (comment path lines')
     InlineEnd path lines' -> Just (comment path (oneLine (linesEnd lines')))
     Summary -> Nothing
@@ -217,14 +217,24 @@ last line alone, or in the summary.
 data Placement = Inline Path Lines | InlineEnd Path Lines | Summary
     deriving stock (Eq, Show)
 
+{- | Where 'anchored' puts a kept finding, or the summary alone when its inline
+body is over 'bodyLimit'.
+-}
+placement :: Hunks -> Round -> Kept -> Placement
+placement hunks current kept = case anchored hunks current kept.finding of
+    Summary -> Summary
+    onDiff
+        | bodyBytes (inlineBody current kept) <= bodyLimit -> onDiff
+        | otherwise -> Summary
+
 {- | A finding of this round goes inline over its lines when one hunk holds
 them all, else on its last line when a hunk holds that one; every other kept
 finding is a summary bullet alone, since one bad anchor makes GitHub refuse
 the whole review. A range across hunks is never posted whole, as GitHub's
 rule for one is unconfirmed.
 -}
-placement :: Hunks -> Round -> Finding FindingId -> Placement
-placement hunks current finding = case (origin current finding.id, finding.location) of
+anchored :: Hunks -> Round -> Finding FindingId -> Placement
+anchored hunks current finding = case (origin current finding.id, finding.location) of
     (ThisRound, AtLines path lines') ->
         case find (`holds` linesEnd lines') (Map.findWithDefault [] path hunks) of
             Just hunk
@@ -872,8 +882,8 @@ parseBullets summary =
         Right
         (parseBullet fid posted above)
     | (at, line) <- zip [0 ..] lines'
-    , Just (FindingMarker fid posted) <- [parseMarker (Text.strip line)]
     , let above = drop (at - 3) (take at lines')
+    , Just (FindingMarker fid posted) <- [parseMarker (Text.strip line)]
     ]
   where
     lines' = Text.lines summary

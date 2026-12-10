@@ -5,7 +5,7 @@ import Data.Foldable (for_)
 import Data.List (isPrefixOf, sort)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
-import Data.Maybe (mapMaybe)
+import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Ord (Down (..))
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -349,10 +349,9 @@ spec = describe "State.Review.Render" $ do
                 case (parseMarker body, parseHeader (Text.takeWhile (/= '\n') body)) of
                     (Just (FindingMarker fid _), Just read') ->
                         Just read'
-                            === ( fmap
-                                    (\(s, cat) -> (s, categoryCase cat, confidenceIn cat))
-                                    (Map.lookup fid kept)
-                                )
+                            === fmap
+                                (\(s, cat) -> (s, categoryCase cat, confidenceIn cat))
+                                (Map.lookup fid kept)
                     _ -> failure
 
     describe "reviewer text" $ do
@@ -466,7 +465,7 @@ spec = describe "State.Review.Render" $ do
             let fitted = fitParts limit parts
             assert
                 ( bodyBytes (partsText fitted) <= limit
-                    || null (concat [items | Section _ items _ <- fitted])
+                    || all null [items | Section _ items _ <- fitted]
                 )
 
     describe "properties" $ do
@@ -677,7 +676,7 @@ withoutCode = Text.pack . go . Text.unpack
 liveMentions :: Text -> [Text]
 liveMentions body =
     [ word
-    | l <- maybe [] id (outsideFences (visibleText body))
+    | l <- fromMaybe [] (outsideFences (visibleText body))
     , word <- Text.words (withoutCode l)
     , not ("http" `Text.isPrefixOf` word)
     , (_, at) <- Text.breakOnAll "@" word

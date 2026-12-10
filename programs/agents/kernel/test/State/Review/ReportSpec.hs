@@ -79,6 +79,18 @@ spec = describe "State.Review.Report" $ do
                            , Reported New Major (Posted Other Summary)
                            ]
 
+        it "states a finding whose inline comment would be over the limit in the summary" $
+            ( reported
+                hunks
+                (round' 2)
+                ( (findingAt "2.blockers.1" inHunk Minor)
+                    { why = text (Text.replicate 7000 "The counter lives in memory. ")
+                    }
+                , Kept Major Other
+                )
+            ).shown
+                `shouldBe` Posted Other Summary
+
         it "states a range posted over its lines, or on its last line across hunks" $
             map
                 ( \l ->

@@ -73,6 +73,7 @@ import State.Review.Log qualified as Log
 import State.Review.Render (
     Hunks,
     InlineComment (..),
+    Kept (..),
     Placement (..),
     RenderedReview (..),
     ReviewView (..),
@@ -486,14 +487,15 @@ data Reported = Reported {baseline :: BaselineState, severity :: Severity, shown
 
 reported :: Hunks -> Round -> (Finding FindingId, Decision) -> Reported
 reported hunks current (finding, decision) = case (origin current finding.id, decision) of
-    (ThisRound, Kept kept category) -> Reported New kept (posted category)
+    (ThisRound, Kept kept category) -> Reported New kept (posted kept category)
     (ThisRound, Dropped reason) -> Reported New finding.severity (Suppressed reason)
     (Earlier _, Kept kept category)
-        | kept == finding.severity -> Reported Unchanged kept (posted category)
-        | otherwise -> Reported Updated kept (posted category)
+        | kept == finding.severity -> Reported Unchanged kept (posted kept category)
+        | otherwise -> Reported Updated kept (posted kept category)
     (Earlier _, Dropped Fixed) -> Reported Absent finding.severity (Suppressed Fixed)
     (Earlier _, Dropped Refuted) -> Reported Unchanged finding.severity (Suppressed Refuted)
     (Earlier _, Dropped reason@(Discarded _)) ->
         Reported Unchanged finding.severity (Suppressed reason)
   where
-    posted category = Posted category (placement hunks current finding)
+    posted kept category =
+        Posted category (placement hunks current (KeptFinding finding kept category))
