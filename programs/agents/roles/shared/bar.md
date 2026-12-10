@@ -90,8 +90,8 @@ outcome. A refuted finding is dropped silently.
 by; what your role puts first rides on that line. Then this block, in this
 shape. The kernel reads it under any token, so a `BLOCKED` or `FAILED`
 hand-back keeps the findings it lists. Write nothing else but trailers such
-as `Gap:` lines: any line that does not fit goes to the lead to settle by
-hand.
+as `Gap:` lines: any text the kernel cannot read becomes a concern the lead
+triages by hand.
 
 <example>
 
@@ -113,7 +113,9 @@ R2 Not met A blank name throws, where it should fall back.
   counts as not reviewed.
 - `## Findings`: `none`, or every finding in this one list. A header
   `F<k> <path>[:<line>] <Severity> <title>`, numbered F1, F2, F3, Severity
-  `Blocker`, `Major`, `Minor` or `Nit`. Under it, indented three spaces: the
+  `Blocker`, `Major`, `Minor` or `Nit`. The kernel reads `Critical` as
+  Blocker, `High` as Major, `Medium` as Minor and `Low`, `Info` or `None` as
+  Nit, but write the four. Under it, indented three spaces: the
   why, then the `Fix:` line. The why is the trigger, a concrete input or state -> the
   wrong outcome, and the one or two lines of real code it rests on. At most
   60 words a finding.
