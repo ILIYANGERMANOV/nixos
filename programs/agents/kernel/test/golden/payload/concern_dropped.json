@@ -1,0 +1,7 @@
+[
+{"concern":"1.blockers.c1","reason":"outside_diff","note":"the concern is about the old handler"},
+{"concern":"1.blockers.c1","reason":"duplicate","duplicate_of":"1.blockers.2"},
+{"concern":"1.blockers.c1","reason":"false_positive","path":"src/Main.hs","line":40,"note":"line 40 resets the count first"},
+{"concern":"1.blockers.c1","reason":"outside_diff"},
+{"concern":"1.blockers.c1","reason":"disputed","dispute":"the limit is per process by design"}
+]

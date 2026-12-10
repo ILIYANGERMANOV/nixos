@@ -12,7 +12,7 @@ import Data.Text qualified as Text
 
 -- | Every view, each after the views and tables it reads.
 views :: [Text]
-views = [sessions, signals, steps, coverage, findings]
+views = [sessions, signals, steps, spans, coverage, findings]
 
 statement :: [Text] -> Text
 statement = Text.intercalate "\n"
@@ -47,6 +47,7 @@ findings =
         , "  severity,                             -- how bad the reviewer said it is"
         , "  decision,                             -- kept or dropped. NULL: untriaged"
         , "  triage_severity,                      -- how bad the lead says it is. Set only when kept"
+        , "  category,                             -- the kind of problem the lead says it is. Set only when kept"
         , "  drop_reason,                          -- why the lead dropped it. Set only when dropped"
         , "  title                                 -- what is wrong, in a line"
         , "FROM findings"
@@ -101,6 +102,24 @@ signals =
         , "FROM events"
         , "WHERE type IN ('refused', 'stop', 'overridden', 'voided', 'extend')"
         , "   OR (type = 'asked' AND data ->> '$.question_kind' = 'stuck')"
+        ]
+
+{- | gen_ai.conversation.id is read from the log, not stored on the span:
+the hook's session stamps the span_started line, and the run is one
+conversation, so it is the lead's root session for every span, a span the
+spawner started included.
+-}
+spans :: Text
+spans =
+    statement
+        [ "CREATE VIEW v_spans AS"
+        , "-- Each subagent span with the conversation it belongs to. The columns of spans, then:"
+        , "SELECT"
+        , "  spans.*,"
+        , "  events.session_id AS conversation_id  -- gen_ai.conversation.id: the run's root harness session."
+        , "                                        -- NULL: the line that started it named no session"
+        , "FROM spans"
+        , "JOIN events ON events.run_id = spans.run_id AND events.seq = spans.id"
         ]
 
 steps :: Text

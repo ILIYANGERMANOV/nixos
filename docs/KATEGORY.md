@@ -212,11 +212,17 @@ jobs:
       fuel: max                   # low | balanced | max; caps reviewers, never skips a stage
       lead-model: <model id>      # default: DeepSeek Pro
       worker-model: <model id>    # default: DeepSeek Flash
+      noise: |                    # more files to skip, gitattributes globs
+        fixtures/
+        *.pb.go
       cachix-name: your-cache     # a Cachix cache to pull from
       cachix-push: true           # and push to; needs a write token
       extra-nix-config: |         # other caches, read-only
         extra-substituters = https://cache.example.org
         extra-trusted-public-keys = cache.example.org-1:<key>
+      runner: ubuntu-24.04-arm    # the review job's runner; default ubuntu-24.04
+      budget-minutes: 60          # the review job's timeout; default 120
+      debug: true                 # a live log, and OpenCode's data, redacted
     secrets:
       api-key: ${{ secrets.LLM_API_KEY }}
       cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }} # optional
@@ -238,6 +244,14 @@ jobs:
 - The workflow reads the run's end with `state report review`, as
   [above](#review). While the run is unfinished it resumes the lead's
   session, at most twice, then fails.
+- The review skips noise: lockfiles, snapshots, `node_modules/`, `vendor/`,
+  `*.min.js` and the like, and what your base branch's `.gitattributes`
+  marks `linguist-generated`, `linguist-vendored` or `review-noise`. A
+  `-linguist-generated` there keeps a default out. `noise` adds globs, one
+  gitattributes pattern per line; `dir/` means the files under it. A line
+  with a space or a leading `!` is refused. Files that run, such as
+  `gradlew`, are never skipped by default. Nor is a file the pull request
+  adds: only your `.gitattributes` and `noise` skip those.
 - The workflow checks out the pull request with its whole history and
   installs Nix itself. Your dev shell is not used.
 - Caches: `cachix-name` for a Cachix cache it pulls from, and pushes to
@@ -245,15 +259,34 @@ jobs:
   least a read token. `extra-nix-config` for other caches, read-only.
   Defaults: `cachix-name` empty (no Cachix), `cachix-push` false,
   `extra-nix-config` empty. The secret `cachix-auth-token` is optional.
+- `runner` is the review job's runner label. Use a Linux runner, x64 or
+  arm64, that is ephemeral: the agents run the pull request's code on it. The
+  post job stays on `ubuntu-24.04`. A label no runner serves leaves the job
+  queued.
 - One review of a pull request runs at a time. A second dispatch waits.
+- `budget-minutes` is the review job's timeout, at least 11. The build and
+  the review step time out first, the review 5 minutes before the job, so
+  a stuck review fails the job and posts nothing. The review step sets
+  `REVIEW_DEADLINE`, its end in seconds since the epoch.
 - Reviewers can `git fetch` a private repository: the review job's
   read-only token serves git.
 - It posts one review on the reviewed commit: a summary with the verdict,
   plus inline comments. It never approves. A second run on the same commit
   posts nothing.
 - Each run uploads the artifact `pr-review-<pr>-<attempt>` for 14 days: the
-  run store, the lead's notes, `review.json` and `review.md`. The key and the
-  tokens are replaced by `*` first. OpenCode's transcripts are never uploaded.
+  run store, the lead's notes, `review.json`, `review.md` and `run.log`, the
+  agents' output, kept out of the job log unless `debug` is on. The key and
+  the tokens are replaced by `*` first.
+- `debug: true` shows the review lead's output live in the Review step's log.
+  It can stay quiet for minutes while reviewers run: their output is not in
+  it. **On a public repository anyone can read that log, and only GitHub's
+  secret masking covers it**, which misses a key an agent re-encodes. The
+  step's own warnings and errors show there as plain text.
+- `debug: true` also uploads `pr-review-debug-<pr>-<attempt>`, redacted the
+  same way: OpenCode's database and logs, the kernel's bindings and
+  `models.tsv`, each session's model, tokens and cost. It holds the
+  transcripts, so it is kept 1 day on a public repository and 14 on a
+  private one.
 - A pull request from a fork is skipped with a notice.
 
 > [!WARNING]
@@ -325,6 +358,13 @@ the lead's model. The roles keep theirs.
   `/nix/store/**` without asking.
 - A skill marked `disable-model-invocation` (such as `grilling`) runs only as
   its command. The model cannot invoke it.
+- The lead's instructions reach the lead's session only. A subagent gets its
+  role's own, and every session the OpenCode tool glossary.
+- A role that may spawn also has `spawn_agents`, the plugin's spawner. In a
+  run whose spawns it starts (`state next --json` says `"spawning":
+  "spawner"`), it starts every agent the ready list holds at once, and asks
+  again as each one ends. It aborts a child at the list's deadline. Each
+  child's start and hand-back reach the hooks as a task's would.
 
 A project's own OpenCode config (`.opencode/`, `opencode.json`) loads and
 runs, plugins too. So a pull request that changes it runs that change. A later

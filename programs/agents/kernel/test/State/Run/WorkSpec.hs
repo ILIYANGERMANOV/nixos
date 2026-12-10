@@ -129,10 +129,7 @@ spec = describe "State.Run.Work" $ do
                         | node <- ids
                         , attempt <- attemptsOf graph node
                         ]
-                workers =
-                    1
-                        + atFuel fuel spanItems.retries
-                        + atFuel fuel spanItems.runsAs.successors
+                workers = 1 + atFuel fuel spanRetries + atFuel fuel spanSuccessors
                 planCap = atFuel fuel spanItems.runsAs.perPlan
                 live = fromIntegral (length (nodesOf spanItems graph))
             cover 5 "a version sent its cap of workers" (workers `elem` perVersion)
@@ -195,7 +192,7 @@ spec = describe "State.Run.Work" $ do
 
     describe "a stopped child" $ do
         -- Two tries for the item, so only which child it is refuses a reopen.
-        let twice = items {retries = always 2}
+        let twice = items {runsAs = AsChildRun {retries = always 2}}
             second = (childOf 1) {run = runId "c1b"}
             stops run now = triaged run <$> handedBack twice run (Ended (Stop Blocked "no access")) now
             both =
@@ -350,22 +347,25 @@ type Items = Work Int Item Status ()
 
 -- | The test kind, its workers child runs.
 items :: Kind AsChildRun Int Item Status
-items = itemsAs AsChildRun
+items = itemsAs AsChildRun {retries = always 1}
 
 {- | The test kind, its workers spans: caps that differ by Fuel, small so a
 short run of spawns spends them.
 -}
 spanItems :: Kind AsSpan Int Item Status
 spanItems =
-    ( itemsAs
+    itemsAs
         AsSpan
-            { successors = PerFuel 1 2 3
+            { respawns = PerVersion {retries = spanRetries, successors = spanSuccessors}
             , perPlan = PerFuel 2 3 4
             , inFlight = Unbounded
             }
-    )
-        { retries = PerFuel 0 1 2
-        }
+
+spanRetries :: PerFuel Natural
+spanRetries = PerFuel 0 1 2
+
+spanSuccessors :: PerFuel Natural
+spanSuccessors = PerFuel 1 2 3
 
 itemsAs :: w -> Kind w Int Item Status
 itemsAs runsAs =
@@ -393,7 +393,6 @@ itemsAs runsAs =
             Pending -> False
         , releases = OnDone
         , seed = []
-        , retries = always 1
         }
 
 -- | The child run sent to the item: its task names the item by its id.

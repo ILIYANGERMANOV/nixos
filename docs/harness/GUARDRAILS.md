@@ -41,7 +41,7 @@ A cap is a **meter** on one step: what that step's outcomes spend (each
 ([`Limit`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Category/Meter.hs#L54)).
 The kernel only counts a `one per group` limit; it refuses nothing there.
 
-The eleven meters, and one cap of the whole run:
+The twelve meters, and one cap of the whole run:
 
 | Meter | Step that spends it | Flow | Low | Balanced | Max | At the cap |
 |---|---|---|---|---|---|---|
@@ -55,6 +55,8 @@ The eleven meters, and one cap of the whole run:
 | Plan rounds | `adjust.done` | engineer, 10x, architect | 5 | 10 | 30 | Stop |
 | Re-reviews | `pick.loop` | engineer | 1 | 6 | 8 | Refuse: only `pick.final` is left |
 | CI fixes | `fix_pr.done` | engineer | 5 | 5 | 5 | Stop |
+| Researchers, Derisk researchers | `research` (context, risk) | review | 1, the skeptic alone | 5, 5 | one per group, half the open groups | Stop: a review asks no user to go on, as a headless one has none |
+| Regroups | `triage.regroup` | review | 1 | 2 | 3 | Stop: at the cap a stale plan's `triage.done` is refused too, so refusing the regroup would leave no way out |
 | Rounds | `merge.next_round` | 10x | 9 | 15 | 50 | Stop: one more round in all than the cap |
 
 The limits sit in the flow terms: [`Block.hs`](../../programs/agents/kernel/src/State/Flow/Block.hs),
@@ -72,12 +74,12 @@ The caps by Fuel:
 | Slices per plan | 8 | 20 | 100 | one more add is refused |
 | Retries per slice | 1 | 2 | 5 | a new spawn after a failed or stopped worker is refused |
 | Successors per slice | 3 | 6 | 20 | a new spawn after an unfinished hand-back is refused |
-| Reviewers per plan | 8 | 24 | 80 | a `review_plan.done` planting more slots (reviewer x shard) is refused; replay never refuses an old log |
-| Retries per reviewer | 1 | 1 | 2 | as for a slice |
-| Successors per reviewer | 1 | 2 | 3 | as for a slice |
+| Reviewers per plan | 8 | 24 | 80 | a `review_plan.done` planting more slots (reviewer x shard, a house-rules or tests slot reading two shards) is refused, saying how many files fit; replay never refuses an old log |
+| Attempts per reviewer | 4 | 4 | 4 | every spawn counts, a respawn while one runs too; once 4 ended with none READY the slot fails and settles as dropped. The advice spawns no 5th; one spawned by hand is not logged |
 | Reviewers in flight | 24 | 24 | 24 | the advice spawns no more; a spawn by hand is still recorded |
-| Files per shard | 12 | 12 | 12 | a `state shard add` covering more files of the diff, generated ones aside, is refused; replay never refuses an old log |
+| Files per shard | 12 | 12 | 12 | a `state shard add` covering more files of the diff, filtered, deferred or deleted ones aside, is refused, and so is a `review_plan.done` with no shard over more, or a shard whose `--port` is neither in the checkout nor deleted by the diff; replay never refuses an old log |
 | Requirement groups | 1 | 4 | all | a `review_plan.done` with more groups is refused |
+| Gather respawns per review | 3 | 3 | 3 | a researcher or skeptic spawned after another of its loop handed back no READY with facts after line 1 is a respawn, one count over the context and risk loops; a loop's first researchers are none. Past 3 a respawn's `research` pick is refused, and once a loop's researchers all ended with no facts `state next` offers only `state stop rounds <why>`. A loop with a researcher that has facts never stops. Counted from the log |
 
 They sit in each kind of work, under
 [`Run/Work/`](../../programs/agents/kernel/src/State/Run/Work), and the
@@ -92,7 +94,7 @@ only picks what the advice offers at the used-up step
 | Mode | Offers | Used where | Why |
 |---|---|---|---|
 | Refuse | the loop's exits | re-reviews | a review loop has a safe exit: `pick.final` |
-| Stop | the exits, or `state stop rounds <why>` | plan rounds, CI fixes, 10x rounds | going on without a person would waste work. The stop freezes the run; `state init --resume <run> --reopen "<why>"` takes it on where it stopped |
+| Stop | the exits, or `state stop rounds <why>` | plan rounds, CI fixes, 10x rounds, regroups, a review's research | going on without a person would waste work. The stop freezes the run; `state init --resume <run> --reopen "<why>"` takes it on where it stopped |
 | Extend | `state record extend <why>`, after a `Stuck` question "go on?" | researchers, questions | more may be fine, but the user decides |
 
 An `extend` grants again every extendable meter that holds the run
@@ -245,13 +247,18 @@ need not remember to record it
 hook writes is idempotent: a hook that fires twice records once (see
 [RUN-LOOP](RUN-LOOP.md#the-run-store)).
 
-A missed hook never blocks a run. Each record a hook writes has a lead
-command that writes the same event, and hook plus lead append it once:
+A missed hook never blocks a lenient run, any run but a review the user
+started. Each record a hook writes has a lead command that writes the same
+event, and hook plus lead append it once:
 
 - `state slice spawned|stopped` and `state handback implementer --slice <id>`;
 - `state reviewer spawned` and `state handback reviewer --reviewer <id>`;
 - `state handback review-lead --child <run>`, a no-op once the child run
   is finished.
+
+A strict run, a review the user started, refuses these lead commands for
+its workers: its hooks alone record them
+([ADR 0026](../adr/0026-strict-review-runs.md)).
 
 ## Guards
 

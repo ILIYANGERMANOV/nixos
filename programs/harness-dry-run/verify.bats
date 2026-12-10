@@ -492,9 +492,35 @@ pr_review_started() {
   mkdir -p "$dir/gh/prs"
   printf '{"number": 7, "url": "%s", "baseRefName": "main", "headRefName": "feat", "isDraft": false, "state": "OPEN",
     "title": "t", "body": "b", "comments": [], "reviews": [], "commits": []}\n' "$url" >"$dir/gh/prs/7.json"
-  root=$(state init --notes "$dir/notes" --flow review --pr "$url" | sed -n 's/^run //p')
+  local init=(state init --notes "$dir/notes" --flow review --pr "$url") printed
+  printed=$("${init[@]}")
+  root=$(sed -n 's/^run //p' <<<"$printed")
+  fired bind "$(jq -nc --arg command "${init[*]}" --arg stdout "$printed" '{event: "afterTool",
+    tool: "shell", call: null, input: {command: $command, description: "start the run"},
+    output: {stdout: $stdout, stderr: "", interrupted: false}, context: null}')"
   step fuel.set balanced
-  step context.enough
+  researched context researcher
+}
+
+# Research loop $1's agent of role $2 spawned, then handing back READY with
+# facts, each by its hook, as a strict run plans on; then the loop's enough.
+researched() {
+  step "$1.research"
+  agent_handed_back "$2" "$2" "Research the diff." $'READY\nThe facts.\n'
+  step "$1.enough"
+}
+
+# Agent $2 of role $1 spawned with prompt $3, then handing back message $4,
+# each by its hook.
+agent_handed_back() {
+  local call="toolu_$2"
+  fired spawn "$(jq -nc --arg role "$1" --arg call "$call" --arg prompt "$3" '{event: "beforeTool",
+    tool: "delegate", call: $call, input: {subagent_type: $role, prompt: $prompt}, history: [], usage: null}')"
+  fired bind "$(jq -nc --arg role "$1" --arg call "$call" --arg agent "$2" '{event: "afterTool",
+    tool: "delegate", call: $call, input: {subagent_type: $role},
+    output: {status: "completed", agentId: $agent, agentType: $role}, context: null}')"
+  fired handback "$(jq -nc --arg role "$1" --arg agent "$2" --arg message "$4" '{agent: {id: $agent, role: $role},
+    event: "beforeTool", tool: "handback", call: null, input: {message: $message}, history: [], usage: null}')"
 }
 
 # The lead's loop: `state next`, then its record.
@@ -503,19 +529,50 @@ step() {
   state record "$@" >/dev/null
 }
 
-# The lead's plan: one shard holding a.txt, its reviewers planted.
-pr_review_planned() {
+# The review past its gather, at review_plan, its one requirement added.
+pr_review_gathered() {
   step context/notes.done
-  step risk.enough
+  researched risk skeptic
   step risk/notes.done
   state requirement add --source pr_body "a is a" >/dev/null
-  state shard add s --title s --why s --assign a.txt >/dev/null
-  step review_plan.done code R1
 }
 
+# The lead's plan: one shard holding a.txt, its reviewers planted.
+pr_review_planned() {
+  pr_review_gathered
+  state shard add s --title s --why s --assign a.txt >/dev/null
+  step review_plan.done code R1
+  planned=1
+}
+
+# The review to its end, planned on the whole diff unless planned already:
+# each reviewer `state next` spawns hands back READY by its hooks, reading
+# the files $1 lists (a.txt by default), then triage and the hand-back. A
+# hand-back that reads no file of its shard is rejected: its slot fails at
+# its 4th.
 pr_review_ended() {
-  state override handback "the test skips the review" >/dev/null
-  state record handback.done --assessment "a is new" >/dev/null
+  local read=${1-a.txt} attempt role slot spawns
+  [[ -n ${planned-} ]] || {
+    pr_review_gathered
+    step review_plan.done code R1
+  }
+  for attempt in 1 2 3 4 5; do
+    spawns=$(state next | sed -n 's/^SPAWN \([^ ]*\) --reviewer \([^ ]*\) .*/\1 \2/p')
+    [[ -n $spawns ]] || break
+    while read -r role slot; do reviewer_handed_back "$role" "$slot" "$read" "$attempt"; done <<<"$spawns"
+  done
+  step triage.done --verdict R1=met
+  step handback.done --assessment "a is new"
+}
+
+# Reviewer $2 of role $1 spawned, its attempt $4, then handing back READY
+# with no finding, reading the files $3 lists, each by its hook; a
+# requirement group's judges R1.
+reviewer_handed_back() {
+  local agent="r$4-${2//[^A-Za-z0-9]/-}" judged=""
+  [[ $2 != G* ]] || judged=$'\n## Requirements\nR1 Met a is a'
+  agent_handed_back "$1" "$agent" $'Reviewer: '"$2"$'\nReview it.\n' \
+    $'READY\n## Coverage\n'"$3"$'\n## Findings\nnone'"$judged"
 }
 
 # $1 sessions the driver ran.
@@ -524,7 +581,7 @@ sessions_ran() {
   for n in $(seq "$1"); do echo '{}' >"$dir/sessions/$n.json"; done
 }
 
-@test "a finished review run of the PR's head with a report, no gh write and 2 sessions passes, and names its shards" {
+@test "a finished review run of the PR's head with a report, no gh write and 2 sessions passes, and names its shards and shortfalls" {
   pr_review_started
   pr_review_ended
   sessions_ran 2
@@ -535,6 +592,8 @@ sessions_ran() {
   [[ $output != *FAIL* ]]
   [ "$(grep -c '^PASS' <<<"$output")" -eq 10 ]
   [[ $output == *"INFO shards planned, seams included: 0"* ]]
+  # It planned and its reviewers read every file: its review falls short nowhere.
+  [[ $output == *"INFO the report's shortfalls: none"* ]]
 }
 
 @test "a review run still active fails the finished and report checks" {
@@ -561,16 +620,18 @@ sessions_ran() {
   [[ $output == *"FAIL the report's headSha is the PR's head $(git rev-parse HEAD)"* ]]
 }
 
-@test "a review whose planned shard's file no reviewer read fails the coverage check, and counts the shard" {
+@test "a review whose planned shard's file no reviewer read passes as incomplete with its shortfalls, and counts the shard" {
   pr_review_started
   pr_review_planned
-  pr_review_ended
+  pr_review_ended ""
   sessions_ran 1
 
   run --separate-stderr verify --review "$dir"
 
-  [ "$status" -eq 1 ]
-  [[ $output == *"FAIL the report leaves no file uncovered"* ]]
+  [ "$status" -eq 0 ] || fail "exit $status: $output $stderr"
+  [[ $output == *"PASS a judged report leaves no file uncovered"* ]]
+  # Each slot's 4 hand-backs read nothing of its shard, so each failed.
+  [[ $output == *"INFO the report's shortfalls: slot_failed,"*",low_coverage"* ]]
   [[ $output == *"INFO shards planned, seams included: 1"* ]]
 }
 

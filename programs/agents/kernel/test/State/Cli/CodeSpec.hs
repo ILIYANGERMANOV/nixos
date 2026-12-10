@@ -16,6 +16,7 @@ import Data.Text qualified as Text
 import Hedgehog (Gen, annotateShow, assert, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import State.Category.Flow (Name (..))
 import State.Category.Fuel (Fuel (..))
 import State.Category.Graph (Node (..), OpenGraph (..), places)
 import State.Category.Step (EventName (..), OutcomeName (..))
@@ -23,14 +24,21 @@ import State.Cli.Command (
     CommandRefusal (..),
     Failure (..),
     explainRefusal,
+    hatchOf,
     refusalCode,
  )
 import State.Cli.Query (SqlRefusal (..))
 import State.Cli.Route (Segment (..), segments, stateCommands)
+import State.FlowName (FlowName (ReviewFlow))
 import State.Golden (golden)
 import State.Protocol.Record (slotName)
 import State.Protocol.SlotFill (fill)
 import State.Requirement qualified as Requirement
+import State.Review.Finding (
+    ConcernId,
+    LineCount (..),
+    Undecided (OnConcern, OnFinding),
+ )
 import State.Review.Fixtures qualified as Review
 import State.Review.Log qualified as Log
 import State.Review.Reviewer (Lane (BlockersLane), ReviewerId (LaneId))
@@ -68,6 +76,7 @@ import State.Run.Fold (Barred (..), Break (..), Refusal (..), RunState (..))
 import State.Run.Gap qualified as Gap
 import State.Run.Id (Digest (..), EventId (..), EventRef (..), sliceIdText)
 import State.Run.RunGen (flowGraph, g, loadSteps, runAt)
+import State.Run.Strictness (Hatch (..), Strictness (..))
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Task qualified as Task
@@ -158,9 +167,96 @@ spec = do
                 ]
                 `shouldBe` []
 
+        it
+            "never names a hatch in a strict review run, at any place of its graph"
+            $ concat
+                [ hatchesIn steps (At place) refusal
+                | place <- Set.toList (places review)
+                , refusal <- samplesWith ids
+                , reachableWhenStrict refusal
+                ]
+                `shouldBe` []
+
         it "names each slot in lowercase words joined by dashes, in angle brackets" $
             map slotName [minBound .. maxBound]
                 `shouldSatisfy` all (Text.all (\c -> isAsciiLower c || c `elem` ['-', '<', '>']))
+
+-- | The review flow's graph: a strict run is a review run.
+review :: OpenGraph
+review = flowGraph ReviewFlow
+
+{- | Each fix line of a refusal told at this place of a strict review run
+that runs a hatch ('hatchOf'), with the hatch: none in a run with no dead end.
+-}
+hatchesIn :: Steps -> Node -> CommandRefusal -> [(Text, Text, Hatch)]
+hatchesIn steps at refusal =
+    [ (codeOf refusal, fix, hatch)
+    | fix <- toList (explainRefusal review Strict Balanced at refusal).fixes
+    , (_, _, command, _) <- stateCommands steps Nothing (fill fix)
+    , Just hatch <- [hatchOf command]
+    ]
+
+{- | Whether a strict review run can meet this refusal: not one only a hatch
+meets, which the run refuses first (an override's, a void's), nor a slice's
+or a task's, which a review run has none of.
+-}
+reachableWhenStrict :: CommandRefusal -> Bool
+reachableWhenStrict = \case
+    FoldRefused refusal -> foldReachableWhenStrict refusal
+    FileUnreadable {} -> True
+    UnknownEvent {} -> True
+    OutsideRunTree {} -> True
+    SqlRefused {} -> True
+    ReReviewLeft {} -> True
+    ReviewersPastCap {} -> True
+    NoRequirement -> True
+    ShardOutsidePlan -> True
+    StrictHatch {} -> True
+    UnreadyResearch {} -> True
+    ResearchSpent {} -> True
+    TriageRefused {} -> True
+
+-- | 'reachableWhenStrict' of the fold's refusal.
+foldReachableWhenStrict :: Refusal -> Bool
+foldReachableWhenStrict = \case
+    NoSingleState {} -> False
+    NotVoidable {} -> False
+    VoidBreaks {} -> False
+    SliceRefused {} -> False
+    FanRefused {} -> False
+    NotStarted -> True
+    StartedTwice -> True
+    OtherRun {} -> True
+    Barred {} -> True
+    NoEdge {} -> True
+    NotSkippable {} -> True
+    OutOfBudget {} -> True
+    StillOpen {} -> True
+    NothingToExtend -> True
+    AskedTwice {} -> True
+    NotPending {} -> True
+    AlreadyForwarded {} -> True
+    NotForwarded {} -> True
+    IsParked {} -> True
+    AnsweredOtherwise {} -> True
+    NotAllowed {} -> True
+    NotAbove {} -> True
+    UnknownBasis {} -> True
+    NoSlice -> True
+    RequirementRefused {} -> True
+    ReviewerRefused {} -> True
+    ReviewRefused {} -> True
+    Unjudged {} -> True
+    Ungroupable {} -> True
+    GroupsOnTrivial -> True
+    NotAtFan -> True
+    UnknownGap {} -> True
+    GapClosed {} -> True
+    SpanNotOpen {} -> True
+    EpicRefused {} -> True
+    NoActiveInstruction {} -> True
+    NoOpenNeed {} -> True
+    UnknownItem {} -> True
 
 {- | What is wrong with each fix line of a refusal, once its slots are
 filled: nothing for a line that runs as written. Read by the gate hook's own
@@ -175,7 +271,7 @@ problemsAt steps graph at refusal =
     linesProblems
         steps
         (FoldRefused refusal)
-        (explainRefusal graph Balanced at (FoldRefused refusal)).fixes
+        (explainRefusal graph Lenient Balanced at (FoldRefused refusal)).fixes
 
 linesProblems ::
     Steps -> CommandRefusal -> NonEmpty Text -> [(Text, Text, Text)]
@@ -194,7 +290,7 @@ linesProblems steps refusal fixes =
                 /= length (filter isCd found) + length (stateCommands steps Nothing line)
             ]
                 <> ["it runs no command" | null found, code `notElem` exceptions]
-                <> ["a placeholder is left" | "<" `Text.isInfixOf` line]
+                <> ["a placeholder is left" | any (placeholder . snd) (Text.breakOnAll "<" line)]
                 <> ["a $ outside \"$PWD\"" | "$" `Text.isInfixOf` Text.replace "\"$PWD\"" "" line]
                 <> ["a bare view" | [only] <- [found], isView only, code `notElem` exceptions]
                 <> [ "state next off the list"
@@ -202,6 +298,8 @@ linesProblems steps refusal fixes =
                    , code `notElem` continues
                    ]
     isCd segment = take 1 segment.tokens == ["cd"]
+    -- A slot's @<name>@, not a redirection's @<@.
+    placeholder = maybe False (isAsciiLower . fst) . Text.uncons . Text.drop 1
     isView segment = case segment.tokens of
         "state" : sub : _ -> sub `elem` ["show", "pending", "resume", "dump", "requirements", "sql"]
         _ -> False
@@ -210,7 +308,8 @@ linesProblems steps refusal fixes =
 is @state next@ (D3), and only these codes' may be. A wrong child's or
 reviewer's id gets it too: the refusal holds only the id given, and @next@
 names the run's own. So does a review event's that no command writes yet:
-a shard, a read or a finding; a triage's decisions are refused with
+a shard, a read or a finding, and a concern's raise or drop, which a
+concern no hand-back left or one settled refuses; a triage's decisions are refused with
 their own fix. A gap or need to close gets it only when the run has
 none open; an event refused, only at a state that records none; a void,
 only of the run's started line.
@@ -241,18 +340,23 @@ continues =
     , "version_done"
     , "out_of_retries"
     , "out_of_successors"
+    , "out_of_attempts"
     , "ended_already"
     , "reviewer_locked"
     , "unknown_reviewer"
     , "reviewer_exists"
     , "reviewer_dropped"
     , "unknown_finding"
+    , "unknown_concern"
+    , "concern_settled"
     , "finding_id_taken"
     , "shard_id_taken"
     , "unknown_shard"
     , "mixed_shards"
     , "shard_reviewed"
     , "shard_outside_plan"
+    , "nothing_to_defer"
+    , "deferred_twice"
     , "gathered_twice"
     , "gather_incomplete"
     , "not_this_round"
@@ -265,6 +369,8 @@ continues =
     , "outside_run_tree"
     , "no_edge"
     , "out_of_budget"
+    , "strict_hatch"
+    , "unready_research"
     ]
 
 {- | The codes whose fix may be a bare view, or no command. A refused
@@ -311,6 +417,7 @@ namesSlice =
     , "version_done"
     , "out_of_retries"
     , "out_of_successors"
+    , "out_of_attempts"
     , "never_sent"
     ]
 
@@ -325,7 +432,7 @@ codeOf = (.codeText) . refusalCode
 events: a refusal's fix is told where the run is.
 -}
 fixesOf :: CommandRefusal -> NonEmpty Text
-fixesOf = (.fixes) . explainRefusal g Balanced (runAt [fuelSet Balanced]).at
+fixesOf = (.fixes) . explainRefusal g Lenient Balanced (runAt [fuelSet Balanced]).at
 
 -- | The ids a refusal names: the run's, its question, task, slice and reviewer.
 data Ids = Ids
@@ -368,6 +475,11 @@ samplesWith given =
         <> sourceVariants given
         <> reviewerVariants given
         <> noneOpen given
+        <> hatchVariants
+
+-- | The refusals that share a code with a constructor sample: every other hatch a strict run refuses.
+hatchVariants :: [CommandRefusal]
+hatchVariants = [StrictHatch hatch | hatch <- [minBound .. maxBound], hatch /= Override]
 
 -- | The refusals that share a code with a constructor sample: a child's agent at work is @at_work@.
 childVariants :: Ids -> [CommandRefusal]
@@ -398,8 +510,34 @@ constructorSamples given =
            , SqlRefused SqlNotOneStatement
            , SqlRefused (SqlError "no such table: nope")
            , ReReviewLeft (requirementId 2 :| [])
-           , ReviewersPastCap (Reviewer.PastCap 9 8)
+           , NoRequirement
+           , ReviewersPastCap (Reviewer.PastCap 9 8) 1
            , ShardOutsidePlan
+           , StrictHatch Override
+           , UnreadyResearch (Name "context")
+           , ResearchSpent 4
+           , TriageRefused
+                ( Log.NoLiveRequirement
+                    (OnFinding (Review.findingId "1.blockers.2"))
+                    (requirementId 9)
+                )
+           , TriageRefused
+                ( Log.DuplicateNotKept
+                    (OnFinding (Review.findingId "1.blockers.2"))
+                    (Review.findingId "1.blockers.1")
+                )
+           , TriageRefused
+                ( Log.NoFileAtHead
+                    (OnConcern (Review.concernId "1.blockers.c1"))
+                    (Review.path "src/Gone.hs")
+                )
+           , TriageRefused
+                ( Log.PastFileEnd
+                    (OnFinding (Review.findingId "1.blockers.2"))
+                    (Review.path "src/Api.hs")
+                    (Review.line 40)
+                    (LineCount 12)
+                )
            ]
   where
     task = given.task
@@ -465,6 +603,7 @@ constructorSamples given =
         , SliceRefused (Work.VersionDone slice (Work.Revision 1))
         , SliceRefused (Work.OutOfRetries slice (Work.Revision 1))
         , SliceRefused (Work.OutOfSuccessors slice (Work.Revision 1))
+        , SliceRefused (Work.OutOfAttempts slice 4)
         , SliceRefused (Work.NeverSent slice (Work.Revision 1))
         , SliceRefused (Work.EndedAlready slice (Work.Revision 1))
         , NoSlice
@@ -495,17 +634,30 @@ constructorSamples given =
         , ReviewRefused (Log.AfterSeams (shardOf "ui" ["src/Ui.hs"] ["api", "seams"]))
         , ReviewRefused
             ( Log.ShardTooLarge
-                (shardOf "api" ["src"] [])
+                (Log.ReadShard (shardOf "api" ["src"] []))
                 ( Review.path "src/F1.hs"
                     :| [Review.path ("src/F" <> Text.pack (show n) <> ".hs") | n <- [2 .. 13 :: Int]]
                 )
             )
+        , ReviewRefused
+            ( Log.PortsMissing
+                (shardOf "api" ["src/Api.hs"] []) {Log.ports = [Review.path "src/Old.hs"]}
+                (Review.path "src/Old.hs" :| [])
+            )
+        , ReviewRefused (Log.NothingToDefer (Review.path "gen"))
+        , ReviewRefused (Log.DeferredTwice (Review.path "src"))
         , ReviewRefused (Log.GatheredTwice (Log.BodyOf Log.Risk))
         , ReviewRefused (Log.GatherIncomplete (Log.DiffIndexKind :| []))
         , ReviewRefused (Log.NotThisRound (Review.findingId "2.blockers.1"))
         , ReviewRefused (Log.NotNew (Review.findingId "1.blockers.1"))
         , ReviewRefused
-            (Log.Unsettled (Review.findingId "1.blockers.1" :| [Review.findingId "1.G1.2"]))
+            ( Log.Unsettled
+                ( OnFinding (Review.findingId "1.blockers.1")
+                    :| [OnFinding (Review.findingId "1.G1.2"), OnConcern concern]
+                )
+            )
+        , ReviewRefused (Log.UnknownConcern concern)
+        , ReviewRefused (Log.ConcernSettled concern)
         , Unjudged
             (EventName (StateName "pick") (OutcomeName "final"))
             (requirement :| [])
@@ -549,6 +701,7 @@ reviewerVariants given =
         , Work.VersionDone given.reviewer (Work.Revision 1)
         , Work.OutOfRetries given.reviewer (Work.Revision 1)
         , Work.OutOfSuccessors given.reviewer (Work.Revision 1)
+        , Work.OutOfAttempts given.reviewer 4
         , Work.NeverSent given.reviewer (Work.Revision 1)
         , Work.EndedAlready given.reviewer (Work.Revision 1)
         ]
@@ -567,6 +720,9 @@ noneOpen given =
 requirement :: Requirement.RequirementId
 requirement = requirementId 1
 
+concern :: ConcernId
+concern = Review.concernId "1.blockers.c1"
+
 epic :: EpicName
 epic = epicNamed "auth"
 
@@ -578,5 +734,6 @@ shardOf id' assigned after =
         (titled ("the " <> id'))
         (titled "its files change together")
         (Review.path <$> NonEmpty.fromList assigned)
+        []
         []
         (map shardId after)

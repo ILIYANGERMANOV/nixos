@@ -60,6 +60,11 @@ runRoFileSystemInMemory = interpret $ \env -> \case
                             (const (failure userErrorType "invalid byte sequence" file))
                             (pure . Just)
                             . decodeUtf8'
+    -- A file is its own first ancestor; its directories hold it, made or not.
+    Exists path ->
+        absolute path >>= \at ->
+            gets @Disk
+                (\d -> any (elem at . ancestors) (Map.keys d.files <> Set.toList d.dirs))
     -- A file's directories hold it, made or not, as one written outside the shell's makes them.
     ListDirectory path ->
         absolute path >>= \dir ->

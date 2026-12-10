@@ -24,6 +24,10 @@ module State.Cli.Shell.World (
     startedRun,
     startedIn,
     addRequirements,
+    atPlanAt,
+    atPlanOf,
+    atPlanWithDiff,
+    withChanges,
     putFile,
     putBytes,
     removeFile,
@@ -33,6 +37,11 @@ module State.Cli.Shell.World (
     childRun,
     childReview,
     reviewerRole,
+    spawnReviewer,
+    spawnReviewerAs,
+    reviewerHandsBack,
+    researched,
+    researchedLoops,
     childJudged,
     plantedReviewers,
     cleanHandback,
@@ -57,16 +66,23 @@ module State.Cli.Shell.World (
     headOf,
     draftPr,
     prOn,
+    onGitHub,
+    prDiff,
+    prReplyOf,
+    prReplyWith,
+    prHead,
     editLog,
     editLogIn,
     appendUnread,
     appendSpan,
     appendEvent,
     appendEventAfter,
+    forgetReviewedHead,
     lessUnread,
     unknownType,
     newerStart,
     logRows,
+    logRowsIn,
     fileBytes,
     prUrl,
     notes,
@@ -83,12 +99,14 @@ module State.Cli.Shell.World (
     sessionStart,
     sessionStartIn,
     asSession,
+    editedEvent,
     contextOf,
     denialOf,
     transcriptFile,
     handedBack,
     handedBackBy,
     spawnedWith,
+    bySpawner,
     spawned,
     spawnedAs,
     spawnedSlice,
@@ -136,7 +154,15 @@ module State.Cli.Shell.World (
 ) where
 
 import Control.Monad (void, (<=<), (>=>))
-import Data.Aeson (Value (..), decode, decodeStrictText, encode, object, (.=))
+import Data.Aeson (
+    Object,
+    Value (..),
+    decode,
+    decodeStrictText,
+    encode,
+    object,
+    (.=),
+ )
 import Data.Aeson.Key (fromText)
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Pair)
@@ -183,7 +209,8 @@ import Doubles.Random (runRandomFixed)
 import Effectful (Eff, runPureEff)
 import Effectful.Error.Static (runErrorNoCallStack)
 import Effectful.State.Static.Local (runState)
-import Effects.Ctx (CtxDiff)
+import Effects.Ctx (CtxDiff (..))
+import Effects.Git (Since (..))
 import Effects.Store.Connection (OpenRefusal)
 import Numeric.Natural (Natural)
 import State.Category.Flow (roleText)
@@ -192,8 +219,11 @@ import State.Cli.Shell qualified as Shell
 import State.Protocol.Advice (PrView (..), PullRequest (..), Readiness (..))
 import State.Protocol.Record (Slot, fillWith)
 import State.Protocol.SlotFill (filler)
-import State.Review.Gather (GraphQl)
+import State.Review.Finding (Path, pathText)
+import State.Review.Fixtures qualified as Fixtures
+import State.Review.Gather (DiffFolder (..), GraphQl, gatherQuery)
 import State.Review.Log qualified as Log
+import State.Review.Render (Hunk (..))
 import State.Review.Slot qualified as Review
 import State.Run.Codec (eventType)
 import State.Run.Event (
@@ -214,6 +244,7 @@ import State.Run.Event (
  )
 import State.Run.RunGen (breakdownArgs, plainTask)
 import State.Run.Work.Reviewer qualified as Reviewer
+import State.Step.Artifact (PrAddress (..), parseRepo)
 import System.Environment (getEnv)
 import System.Exit (ExitCode (..))
 import System.FilePath (splitDirectories, (</>))
@@ -243,6 +274,8 @@ data World = World
     -- ^ The commits origin serves by sha that the repo lacks.
     , originPulls :: [(Natural, Sha)]
     -- ^ Origin's @pull/<n>/head@ refs, each at its PR's head.
+    , committed :: [((Sha, Text), Text)]
+    -- ^ Each file's text at a commit the repo has, by its path from the top.
     , ctxDiffs :: [((Branch, Sha), CtxDiff)]
     -- ^ What @ctx diff <base> <head>@ writes for each pair; any other fails.
     , clock :: UTCTime
@@ -278,6 +311,7 @@ newWorld = do
             , graphql = []
             , originShas = []
             , originPulls = []
+            , committed = []
             , ctxDiffs = []
             , clock = UTCTime (fromGregorian 2026 11 13) 0
             , entropy = cycle [0 .. 255]
@@ -379,15 +413,16 @@ worktreeOf w =
         , head = Just (headOf w.commits)
         , branch = w.branch
         , numstats =
-            [
-                ( Branch "main"
-                , if w.commits == 0 then "" else Text.pack (show w.commits) <> "\t0\tchange.txt\n"
-                )
+            [ ( since
+              , if w.commits == 0 then "" else Text.pack (show w.commits) <> "\t0\tchange.txt\n"
+              )
+            | since <- [OriginBranch (Branch "main"), BaseCommit (headOf 0)]
             ]
         , origin = w.origin
         , history = map headOf [0 .. w.commits - 1]
         , onOrigin = w.originShas
         , pullHeads = w.originPulls
+        , committed = w.committed
         }
 
 -- | HEAD after this many commits on @feat@; 0 is @main@'s.
@@ -504,6 +539,68 @@ addRequirements world = do
     _ <- succeeded =<< state world ["requirement", "add", "--source", "plan", "One"]
     _ <- succeeded =<< state world ["requirement", "add", "--source", "plan", "Two"]
     pure ()
+
+{- | A review run of this target at this Fuel, in the world 'onGitHub'
+gives, ctx giving the same diff of the branch from @main@; @state next@'s
+advice at @review_plan@ ('atPlanOf').
+-}
+atPlanAt :: Text -> IORef World -> [Text] -> IO [Text]
+atPlanAt = atPlanOf id
+
+{- | 'atPlanAt' in the world 'onGitHub' gives, ctx giving the same diff of
+the branch from @main@, then changed by this: @state next@ gathers, then the
+context and risk loops each take a researcher's READY with facts and end by
+their records.
+-}
+atPlanOf :: (World -> World) -> Text -> IORef World -> [Text] -> IO [Text]
+atPlanOf edit fuel world target = do
+    modifyIORef' world (edit . fromMain . onGitHub)
+    _ <- startedIn world (["--flow", "review"] <> target)
+    _ <- succeeded =<< state world ["record", "fuel.set", fuel]
+    _ <- succeeded =<< state world ["next"]
+    _ <- researchedLoops world
+    succeeded =<< state world ["next"]
+  where
+    fromMain w = w {ctxDiffs = ((Branch "main", headOf w.commits), prDiff) : w.ctxDiffs}
+
+-- | A review of 'prUrl' at @review_plan@ at this Fuel with R1 and R2 and a gathered diff of these files, each modified.
+atPlanWithDiff :: Text -> IORef World -> [Text] -> IO ()
+atPlanWithDiff fuel world files = do
+    _ <-
+        atPlanOf
+            (withChanges [(Fixtures.path file, Hunk 1 1) | file <- files])
+            fuel
+            world
+            ["--pr", prUrl]
+    addRequirements world
+
+-- | ctx giving a diff of these files, each modified in this one hunk.
+withChanges :: [(Path, Hunk)] -> World -> World
+withChanges files w =
+    w
+        { ctxDiffs = [(pair, diff {folder = changed files}) | (pair, diff) <- w.ctxDiffs]
+        }
+
+{- | ctx's folder for a diff of these files, each modified in this one hunk:
+per file an index row over two diff lines, its header and its hunk header.
+-}
+changed :: [(Path, Hunk)] -> DiffFolder
+changed files =
+    DiffFolder
+        { index = Text.unlines (zipWith row [1 :: Int, 3 ..] paths)
+        , status = Text.unlines (map ("M\t" <>) paths)
+        , diff = Text.unlines (concatMap fileLines files)
+        , filtered = Map.empty
+        }
+  where
+    paths = map (pathText . fst) files
+    row first path = Text.unwords [path, tshow first, tshow (first + 1)]
+    fileLines (path, hunk) =
+        [ "diff --git a/" <> pathText path <> " b/" <> pathText path
+        , "@@ -1 +" <> tshow hunk.start <> "," <> tshow hunk.count <> " @@"
+        ]
+    tshow :: (Show a) => a -> Text
+    tshow = Text.pack . show
 
 notes :: FilePath
 notes = "/notes"
@@ -630,7 +727,7 @@ childFindings kept = ["1.blockers." <> Text.pack (show k) | k <- [1 .. kept]]
 
 -- | The @triage.done@ arguments keeping each of 'childFindings'.
 keeping :: Int -> [Text]
-keeping = concatMap (\fid -> ["--decide", fid <> "=kept:major"]) . childFindings
+keeping = concatMap (\fid -> ["--decide", fid <> "=kept:major:other"]) . childFindings
 
 -- | The ids of @state tasks@' @reviewer <id> (...): planned@ lines.
 plantedReviewers :: [Text] -> [Text]
@@ -676,6 +773,57 @@ childHandback kept tasks reviewer =
                 let (before, closing) = break (Text.isSuffixOf "):") rest
                  in before <> map (Text.dropEnd 2) (take 1 closing)
         _ -> []
+
+-- | The lead spawns reviewer @agent@ on this reviewer, its spawner's hook binding it.
+spawnReviewer :: IORef World -> Text -> Text -> IO ()
+spawnReviewer world agent reviewer = spawnReviewerAs world (reviewerRole reviewer) agent reviewer
+
+-- | 'spawnReviewer' of an agent of this role.
+spawnReviewerAs :: IORef World -> Text -> Text -> Text -> IO ()
+spawnReviewerAs world role agent reviewer = do
+    _ <-
+        succeeded
+            =<< hook
+                world
+                "spawn"
+                (spawnedWith role agent ("Reviewer: " <> reviewer <> "\nReview it.\n"))
+    _ <- succeeded =<< hook world "bind" (spawnResultOf role agent)
+    pure ()
+
+-- | 'spawnReviewer', then the agent hands back this report, its hook recording it.
+reviewerHandsBack :: IORef World -> Text -> Text -> Text -> IO ()
+reviewerHandsBack world agent reviewer report = do
+    spawnReviewer world agent reviewer
+    _ <-
+        succeeded
+            =<< hook world "handback" (handedBackBy (reviewerRole reviewer) agent report)
+    pure ()
+
+-- | A researcher of this role and agent id spawned and handing back this report, each by its hook.
+researched :: IORef World -> Text -> Text -> Text -> IO ()
+researched world role agent report = do
+    _ <- succeeded =<< harnessSpawn world (spawnedAs role agent)
+    _ <- succeeded =<< hook world "bind" (spawnResultOf role agent)
+    _ <- succeeded =<< hook world "handback" (handedBackBy role agent report)
+    pure ()
+
+{- | A review's research loops, context then risk, each walked as a strict
+run plans on: its research, one researcher 'researched' with READY and
+facts, its enough and its notes.done. The output of each of those two last
+records, in order.
+-}
+researchedLoops :: IORef World -> IO [[Text]]
+researchedLoops world =
+    concat
+        <$> traverse
+            ( \(loop, role, agent) -> do
+                _ <- succeeded =<< state world ["record", loop <> ".research"]
+                researched world role agent "READY\nThe facts.\n"
+                traverse
+                    (succeeded <=< state world . ("record" :))
+                    [[loop <> ".enough"], [loop <> "/notes.done"]]
+            )
+            [("context", "researcher", "researcher-1"), ("risk", "skeptic", "skeptic-1")]
 
 -- | The role a reviewer of this slot runs as, as its SPAWN names it.
 reviewerRole :: Text -> Text
@@ -804,9 +952,69 @@ prUrl = "https://github.com/o/r/pull/1"
 draftPr :: Readiness -> PrView
 draftPr = prOn "main"
 
--- | What @gh pr view@ prints for the branch's PR into this base.
+-- | What @gh pr view@ prints for the branch's PR into this base, at @main@'s first commit.
 prOn :: Text -> Readiness -> PrView
-prOn base = printedPr . PullRequest (DraftPr (Url prUrl) (Branch base) (Branch "feat"))
+prOn base =
+    printedPr
+        . PullRequest (DraftPr (Url prUrl) (Branch base) (Branch "feat")) (headOf 0)
+
+-- | GitHub holding the PR at 'prUrl', origin both its commits, and ctx their diff, 'prDiff'.
+onGitHub :: World -> World
+onGitHub w =
+    w
+        { graphql = [(gatherQuery (PrAddress repo 1), prReplyWith [])]
+        , origin = Just "https://github.com/o/r"
+        , originShas = [prBase]
+        , originPulls = [(1, prHead)]
+        , ctxDiffs = [((Branch hexBase, prHead), prDiff)]
+        }
+  where
+    repo = fromMaybe (error "a repo") (parseRepo "o/r")
+
+-- | ctx's folder for a diff of no file, under one rule file, with no earlier commit.
+prDiff :: CtxDiff
+prDiff = CtxDiff (DiffFolder "" "" "" Map.empty) "CLAUDE.md\n" ""
+
+-- | GitHub's Gather reply for the PR at 'prUrl': its title, body and refs, these reviews, no issue or thread.
+prReplyWith :: [Value] -> Value
+prReplyWith = prReplyOf "Fixes the parser."
+
+-- | 'prReplyWith', with this body.
+prReplyOf :: Text -> [Value] -> Value
+prReplyOf body reviews =
+    object
+        [ "data"
+            .= object
+                [ "repository"
+                    .= object
+                        [ "nameWithOwner" .= ("o/r" :: Text)
+                        , "pullRequest"
+                            .= object
+                                [ "title" .= ("Parse the config" :: Text)
+                                , "body" .= body
+                                , "baseRefOid" .= hexBase
+                                , "headRefOid" .= hexHead
+                                , "comments" .= none
+                                , "closingIssuesReferences" .= none
+                                , "reviews" .= object ["totalCount" .= length reviews, "nodes" .= reviews]
+                                , "reviewThreads" .= none
+                                ]
+                        ]
+                ]
+        ]
+  where
+    none = object ["totalCount" .= (0 :: Int), "nodes" .= ([] :: [Value])]
+
+hexBase, hexHead :: Text
+hexBase = Text.replicate 40 "a"
+hexHead = "0123456789abcdef0123456789abcdef01234567"
+
+prBase :: Sha
+prBase = Sha hexBase
+
+-- | The PR's head commit.
+prHead :: Sha
+prHead = Sha hexHead
 
 -- | Edit the log of the worktree's notes' run by hand, row by row, as a store's rows are.
 editLog :: IORef World -> ([EventRow] -> [EventRow]) -> IO ()
@@ -863,6 +1071,15 @@ appendEventAfter after event rows =
            | lastRow <- take 1 (reverse rows)
            , Known e <- [decodeRow shipped lastRow]
            ]
+
+-- | The rows, each gathered diff with no head commit: as a kernel before the head was logged wrote them.
+forgetReviewedHead :: [EventRow] -> [EventRow]
+forgetReviewedHead = map $ \row -> case decodeRow shipped row of
+    Known e
+        | ReviewGathered origin (Log.DiffIndex diff) <- e.event ->
+            eventRow
+                e {event = ReviewGathered origin (Log.DiffIndex diff {Log.headSha = Nothing})}
+    _ -> row
 
 -- | The rows less those 'appendUnread' added.
 lessUnread :: [EventRow] -> [EventRow]
@@ -944,8 +1161,12 @@ replyField key said = case decodeStrictText (Text.concat said.out) of
 
 -- | A hook event as another session of the harness, by its id, sends it.
 asSession :: Text -> LBS.ByteString -> LBS.ByteString
-asSession session event = case decode event of
-    Just (Object fields) -> encode (Object (KeyMap.insert "session" (String session) fields))
+asSession session = editedEvent (KeyMap.insert "session" (String session))
+
+-- | A hook event with its top-level fields edited.
+editedEvent :: (Object -> Object) -> LBS.ByteString -> LBS.ByteString
+editedEvent edit event = case decode event of
+    Just (Object fields) -> encode (Object (edit fields))
     Just other -> error ("a test's hook event is no object: " <> show other)
     Nothing -> error "a test's hook event is no JSON"
 
@@ -1085,6 +1306,19 @@ spawnedWith role agent prompt =
         , "history" .= ([] :: [Text])
         , "usage" .= Null
         ]
+
+{- | The lead's spawn as its harness starts it: by the harness's spawner
+tool where it names one (@STATE_SPAWNER@), which starts every spawn of a
+strict run then, else by the lead's own call.
+-}
+harnessSpawn :: IORef World -> LBS.ByteString -> IO Ran
+harnessSpawn world event = do
+    named <- Map.member "STATE_SPAWNER" . (.env) <$> readIORef world
+    hook world "spawn" (if named then bySpawner event else event)
+
+-- | A spawn as the harness's spawner tool sends it: the event names the spawner its origin.
+bySpawner :: LBS.ByteString -> LBS.ByteString
+bySpawner = editedEvent (KeyMap.insert "origin" (String "spawner"))
 
 {- | The tool call that spawns this agent: its spawn and its result share it.
 Named by the agent, which the harness tells only in the result, so a test

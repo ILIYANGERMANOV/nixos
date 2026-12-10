@@ -183,7 +183,7 @@ kind =
     Kind
         { noun = "task"
         , worker = AgentRole (flowText EngineerFlow)
-        , runsAs = AsChildRun
+        , runsAs = AsChildRun {retries = always 1}
         , key = (.id)
         , after = (.deps)
         , buildsOn = toList . builtOn . (.base)
@@ -194,7 +194,6 @@ kind =
         , enables = isMerged
         , releases = OnDone
         , seed = []
-        , retries = always 1
         }
 
 {- | Parked settles whatever its children do. A PR in review, merged, kept

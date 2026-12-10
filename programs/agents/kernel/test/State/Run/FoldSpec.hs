@@ -270,19 +270,20 @@ spec = describe "State.Run.Fold" $ do
             fid = Review.findingId "1.blockers.1"
             raisedAt location =
                 FindingRaised
-                    (Log.ThisRound Log.WholeDiff)
+                    (Log.At (Log.ThisRound Log.WholeDiff))
                     (Review.findingAt "1.blockers.1" location Review.Major)
             raised = raisedAt (Review.InFile (Review.path "src/Main.hs"))
         it "refuses a decision on a finding the review never raised" $
-            reviewed [FindingTriaged fid (Review.Kept Review.Minor)]
+            reviewed [FindingTriaged fid (Review.Kept Review.Minor Review.Other)]
                 `shouldBe` Left (ReviewRefused (Log.UnknownFinding fid))
         it "refuses another finding under a raised finding's id" $
             reviewed
                 [raised, raisedAt (Review.atLine (Review.path "src/Main.hs") (Review.line 3))]
                 `shouldBe` Left (ReviewRefused (Log.FindingTaken fid))
         it "takes the same finding raised again as a no-op that keeps its decision" $
-            reviewed [raised, FindingTriaged fid (Review.Kept Review.Minor), raised]
-                `shouldBe` reviewed [raised, FindingTriaged fid (Review.Kept Review.Minor)]
+            reviewed
+                [raised, FindingTriaged fid (Review.Kept Review.Minor Review.Other), raised]
+                `shouldBe` reviewed [raised, FindingTriaged fid (Review.Kept Review.Minor Review.Other)]
         let api = shardId "api"
             plannedFor file =
                 ShardPlanned
@@ -291,6 +292,7 @@ spec = describe "State.Run.Fold" $ do
                         (titled "the API")
                         (titled "its handlers change together")
                         (Review.path file :| [])
+                        []
                         []
                         []
                     )
@@ -303,7 +305,7 @@ spec = describe "State.Run.Fold" $ do
         let readIn shard = FileReviewed (GroupId 1) shard (Review.path "src/Api.hs")
             raisedIn shard =
                 FindingRaised
-                    (Log.ThisRound shard)
+                    (Log.At (Log.ThisRound shard))
                     ( Review.findingAt
                         "1.blockers.1"
                         (Review.InFile (Review.path "src/Api.hs"))
@@ -337,7 +339,7 @@ spec = describe "State.Run.Fold" $ do
                 -- Raised in the round past the earlier one's.
                 raisedIn' shard =
                     FindingRaised
-                        (Log.ThisRound shard)
+                        (Log.At (Log.ThisRound shard))
                         ( Review.findingAt
                             "2.blockers.1"
                             (Review.InFile (Review.path "src/Api.hs"))
@@ -345,7 +347,7 @@ spec = describe "State.Run.Fold" $ do
                         )
                 earlier =
                     FindingRaised
-                        (Log.PostedIn (Review.round' 1))
+                        (Log.At (Log.PostedIn (Review.round' 1)))
                         ( Review.findingAt
                             "1.tests.1"
                             (Review.InFile (Review.path "src/Api.hs"))
@@ -389,7 +391,10 @@ spec = describe "State.Run.Fold" $ do
                     <$> Gen.list (Range.linear 0 5) (genFinding genFindingId genLocation)
             settledBy findings decisions =
                 either (error . show) id $
-                    foldM (flip (Log.raised (Log.PostedIn (Review.round' 1)))) Log.empty findings
+                    foldM
+                        (flip (Log.raised (Log.PostedIn (Review.round' 1))))
+                        Log.empty
+                        findings
                         >>= \log' ->
                             foldM (\l (fid, d) -> Log.triaged fid d l) log' decisions
                                 >>= Log.settled
@@ -419,7 +424,7 @@ spec = describe "State.Run.Fold" $ do
                 decisions <- forAll (decideEach findings)
                 verdicts <- forAll genVerdicts
                 let picks = picksFrom verdicts (settledBy findings decisions)
-                    kept = [Label (Review.findingIdText fid) | (fid, Review.Kept _) <- decisions]
+                    kept = [Label (Review.findingIdText fid) | (fid, Review.Kept _ _) <- decisions]
                 cover 10 "a kept finding" (not (null kept))
                 (picks.rows, picks.verdicts) === (Set.fromList kept, verdicts)
 
@@ -443,7 +448,9 @@ spec = describe "State.Run.Fold" $ do
             mechanical =
                 ReviewGathered
                     Log.Gathered
-                    (Log.DiffIndex Log.Diff {headSha = Nothing, lastPosted = Nothing, files = []})
+                    ( Log.DiffIndex
+                        Log.Diff {base = Nothing, headSha = Nothing, lastPosted = Nothing, files = []}
+                    )
                     : [ ReviewGathered Log.Gathered (Log.Body kind "")
                       | kind <-
                             [Log.PrBody, Log.LinkedIssue, Log.RepoRules, Log.SimilarPrs, Log.EarlierThreads]
@@ -906,7 +913,7 @@ spec = describe "State.Run.Fold" $ do
             after reviewAgents (planted <> reviewed g1 <> reviewed g2)
                 `shouldBe` Right (Just (StateName "refactor"))
         it
-            "leaves the review agents' await once a reviewer's retries are spent, settled as dropped"
+            "leaves the review agents' await once a reviewer took its 4 workers, settled as dropped"
             $ let rejected times =
                     concat
                         ( replicate
@@ -917,9 +924,24 @@ spec = describe "State.Run.Fold" $ do
                                 (ReviewerHandedBack (Rejected (titled "no ## Coverage")) Nothing)
                             ]
                         )
-               in -- Max, the Fuel of a run that recorded none, retries a reviewer twice.
-                  map (after reviewAgents . ((planted <> reviewed g1) <>) . rejected) [2, 3]
+               in map (after reviewAgents . ((planted <> reviewed g1) <>) . rejected) [3, 4]
                     `shouldBe` [Right (Just (StateName "review_agents")), Right (Just (StateName "refactor"))]
+        it
+            "refuses a lead's 5th worker on a slot as it records it, though a replay of an old log takes it"
+            $ let failed =
+                    concat
+                        ( replicate
+                            4
+                            [ ReviewerMoved g2 ReviewerSent
+                            , ReviewerMoved g2 (ReviewerHandedBack (Told FailedWord) Nothing)
+                            ]
+                        )
+                  fifth = ReviewerMoved g2 ReviewerSent
+                  replayed events = replay (awaiting reviewAgents) (logOf (started :| planted <> events))
+               in ( isLeft . (`reviewerRefused` fifth) <$> replayed failed
+                  , atName <$> replayed (failed <> [fifth])
+                  )
+                    `shouldBe` (Right True, Right (Just (StateName "review_agents")))
         it
             "leaves the review agents' await at a real hand-back that replaces a closing message"
             $ let reviewer = AgentRole "reviewer"
@@ -3580,7 +3602,15 @@ problems s = Map.map (fmap (.found)) s.rounds
 
 -- | A run of this flow under this principal, with no ops.
 startOf :: LedFlow -> Principal -> Start
-startOf flow principal = Start (Leads flow) "notes" principal Set.empty (absolutePath "/work") Nothing
+startOf flow principal =
+    Start
+        (Leads flow)
+        "notes"
+        principal
+        Set.empty
+        (absolutePath "/work")
+        Nothing
+        Nothing
 
 {- | Up to 60 tries at an ask event on a run of the engineer or the 10x flow,
 one per rung that rules, under the user or a parent, keeping those the fold

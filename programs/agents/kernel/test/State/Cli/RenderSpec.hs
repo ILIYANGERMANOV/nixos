@@ -14,6 +14,7 @@ import State.Category.Meter (someMeterName)
 import State.Cli.Render
 import State.Role (FlowName (..), graphOf)
 import State.Run.RunGen (g, loadSteps)
+import State.Run.Work qualified as Work
 import Test.Hspec (Spec, describe, it, runIO, shouldBe, shouldContain)
 import Test.Hspec.Hedgehog (hedgehog)
 
@@ -100,9 +101,9 @@ spec = describe "State.Cli.Render" $ do
                                ,
                                    [ "Researchers"
                                    , "Derisk researchers"
+                                   , "Regroups"
                                    , "Reviewers per plan"
-                                   , "Retries per reviewer"
-                                   , "Successors per reviewer"
+                                   , "Attempts per reviewer"
                                    , "Reviewers in flight"
                                    , "Files per shard"
                                    , "Requirement groups"
@@ -155,7 +156,7 @@ spec = describe "State.Cli.Render" $ do
                     , cap <- Map.elems (graphOf flow).caps
                     , varying cap.limit
                     ]
-                        <> [name | (name, limit) <- workCaps, varying limit]
+                        <> [cap.name | cap <- workCaps, varying cap.limit]
                in filter (`Set.notMember` shown) enforced `shouldBe` []
 
     describe "table" $ do

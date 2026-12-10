@@ -157,3 +157,5 @@ tool call.
 - #563: the read-only denial in the architect and the chief's discussion goes.
 - #608: the run store alone places a run; the `state-run` pointer goes,
   a binding is the run id only, and fixes name `state init --resume <run>`.
+- #805: a review run a user starts is strict and names no hand fallback
+  ([ADR 0026](0026-strict-review-runs.md)).

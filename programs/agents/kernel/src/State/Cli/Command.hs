@@ -7,6 +7,8 @@ and every failure in the shape the session analyzer (@programs/agents/analyze/an
 -}
 module State.Cli.Command (
     Command (..),
+    noReviewedHead,
+    NextFormat (..),
     WakeStep (..),
     Until (seq),
     RunCommand (..),
@@ -40,6 +42,7 @@ module State.Cli.Command (
     reviewInitFix,
     untargetedReview,
     CommandRefusal (..),
+    hatchOf,
     refusedNote,
     noteLines,
     explainRefusal,
@@ -65,7 +68,7 @@ import Data.ByteString (ByteString)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
-import Data.Maybe (fromMaybe, isJust)
+import Data.Maybe (fromMaybe, isJust, listToMaybe, maybeToList)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -91,7 +94,9 @@ import State.Artifact (
     urlKindText,
  )
 import State.Category.Flow (
+    Name,
     ScopePath,
+    nameText,
     namedState,
     qualify,
     qualifyEvent,
@@ -108,11 +113,12 @@ import State.Category.Fuel (
  )
 import State.Category.Graph (
     Cap (..),
-    Edge,
+    Edge (..),
     Node (..),
     OpenGraph (..),
     Place (..),
     atStepOf,
+    outOf,
     placeName,
     places,
  )
@@ -145,24 +151,40 @@ import State.Protocol.Record (
     Slot (..),
     capFixes,
     commented,
+    concernDropFlag,
+    concernRaiseCommand,
     depsOf,
     extend,
     extendOption,
+    failedHandback,
+    failedPipe,
     gapSourceUsage,
     recordCommand,
     recordFix,
     recordGone,
     recordables,
     reviewPlanDone,
+    shardDeferCommand,
     shardDropCommand,
     slot,
     slotName,
     spawnChildOption,
+    stopOption,
     triageDone,
     usageOf,
  )
 import State.Requirement qualified as Requirement
-import State.Review.Finding (findingIdText, pathText)
+import State.Review.Finding (
+    ConcernId,
+    LineCount (..),
+    Undecided (..),
+    concernIdText,
+    findingIdText,
+    lineText,
+    parseConcernId,
+    pathText,
+    undecidedText,
+ )
 import State.Review.Log qualified as Log
 import State.Review.Report qualified as Review
 import State.Review.Seed (
@@ -215,6 +237,7 @@ import State.Run.Event (
     Child (..),
     Event (
         FedBack,
+        FileDeferred,
         RequirementChanged,
         RequirementDropped,
         Retiered,
@@ -224,7 +247,8 @@ import State.Run.Event (
         ShardPlanned,
         SliceAdded,
         SliceDropped,
-        TaskDropped
+        TaskDropped,
+        Took
     ),
     FlowName (..),
     Handover (..),
@@ -253,6 +277,7 @@ import State.Run.Event (
     runFlowName,
     runIdText,
  )
+import State.Run.Event qualified as Event
 import State.Run.Feedback qualified as Feedback
 import State.Run.Fold (
     Answer (about, given),
@@ -278,6 +303,14 @@ import State.Run.Id (
  )
 import State.Run.Job (BriefPart (..))
 import State.Run.SelfResume (Successor (..))
+import State.Run.Strictness (
+    Hatch (HandSpawn, PipedHandback),
+    Strictness (..),
+    byHand,
+    outcomeHatch,
+    strictness,
+ )
+import State.Run.Strictness qualified as Strictness
 import State.Run.Tier (Tier, tierChoice, tierMeaning, tierText)
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
@@ -311,6 +344,7 @@ import State.Step.Artifact (
  )
 import State.Step.Artifact qualified as Artifact
 import State.Step.Catalog (shownEdges)
+import State.Step.Catalog qualified as Catalog
 import State.Step.Fan (implementer)
 import State.Table (Steps, agentRoles, families, familyOf)
 import System.FilePath (dropTrailingPathSeparator, normalise)
@@ -328,7 +362,7 @@ data Command
       names none, and of the node its worker worked.
       -}
       HandbackOf AgentRole (Maybe RunId) (Maybe Worked)
-    | Next
+    | Next NextFormat
     | Render Block FlowName
     | -- | A role's Fuel rows: no flow's whole table, so each role pastes only its own.
       RenderFuel FuelRole
@@ -365,6 +399,8 @@ data Command
       -}
       ChangeGap EventRef GapChange
     | OnRun RunCommand
+    | -- | The findings on stdin raised from this concern ('RaiseFrom').
+      ConcernRaise ConcernId
     | -- | A fixed report over every run, its rows in this window, as TSV.
       Report Report Window
     | -- | The report of the review run started last on this PR, in this format.
@@ -428,6 +464,8 @@ data RunCommand
       NoteOn Text Text (Set RunLabel) Tier
     | -- | An epic of the run opened, made ready for review or merged.
       MoveEpic EpicName EpicMove
+    | -- | The findings the lead raises from a reviewer's open concern: its finding blocks, as read from stdin.
+      RaiseFrom ConcernId Text
 
 {- | Where an artifact is, with a kind that fits it: a URL, or a file at a
 path, as typed until the shell reads it.
@@ -443,6 +481,12 @@ data Review
     = -- | Not seen yet: the command line that confirms it, this argv with @--reviewed@.
       Unreviewed Text
     | Reviewed
+    deriving stock (Eq, Show)
+
+{- | What @state next@ prints: its advice's lines, or its ready list
+("State.Protocol.Ready") for a spawner.
+-}
+data NextFormat = NextLines | ReadyList
     deriving stock (Eq, Show)
 
 -- | The plan's node a worker's hand-back ends: an implementer's slice, or a reviewer's reviewer.
@@ -786,7 +830,16 @@ commandInfo steps scope argv =
             , sub
                 "next"
                 "Print the next action, its facts and the step's task"
-                (pure (Right Next))
+                ( Right . Next
+                    <$> ( Optparse.flag'
+                            ReadyList
+                            ( Optparse.long "json"
+                                <> Optparse.help
+                                    "the ready list: the spawns to start now, as versioned JSON for a spawner"
+                            )
+                            <|> pure NextLines
+                        )
+                )
             , sub
                 "brief"
                 "Print a role's brief, a part of it, or this worker's"
@@ -970,7 +1023,11 @@ commandInfo steps scope argv =
             , sub
                 "shard"
                 "Add or drop a shard of the review's plan, at review_plan"
-                (Optparse.hsubparser (shardAdd <> shardDrop))
+                (Optparse.hsubparser (shardAdd <> shardDrop <> shardDefer))
+            , sub
+                "concern"
+                "Raise findings from a reviewer's concern, at triage"
+                (Optparse.hsubparser concernRaise)
             , sub
                 "requirement"
                 "Add, change or drop a requirement, by its id R<number>"
@@ -1105,7 +1162,8 @@ commandInfo steps scope argv =
                                     <*> ( Optparse.flag'
                                             Review.Json
                                             ( Optparse.long "json"
-                                                <> Optparse.help "the versioned JSON: review-report.v1.schema.json"
+                                                <> Optparse.help
+                                                    ("the versioned JSON: " <> Text.unpack Review.schemaName)
                                             )
                                             <|> Optparse.flag'
                                                 Review.MarkdownSummary
@@ -1347,7 +1405,7 @@ commandInfo steps scope argv =
         sub
             "add"
             "Add a shard at review_plan: its reviewers wait on those of its --after shards"
-            $ ( \raw title why assigned context after ->
+            $ ( \raw title why assigned context ports after ->
                     OnRun . Record . Plain . ShardPlanned
                         <$> ( Log.Shard
                                 <$> shardIdOf raw
@@ -1355,6 +1413,7 @@ commandInfo steps scope argv =
                                 <*> whyOf why
                                 <*> traverse shardPathOf assigned
                                 <*> traverse shardPathOf context
+                                <*> traverse shardPathOf ports
                                 <*> maybe (Right []) (afterOf newShardId) after
                             )
               )
@@ -1373,16 +1432,43 @@ commandInfo steps scope argv =
                         "<path>"
                         "a file or directory its reviewers read for context, one per flag; repeatable"
                     )
+                <*> many
+                    ( textOption
+                        "port"
+                        "<path>"
+                        "a file or directory, in the checkout or deleted by the diff, whose code the shard moves or rewrites; repeatable"
+                    )
                 <*> optional
                     ( textOption
                         "after"
                         "<id>,...|none"
                         "the shards added already whose findings its reviewers read first"
                     )
+    concernRaise =
+        sub
+            "raise"
+            "Raise the findings on stdin, as a reviewer's ## Findings holds them, from an open concern: that settles it"
+            $ ( \raw ->
+                    ConcernRaise
+                        <$> parsedOr
+                            ("concern " <> raw)
+                            "a concern id is <round>.<reviewer>.c<n>, as the triage lists it"
+                            (parseConcernId raw)
+              )
+                <$> textArgument "<concern-id>"
     shardDrop =
         sub "drop" "Drop a shard at review_plan, while no shard waits on it" $
             fmap (OnRun . Record . Plain . ShardDropped) . shardIdOf
                 <$> textArgument "<id>"
+    shardDefer =
+        sub
+            "defer"
+            "Leave the diff's files under a path out of the plan at review_plan, for a reason: they still count as unread"
+            $ ( \raw why ->
+                    OnRun . Record . Plain <$> (FileDeferred <$> shardPathOf raw <*> whyOf why)
+              )
+                <$> textArgument "<path>"
+                <*> textOption "why" "<why>" "why no reviewer needs to read them"
     shardPathOf raw =
         parsedOr
             ("path " <> raw)
@@ -2170,6 +2256,10 @@ blockName = \case
     Gaps -> "gaps"
     ReviewHandback -> "review-handback"
 
+-- | A fix line adding a requirement the plan states.
+requirementAddFix :: Text
+requirementAddFix = "state requirement add --source plan " <> slot TextSlot
+
 -- | A log whose first line starts no run: it has no flow to explain against.
 notStarted :: Failure
 notStarted =
@@ -2200,26 +2290,206 @@ data CommandRefusal
       is left. The fold takes it, so a log that holds one still replays.
       -}
       ReReviewLeft (NonEmpty Requirement.RequirementId)
+    | {- | A @review_plan.done@ of a review run with no parent while no
+      requirement is live: its verdict would judge nothing.
+      -}
+      NoRequirement
     | {- | A @review_plan.done@ whose plants leave more live reviewers than
-      the cap at the run's Fuel. The fold takes them, so a log planted past
+      the cap at the run's Fuel, and how many shards a plan may have within
+      it ('Reviewer.shardsFit'). The fold takes them, so a log planted past
       today's cap still replays.
       -}
-      ReviewersPastCap Reviewer.PastCap
-    | {- | A shard added or dropped away from @review_plan@: its reviewers
-      are planted as that step ends, so a shard changed later has none.
+      ReviewersPastCap Reviewer.PastCap Natural
+    | {- | A shard added or dropped, or a path deferred, away from
+      @review_plan@: its reviewers are planted as that step ends, so a plan
+      changed later has none.
       -}
       ShardOutsidePlan
+    | -- | An escape hatch ('hatchOf') in a strict run: its hooks and edges alone move it.
+      StrictHatch Hatch
+    | {- | A strict review's research loop's @enough@ while none of its
+      researchers handed back @READY@ with facts ('Fold.qualifies'): the loop.
+      -}
+      UnreadyResearch Name
+    | {- | A review's research loop's @research@, a respawn, once its gather
+      made this many, its cap ('Fold.researchRespawnCap'): the run stops.
+      -}
+      ResearchSpent Natural
+    | {- | A triage's decision that does not hold: a keep on no live
+      requirement, a duplicate of a finding not kept, or a false positive
+      whose line the reviewed head lacks. The fold takes it, so every log
+      replays.
+      -}
+      TriageRefused Log.TriageRefusal
     deriving stock (Eq, Show)
 
+{- | The escape hatch a command is, if any: a move the run's hooks or its
+graph's edges make, made by hand. A strict run refuses each one
+('StrictHatch'), and no fix line a strict run prints names one. A worker's
+spawn and hand-back recorded by hand are hatches whatever recorded them
+before: the hook records both.
+-}
+hatchOf :: Command -> Maybe Hatch
+hatchOf = \case
+    HandbackOf {} -> Just PipedHandback
+    OnRun command -> case command of
+        Override {} -> Just Strictness.Override
+        Void {} -> Just Strictness.Void
+        Record recording -> recordingHatch recording
+        RecordUnknown {} -> Nothing
+        Brief {} -> Nothing
+        BriefSelf -> Nothing
+        ShowRun -> Nothing
+        AskOwn {} -> Nothing
+        AskFrom {} -> Nothing
+        RuleOn {} -> Nothing
+        Forward {} -> Nothing
+        Retry {} -> Nothing
+        Answer {} -> Nothing
+        Park {} -> Nothing
+        StopRun {} -> Nothing
+        Pending -> Nothing
+        ListRequirements -> Nothing
+        NoteOn {} -> Nothing
+        MoveEpic {} -> Nothing
+        RaiseFrom {} -> Nothing
+    Init {} -> Nothing
+    InitResume {} -> Nothing
+    Next _ -> Nothing
+    Render {} -> Nothing
+    RenderFuel {} -> Nothing
+    Help -> Nothing
+    ListRoles -> Nothing
+    Move {} -> Nothing
+    Dump {} -> Nothing
+    Tasks -> Nothing
+    HandOver {} -> Nothing
+    RelaySuccessor {} -> Nothing
+    RelayEnded -> Nothing
+    Wake {} -> Nothing
+    ShowArtifact {} -> Nothing
+    Register {} -> Nothing
+    Resume {} -> Nothing
+    ChangeGap {} -> Nothing
+    Report {} -> Nothing
+    ReportReview {} -> Nothing
+    Sql {} -> Nothing
+    Reviewers {} -> Nothing
+    ConcernRaise {} -> Nothing
+
+-- | The hatch a @state record@ is: a worker's spawn or hand-back the hook records.
+recordingHatch :: Recording -> Maybe Hatch
+recordingHatch = \case
+    Plain event -> eventHatch event
+    MovesSlice _ move -> case move 1 of
+        WorkerSent _ -> Just HandSpawn
+        WorkerEnded {} -> Just PipedHandback
+        WorkerStopped -> Nothing
+        SliceMerged _ -> Nothing
+    AtHead {} -> Nothing
+    NamesFile _ _ event -> eventHatch event
+    Filing {} -> Nothing
+    OnTask {} -> Nothing
+    OnChild {} -> Nothing
+    AddsTask {} -> Nothing
+    ChangesTask {} -> Nothing
+    HeadOf {} -> Nothing
+    OnTasks {} -> Nothing
+    NeedDone {} -> Nothing
+    MovesTask {} -> Nothing
+    ChangesSlice {} -> Nothing
+    AddsRequirement {} -> Nothing
+    Judging {} -> Nothing
+    Picking {} -> Nothing
+    Triaging {} -> Nothing
+
+{- | The hatch an event recorded by hand is: a step's spawn or hand-back, or
+a reviewer's. Of the many events a command records, only these are the
+hooks' to record.
+-}
+eventHatch :: Event -> Maybe Hatch
+eventHatch = \case
+    Took _ outcome -> outcomeHatch (Catalog.outcomeEvent outcome).outcome
+    ReviewerMoved _ move -> case move of
+        ReviewerSent -> Just HandSpawn
+        ReviewerHandedBack {} -> Just PipedHandback
+    Event.Started {} -> Nothing
+    Event.Extended {} -> Nothing
+    Event.Gapped {} -> Nothing
+    Event.Stopped {} -> Nothing
+    Event.Reopened {} -> Nothing
+    Event.Overridden {} -> Nothing
+    Event.Refused {} -> Nothing
+    Event.Asked {} -> Nothing
+    Event.RetaggedSecurity {} -> Nothing
+    Event.RuledOn {} -> Nothing
+    Event.Forwarded {} -> Nothing
+    Event.Answered {} -> Nothing
+    Event.QuestionParked {} -> Nothing
+    Event.Spawning {} -> Nothing
+    Event.Spawned {} -> Nothing
+    Event.Resumed {} -> Nothing
+    Event.Gone {} -> Nothing
+    Event.HandedBack {} -> Nothing
+    Event.TaskMoved {} -> Nothing
+    Event.Held {} -> Nothing
+    Event.ActedOn {} -> Nothing
+    Event.TaskAdded {} -> Nothing
+    Event.TaskChanged {} -> Nothing
+    Event.TaskDropped {} -> Nothing
+    Event.Restarted {} -> Nothing
+    Event.WorkerHandedBack {} -> Nothing
+    Event.AgentEnded {} -> Nothing
+    Event.Voided {} -> Nothing
+    Event.WorktreeMoved {} -> Nothing
+    Event.ArtifactLogged {} -> Nothing
+    Event.Noted {} -> Nothing
+    Event.Retiered {} -> Nothing
+    Event.HandedOver {} -> Nothing
+    Event.SessionStarted {} -> Nothing
+    Event.GapMoved {} -> Nothing
+    Event.GapSourced {} -> Nothing
+    Event.SpanStarted {} -> Nothing
+    Event.SpanEnded {} -> Nothing
+    Event.EpicMoved {} -> Nothing
+    Event.TaskHead {} -> Nothing
+    Event.TaskBaseChanged {} -> Nothing
+    Event.Instructed {} -> Nothing
+    Event.UserNeeded {} -> Nothing
+    Event.UserNeededDone {} -> Nothing
+    Event.StopgapSet {} -> Nothing
+    Event.StopgapUnset {} -> Nothing
+    Event.SliceAdded {} -> Nothing
+    Event.SliceChanged {} -> Nothing
+    Event.SliceDropped {} -> Nothing
+    Event.SliceMoved {} -> Nothing
+    Event.RequirementAdded {} -> Nothing
+    Event.RequirementChanged {} -> Nothing
+    Event.RequirementDropped {} -> Nothing
+    Event.FedBack {} -> Nothing
+    Event.ReviewerPlanted {} -> Nothing
+    Event.ReviewerDropped {} -> Nothing
+    Event.ReviewGathered {} -> Nothing
+    Event.ShardPlanned {} -> Nothing
+    Event.ShardDropped {} -> Nothing
+    Event.FileDeferred {} -> Nothing
+    Event.FileReviewed {} -> Nothing
+    Event.ConcernDropped {} -> Nothing
+    Event.FindingRaised {} -> Nothing
+    Event.FindingTriaged {} -> Nothing
+    Event.RequirementJudged {} -> Nothing
+    Event.Observed {} -> Nothing
+    Event.SelfResumed {} -> Nothing
+
 -- | A refusal as the log keeps it, for @next@ and @show@ to warn of.
-refusedNote :: OpenGraph -> Fuel -> Node -> CommandRefusal -> Note
-refusedNote g fuel at refusal =
+refusedNote :: OpenGraph -> Strictness -> Fuel -> Node -> CommandRefusal -> Note
+refusedNote g strict fuel at refusal =
     Note
         (refusalCode refusal)
         (failure.what <> " - " <> failure.why)
         (Text.intercalate noteFixSeparator (toList failure.fixes))
   where
-    failure = explainRefusal g fuel at refusal
+    failure = explainRefusal g strict fuel at refusal
 
 -- | A logged refusal as the reader sees it: what was refused, then its fixes.
 noteLines :: Note -> [Text]
@@ -2244,9 +2514,16 @@ fixLines = map ("fix: " <>) . toList
 commands to run instead, each one shell line with every value the kernel
 knows filled in, and only a 'Slot' for the agent's own.
 -}
-explainRefusal :: OpenGraph -> Fuel -> Node -> CommandRefusal -> Failure
-explainRefusal g fuel at = \case
-    FoldRefused refusal -> explain g fuel at refusal
+explainRefusal ::
+    OpenGraph -> Strictness -> Fuel -> Node -> CommandRefusal -> Failure
+explainRefusal g strict fuel at = \case
+    FoldRefused refusal -> explain g strict fuel at refusal
+    StrictHatch hatch ->
+        Failure
+            BadInput
+            (hatchText hatch)
+            "a review run the user started is strict: its hooks and its graph's edges alone move it"
+            (pure (goOn `commented` hatchFix hatch))
     -- No command makes a file: the reader writes it, or names another.
     FileUnreadable path ->
         Failure
@@ -2286,7 +2563,17 @@ explainRefusal g fuel at = \case
                         `commented` "with the same --row flags: a fixer fixes them, then a re_review checks the fix"
                     )
                 )
-    ReviewersPastCap past ->
+    NoRequirement ->
+        Failure
+            BadInput
+            "review_plan.done"
+            "no requirement is live, and a review with no parent run judges the diff against its own"
+            ( pure
+                ( requirementAddFix
+                    `commented` "one per thing the change must do, from the PR's text and linked issue"
+                )
+            )
+    ReviewersPastCap past shardsFit ->
         Failure
             BadInput
             "review_plan.done"
@@ -2294,9 +2581,19 @@ explainRefusal g fuel at = \case
                 <> tshow past.slots
                 <> " live reviewers, past the cap of "
                 <> tshow past.cap
-                <> " at the run's Fuel"
+                <> " at the run's Fuel: "
+                <> case shardsFit of
+                    0 -> "no plan of shards fits it"
+                    _ ->
+                        tshow (shardsFit * fromIntegral Log.maxShardFiles)
+                            <> " files fit, in "
+                            <> case shardsFit of
+                                1 -> "1 shard"
+                                _ -> tshow shardsFit <> " shards"
+                            <> " of "
+                            <> tshow Log.maxShardFiles
             )
-            ( ( atStep at reviewPlanDone (recordPlan [])
+            ( ( atStep g at reviewPlanDone (recordPlan [])
                     `commented` "with fewer requirement groups after it, and the switches it had"
               )
                 :| [ shardDropCommand (slot IdSlot)
@@ -2306,9 +2603,131 @@ explainRefusal g fuel at = \case
     ShardOutsidePlan ->
         Failure
             BadInput
-            "a shard"
-            "a review adds and drops its shards at review_plan, before review_plan.done plants their reviewers"
-            (pure (goOn `commented` "a shard planned later gets no reviewer"))
+            "a shard or deferral"
+            "a review adds, drops and defers at review_plan, before review_plan.done plants its reviewers"
+            (pure (goOn `commented` "a plan changed later gets no reviewer"))
+    UnreadyResearch loop ->
+        Failure
+            BadInput
+            (nameText loop <> ".enough")
+            "a review the user started plans on research: no researcher of the loop handed back READY with its facts after line 1"
+            ( pure
+                ( goOn
+                    `commented` ( "no research yet: record "
+                                    <> nameText loop
+                                    <> ".research to spawn a researcher, or end your turn while one runs"
+                                )
+                )
+            )
+    ResearchSpent respawns ->
+        Failure
+            BadInput
+            "the research"
+            (Fold.researchSpentText respawns <> ": it spawns none again")
+            (pure (stopOption slot).command)
+    TriageRefused refusal -> triageRefused at refusal
+
+-- | A hatch as the refusal names it.
+hatchText :: Hatch -> Text
+hatchText = \case
+    Strictness.Override -> "state override"
+    Strictness.Void -> "state void"
+    HandSpawn -> "a spawn recorded by hand"
+    PipedHandback -> "a hand-back given by hand"
+
+{- | Why @state next@ is the way on from a refused hatch: the move the run
+takes instead, legal in a strict run.
+-}
+hatchFix :: Hatch -> Text
+hatchFix = \case
+    Strictness.Override -> "it names the edge the run takes from where it is"
+    Strictness.Void -> "a logged line stays: it names the move on from it"
+    HandSpawn -> "spawn the agent its SPAWN names: the spawn hook records it"
+    PipedHandback ->
+        "the hand-back hook records each one; "
+            <> failedHandback Strict (failedPipe "state handback <role>")
+
+{- | A refused decision, its fix the triage again with that decision
+corrected: never a move past the triage.
+-}
+triageRefused :: Node -> Log.TriageRefusal -> Failure
+triageRefused at = \case
+    Log.NoLiveRequirement target rid ->
+        Failure
+            BadInput
+            (undecidedText target)
+            ( "a requirement category names a live requirement the review checks, and "
+                <> Requirement.requirementIdText rid
+                <> " is none"
+            )
+            ( pure
+                ( redecided target
+                    `commented` ( "an id that state requirements lists, or another category; "
+                                    <> triageFlagsItHad
+                                )
+                )
+            )
+    Log.DuplicateNotKept target original ->
+        Failure
+            BadInput
+            (undecidedText target)
+            ( "a duplicate names a finding kept, in this triage or an earlier one, and "
+                <> findingIdText original
+                <> " is not kept"
+            )
+            ( pure
+                ( redecided target
+                    `commented` ( "a duplicate of a kept finding, or another reason; "
+                                    <> triageFlagsItHad
+                                )
+                )
+            )
+    Log.NoFileAtHead target path ->
+        Failure
+            BadInput
+            (undecidedText target)
+            ( "a false positive names a line of a file at the reviewed head, and "
+                <> pathText path
+                <> " is no file there"
+            )
+            (pure (redecided target `commented` lineOrReason))
+    Log.PastFileEnd target path line (LineCount count) ->
+        Failure
+            BadInput
+            (undecidedText target)
+            ( pathText path
+                <> " has "
+                <> tshow count
+                <> " lines at the reviewed head: line "
+                <> lineText line
+                <> " is past its end"
+            )
+            (pure (redecided target `commented` lineOrReason))
+  where
+    redecided target = triageAgain at (decideFlag target)
+    lineOrReason =
+        "a path and line the reviewed head holds, or another reason; "
+            <> triageFlagsItHad
+
+-- | A triage whose false positives name no line to check: the review logged no head commit, as a log an older kernel wrote.
+noReviewedHead :: Node -> Failure
+noReviewedHead at =
+    Failure
+        BadInput
+        "false_positive"
+        "the review logged no head commit to check a line at"
+        ( pure
+            ( triageAgain at ("--decide " <> slot IdSlot <> "=" <> slot DecisionSlot)
+                `commented` ("each false positive dropped for another reason; " <> triageFlagsItHad)
+            )
+        )
+
+-- | The triage again where the run stands, with this flag: a corrected triage, never a move past it.
+triageAgain :: Node -> Text -> Text
+triageAgain at flag = Text.unwords ["state record", eventText (qualifiedAt at triageDone), flag]
+
+triageFlagsItHad :: Text
+triageFlagsItHad = "with the other --decide, --note and --verdict flags it had"
 
 {- | A need's close naming a line outside the caller's run tree, told with
 its code, as no run logs it.
@@ -2351,8 +2770,8 @@ run's Fuel would take: a hand-back is never named, as its hand-back records it.
 Where the remedy is to go on with the run or wait for a worker, the fix is
 @state next@.
 -}
-explain :: OpenGraph -> Fuel -> Node -> Refusal -> Failure
-explain g fuel at = \case
+explain :: OpenGraph -> Strictness -> Fuel -> Node -> Refusal -> Failure
+explain g strict fuel at = \case
     NotStarted -> notStarted
     StartedTwice -> refused "started" "the run has started already" goOn
     OtherRun run ->
@@ -2401,7 +2820,7 @@ explain g fuel at = \case
                 <> tshow allowed
                 <> " at this Fuel, all spent"
             )
-            (atPlace (\place -> capFixes g place cap.atCap))
+            (atPlace (\place -> capFixes strict g place cap.atCap))
     StillOpen open ->
         refused
             ("leaving " <> atText at)
@@ -2649,7 +3068,7 @@ explain g fuel at = \case
             refused
                 (Requirement.requirementIdText rid)
                 "the run has no requirement of this id"
-                ( requirementAdd
+                ( requirementAddFix
                     `commented` ( "only if "
                                     <> Requirement.requirementIdText rid
                                     <> " was meant as a new requirement"
@@ -2659,12 +3078,12 @@ explain g fuel at = \case
             refused
                 (Requirement.requirementIdText rid)
                 "it was dropped: a dropped requirement takes no change and no verdict"
-                (requirementAdd `commented` "a new requirement in its place")
+                (requirementAddFix `commented` "a new requirement in its place")
         Requirement.Taken rid ->
             refused
                 (Requirement.requirementIdText rid)
                 "a requirement of the run has this id already, live or dropped: an id is taken once"
-                (requirementAdd `commented` "it takes the next free id")
+                (requirementAddFix `commented` "it takes the next free id")
     ReviewerRefused refusal -> reviewerRefused refusal
     -- No command writes a review event yet: its steps' writers fix what they log.
     ReviewRefused refusal -> case refusal of
@@ -2719,7 +3138,7 @@ explain g fuel at = \case
         Log.Unassigned paths ->
             refused
                 "review_plan.done"
-                ( "every file of the diff but a generated one is in some shard, and these are in none: "
+                ( "every file of the diff but a filtered, deferred or deleted one is in some shard, and these are in none: "
                     <> pathList paths
                 )
                 ( shardAdd paths
@@ -2737,47 +3156,83 @@ explain g fuel at = \case
                 "review_plan.done"
                 ( "a plan of two or more shards holds shard "
                     <> shardIdText seamsShard
-                    <> ", which waits on every other one, and it has none beside: "
+                    <> " for the files where they meet, and it has none beside: "
                     <> shardIds (fmap (.id) others)
                 )
                 ( shardAddAs
                     (shardIdText seamsShard)
                     (NonEmpty.head (NonEmpty.head others).assigned :| [])
-                    `commented` "an --assign per file where the shards meet, this one a path the plan assigns; it waits on every other shard with no --after"
+                    `commented` "an --assign per file where the shards meet, this one a path the plan assigns; it starts with the first reviewers, with no --after"
                 )
         Log.SeamsAfter shard ->
             refused
                 (shardIdText shard.id)
-                "it waits on every other shard already, so it names no --after"
+                "it starts with the first reviewers, so it names no --after"
                 (shardAddOf shard {Log.after = []} `commented` "without --after")
         Log.AfterSeams shard ->
             refused
                 (shardIdText shard.id)
                 ( "shard "
                     <> shardIdText seamsShard
-                    <> " waits on every other shard, so none waits on it"
+                    <> " reviews alongside every shard, so none waits on it"
                 )
                 ( shardAddOf shard {Log.after = filter (/= seamsShard) shard.after}
                     `commented` ("without " <> shardIdText seamsShard <> " in --after")
                 )
-        Log.ShardTooLarge shard files ->
+        Log.ShardTooLarge read' files ->
+            let (subject, holding, split) = case read' of
+                    Log.ReadWhole ->
+                        ( "review_plan.done"
+                        , "no shard is planned, and the diff has "
+                        , shardAdd (firstFiles files)
+                        )
+                    Log.ReadShard shard ->
+                        ( shardIdText shard.id
+                        , "it covers "
+                        , shardAddOf shard {Log.assigned = firstFiles files}
+                        )
+             in choose
+                    subject
+                    ( holding
+                        <> tshow (length files)
+                        <> " files to plan, past the "
+                        <> tshow Log.maxShardFiles
+                        <> " a reviewer reads whole: "
+                        <> pathList files
+                    )
+                    ( ( split
+                            `commented` ( "its first "
+                                            <> tshow Log.maxShardFiles
+                                            <> "; then another shard for the rest, "
+                                            <> tshow Log.maxShardFiles
+                                            <> " files at most each"
+                                        )
+                      )
+                        :| [ shardDeferCommand (Artifact.shellWord (pathText (NonEmpty.last files)))
+                                `commented` "this or another file or directory no reviewer needs to read, so it leaves the plan"
+                           ]
+                    )
+        Log.PortsMissing shard missing ->
             refused
                 (shardIdText shard.id)
-                ( "it covers "
-                    <> tshow (length files)
-                    <> " files of the diff, past the "
-                    <> tshow Log.maxShardFiles
-                    <> " a reviewer reads whole: "
-                    <> pathList files
+                ( "it ports from paths neither in the checkout nor deleted by the diff: "
+                    <> Text.unwords (map pathText (toList missing))
                 )
-                ( shardAddOf shard {Log.assigned = firstFiles files}
-                    `commented` ( "its first "
-                                    <> tshow Log.maxShardFiles
-                                    <> "; then another shard for the rest, "
-                                    <> tshow Log.maxShardFiles
-                                    <> " files at most each"
-                                )
+                ( shardAddOf shard {Log.ports = filter (`notElem` missing) shard.ports}
+                    `commented` "each --port a path as the repository's root names it, in the checkout or deleted by the diff"
                 )
+        Log.NothingToDefer path ->
+            refused
+                (pathText path)
+                "it covers no file of the diff a reviewer would read: none, or only filtered or deleted ones"
+                ( goOn
+                    `commented` "then defer a path the diff index lists, not filtered nor deleted"
+                )
+        Log.DeferredTwice path ->
+            refused
+                (pathText path)
+                "it is deferred already for another reason: a path is deferred once"
+                (goOn `commented` "keep its first reason")
         Log.GatheredTwice kind ->
             refused
                 (Log.sourceKindText kind)
@@ -2799,14 +3254,25 @@ explain g fuel at = \case
             refused
                 (findingIdText fid)
                 "it was raised this round, so nothing fixed or refuted it: keep it or reject it"
-                (decideFix (fid :| []))
-        Log.Unsettled fids ->
-            refused
+                (NonEmpty.head (settleFixes (OnFinding fid :| [])))
+        Log.Unsettled open ->
+            Failure
+                BadInput
                 "the findings decided"
-                ( "the review decides every finding, and these have no decision: "
-                    <> Text.unwords (map findingIdText (toList fids))
+                ( "the review decides every finding and concern, and these have no decision: "
+                    <> Text.unwords (map undecidedText (toList open))
                 )
-                (decideFix fids)
+                (settleFixes open)
+        Log.UnknownConcern cid ->
+            refused
+                (concernIdText cid)
+                "no reviewer's hand-back left this concern: state next lists each open one at the triage"
+                goOn
+        Log.ConcernSettled cid ->
+            refused
+                (concernIdText cid)
+                "the lead settled this concern already: it is raised or dropped once"
+                goOn
     -- The command that judges them varies by step: the requirements file names each to judge.
     Unjudged event missing ->
         refused
@@ -2848,7 +3314,7 @@ explain g fuel at = \case
         refused
             "the requirement groups"
             "a trivial diff at Low takes no group: house-rules reviews it alone and you judge every requirement"
-            ( atStep at reviewPlanDone (recordPlan [])
+            ( atStep g at reviewPlanDone (recordPlan [])
                 `commented` "with the switches it had"
             )
     NotAtFan ->
@@ -2868,7 +3334,7 @@ explain g fuel at = \case
                 "it is the run's started line: the log without it has no run"
                 (goOn `commented` "the run keeps its started line")
         Fold.BreaksAt later refusal ->
-            let broken = explain g fuel at refusal
+            let broken = explain g strict fuel at refusal
              in refused
                     ("the void of " <> tshow n)
                     ( "the log without it does not replay: line "
@@ -2992,6 +3458,7 @@ explain g fuel at = \case
         | (event, edge) <- shownEdges g place
         , fuelTakes fuel place.name event
         , event.outcome /= handedBackOutcome
+        , byHand strict event.outcome
         , recordable g place edge
         ]
     -- Past the flow, or where it records nothing, the run's next says what is left.
@@ -3055,7 +3522,6 @@ explain g fuel at = \case
     sliceAdd one = "state slice add " <> one <> " " <> slot BriefSlot
     sliceChange one = "state slice change " <> sliceIdText one <> " " <> slot BriefSlot
     sliceOnNone one = "state slice change " <> sliceIdText one <> " --after none"
-    requirementAdd = "state requirement add --source plan " <> slot TextSlot
     voidLine n = "state void " <> n <> " " <> slot WhySlot
     epicOpen name =
         Text.unwords
@@ -3097,6 +3563,7 @@ explain g fuel at = \case
                    | path <- toList shard.assigned
                    ]
                 <> ["--context " <> Artifact.shellWord (pathText path) | path <- shard.context]
+                <> ["--port " <> Artifact.shellWord (pathText path) | path <- shard.ports]
                 <> [ "--after " <> Text.intercalate "," (map shardIdText shard.after)
                    | not (null shard.after)
                    ]
@@ -3107,6 +3574,7 @@ explain g fuel at = \case
     plan step records it, so a run elsewhere is moved there first. -}
     regroupFix live =
         atStep
+            g
             at
             reviewPlanDone
             ( recordPlan
@@ -3117,20 +3585,34 @@ explain g fuel at = \case
                             then "no requirement is live: no group; with the switches it had"
                             else "one group of every live requirement; with the switches it had"
                         )
-    -- Every finding named decided, at the triage, so a run elsewhere is moved there first.
-    decideFix fids =
-        atStep
-            at
-            triageDone
-            ( \event ->
-                Text.unwords
-                    ( ["state record", eventText event]
-                        <> [ "--decide " <> findingIdText fid <> "=" <> slot DecisionSlot
-                           | fid <- toList fids
-                           ]
+    {- A concern whose text holds findings is raised first, each its own
+    line; then every one named decided at the triage, so a run elsewhere is
+    moved there first: each concern left dropped. -}
+    settleFixes undecided =
+        NonEmpty.prependList
+            [ concernRaiseCommand (concernIdText cid)
+                `commented` "when its text holds findings: the file holds them as a reviewer's ## Findings does"
+            | cid <- concerns
+            ]
+            ( pure
+                ( atStep
+                    g
+                    at
+                    triageDone
+                    ( \event ->
+                        Text.unwords
+                            ( ["state record", eventText event]
+                                <> map decideFlag (toList undecided)
+                            )
                     )
+                    `commented` ( "each kept with a severity or dropped with a reason, as the triage step's task says"
+                                    <> (if null concerns then "" else ", each concern not raised dropped")
+                                    <> "; with the --verdict flags it had"
+                                )
+                )
             )
-            `commented` "each kept with a severity or dropped with a reason, as the triage step's task says; with the --verdict flags it had"
+      where
+        concerns = [cid | OnConcern cid <- toList undecided]
     reviewers = ("reviewers " <>) . Text.unwords . map slotText . toList
     -- A reviewer's plan is the kernel's: its fix waits on the review, but a group's reviewer is dropped.
     reviewerRefused = \case
@@ -3202,13 +3684,24 @@ explain g fuel at = \case
                     ("a successor for " <> reviewer one)
                     ("version " <> versionText v <> " spent its successors at the run's Fuel")
                     goOn
+            Work.OutOfAttempts one most ->
+                refused
+                    ("a worker for " <> reviewer one)
+                    ("it failed: it took its " <> tshow most <> " workers, the first included")
+                    goOn
             Work.NeverSent one v ->
                 refused
                     ("the hand-back of " <> reviewer one)
                     ("no worker of version " <> versionText v <> " was sent")
-                    ( "state reviewer spawned "
-                        <> slotText one
-                            `commented` "if its spawn went unrecorded"
+                    ( case strict of
+                        Lenient ->
+                            "state reviewer spawned "
+                                <> slotText one
+                                    `commented` "if its spawn went unrecorded"
+                        -- A strict run records a spawn by its hook alone.
+                        Strict ->
+                            goOn
+                                `commented` "the reviewer counts unsent: spawn the reviewer its SPAWN names"
                     )
             Work.EndedAlready one v ->
                 refused
@@ -3310,6 +3803,11 @@ explain g fuel at = \case
                 ("a successor for " <> slice one)
                 ("version " <> versionText v <> " spent its successors at the run's Fuel")
                 (replan one)
+        Work.OutOfAttempts one most ->
+            choose
+                ("a worker for " <> slice one)
+                ("it took its " <> tshow most <> " workers, the first included")
+                (replan one)
         Work.NeverSent one v ->
             refused
                 ("the hand-back of " <> slice one)
@@ -3329,18 +3827,36 @@ explain g fuel at = \case
                ]
 
 {- | The line that records this outcome of a review run's step, at that
-step, scoped as the run stands: a run elsewhere is moved there first.
+step, scoped as the run stands. A run one legal edge away, as a triage is
+from its plan (@triage.regroup@), takes that edge first. It never moves
+the run by @state override@: where no edge leads to the step, as from the
+hand-back to the triage, the line alone is printed and is refused there.
 -}
-atStep :: Node -> EventName -> (EventName -> Text) -> Text
-atStep at done line =
-    Text.intercalate
-        " && "
-        ([override (stateNameText event.step) | not (atStepOf done at)] <> [line event])
+atStep :: OpenGraph -> Node -> EventName -> (EventName -> Text) -> Text
+atStep g at done line = Text.intercalate " && " (maybeToList route <> [line event])
   where
-    event = case at of
-        At place -> qualifyEvent place.scope done
-        Out -> done
-        Exit -> done
+    event = qualifiedAt at done
+    route = case at of
+        At place
+            | not (atStepOf done at) ->
+                listToMaybe
+                    [recordFix e | (e, edge) <- outOf place g.edges, atStepOf done edge.to]
+        At _ -> Nothing
+        Out -> Nothing
+        Exit -> Nothing
+
+-- | The outcome as recorded in the scope the run stands in.
+qualifiedAt :: Node -> EventName -> EventName
+qualifiedAt at done = case at of
+    At place -> qualifyEvent place.scope done
+    Out -> done
+    Exit -> done
+
+-- | The @--decide@ flag of one finding or concern, its decision a slot: a concern's is a drop.
+decideFlag :: Undecided -> Text
+decideFlag = \case
+    OnFinding fid -> "--decide " <> findingIdText fid <> "=" <> slot DecisionSlot
+    OnConcern cid -> concernDropFlag (concernIdText cid) (slot DropReasonSlot)
 
 -- | The move to this state, outside the graph's edges.
 override :: Text -> Text
@@ -3459,11 +3975,16 @@ refusalCode =
                 Log.SeamsAfter {} -> "seams_after"
                 Log.AfterSeams {} -> "after_seams"
                 Log.ShardTooLarge {} -> "shard_too_large"
+                Log.PortsMissing {} -> "ports_missing"
+                Log.NothingToDefer {} -> "nothing_to_defer"
+                Log.DeferredTwice {} -> "deferred_twice"
                 Log.GatheredTwice {} -> "gathered_twice"
                 Log.GatherIncomplete {} -> "gather_incomplete"
                 Log.NotThisRound {} -> "not_this_round"
                 Log.NotNew {} -> "not_new"
                 Log.Unsettled {} -> "findings_unsettled"
+                Log.UnknownConcern {} -> "unknown_concern"
+                Log.ConcernSettled {} -> "concern_settled"
             Unjudged {} -> "requirement_unjudged"
             Ungroupable _ inner -> case inner of
                 Requirement.NotLive {} -> "grouped_not_live"
@@ -3494,8 +4015,17 @@ refusalCode =
             SqlNotOneStatement -> "sql_not_one_statement"
             SqlError {} -> "sql_error"
         ReReviewLeft {} -> "re_review_left"
+        NoRequirement -> "no_requirement"
         ReviewersPastCap {} -> "reviewers_past_cap"
         ShardOutsidePlan -> "shard_outside_plan"
+        StrictHatch {} -> "strict_hatch"
+        UnreadyResearch {} -> "unready_research"
+        ResearchSpent {} -> "research_spent"
+        TriageRefused inner -> case inner of
+            Log.NoLiveRequirement {} -> "no_live_requirement"
+            Log.DuplicateNotKept {} -> "duplicate_not_kept"
+            Log.NoFileAtHead {} -> "no_file_at_head"
+            Log.PastFileEnd {} -> "past_file_end"
 
 {- | The code of a work graph's refusal: an edit of the plan's names the
 kind (@task_cycle@, @slice_cycle@), a worker's is alike for every kind.
@@ -3534,6 +4064,7 @@ spanCode noun = \case
     Work.VersionDone {} -> "version_done"
     Work.OutOfRetries {} -> "out_of_retries"
     Work.OutOfSuccessors {} -> "out_of_successors"
+    Work.OutOfAttempts {} -> "out_of_attempts"
     Work.NeverSent {} -> "never_sent"
     Work.EndedAlready {} -> "ended_already"
 
@@ -3580,6 +4111,7 @@ unknownEvent g state name = case Fold.forkingFlow g state.at of
             | (event, edge) <- shownEdges g place
             , fuelTakes (Fold.fuelOf state) place.name event
             , recordable g place edge
+            , byHand (strictness state.start) event.outcome
             ]
         Out -> []
         Exit -> []
@@ -3640,7 +4172,7 @@ retryOf retrying state task = case ( Task.lookupTask fan task
                 ( refused
                     ( tshow (Work.tries Task.kind fan task)
                         <> " tries (children and reopens), "
-                        <> retriesSpent (atFuel (Fold.fuelOf state) Task.kind.retries)
+                        <> retriesSpent (atFuel (Fold.fuelOf state) Task.kind.runsAs.retries)
                     )
                     -- A Stuck question with its retry spent is the user's ('Ask.OneRetry'): forwarded, never ruled here.
                     ( "state ask --kind Stuck --from "

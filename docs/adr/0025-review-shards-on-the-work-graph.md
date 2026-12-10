@@ -4,15 +4,13 @@ A review ran one reviewer per lane over the whole diff. On a big pull
 request one reviewer cannot hold the whole diff in context, and nothing
 looked at how the parts fit together. This ADR splits a review into
 shards, places them on the work graph of ADR 0024 as reviewer slots, and
-adds one plain shard, `seams`, that reads the others' findings. It also
+adds one plain shard, `seams`, for the files where the others meet. It also
 gives the review its own rung: a review never asks the user. Design: #774.
 
 ```text
-review_plan:   shard api    shard ui    shard seams (waits on every other)
+review_plan:   shard api    shard ui    shard seams
                    |            |             |
-review_group:  lane@api     lane@ui     (waits)       <- in parallel
-                   |            |             |
-                   +------------+-----> lane@seams    <- reads their findings
+review_group:  lane@api     lane@ui     lane@seams    <- in parallel
 ```
 
 ## Decisions
@@ -27,7 +25,7 @@ review_group:  lane@api     lane@ui     (waits)       <- in parallel
   ADR 0024 keys its nodes by slot
   ([`Run/Work/Reviewer.hs`](../../programs/agents/kernel/src/State/Run/Work/Reviewer.hs)).
   A shard's waits become each of its slots' `after`: its `--after`, or
-  every other shard for `seams`
+  none for `seams`
   ([`waitsOn`](../../programs/agents/kernel/src/State/Review/Log.hs)). An edge A -> B
   means "B reads A's findings". Slots with no edge run in parallel, as the
   work graph's antichain.
@@ -45,13 +43,18 @@ review_group:  lane@api     lane@ui     (waits)       <- in parallel
     covers a file (Partition);
   - with two or more shards, shard `seams` is planned, else
     `SeamsMissing` names the shards. Its waits are derived, never stored:
-    it waits on every other shard, planned before or after it, so no
-    shard's drop is held back by `seams`.
+    it waits on none, so it starts with the first reviewers.
 - **`seams` is a plain shard with a reserved id**
   ([`Run/Id.hs`](../../programs/agents/kernel/src/State/Run/Id.hs)).
-  Every locked lane reviews every shard. Requirement groups go on `seams`,
-  or on the only shard. A seams slot's packet holds its shard, the shard
-  map and the findings of the slots it waits on
+  Every locked lane reviews every shard. A bug lane's slot reads one; a
+  house-rules or tests slot reads two named ones adjacent in the plan's
+  order, `seams` between them aside, sitting on the first, so slot ids and
+  the store stay
+  ([`Review/Seed.hs`](../../programs/agents/kernel/src/State/Review/Seed.hs)
+  `shardsPerReviewer`). `seams` stays single, and so does a named shard
+  left without a partner. Requirement groups go on `seams`,
+  or on the only shard. A slot's packet holds its shards, the shard
+  map and the findings of the slots it waits on, none for seams
   ([`Review/Packet.hs`](../../programs/agents/kernel/src/State/Review/Packet.hs)).
 - **Caps by Fuel bound the cost.** The reviewer kind caps the slots
   (reviewer x shard) one plan may plant, refused at `review_plan.done`,
@@ -92,15 +95,15 @@ review_group:  lane@api     lane@ui     (waits)       <- in parallel
 | Law | Rule | Test |
 |---|---|---|
 | Partition | a plan is refused exactly when a file is in no shard, naming each one | `test/State/Review/LogSpec.hs` |
-| Seams | two or more shards hold `seams`, which waits on every other one and comes last however the plan is built; dropping any other shard keeps a plan that holds | `LogSpec.hs`, `test/State/Cli/Shell/ReviewRunSpec.hs` |
-| Shard size | `state shard add` refuses a shard covering more than 12 files of the diff, generated ones aside | `LogSpec.hs`, `ReviewRunSpec.hs` |
+| Seams | two or more shards hold `seams`, which waits on none however the plan is built; dropping any other shard keeps a plan that holds | `LogSpec.hs`, `test/State/Cli/Shell/ReviewRunSpec.hs` |
+| Shard size | `state shard add` refuses a shard covering more than 12 files of the diff, filtered and deferred ones aside, or porting from a path neither in the checkout nor deleted by the diff | `LogSpec.hs`, `ReviewRunSpec.hs` |
 | Bounded | a plan past the cap at a Fuel is past it at every lower Fuel | `test/State/Run/Work/ReviewerSpec.hs` |
 | In flight | never more workers in flight than the in-flight cap | `ReviewerSpec.hs` |
 | Locked | no sequence of operations drops a locked reviewer once planted | `ReviewerSpec.hs` |
 | Pure packet | the same log gives a seams slot the same packet | golden `test/State/Review/PacketSpec.hs` |
 | Verdict | the merge verdict is a join: the worst kept severity sets it, and a Not met requirement makes it at least Changes needed | `test/State/Review/FindingSpec.hs` |
 | Partial accept | every finding bullet is kept as a finding or dropped as written, never both, never lost | `test/State/Review/HandbackSpec.hs` |
-| Antichain | slots with no edge run at once; seams starts after they end | the end-to-end test in `programs/pr-review/test_post.py` |
+| Antichain | slots with no edge run at once, seams among them | the end-to-end test in `programs/pr-review/test_post.py` |
 
 Test paths are under `programs/agents/kernel/` unless named in full.
 
@@ -131,8 +134,8 @@ Test paths are under `programs/agents/kernel/` unless named in full.
 
 ## Consequences
 
-- A big pull request is reviewed shard by shard, in parallel, then once
-  more for the seams. The work graph needs no new scheduler.
+- A big pull request is reviewed shard by shard, in parallel, the seams
+  among them. The work graph needs no new scheduler.
 - **Deviation from the design:** #774 says Fuel defaults to Max. The
   reusable workflow
   [`pr-review.yml`](../../.github/workflows/pr-review.yml) defaults its
@@ -148,8 +151,8 @@ Test paths are under `programs/agents/kernel/` unless named in full.
     reviews every shard, so a big pull request at Low gets few shards.
   - The gather reads the repo's rules from the pull request's head, so a
     pull request can rewrite the rules it is judged by (#793).
-  - The end-to-end test proves the kernel lets edge-free slots overlap and
-    holds `seams` back. It does not prove that a live backend spawns them
+  - The end-to-end test proves the kernel lets edge-free slots overlap,
+    `seams` among them. It does not prove that a live backend spawns them
     in parallel.
 
 ## History
@@ -159,3 +162,5 @@ Test paths are under `programs/agents/kernel/` unless named in full.
 - `seams` waits on every other shard by derivation, not a stored
   `--after`: a lead that planned it first met a refusal whose fix line did
   nothing. Shards are capped at 12 files of the diff.
+- #805: `seams` starts with the first reviewers, not after every shard.
+  Its packet no longer holds the other shards' findings.

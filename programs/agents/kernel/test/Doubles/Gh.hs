@@ -21,6 +21,7 @@ import State.Protocol.Advice (
  )
 import State.Review.Gather (GraphQl)
 import State.Run.Event (Branch (..), DraftPr (..), Url (..))
+import State.Step.Artifact (shaText)
 
 {- | GitHub holding this PR view, read in a worktree on this branch, or on a
 detached HEAD for 'Nothing'. A branch read on a detached HEAD fails as gh
@@ -52,13 +53,14 @@ notFound (Url url) =
             <> ". (repository.pullRequest)\n"
         )
 
--- | What @gh pr view --json url,baseRefName,headRefName,isDraft,state@ prints for this PR.
+-- | What @gh pr view --json url,baseRefName,baseRefOid,headRefName,isDraft,state@ prints for this PR.
 printedPr :: PullRequest -> PrView
 printedPr pr =
     PrViewPrinted . decodeUtf8 . LBS.toStrict . encode $
         object
             [ "url" .= url
             , "baseRefName" .= base
+            , "baseRefOid" .= shaText pr.baseOid
             , "headRefName" .= branch
             , "isDraft" .= (pr.readiness == IsDraft)
             , "state" .= prState

@@ -5,11 +5,15 @@ packet.
 -}
 module State.Review.Packet (
     packet,
+    framedSources,
     fenced,
 ) where
 
+import Data.Bifunctor (first)
 import Data.Char (isSpace)
-import Data.List.NonEmpty (toList)
+import Data.Foldable (toList)
+import Data.List (nub)
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -32,38 +36,61 @@ import State.Review.Log (
     changeCase,
     changeCaseText,
     remaining,
+    slotShards,
     sourceKindText,
     waitsOn,
  )
 import State.Review.Render (Hunk (..))
+import State.Review.Reviewer (ReviewerId (..))
+import State.Review.Seed (Reach (..), shardsPerReviewer)
+import State.Review.Skip (filterName)
 import State.Review.Slot (Slot (..))
 import State.Run.Id (ShardId, shardIdText)
 import State.Show (tshow)
 import State.Step.Artifact (nonBlankText)
 
 {- | The packet of a slot: what its earlier attempts left it, then its
-shard. A whole-diff slot gets the sources alone: no shard is planned, so it
-has no other shard to map nor one to wait on. Refused for a shard the plan
-lacks.
+shards, a paired lane's two ('slotShards'). A whole-diff slot gets the
+sources alone: no shard is planned, so it has no other shard to map nor one
+to wait on. Refused for a shard the plan lacks.
 -}
 packet :: ReviewLog -> Slot -> Either Refusal Text
-packet log' slot = case slot.shard of
-    WholeDiff -> Right (sections [earlier, gathered])
-    Planned shardId -> case Map.lookup shardId log'.plan of
-        Nothing -> Left (UnknownShard shardId)
-        Just shard ->
-            Right
+packet log' slot = case (slot.shard, slotShards log' slot) of
+    (WholeDiff, _) -> Right (sections [earlier, gathered])
+    (Planned shardId, Nothing) -> Left (UnknownShard shardId)
+    (Planned _, Just shards) ->
+        let own = fmap (.id) shards
+         in Right
                 ( sections
                     [ earlier
-                    , yourShard shard
-                    , shardMap (filter ((/= shardId) . (.id)) (Map.elems log'.plan))
-                    , findingsBefore log' (waitsOn log'.plan shard)
+                    , yourShards (portsShown slot.reviewer) shards
+                    , shardMap (filter ((`notElem` own) . (.id)) (Map.elems log'.plan))
+                    , findingsBefore
+                        log'
+                        ( nub
+                            [ before
+                            | shard <- toList shards
+                            , before <- waitsOn shard
+                            , before `notElem` own
+                            ]
+                        )
                     , gathered
                     ]
                 )
   where
     earlier = earlierAttempts log' slot
     gathered = sources log'
+
+{- | The ports a reviewer is told of: a bug lane's, which reads one shard
+and checks the moved code keeps its inputs; none for a paired lane or a
+group.
+-}
+portsShown :: ReviewerId -> Shard -> [Path]
+portsShown reviewer shard = case reviewer of
+    LaneId lane -> case shardsPerReviewer lane of
+        Single -> shard.ports
+        Paired -> []
+    GroupId _ -> []
 
 {- | What the slot's earlier attempts left its next one: why the kernel
 rejected the latest, and the files still to read once one read some
@@ -90,15 +117,31 @@ earlierAttempts log' slot = case rejectedWhy <> left of
 sections :: [[Text]] -> Text
 sections = foldMap (\lines' -> Text.unlines (lines' <> [""])) . filter (not . null)
 
-yourShard :: Shard -> [Text]
-yourShard shard =
-    [ "## Your shard: " <> shardIdText shard.id
-    , ""
-    , nonBlankText shard.title
-    , "Why: " <> nonBlankText shard.why
-    , "Assigned: " <> pathList (toList shard.assigned)
-    , "Context: " <> pathList shard.context
-    ]
+-- | The slot's shard, or its two, each with the ports it is told of.
+yourShards :: (Shard -> [Path]) -> NonEmpty Shard -> [Text]
+yourShards ports = \case
+    shard :| [] -> ("## Your shard: " <> shardIdText shard.id) : "" : shardLines shard
+    shards ->
+        ( "## Your shards: "
+            <> Text.intercalate ", " (map (shardIdText . (.id)) (toList shards))
+        )
+            : concatMap
+                (\shard -> ["", "### " <> shardIdText shard.id, ""] <> shardLines shard)
+                shards
+  where
+    shardLines shard =
+        [ nonBlankText shard.title
+        , "Why: " <> nonBlankText shard.why
+        , "Assigned: " <> pathList (toList shard.assigned)
+        , "Context: " <> pathList shard.context
+        ]
+            <> case ports shard of
+                [] -> []
+                some ->
+                    [ "Ports: "
+                        <> pathList some
+                        <> ". Its code moves or rewrites theirs: check it takes every input the old code took, and treats each the same."
+                    ]
 
 pathList :: [Path] -> Text
 pathList = \case
@@ -147,33 +190,61 @@ sources log'
     | Map.null log'.sources = []
     | otherwise =
         "## Gathered sources"
-            : concat
-                [ ["", "### " <> sourceKindText kind, ""] <> framed kind (sourceText source)
-                | (kind, (_, source)) <- Map.toList log'.sources
-                ]
+            : fst (framedSources maxBound (Map.keys log'.sources) log')
 
-{- | A source as the reviewer reads it, every kind fenced: the PR's author
-can write any of them, the repo's rules and the context researchers quote
-from the PR's head included.
+{- | The gathered sources of these kinds, in the order given, each under its
+heading and fenced as a reviewer reads it, in at most this many characters
+of lines. The first source past what is left is cut, its text escaped first
+so its fence still closes once, and the rest are left out: the kinds given
+back. A kind not gathered shows nothing.
+-}
+framedSources :: Int -> [SourceKind] -> ReviewLog -> ([Text], [SourceKind])
+framedSources budget kinds log' =
+    go
+        budget
+        [ (kind, escapeClosing (sourceText source))
+        | kind <- kinds
+        , Just (_, source) <- [Map.lookup kind log'.sources]
+        ]
+  where
+    go left = \case
+        [] -> ([], [])
+        (kind, text) : rest
+            | size whole <= left -> first (whole <>) (go (left - size whole) rest)
+            | otherwise ->
+                ( [line | shown > 0, line <- framed kind (Text.take shown text)]
+                , kind : map fst rest
+                )
+          where
+            whole = framed kind text
+            -- The lines around the text: a text of one character adds one.
+            shown = left - (size (framed kind "x") - 1)
+    size = Text.length . Text.unlines
+
+{- | A source as the reviewer reads it under its heading, every kind fenced:
+the PR's author can write any of them, the repo's rules and the context
+researchers quote from the PR's head included.
 -}
 framed :: SourceKind -> Text -> [Text]
-framed kind text
-    | Text.all isSpace text = ["None found."]
-    | otherwise = Text.lines (fenced (sourceKindText kind) text)
+framed kind text =
+    ["", "### " <> sourceKindText kind, ""]
+        <> if Text.all isSpace text
+            then ["None found."]
+            else Text.lines (fenced (sourceKindText kind) text)
 
 sourceText :: Source -> Text
 sourceText = \case
     DiffIndex diff -> Text.unlines (map diffLine diff.files)
     Body _ text -> text
 
--- | A file's path, its change, whether a tool generated it and its hunks' new sides.
+-- | A file's path, its change, the filter that marked it if one did, and its hunks' new sides.
 diffLine :: DiffFile -> Text
 diffLine file =
     Text.unwords
         ( pathText file.path
             : changeCaseText (changeCase file.change)
             : from
-                <> ["generated" | file.generated]
+                <> map filterName (toList file.filtered)
                 <> map hunkText file.hunks
         )
   where

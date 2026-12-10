@@ -45,6 +45,7 @@ module State.Protocol.Relay (
     spawnRefusal,
     spawnsInHandover,
     spawnHeldText,
+    unadmittedText,
     drainRule,
     drainFix,
     handoverCommand,
@@ -75,7 +76,7 @@ import Data.Text (Text)
 import Numeric.Natural (Natural, minusNaturalMaybe)
 import State.Artifact (AbsPath)
 import State.Category.Flow (AgentRole (..))
-import State.Protocol.Record (failedCommand, goneCommand)
+import State.Protocol.Record (failedCommand, failedHandback, goneCommand)
 import State.Role (leads)
 import State.Run.Event (
     Envelope (..),
@@ -102,6 +103,7 @@ import State.Run.SelfResume (
     Successor,
     Tokens (..),
  )
+import State.Run.Strictness (Strictness)
 import State.Run.Tier (tierChoice)
 import State.Run.Work (Work (..))
 import State.Show (tshow)
@@ -364,10 +366,11 @@ spawnsInHandover = (== Just (AgentRole "researcher"))
 
 {- | Why a spawn is denied, and the fix, as the route hook tells the lead
 in this mode, its session ending so: before its handover, drain and record
-it; after it, the line that ends the session, as @state next@ names it.
+it; after it, the line that ends the session, as @state next@ names it. The
+spawn hook tells a spawn its spawner run does not admit the same way.
 -}
-spawnHeldText :: Mode -> Ending -> SpawnRefusal -> Text
-spawnHeldText mode ending = \case
+spawnHeldText :: Strictness -> Mode -> Ending -> SpawnRefusal -> Text
+spawnHeldText strictness mode ending = \case
     Draining -> case mode of
         HandsOver HandedOn ->
             let (command, why) = endingCommand ending
@@ -382,12 +385,33 @@ spawnHeldText mode ending = \case
         "state: "
             <> tshow maxChildLeads
             <> " child leads are at work, the most at once\nfix: wait for one to hand back, then spawn"
+    SpawnerOnly -> spawnerOnlyText
+    NotReady -> notReadyText
   where
     drainingText =
         "state: the lead hands its run over, its context past its handover limit: "
             <> drainRule
             <> "\nfix: "
-            <> drainFix
+            <> drainFix strictness
+
+{- | Why the spawn hook denies a spawn its spawner run does not admit
+("State.Protocol.Ready"'s @admit@), and the fix: none for a relay's
+refusal, which the route hook tells.
+-}
+unadmittedText :: SpawnRefusal -> Maybe Text
+unadmittedText = \case
+    Draining -> Nothing
+    AtCap -> Nothing
+    SpawnerOnly -> Just spawnerOnlyText
+    NotReady -> Just notReadyText
+
+spawnerOnlyText :: Text
+spawnerOnlyText =
+    "state: this run's spawns are started by its spawner tool alone: a spawn call of your own is denied\nfix: run `state next`: each SPAWN line names the tool that starts it"
+
+notReadyText :: Text
+notReadyText =
+    "state: the run's ready list holds no such spawn now: not its role, not what its brief assigns, or one past how many may start\nfix: run `state next --json` and start only the spawns it lists"
 
 {- | What a lead that drains may spawn, as every drain text says it: the
 spawns its drain owes ('owing'), then a researcher alone. A text that only
@@ -401,14 +425,15 @@ drainRule =
 
 {- | How a lead in handover mode ends its drain: its successor session takes
 on the work it holds back. An agent that ended with no hand-back no hook
-saw is released by hand, or the drain never ends.
+saw is released as the run's strictness says ('failedHandback'), or the
+drain never ends.
 -}
-drainFix :: Text
-drainFix =
+drainFix :: Strictness -> Text
+drainFix strictness =
     "let the agents at work hand back, run "
         <> quotedHandover
         <> " unless it is recorded, then run what `state next` prints: it ends this session. Release an agent that ended with no hand-back: a worker with `"
-        <> failedCommand "state handback <role>"
+        <> failedHandback strictness (failedCommand "state handback <role>")
         <> "`, a child lead with `"
         <> goneCommand "<child run>"
         <> "`"

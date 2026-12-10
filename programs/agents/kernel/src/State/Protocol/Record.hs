@@ -15,6 +15,7 @@ module State.Protocol.Record (
     recordGone,
     goneCommand,
     failedHandback,
+    failedPipe,
     failedCommand,
     commented,
     Option (..),
@@ -27,11 +28,16 @@ module State.Protocol.Record (
     spawnChildOption,
     capRecords,
     capFixes,
+    stopOption,
     reviewPlanDone,
     triageDone,
     sliceAddUsage,
     shardAddUsage,
     shardDropUsage,
+    shardDeferUsage,
+    shardDeferCommand,
+    concernRaiseCommand,
+    concernDropFlag,
     shardDropCommand,
     requirementAddUsage,
     gapSourceUsage,
@@ -45,13 +51,15 @@ module State.Protocol.Record (
     switched,
 ) where
 
+import Control.Monad qualified as Monad
 import Data.Aeson.Key qualified as Key
 import Data.Bifunctor qualified as Bifunctor
 import Data.Char (ord)
+import Data.Either (partitionEithers)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isJust)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -78,21 +86,35 @@ import State.Category.Graph (
  )
 import State.Category.Meter (AtCap (..))
 import State.Category.Path (landing)
-import State.Category.Step (EventName, builtEvent, eventText, stateNameText)
+import State.Category.Step (
+    EventName (..),
+    builtEvent,
+    eventText,
+    stateNameText,
+ )
 import State.FlowName (FlowName (..))
 import State.Protocol.Handback (parseTouches, refusalText)
 import State.Requirement (RequirementId)
 import State.Requirement qualified as Requirement
 import State.Review.Finding (
+    CategoryCase (..),
+    ConcernId,
     DecisionCase (..),
+    Discard,
+    DropReason,
+    DropReasonCase (..),
     FindingId,
+    Undecided (..),
+    categoryCaseText,
+    concernIdText,
+    confidenceText,
     decisionCaseText,
-    dropReasonText,
-    dropReasons,
-    parseDropReason,
-    parseFindingId,
+    discarding,
+    dropReasonCaseText,
     parseSeverity,
+    parseUndecided,
     severityName,
+    undecidedText,
  )
 import State.Review.Finding qualified as Finding
 import State.Review.Seed (TierRefusal (..), factSwitches, tierChoices, tieredBy)
@@ -143,6 +165,7 @@ import State.Run.Gap qualified as Gap
 import State.Run.IJson (IJsonRefusal (..), ijsonCap, parseIJson)
 import State.Run.Id (EventRef (..), parseEventRef, parseSeq)
 import State.Run.Stopgap (StopgapAt (..), parseStopgapKey, stopgapKeyRule)
+import State.Run.Strictness (Strictness (..), byHand)
 import State.Step.Artifact (
     NonBlank,
     nonBlankText,
@@ -219,12 +242,13 @@ data Recording
       judgement instead.
       -}
       Picking (Set Label) [(RequirementId, Judgement)] (Picks -> Event)
-    | {- | A triage: the lead's decision on each finding, each logged as its
-      own @triaged@ before the outcome, then the outcome, its verdicts keyed as
-      'Judging''s.
+    | {- | A triage: the lead's decision on each finding and the reason it
+      drops each concern for, each logged as its own event before the
+      outcome, then the outcome, its verdicts keyed as 'Judging''s.
       -}
       Triaging
         [(FindingId, Finding.Decision)]
+        [(ConcernId, Discard)]
         [(RequirementId, Judgement)]
         (Map VerdictKey Judgement -> Event)
 
@@ -378,6 +402,8 @@ data Slot
     | -- | The seq of a line of the run, as @state dump@ prints it.
       SeqSlot
     | NotesSlot
+    | -- | The requirements file in the notes dir ('State.Protocol.Advice.requirementsPath').
+      RequirementsSlot
     | -- | The run's own id, as @state report --run@ takes it.
       RunSlot
     | OwnerSlot
@@ -391,6 +417,8 @@ data Slot
     | TierSlot
     | -- | A decision on a finding, as @--decide@ takes it after the @=@.
       DecisionSlot
+    | -- | Why a concern is dropped, as @--decide@ takes it after @dropped:@.
+      DropReasonSlot
     | -- | A failing CI check's name.
       CheckSlot
     | -- | A URL that is no PR's: a ticket's.
@@ -417,6 +445,7 @@ slotName = \case
     PrSlot -> "<pr-url>"
     SeqSlot -> "<seq>"
     NotesSlot -> "<notes>"
+    RequirementsSlot -> "<requirements>"
     RunSlot -> "<run>"
     OwnerSlot -> "<owner>"
     RepoSlot -> "<repo>"
@@ -426,6 +455,7 @@ slotName = \case
     FuelSlot -> "<fuel>"
     TierSlot -> "<tier>"
     DecisionSlot -> "<decision>"
+    DropReasonSlot -> "<drop-reason>"
     CheckSlot -> "<check>"
     UrlSlot -> "<url>"
     VerdictSlot -> "<verdict>"
@@ -453,12 +483,27 @@ recordGone child =
 goneCommand :: Text -> Text
 goneCommand child = "state record gone " <> child <> " " <> slot WhySlot
 
+{- | The fix for a worker whose hand-back no hook recorded, as a run of this
+strictness gives it: a lenient run's is this line, a pipe into the worker's
+hand-back command ('failedPipe'). A strict run pipes nothing in
+("State.Run.Strictness"): the lead ends its turn, the stop hook closes the
+agent as one that ended with no hand-back, and @state next@ then spawns its
+retry. Every line that releases a lost hand-back goes through here, so a
+strict run never meets a pipe.
+-}
+failedHandback :: Strictness -> Text -> Text
+failedHandback = \case
+    Lenient -> id
+    Strict ->
+        const
+            "end your turn: the stop hook closes an agent that ended with no hand-back, then state next spawns its retry"
+
 {- | The fix that records a hook-tracked worker whose agent ended with no
 hand-back while no hook saw it end: this hand-back command, fed a FAILED
 line, its why the agent's to fill.
 -}
-failedHandback :: Text -> Text
-failedHandback handback =
+failedPipe :: Text -> Text
+failedPipe handback =
     failedCommand handback
         `commented` "if its agent ended with no hand-back and state next still counts it"
 
@@ -479,14 +524,34 @@ sliceAddUsage = "state slice add <id> [--after <id>,...] \"<brief>\""
 -- | @state shard add@ as the advice and a fix name it.
 shardAddUsage :: Text
 shardAddUsage =
-    "state shard add <id> --title \"<title>\" --why \"<why>\" --assign <path>... [--context <path>]... [--after <id>,...]"
+    "state shard add <id> --title \"<title>\" --why \"<why>\" --assign <path>... [--context <path>]... [--port <path>]... [--after <id>,...]"
 
 shardDropUsage :: Text
 shardDropUsage = shardDropCommand "<id>"
 
+shardDeferUsage :: Text
+shardDeferUsage = shardDeferCommand "<path>"
+
+-- | @state shard defer@ of a path, already a shell word or a slot, for a reason the agent gives.
+shardDeferCommand :: Text -> Text
+shardDeferCommand path = "state shard defer " <> path <> " --why " <> slot WhySlot
+
 -- | @state shard drop@ of one shard, its id already a shell word or a slot.
 shardDropCommand :: Text -> Text
 shardDropCommand = ("state shard drop " <>)
+
+{- | @state concern raise@ of one concern, its id already a shell word or a
+slot: the findings its text holds on stdin, as finding blocks a reviewer
+writes under @## Findings@.
+-}
+concernRaiseCommand :: Text -> Text
+concernRaiseCommand cid = "state concern raise " <> cid <> " < " <> slot PathSlot
+
+{- | The @--decide@ flag of @triage.done@ that drops one concern, its id and
+reason already shell words or slots: a concern is never kept, only raised.
+-}
+concernDropFlag :: Text -> Text -> Text
+concernDropFlag cid reason = "--decide " <> cid <> "=dropped:" <> reason
 
 requirementAddUsage :: Text
 requirementAddUsage =
@@ -499,28 +564,37 @@ the ways out of its loop, then as its 'AtCap' says - nothing more, a stop,
 or an @extend@ (with the step's own outcomes when no way leaves).
 -}
 capRecords :: OpenGraph -> Place -> AtCap -> [Option]
-capRecords = capOptions recordCommand slotName
+capRecords = capOptions (const True) recordCommand slotName
 
--- | 'capRecords' as fix lines run them ('recordFix'), each slot quoted.
-capFixes :: OpenGraph -> Place -> AtCap -> [Text]
-capFixes g place = map (.command) . capOptions recordFix slot g place
+-- | 'capRecords' as fix lines run them ('recordFix'), each slot quoted, a strict run's hatches left out.
+capFixes :: Strictness -> OpenGraph -> Place -> AtCap -> [Text]
+capFixes strict g place =
+    map (.command) . capOptions (byHand strict . (.outcome)) recordFix slot g place
 
 -- | 'capRecords', each event's line and each slot rendered so.
 capOptions ::
-    (EventName -> Text) -> (Slot -> Text) -> OpenGraph -> Place -> AtCap -> [Option]
-capOptions render word g place atCap = case atCap of
+    (EventName -> Bool) ->
+    (EventName -> Text) ->
+    (Slot -> Text) ->
+    OpenGraph ->
+    Place ->
+    AtCap ->
+    [Option]
+capOptions named render word g place atCap = case atCap of
     Refuse -> exits
-    Stop ->
-        exits
-            <> [ commandOption
-                    ("state stop rounds " <> word WhySlot)
-                    "stops the run: the budget is used up"
-               ]
+    Stop -> exits <> [stopOption word]
     Extend -> extendWith word : if null exits then outs else exits
   where
-    exits = [way event edge | (event, edge) <- leaving g place]
-    outs = [way event edge | (event, edge) <- outOf place g.edges]
+    exits = [way event edge | (event, edge) <- leaving g place, named event]
+    outs = [way event edge | (event, edge) <- outOf place g.edges, named event]
     way event edge = commandOption (render event) (goes g edge)
+
+-- | The stop of a run whose budget is used up, its slot rendered so.
+stopOption :: (Slot -> Text) -> Option
+stopOption word =
+    commandOption
+        ("state stop rounds " <> word WhySlot)
+        "stops the run: the budget is used up"
 
 -- | The event that records a review's tier and requirement groups.
 reviewPlanDone :: EventName
@@ -530,14 +604,124 @@ reviewPlanDone = builtEvent ReviewPlanS (uncurry ReviewPlanDone)
 triageDone :: EventName
 triageDone = builtEvent TriageS TriageDone
 
--- | A decision as @--decide@ takes it after the @=@: @kept:<severity>@ or @dropped:<reason>@.
+{- | A decision as @--decide@ takes it after the @=@, every form:
+@kept:<severity>:<category>@ or @dropped:<reason>@, then each category's
+and each reason's.
+-}
 decisionUsage :: Text
-decisionUsage = Text.intercalate "|" (map form [minBound .. maxBound])
+decisionUsage =
+    Text.intercalate "|" (map decisionForm [minBound .. maxBound])
+        <> "; <category>: "
+        <> Text.intercalate "|" (map categoryForm [minBound .. maxBound])
+        <> "; <reason>: "
+        <> Text.intercalate "|" (map dropForm [minBound .. maxBound])
+        <> ", "
+        <> Text.intercalate
+            " and "
+            [dropReasonCaseText r | r <- [minBound .. maxBound], not (discarding r)]
+        <> " only on an earlier round's finding"
   where
-    form decision = decisionCaseText decision <> ":<" <> values decision <> ">"
-    values = \case
-        KeptCase -> choices severityName
-        DroppedCase -> Text.intercalate "|" (map dropReasonText dropReasons)
+    decisionForm decision =
+        decisionCaseText decision <> ":" <> case decision of
+            KeptCase -> "<" <> choices severityName <> ">:<category>"
+            DroppedCase -> "<reason>"
+
+-- | A category as a keep takes it after its severity: @bug:<confirmed|potential>@.
+categoryForm :: CategoryCase -> Text
+categoryForm category =
+    categoryCaseText category <> case category of
+        BugCase -> confidence
+        SecurityCase -> confidence <> "[:CWE-<n>]"
+        DataIntegrityCase -> confidence
+        RequirementCase -> ":R<number>"
+        PerformanceCase -> ""
+        DesignCase -> ""
+        RuleCase -> ":<path>"
+        TestsCase -> ""
+        OtherCase -> ""
+  where
+    confidence = ":<" <> choices confidenceText <> ">"
+
+-- | A drop reason as a drop takes it after @dropped:@: @false_positive:<path>:<line>@.
+dropForm :: DropReasonCase -> Text
+dropForm reason =
+    dropReasonCaseText reason <> case reason of
+        DuplicateCase -> ":<finding-id>"
+        FalsePositiveCase -> ":<path>:<line>"
+        OutsideDiffCase -> ""
+        DisputedCase -> ":<text>"
+        FixedCase -> ""
+        RefutedCase -> ""
+
+{- | A decision as @--decide@ takes it after the @=@, or 'Nothing'. The
+reason's own text may hold colons: a dispute's is the rest whole.
+-}
+parseDecision :: Text -> Maybe Finding.Decision
+parseDecision raw =
+    caseNamed decisionCaseText raw >>= \(decision, rest) -> case decision of
+        KeptCase -> do
+            (severity, category) <- Text.breakOn ":" <$> Text.stripPrefix ":" rest
+            Finding.Kept
+                <$> parseSeverity severity
+                <*> (Text.stripPrefix ":" category >>= parseCategory)
+        DroppedCase -> Finding.Dropped <$> (Text.stripPrefix ":" rest >>= parseDropReason)
+
+-- | A category as a keep takes it after its severity: @bug:potential@.
+parseCategory :: Text -> Maybe Finding.Category
+parseCategory raw =
+    caseNamed categoryCaseText raw >>= \(category, rest) -> case category of
+        BugCase -> Finding.Bug <$> (confidence =<< Text.stripPrefix ":" rest)
+        SecurityCase -> do
+            (level, cwe) <- Text.breakOn ":" <$> Text.stripPrefix ":" rest
+            Finding.Security
+                <$> confidence level
+                <*> if Text.null cwe
+                    then Just Nothing
+                    else Just <$> (Text.stripPrefix ":" cwe >>= Finding.parseCweId)
+        DataIntegrityCase ->
+            Finding.DataIntegrity <$> (confidence =<< Text.stripPrefix ":" rest)
+        RequirementCase ->
+            Finding.Requirement
+                <$> (Requirement.parseRequirementId =<< Text.stripPrefix ":" rest)
+        PerformanceCase -> Finding.Performance <$ noData rest
+        DesignCase -> Finding.Design <$ noData rest
+        RuleCase -> Finding.Rule <$> (Finding.parsePath =<< Text.stripPrefix ":" rest)
+        TestsCase -> Finding.Tests <$ noData rest
+        OtherCase -> Finding.Other <$ noData rest
+  where
+    confidence = parseByName confidenceText
+
+-- | A drop reason as it follows @dropped:@.
+parseDropReason :: Text -> Maybe DropReason
+parseDropReason raw =
+    caseNamed dropReasonCaseText raw >>= \(reason, rest) -> case reason of
+        DuplicateCase ->
+            discarded
+                (Finding.Duplicate <$> (Finding.parseFindingId =<< Text.stripPrefix ":" rest))
+        FalsePositiveCase -> discarded $ do
+            (path, line) <- Text.breakOn ":" <$> Text.stripPrefix ":" rest
+            Finding.FalsePositive
+                <$> Finding.parsePath path
+                <*> (Text.stripPrefix ":" line >>= Finding.parseLine)
+        OutsideDiffCase -> discarded (Finding.OutsideDiff <$ noData rest)
+        DisputedCase ->
+            discarded (Finding.Disputed <$> (parseNonBlank =<< Text.stripPrefix ":" rest))
+        FixedCase -> Finding.Fixed <$ noData rest
+        RefutedCase -> Finding.Refuted <$ noData rest
+  where
+    discarded = fmap (\why -> Finding.Discarded (Finding.Discard why Nothing))
+
+{- | A form's case, named before its first colon, and the rest after the
+name: empty, or a colon and the case's data.
+-}
+caseNamed :: (Bounded a, Enum a) => (a -> Text) -> Text -> Maybe (a, Text)
+caseNamed name raw =
+    let (word, rest) = Text.breakOn ":" raw
+     in (,rest) <$> parseByName name word
+
+-- | A case that takes no data has nothing after its name.
+noData :: Text -> Maybe ()
+noData rest = if Text.null rest then Just () else Nothing
 
 -- | The user's yes to one more interview round, and why.
 extend :: Recordable
@@ -718,6 +902,7 @@ recordables =
            , atHead ReReview ReReviewRows
            , reviewPlan
            , triage
+           , nothing TriageRegroup
            , outcome
                 (builtEvent HandBack HandBackDone)
                 ""
@@ -888,16 +1073,17 @@ recordables =
             []
             [ -- The decision's forms are too long for the usage line: a refusal spells them.
               Flag "decide" "<finding-id>=<decision>" Repeated
+            , Flag "note" "<finding-id>=<why>" Repeated
             , Flag "verdict" ("R<number>=<" <> choices judgementText <> ">") Repeated
             ]
             $ \a -> case a.positional of
-                [] ->
-                    ( \decisions verdicts ->
-                        Triaging decisions verdicts (tookIn a.scope . TriageDone)
-                    )
-                        <$> traverse decide (options "decide" a)
-                        <*> traverse verdict (options "verdict" a)
-                _ -> Left "decisions and verdicts are options"
+                [] -> do
+                    decided <- traverse decide (options "decide" a)
+                    annotated <- Monad.foldM attach decided =<< traverse noteOf (options "note" a)
+                    (findings, concerns) <- partitionEithers <$> traverse settle annotated
+                    verdicts <- traverse verdict (options "verdict" a)
+                    Right (Triaging findings concerns verdicts (tookIn a.scope . TriageDone))
+                _ -> Left "decisions, notes and verdicts are options"
     url noun filled s done = outcome (builtEvent s done) (slotName filled) [filled] [] $ \a -> case a.positional of
         [raw] -> Right (Plain (tookIn a.scope (done (Url raw))))
         _ -> Left noun
@@ -913,19 +1099,61 @@ recordables =
             , Just j <- Text.stripPrefix "=" judgement ->
                 (rid,) <$> known "verdict" (parseByName judgementText) j
         _ -> Left (raw <> " is not R<number>=<verdict>")
+    -- A finding's or a concern's decision. Any wrong one is refused with every form, as the step's task text names none.
     decide raw = case Text.breakOn "=" raw of
-        (finding, decision)
-            | Just fid <- parseFindingId finding
+        (undecided, decision)
+            | Just target <- parseUndecided undecided
             , Just call <- Text.stripPrefix "=" decision ->
-                (fid,) <$> decisionOf call
+                maybe
+                    (Left (call <> " is not " <> decisionUsage))
+                    (Right . (target,))
+                    (parseDecision call)
         _ -> Left (raw <> " is not <finding-id>=<decision>")
-    -- Any wrong decision is refused with every form, as the step's task text names none.
-    decisionOf raw =
-        let (name, value) = Text.breakOn ":" raw
-         in maybe (Left (raw <> " is not " <> decisionUsage)) Right $
-                parseByName decisionCaseText name >>= \case
-                    KeptCase -> Finding.Kept <$> parseSeverity (Text.drop 1 value)
-                    DroppedCase -> Finding.Dropped <$> parseDropReason (Text.drop 1 value)
+    noteOf raw = case Text.breakOn "=" raw of
+        (undecided, text)
+            | Just target <- parseUndecided undecided
+            , Just note <- parseNonBlank =<< Text.stripPrefix "=" text ->
+                Right (target, note)
+        _ -> Left (raw <> " is not <finding-id>=<why>, the why one non-blank line")
+    -- The note joins each discard of its id in this call, which has none yet: one note per id.
+    attach decided (target, note) =
+        case [ discard
+             | (on, Finding.Dropped (Finding.Discarded discard)) <- decided
+             , on == target
+             ] of
+            [] ->
+                Left
+                    ( undecidedText target
+                        <> " is not discarded in this call: a --note goes with --decide "
+                        <> undecidedText target
+                        <> "=dropped:<reason>, one of "
+                        <> discardForms
+                    )
+            discards
+                | any (isJust . (.note)) discards ->
+                    Left (undecidedText target <> " has a --note already: one per id")
+                | otherwise ->
+                    Right [(on, if on == target then noted note d else d) | (on, d) <- decided]
+    noted note = \case
+        Finding.Dropped (Finding.Discarded discard) ->
+            Finding.Dropped (Finding.Discarded (Finding.Discard discard.reason (Just note)))
+        Finding.Dropped Finding.Fixed -> Finding.Dropped Finding.Fixed
+        Finding.Dropped Finding.Refuted -> Finding.Dropped Finding.Refuted
+        Finding.Kept severity category -> Finding.Kept severity category
+    -- A finding's decision, or the discard a concern is dropped with: a concern is never kept.
+    settle (target, decision) = case target of
+        OnFinding fid -> Right (Left (fid, decision))
+        OnConcern cid -> case Finding.parseNewDecision decision of
+            Just (Finding.Reject discard) -> Right (Right (cid, discard))
+            Just (Finding.KeepNew _ _) -> Left (concernOnly cid)
+            Nothing -> Left (concernOnly cid)
+    concernOnly cid =
+        concernIdText cid
+            <> " is a concern: raise findings from it with state concern raise, or drop it with "
+            <> concernDropFlag (concernIdText cid) "<reason>"
+            <> ", one of "
+            <> discardForms
+    discardForms = Text.intercalate "|" [dropForm r | r <- [minBound .. maxBound], discarding r]
     known :: Text -> (Text -> Maybe a) -> Text -> Either Text a
     known what parse raw = maybe (Left ("no " <> what <> " " <> raw)) Right (parse raw)
 

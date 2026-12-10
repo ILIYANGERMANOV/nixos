@@ -18,7 +18,7 @@ import Data.List (isPrefixOf)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Payload.Event (eventRow, runRow)
 import Data.Payload.Fixtures (retiring)
-import Data.Payload.Upcast (Upcasts)
+import Data.Payload.Upcast (Upcasts, versionOf)
 import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Data.Time (UTCTime (..), addUTCTime, fromGregorian)
@@ -51,6 +51,7 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Artifact (Blob (..), blobKey, sha256Of, sha256Text)
 import State.Run.Ask (ChildTask (..), Link (..), Parent (..), Principal (..))
+import State.Run.Codec (eventType)
 import State.Run.Event (
     Digest (..),
     Envelope (..),
@@ -139,7 +140,7 @@ spec = describe "Effects.Log" $ do
 
         modifyMaxSuccess (const 30) $ do
             it
-                "writes each event's row in the DDL's shape: 24-character time, schema_version 1, 16-hex hook_digest"
+                "writes each event's row in the DDL's shape: 24-character time, the schema_version the codec ships for its type, 16-hex hook_digest"
                 . hedgehog
                 $ do
                     events <- forAll (Gen.list (Range.linear 1 8) genEnvelope)
@@ -153,7 +154,7 @@ spec = describe "Effects.Log" $ do
                     annotateShow stored
                     for_ (zip logged stored) $ \(e, (time, version, digest)) -> do
                         Text.length time === 24
-                        version === (1 :: Int)
+                        version === versionOf shipped (eventType e.event)
                         case e.source of
                             Cli -> digest === Nothing
                             Hook (Digest hook) -> digest === Just hook
@@ -489,6 +490,7 @@ started run =
                 , interface = Set.empty
                 , worktree = absolutePath "/work"
                 , repo = Nothing
+                , deadline = Nothing
                 }
         )
 
@@ -506,6 +508,7 @@ reviewing run url =
                 , interface = Set.empty
                 , worktree = absolutePath "/work"
                 , repo = Nothing
+                , deadline = Nothing
                 }
         )
 
@@ -527,6 +530,7 @@ childOf parent run =
                 , interface = Set.empty
                 , worktree = absolutePath "/work"
                 , repo = Nothing
+                , deadline = Nothing
                 }
         )
 

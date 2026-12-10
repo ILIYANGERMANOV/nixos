@@ -78,6 +78,7 @@ Unranked, save the first: easy work through tools is the core principle, and the
 - **A missed hook never blocks** *(law)*: a hook blocks or gates work only when it provably fires; a best-effort hook that misfires or never fires must not block an agent or strand a run.
   Where a hook is best effort, the instructions say so and name the fallback: the lead records what the hook did not.
   The hook's record and the lead's are the same event, so recording twice equals recording once.
+  One carve-out: a review run a user starts is strict and closes override, void, hand spawns and piped hand-backs; there a missed hook costs a respawn, never a pipe. Child reviews keep every fallback (ADR 0026).
   Example: when `state next` does not count a spawned worker as running, the lead runs `state record <step>.spawned`. (`.claude/rules/agents-logic-ladder.md`)
 - **Handover by design** *(guide)*: a long run moves to a fresh agent through a kernel handover, the only way it outlives a context window.
   Agents record important facts while they work, by design and by process.
@@ -148,7 +149,7 @@ Unranked, save the first: easy work through tools is the core principle, and the
   A wake with nothing to do is a no-op, so a healthy run never notices it.
   It covers a stalled worker and a CI event that never arrives.
 - **Judgment stays in prose** *(guide)*: taste and judgment live in prose, where the model weighs each case.
-  Example: how to plan well is the engineer skill's prose; `state override` is the escape hatch. (`skills/custom/engineer/SKILL.md`)
+  Example: how to plan well is the engineer skill's prose; `state override` is the escape hatch, except in a strict review run. (`skills/custom/engineer/SKILL.md`)
 
 ## Design
 
@@ -223,7 +224,7 @@ Kategory is built for this repository and its author first, and usable by anyone
 
 - Not a sandbox.
   Security is the job of the OS sandbox and the owner's own setup.
-  Hooks enforce the flow best effort, and `state override` is the escape hatch.
+  Hooks enforce the flow best effort, and `state override` is the escape hatch, except in a review run a user starts (ADR 0026).
   The flows give the agent the flexibility it needs to do its job well, and no more.
 - Not our own agent loop: we wrap existing harnesses (see [Providers](#providers)).
   Our own loop is a huge undertaking, loses what the wrapped harness gives, and leaves subscription plans, which work only through the vendor's harness; API pricing would kill the product.

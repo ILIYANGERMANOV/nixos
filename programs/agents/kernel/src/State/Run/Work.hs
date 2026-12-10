@@ -24,19 +24,25 @@ or as a span of the lead's session ('AsSpan'):
 * Each worker sent is an 'Attempt' at one version, keyed (node, version,
   attempt): a spawn record while that version's attempt runs is that
   attempt, so a hook's record and the lead's are one ('sent').
-* A version's retries and successors are counted from its attempts'
-  endings, capped per Fuel; an ending of an older version counts toward
-  neither. Workers sent to a version are so at most 1 + retries + successors.
+* A kind caps a node's workers one of two ways ('Respawns'). Per version:
+  its retries and successors are counted from its attempts' endings, capped
+  per Fuel, and an ending of an older version counts toward neither, so
+  workers sent to a version are at most 1 + retries + successors. Or in
+  all: every worker started on the node is an attempt ('started'), one sent
+  while another runs too, and the node takes none past its cap.
 -}
 module State.Run.Work (
     -- * Kinds
     Kind (..),
     AsSpan (..),
+    Respawns (..),
     InFlight (..),
     Releases (..),
     perPlanAtMax,
     AsChildRun (..),
     Settling (..),
+    Cap (..),
+    Bounds (..),
     caps,
     spanCaps,
 
@@ -77,6 +83,7 @@ module State.Run.Work (
     Closed (..),
     grow,
     sent,
+    started,
     closed,
     retried,
     ended,
@@ -140,7 +147,7 @@ import Data.Bifunctor (first)
 import Data.Either (isRight)
 import Data.Foldable (toList)
 import Data.Graph (SCC (..), stronglyConnComp)
-import Data.List (find)
+import Data.List (find, genericLength)
 import Data.List.NonEmpty (NonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
@@ -194,22 +201,31 @@ data Kind w i a s = Kind
     , releases :: Releases
     , seed :: [a]
     -- ^ The nodes every plan of the kind starts with.
-    , retries :: PerFuel Natural
-    {- ^ The workers sent to a node after its first one stopped: a child
-    run's, or a span's at one version, failed or stopped.
-    -}
     }
 
 {- | A kind whose worker is a span of the lead's session, with the caps per
 Fuel only spans have.
 -}
 data AsSpan = AsSpan
-    { successors :: PerFuel Natural
-    -- ^ The workers sent to a version after one handed it over unfinished.
+    { respawns :: Respawns
     , perPlan :: PerFuel Natural
     -- ^ The live nodes a plan holds at most.
     , inFlight :: InFlight
     }
+
+-- | How many span workers a node takes.
+data Respawns
+    = {- | Per brief version, each counted from its workers' endings: those
+      sent after one failed or was stopped, and those sent after one handed
+      it over unfinished.
+      -}
+      PerVersion {retries :: PerFuel Natural, successors :: PerFuel Natural}
+    | {- | This many workers in all, the first included, whatever the Fuel,
+      the version or how each ended, a respawn on a running one too: gRPC
+      A6's @maxAttempts@.
+      -}
+      MaxAttempts Natural
+    deriving stock (Eq, Show)
 
 -- | The live nodes a plan of spans holds at most at Max.
 perPlanAtMax :: Natural
@@ -227,26 +243,43 @@ also its worker finished with no status, or the node dropped.
 data Releases = OnDone | OnDoneOrDrop
     deriving stock (Eq, Show)
 
-{- | A kind's caps per Fuel, each named as its row in a role's Fuel rows: its
-retries. A span kind has more ('spanCaps').
--}
-caps :: Kind w i a s -> [(Text, PerFuel Natural)]
-caps k = [("Retries per " <> k.noun, k.retries)]
+-- | A cap per Fuel, named as its row in a role's Fuel rows.
+data Cap = Cap {name :: Text, bounds :: Bounds, limit :: PerFuel Natural}
+    deriving stock (Eq, Show)
 
-{- | A span kind's caps per Fuel, named as 'caps' names them: its live nodes
-per plan, retries, successors, and its nodes in flight, alike at every Fuel.
+-- | What a cap bounds, so its row says it.
+data Bounds
+    = -- | A count, up to the limit.
+      UpTo
+    | -- | A node's workers in all, the first and its respawns.
+      Attempts
+    deriving stock (Eq, Show)
+
+-- | A child-run kind's caps per Fuel: its retries.
+caps :: Kind AsChildRun i a s -> [Cap]
+caps k = [Cap ("Retries per " <> k.noun) UpTo k.runsAs.retries]
+
+{- | A span kind's caps per Fuel: its live nodes per plan, its workers per
+node, and its nodes in flight, alike at every Fuel.
 -}
-spanCaps :: Kind AsSpan i a s -> [(Text, PerFuel Natural)]
+spanCaps :: Kind AsSpan i a s -> [Cap]
 spanCaps k =
-    [(Text.toTitle k.noun <> "s per plan", k.runsAs.perPlan)]
-        <> caps k
-        <> [("Successors per " <> k.noun, k.runsAs.successors)]
+    [Cap (Text.toTitle k.noun <> "s per plan") UpTo k.runsAs.perPlan]
+        <> case k.runsAs.respawns of
+            PerVersion {retries, successors} ->
+                [ Cap ("Retries per " <> k.noun) UpTo retries
+                , Cap ("Successors per " <> k.noun) UpTo successors
+                ]
+            MaxAttempts most -> [Cap ("Attempts per " <> k.noun) Attempts (PerFuel most most most)]
         <> case k.runsAs.inFlight of
-            AtMost most -> [(Text.toTitle k.noun <> "s in flight", PerFuel most most most)]
+            AtMost most -> [Cap (Text.toTitle k.noun <> "s in flight") UpTo (PerFuel most most most)]
             Unbounded -> []
 
 -- | A kind whose worker is a child run.
-data AsChildRun = AsChildRun
+newtype AsChildRun = AsChildRun
+    { retries :: PerFuel Natural
+    -- ^ The children sent to a node after its first one stopped.
+    }
 
 -- | When a status ends the await, by what its workers do.
 data Settling
@@ -440,6 +473,8 @@ data SpanRefusal i
       OutOfRetries i Revision
     | -- | The version's successors are spent at the run's Fuel.
       OutOfSuccessors i Revision
+    | -- | The node took its cap of workers in all, this many, the first included.
+      OutOfAttempts i Natural
     | -- | A hand-back for the version, but no worker of it was sent.
       NeverSent i Revision
     | {- | A hand-back for the version once each of its workers ended,
@@ -690,12 +725,11 @@ grow kind fuel n node work = do
   where
     cap = atFuel fuel kind.runsAs.perPlan
 
-{- | A span worker sent to the node, briefed at this version. While an
-attempt at the version runs, this is that attempt: a second record of one
-spawn holds. Otherwise it is the version's next attempt: refused for a
-version not live, one done, or one whose retries or successors are spent at
-this Fuel. An older version's attempt may still run: the lead restarts the
-node at its new version.
+{- | A span worker sent to the node, briefed at this version, as the lead
+records it. While an attempt at the version runs, this is that attempt: a
+second record of one spawn holds. Otherwise it is the node's next attempt
+('started'). An older version's attempt may still run: the lead restarts
+the node at its new version.
 -}
 sent ::
     (Ord i) =>
@@ -707,21 +741,37 @@ sent ::
     Either (SpanRefusal i) (Work i a s n)
 sent kind fuel node version work = do
     _ <- first SpanGraph (known kind node work)
-    case ( Attempt version Runs `elem` tried
-         , compare version (versionOf work node)
-         , closed kind fuel work node version
-         ) of
-        (True, _, _) -> Right work
-        (False, LT, _) -> Left (NotLive node version)
-        (False, GT, _) -> Left (NotLive node version)
-        (False, EQ, Just VersionCompleted) -> Left (VersionDone node version)
-        (False, EQ, Just RetriesSpent) -> Left (OutOfRetries node version)
-        (False, EQ, Just SuccessorsSpent) -> Left (OutOfSuccessors node version)
-        (False, EQ, Nothing) ->
+    case Attempt version Runs `elem` attemptsOf work node of
+        True -> Right work
+        False -> started kind fuel node version work
+
+{- | A span worker started on the node, briefed at this version: the node's
+next attempt, one running or not, as each started worker is a worker of its
+own. Refused for a version not live, or one closed at this Fuel ('closed').
+-}
+started ::
+    (Ord i) =>
+    Kind AsSpan i a s ->
+    Fuel ->
+    i ->
+    Revision ->
+    Work i a s n ->
+    Either (SpanRefusal i) (Work i a s n)
+started kind fuel node version work = do
+    _ <- first SpanGraph (known kind node work)
+    case (compare version (versionOf work node), closed kind fuel work node version) of
+        (LT, _) -> Left (NotLive node version)
+        (GT, _) -> Left (NotLive node version)
+        (EQ, Just VersionCompleted) -> Left (VersionDone node version)
+        (EQ, Just RetriesSpent) -> Left (OutOfRetries node version)
+        (EQ, Just SuccessorsSpent) -> Left (OutOfSuccessors node version)
+        (EQ, Just (AttemptsSpent most)) -> Left (OutOfAttempts node most)
+        (EQ, Nothing) ->
             Right
-                work {spans = Map.insert node (tried <> [Attempt version Runs]) work.spans}
-  where
-    tried = attemptsOf work node
+                work
+                    { spans =
+                        Map.insert node (attemptsOf work node <> [Attempt version Runs]) work.spans
+                    }
 
 -- | Why a version of a span node takes no further worker at this Fuel.
 data Closed
@@ -731,21 +781,31 @@ data Closed
       RetriesSpent
     | -- | Its successors are spent.
       SuccessorsSpent
+    | -- | The node took its cap of workers in all, this many: it failed.
+      AttemptsSpent Natural
     deriving stock (Eq, Show)
 
--- | Why this version of the node takes no further worker at this Fuel, if it is closed.
+{- | Why this version of the node takes no further worker at this Fuel, if
+it is closed: a completed version first, then the kind's cap of workers.
+-}
 closed ::
     (Ord i) =>
     Kind AsSpan i a s -> Fuel -> Work i a s n -> i -> Revision -> Maybe Closed
 closed kind fuel work node version =
-    case ( Completed `elem` endingsAt work node version
-         , retriesAt work node version > atFuel fuel kind.retries
-         , successorsAt work node version > atFuel fuel kind.runsAs.successors
-         ) of
-        (True, _, _) -> Just VersionCompleted
-        (False, True, _) -> Just RetriesSpent
-        (False, False, True) -> Just SuccessorsSpent
-        (False, False, False) -> Nothing
+    case (Completed `elem` endingsAt work node version, kind.runsAs.respawns) of
+        (True, _) -> Just VersionCompleted
+        (False, PerVersion {retries, successors}) ->
+            case ( retriesAt work node version > atFuel fuel retries
+                 , successorsAt work node version > atFuel fuel successors
+                 ) of
+                (True, _) -> Just RetriesSpent
+                (False, True) -> Just SuccessorsSpent
+                (False, False) -> Nothing
+        (False, MaxAttempts most) ->
+            case compare (genericLength (attemptsOf work node)) most of
+                LT -> Nothing
+                EQ -> Just (AttemptsSpent most)
+                GT -> Just (AttemptsSpent most)
 
 {- | A span worker's hand-back for this version of the node: the latest
 running attempt briefed at it or before ends so, a worker steered to a
@@ -1354,9 +1414,10 @@ tries kind work node =
 gets the kind's retries at this Fuel; past them the lead asks, re-plans or
 sets it aside.
 -}
-retryLeft :: (Eq i) => Kind w i a s -> Fuel -> Work i a s n -> i -> Bool
+retryLeft ::
+    (Eq i) => Kind AsChildRun i a s -> Fuel -> Work i a s n -> i -> Bool
 retryLeft kind fuel work node =
-    toInteger (tries kind work node) <= toInteger (atFuel fuel kind.retries)
+    toInteger (tries kind work node) <= toInteger (atFuel fuel kind.runsAs.retries)
 
 {- | The node a worker of this family works, by its brief's first line that
 opens with the prefix and names one: only the kind's worker's family works

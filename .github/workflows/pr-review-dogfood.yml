@@ -1,0 +1,54 @@
+name: PR review dogfood
+
+# Reviews one pull request of this repository with pr-review.yml at this
+# commit, on DeepSeek, its default models: `gh workflow run
+# pr-review-dogfood.yml --ref <branch> -f pr=<number>`.
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: The pull request number to review.
+        type: string
+        required: true
+      debug:
+        description: Show the lead's output live in the public log, and upload OpenCode's database and logs, redacted, kept 1 day.
+        type: boolean
+        default: false
+      budget-minutes:
+        description: The review job's timeout.
+        type: number
+        default: 120
+      fuel:
+        description: The review's spend level. It caps the reviewers, never skips a stage.
+        type: choice
+        options:
+          - low
+          - balanced
+          - max
+        default: max
+
+permissions: {}
+
+jobs:
+  review:
+    if: github.event_name == 'workflow_dispatch'
+    # What pr-review.yml's two jobs need between them.
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: read
+    # The local form runs the callee at this same commit. zizmor wants
+    # `$/.github/...` instead, which actionlint rejects.
+    uses: ./.github/workflows/pr-review.yml # zizmor: ignore[self-repository]
+    with:
+      pr: ${{ inputs.pr }}
+      # A dispatch hands a number input on as a string, which the callee's
+      # number input rejects: fromJSON restores the type. A boolean arrives
+      # typed.
+      debug: ${{ inputs.debug }}
+      budget-minutes: ${{ fromJSON(inputs.budget-minutes) }}
+      # A choice arrives as a string, which the callee's string input takes.
+      fuel: ${{ inputs.fuel }}
+    # Only the one key, never `secrets: inherit`.
+    secrets:
+      api-key: ${{ secrets.DEEPSEEK_API_KEY }}

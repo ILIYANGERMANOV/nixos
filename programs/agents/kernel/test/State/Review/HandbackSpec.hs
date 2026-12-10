@@ -1,11 +1,12 @@
 -- | A reviewer's hand-back block: what it reads, what it refuses, and its round trip.
 module State.Review.HandbackSpec (spec) where
 
+import Data.List (sortOn)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Hedgehog (Gen, evalEither, forAll, tripping, (===))
+import Hedgehog (Gen, forAll, tripping, (/==), (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Requirement.Id (RequirementId)
@@ -38,7 +39,12 @@ import State.Review.Handback (
     renderBlockError,
  )
 import State.Run.EventGen (genRequirementId)
-import State.Step.Artifact (Judgement (..))
+import State.Step.Artifact (
+    Judgement (..),
+    NonBlank,
+    knownNonBlank,
+    nonBlankText,
+ )
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
 
@@ -47,11 +53,10 @@ spec = describe "State.Review.Handback" $ do
     describe "parseBlock" $ do
         it "reads coverage, a finding and the listed requirements' verdicts" $
             parseBlock diff (ids ["R1", "R2"]) (handback (coverage <> finding <> verdicts))
-                `shouldBe` Right
+                `shouldBe` ok
                     ReviewBlock
                         { coverage = [path "src/a.ts", path "src/b.ts"]
                         , findings = [blankName]
-                        , dropped = []
                         , requirements =
                             Map.fromList
                                 [ (rid "R1", (Met, text "The command prints the block."))
@@ -63,8 +68,8 @@ spec = describe "State.Review.Handback" $ do
             parseBlock
                 diff
                 none
-                (Text.unlines (["READY", "```text"] <> coverage <> finding <> ["```"]))
-                `shouldBe` Right (clean [blankName])
+                (Text.unlines (["```text"] <> coverage <> finding <> ["```"]))
+                `shouldBe` ok (clean [blankName])
 
         it "reads none, or no line at all, under Findings as a clean review" $
             map
@@ -76,7 +81,7 @@ spec = describe "State.Review.Handback" $ do
                 [["## Findings", "none"], ["## Findings", "None"], ["## Findings"]]
                 `shouldBe` replicate
                     3
-                    (Right (clean []) {requirements = Map.fromList [(rid "R1", (Met, text "Done."))]})
+                    (ok (clean []) {requirements = Map.fromList [(rid "R1", (Met, text "Done."))]})
 
         it "reads the severity and the verdict in any case" $
             parseBlock
@@ -92,7 +97,7 @@ spec = describe "State.Review.Handback" $ do
                         <> ["## Requirements", "R1 not MET A blank name throws."]
                     )
                 )
-                `shouldBe` Right
+                `shouldBe` ok
                     ReviewBlock
                         { coverage = [path "src/a.ts", path "src/b.ts"]
                         , findings =
@@ -105,7 +110,6 @@ spec = describe "State.Review.Handback" $ do
                                 , fix = text "Fall back."
                                 }
                             ]
-                        , dropped = []
                         , requirements = Map.fromList [(rid "R1", (NotMet, text "A blank name throws."))]
                         }
 
@@ -124,7 +128,7 @@ spec = describe "State.Review.Handback" $ do
                            ]
                     )
                 )
-                `shouldBe` Right
+                `shouldBe` ok
                     ( clean
                         [ Finding
                             { id = no 1
@@ -137,14 +141,37 @@ spec = describe "State.Review.Handback" $ do
                         ]
                     )
 
-        it "stops at the trailers, which never join a finding" $
+        it "keeps prose after the findings as an error, with its indented lines" $
             parseBlock
                 diff
                 none
+                (handback (coverage <> finding <> ["", "Overall fine.", "   Ship it."]))
+                `shouldBe` ( clean [blankName]
+                           , [MalformedLine Findings "Overall fine.\n   Ship it."]
+                           )
+
+        it "keeps prose above every section as an error" $
+            parseBlock
+                diff
+                none
+                (handback (["Reviewed the auth change.", ""] <> coverage <> finding))
+                `shouldBe` (clean [blankName], [StrayLine "Reviewed the auth change."])
+
+        it
+            "reads the sections in any order, a heading given again going on with its section"
+            $ parseBlock
+                diff
+                (ids ["R1"])
                 ( handback
-                    (coverage <> finding <> ["Gap: harness tool papercut slow", "   indented"])
+                    ( finding
+                        <> ["## Requirements", "R1 Met Done."]
+                        <> ["## Coverage", "src/a.ts", "## coverage", "src/b.ts"]
+                    )
                 )
-                `shouldBe` Right (clean [blankName])
+                `shouldBe` ok
+                    (clean [blankName])
+                        { requirements = Map.fromList [(rid "R1", (Met, text "Done."))]
+                        }
 
         it "ignores the Requirements section when the slot lists none" $
             map
@@ -153,35 +180,44 @@ spec = describe "State.Review.Handback" $ do
                 , ["## Requirements"]
                 , ["## Requirements", "R1 Met Invented.", "R2 Maybe malformed"]
                 ]
-                `shouldBe` replicate 3 (Right (clean [blankName]))
+                `shouldBe` replicate 3 (ok (clean [blankName]))
 
-        it "refuses a requirement the slot does not list" $
+        it "keeps the listed verdicts, a verdict on an unlisted one an error" $
             parseBlock diff (ids ["R1"]) (handback (coverage <> finding <> verdicts))
-                `shouldBe` Left (UnlistedRequirement (rid "R2"))
+                `shouldBe` ( (clean [blankName]) {requirements = Map.fromList [metR1]}
+                           , [UnlistedRequirement (rid "R2")]
+                           )
 
-        it "refuses a listed requirement left out, or a section missing" $
+        it "names the listed requirements left out, or all of them with no section" $
             map
                 (parseBlock diff (ids ["R1", "R2", "R3"]) . handback)
                 [coverage <> finding <> verdicts, coverage <> finding]
-                `shouldBe` [ Left (MissingRequirements (ids ["R3"]))
-                           , Left (MissingRequirements (ids ["R1", "R2", "R3"]))
+                `shouldBe` [
+                               ( (clean [blankName]) {requirements = Map.fromList [metR1, notMetR2]}
+                               , [MissingRequirements (ids ["R3"])]
+                               )
+                           , (clean [blankName], [MissingRequirements (ids ["R1", "R2", "R3"])])
                            ]
 
-        it "refuses a requirement given twice" $
+        it "keeps the first of a requirement's verdicts, the next an error" $
             parseBlock
                 diff
                 (ids ["R1", "R2"])
                 (handback (coverage <> finding <> verdicts <> ["R1 Unverified Again."]))
-                `shouldBe` Left (RepeatedRequirement (rid "R1"))
+                `shouldBe` ( (clean [blankName]) {requirements = Map.fromList [metR1, notMetR2]}
+                           , [RepeatedRequirement (rid "R1")]
+                           )
 
-        it "refuses a verdict word it does not know" $
+        it "keeps a verdict word it does not know as an error, its requirement unjudged" $
             parseBlock
                 diff
                 (ids ["R1"])
                 (handback (coverage <> finding <> ["## Requirements", "R1 Partly met"]))
-                `shouldBe` Left (MalformedLine Requirements "R1 Partly met")
+                `shouldBe` ( clean [blankName]
+                           , [MalformedLine Requirements "R1 Partly met", MissingRequirements (ids ["R1"])]
+                           )
 
-        it "strips a dash or a colon a reviewer puts before a verdict's reason" $
+        it "strips the punctuation a reviewer puts after a verdict word" $
             map
                 ( parseBlock diff (ids ["R1"])
                     . handback
@@ -192,15 +228,27 @@ spec = describe "State.Review.Handback" $ do
                 , "R1 Met - The command prints the block."
                 , "R1 Met – The command prints the block."
                 , "R1 Met: The command prints the block."
+                , "R1 Met:The command prints the block."
+                , "R1 Met. The command prints the block."
+                , "R1 Met, The command prints the block."
+                , "R1 Met; The command prints the block."
+                , "R1 Met—The command prints the block."
                 ]
                 `shouldBe` replicate
-                    4
-                    ( Right
-                        (clean [blankName])
-                            { requirements =
-                                Map.fromList [(rid "R1", (Met, text "The command prints the block."))]
-                            }
-                    )
+                    9
+                    (ok (clean [blankName]) {requirements = Map.fromList [metR1]})
+
+        it "reads no verdict in a word the verdict word only begins" $
+            parseBlock
+                diff
+                (ids ["R1"])
+                (handback (coverage <> finding <> ["## Requirements", "R1 Metric holds."]))
+                `shouldBe` ( clean [blankName]
+                           ,
+                               [ MalformedLine Requirements "R1 Metric holds."
+                               , MissingRequirements (ids ["R1"])
+                               ]
+                           )
 
         it "keeps a finding in a file outside its coverage" $
             parseBlock
@@ -209,7 +257,7 @@ spec = describe "State.Review.Handback" $ do
                 ( handback
                     (coverage <> ["## Findings", "F1 src/c.ts:3 Nit Typo", "   Why.", "   Fix: Fix."])
                 )
-                `shouldBe` Right
+                `shouldBe` ok
                     ( clean
                         [ Finding
                             { id = no 1
@@ -222,23 +270,78 @@ spec = describe "State.Review.Handback" $ do
                         ]
                     )
 
-        it "drops a bullet with no path, as written, and keeps the others" $
+        it "keeps a bullet with no path as an error, as written, and the others" $
             parseBlock
                 diff
                 none
                 ( handback
                     (coverage <> finding <> ["F2 :3 Major No path", "   Why.", "   Fix: Fix."])
                 )
-                `shouldBe` Right
-                    (clean [blankName]) {dropped = ["F2 :3 Major No path\n   Why.\n   Fix: Fix."]}
+                `shouldBe` ( clean [blankName]
+                           , [MalformedLine Findings "F2 :3 Major No path\n   Why.\n   Fix: Fix."]
+                           )
 
-        it "keeps a bullet with no severity word as Minor, the word starting its title" $
+        it "reads Critical after the place as Blocker" $
             parseBlock
                 diff
                 none
                 (handback (coverage <> withHeader "F1 src/a.ts:42 Critical Bad"))
-                `shouldBe` Right
-                    (clean [blankName {severity = Minor, title = text "Critical Bad"}])
+                `shouldBe` ok (clean [blankName {severity = Blocker, title = text "Bad"}])
+
+        it "reads a scanner's severity after the place, in any case, as its nearest" $
+            map
+                (severities . parseBlock diff none . handback . (coverage <>) . withHeader)
+                [ "F1 src/a.ts:42 HIGH Bad"
+                , "F1 src/a.ts:42 Medium Bad"
+                , "F1 src/a.ts:42 low Bad"
+                , "F1 src/a.ts:42 Info Bad"
+                , "F1 src/a.ts:42 None Bad"
+                ]
+                `shouldBe` map (\severity -> ([severity], [])) [Major, Minor, Nit, Nit, Nit]
+
+        it "reads a synonym only right after the place, so a title keeps its word" $
+            map
+                (parseBlock diff none . handback . (coverage <>) . withHeader)
+                ["F1 Critical src/a.ts:42 Bad", "F1 src/a.ts:42 Major High load"]
+                `shouldBe` [
+                               ( clean [blankName {severity = Minor, title = text "Critical Bad"}]
+                               , [UnratedFinding "F1 Critical src/a.ts:42 Bad"]
+                               )
+                           , ok (clean [blankName {title = text "High load"}])
+                           ]
+
+        it
+            "keeps a bullet with a severity it does not know as Minor, the word starting its title, and the header an error"
+            $ parseBlock
+                diff
+                none
+                (handback (coverage <> withHeader "F1 src/a.ts:42 Severe Bad"))
+                `shouldBe` ( clean [blankName {severity = Minor, title = text "Severe Bad"}]
+                           , [UnratedFinding "F1 src/a.ts:42 Severe Bad"]
+                           )
+
+        it "keeps every finding past a stray indented line, the line an error" $
+            parseBlock
+                diff
+                none
+                (handback (coverage <> ["## Findings", "   stray"] <> drop 1 finding))
+                `shouldBe` (clean [blankName], [MalformedLine Findings "   stray"])
+
+        it "reads a Coverage line bulleted, backticked or cited at a line" $
+            parseBlock
+                diff
+                none
+                ( handback
+                    (["## Coverage", "- src/a.ts", "* `src/b.ts`", "src/c.ts:12-14"] <> finding)
+                )
+                `shouldBe` ok
+                    (clean [blankName])
+                        { coverage = [path "src/a.ts", path "src/b.ts", path "src/c.ts"]
+                        }
+
+        it "keeps a Coverage line that names no path as an error" $
+            parseBlock diff none (handback (coverage <> ["I read them all"] <> finding))
+                `shouldBe` (clean [blankName], [MalformedLine Coverage "I read them all"])
 
         it "reads a severity word written before the place" $
             map
@@ -246,16 +349,29 @@ spec = describe "State.Review.Handback" $ do
                 [ "F1 Major src/a.ts:42 A blank name no longer falls back"
                 , "F1 **Major** src/a.ts:42 A blank name no longer falls back"
                 ]
-                `shouldBe` replicate 2 (Right (clean [blankName]))
+                `shouldBe` replicate 2 (ok (clean [blankName]))
 
-        it "drops a bullet whose place is no path-like word, as written" $
+        it "keeps a bullet whose place is no path-like word as an error, as written" $
             parseBlock
                 diff
                 none
                 ( handback
                     (coverage <> ["## Findings", "F1 Typo in name", "   Why.", "   Fix: Fix."])
                 )
-                `shouldBe` Right ((clean []) {dropped = ["F1 Typo in name\n   Why.\n   Fix: Fix."]})
+                `shouldBe` (clean [], [MalformedLine Findings "F1 Typo in name\n   Why.\n   Fix: Fix."])
+
+        it "never takes an ellipsis in the title for the place" $
+            parseBlock
+                diff
+                none
+                ( handback
+                    ( coverage
+                        <> ["## Findings", "F1 64cd076d Major A \"Draft: ... (plan only)\" commit"]
+                    )
+                )
+                `shouldBe` ( clean []
+                           , [MalformedLine Findings "F1 64cd076d Major A \"Draft: ... (plan only)\" commit"]
+                           )
 
         it "takes a place with no dot or slash when it names a diff or Coverage file" $
             map
@@ -270,8 +386,8 @@ spec = describe "State.Review.Handback" $ do
                 [ (Set.insert (path "Justfile") diff, coverage)
                 , (diff, coverage <> ["Justfile"])
                 ]
-                `shouldBe` [ Right (clean [typo {location = InFile (path "Justfile")}])
-                           , Right
+                `shouldBe` [ ok (clean [typo {location = InFile (path "Justfile")}])
+                           , ok
                                 ( (clean [typo {location = InFile (path "Justfile")}])
                                     { coverage = [path "src/a.ts", path "src/b.ts", path "Justfile"]
                                     }
@@ -280,14 +396,14 @@ spec = describe "State.Review.Handback" $ do
 
         it "keeps a bullet with no title under its header as written" $
             parseBlock diff none (handback (coverage <> withHeader "F1 src/a.ts:42 Major"))
-                `shouldBe` Right (clean [blankName {title = text "F1 src/a.ts:42 Major"}])
+                `shouldBe` ok (clean [blankName {title = text "F1 src/a.ts:42 Major"}])
 
         it "keeps a bullet with no why or no Fix line, saying the reviewer gave none" $
             map
                 (parseBlock diff none . handback . (coverage <>) . ("## Findings" :))
                 [["F1 src/a.ts Nit Typo", "   Fix: Fix."], ["F1 src/a.ts Nit Typo", "   Why."]]
                 `shouldBe` map
-                    (Right . clean . pure)
+                    (ok . clean . pure)
                     [ typo {why = text "The reviewer gave no why."}
                     , typo {fix = text "The reviewer gave no fix."}
                     ]
@@ -303,7 +419,7 @@ spec = describe "State.Review.Handback" $ do
                 ]
                 `shouldBe` replicate
                     5
-                    ( Right
+                    ( ok
                         ( clean
                             [ blankName {location = AtLines (path "src/a.ts") (spanning (line 42) (line 44))}
                             ]
@@ -319,10 +435,10 @@ spec = describe "State.Review.Handback" $ do
                         <> withHeader "F1 src/a.ts:42:7 Major A blank name no longer falls back"
                     )
                 )
-                `shouldBe` Right (clean [blankName {location = InFile (path "src/a.ts")}])
+                `shouldBe` ok (clean [blankName {location = InFile (path "src/a.ts")}])
 
         it
-            "keeps every bullet: one with a path-like place as a finding, the rest dropped as written"
+            "keeps every bullet: one with a path-like place as a finding, the rest an error as written"
             . hedgehog
             $ do
                 block <- forAll genBlock
@@ -331,12 +447,45 @@ spec = describe "State.Review.Handback" $ do
                 bullets <- forAll (Gen.shuffle (junk <> incomplete))
                 let (above, requirementLines) = break (== "## Requirements") (Text.lines (renderBlock block))
                     written = length block.findings
-                read' <-
-                    evalEither
-                        (readBack block (Text.unlines (above <> concat bullets <> requirementLines)))
-                read'.dropped === map (Text.intercalate "\n") (filter (`elem` junk) bullets)
+                    (read', errors) =
+                        parseWith block (Text.unlines (above <> concat bullets <> requirementLines))
+                errors
+                    === map
+                        (MalformedLine Findings . Text.intercalate "\n")
+                        (filter (`elem` junk) bullets)
                 take written read'.findings === block.findings
                 length read'.findings === written + length incomplete
+
+        it
+            "is lossless: each line of prose between items is an error as written, the block read whole"
+            . hedgehog
+            $ do
+                block <- forAll genBlock
+                let rendered = Text.lines (renderBlock block)
+                    -- Prose never goes between a finding header and its indented lines.
+                    boundaries =
+                        [ at
+                        | at <- [0 .. length rendered]
+                        , not (any (Text.isPrefixOf " ") (take 1 (drop at rendered)))
+                        ]
+                prose <-
+                    forAll
+                        (Gen.list (Range.linear 0 4) ((,) <$> Gen.element boundaries <*> genProse))
+                let written =
+                        concat
+                            [ [line' | (before, line') <- prose, before == at] <> take 1 (drop at rendered)
+                            | at <- [0 .. length rendered]
+                            ]
+                    (read', errors) = parseWith block (Text.unlines written)
+                read' === block
+                map unreadLine errors === map (Just . snd) (sortOn fst prose)
+
+        it "is total: any text reads as a block and its errors" . hedgehog $ do
+            lines' <- forAll (Gen.list (Range.linear 0 12) genAnyLine)
+            listed <- forAll (Gen.set (Range.linear 0 2) genRequirementId)
+            let (read', errors) = parseBlock diff listed (Text.unlines lines')
+            -- Forcing both shows no line throws.
+            length (show read') + length (show errors) /== 0
 
         it "renumbers a finding number given again past the highest one" $
             parseBlock
@@ -349,7 +498,7 @@ spec = describe "State.Review.Handback" $ do
                         <> drop 1 (withHeader "F3 src/b.ts Nit Other")
                     )
                 )
-                `shouldBe` Right
+                `shouldBe` ok
                     ( clean
                         [ blankName
                         , blankName {id = no 4}
@@ -371,7 +520,7 @@ spec = describe "State.Review.Handback" $ do
                         <> withHeader "F1 b/src/a.ts:42 Major A blank name no longer falls back"
                     )
                 )
-                `shouldBe` Right (clean [blankName])
+                `shouldBe` ok (clean [blankName])
 
         it "keeps an a/ path that is a diff file" $
             parseBlock
@@ -386,7 +535,7 @@ spec = describe "State.Review.Handback" $ do
                     , "   Fix: Fix."
                     ]
                 )
-                `shouldBe` Right
+                `shouldBe` ok
                     ReviewBlock
                         { coverage = [path "a/b.ts"]
                         , findings =
@@ -399,7 +548,6 @@ spec = describe "State.Review.Handback" $ do
                                 , fix = text "Fix."
                                 }
                             ]
-                        , dropped = []
                         , requirements = Map.empty
                         }
 
@@ -411,36 +559,26 @@ spec = describe "State.Review.Handback" $ do
                 , "+ F1 src/a.ts:42 Major A blank name no longer falls back"
                 , "**F1** src/a.ts:42 Major A blank name no longer falls back"
                 ]
-                `shouldBe` replicate 4 (Right (clean [blankName]))
+                `shouldBe` replicate 4 (ok (clean [blankName]))
 
-        it "refuses a line that looks like a finding header, never dropping it" $
-            map
-                (parseBlock diff none . handback . (coverage <>) . withHeader)
-                [ "1. F1 src/a.ts:42 Major A blank name no longer falls back"
-                , "### F1 src/a.ts:42 Major A blank name no longer falls back"
-                , "`F1` src/a.ts:42 Major A blank name no longer falls back"
-                , "f1 src/a.ts:42 Major A blank name no longer falls back"
-                ]
-                `shouldBe` [ Left
-                                ( MalformedLine
-                                    Findings
-                                    "1. F1 src/a.ts:42 Major A blank name no longer falls back"
-                                )
-                           , Left
-                                ( MalformedLine
-                                    Findings
-                                    "### F1 src/a.ts:42 Major A blank name no longer falls back"
-                                )
-                           , Left
-                                ( MalformedLine
-                                    Findings
-                                    "`F1` src/a.ts:42 Major A blank name no longer falls back"
-                                )
-                           , Left
-                                (MalformedLine Findings "f1 src/a.ts:42 Major A blank name no longer falls back")
-                           ]
+        it
+            "keeps a line that looks like a finding header as an error, with its indented lines"
+            $ let headers =
+                    [ "1. F1 src/a.ts:42 Major A blank name no longer falls back"
+                    , "### F1 src/a.ts:42 Major A blank name no longer falls back"
+                    , "`F1` src/a.ts:42 Major A blank name no longer falls back"
+                    , "f1 src/a.ts:42 Major A blank name no longer falls back"
+                    ]
+               in map (parseBlock diff none . handback . (coverage <>) . withHeader) headers
+                    `shouldBe` map
+                        ( \header ->
+                            ( clean []
+                            , [MalformedLine Findings (Text.intercalate "\n" (header : drop 2 finding))]
+                            )
+                        )
+                        headers
 
-        it "refuses a finding that a line of prose cut off from the list" $
+        it "reads a finding past a line of prose, the prose an error" $
             parseBlock
                 diff
                 none
@@ -450,7 +588,9 @@ spec = describe "State.Review.Handback" $ do
                         <> ["Some prose.", "F2 src/b.ts Nit Typo", "   Why.", "   Fix: Fix."]
                     )
                 )
-                `shouldBe` Left (MalformedLine Findings "F2 src/b.ts Nit Typo")
+                `shouldBe` ( clean [blankName, typo {id = no 2, location = InFile (path "src/b.ts")}]
+                           , [MalformedLine Findings "Some prose."]
+                           )
 
         it "reads the findings and verdicts around a code fence" $
             map
@@ -463,19 +603,17 @@ spec = describe "State.Review.Handback" $ do
                 ["```", "~~~"]
                 `shouldBe` replicate
                     2
-                    ( Right
-                        (clean [blankName])
-                            { requirements =
-                                Map.fromList
-                                    [ (rid "R1", (Met, text "The command prints the block."))
-                                    , (rid "R2", (NotMet, text "A blank name throws."))
-                                    ]
-                            }
-                    )
+                    (ok (clean [blankName]) {requirements = Map.fromList [metR1, notMetR2]})
 
-        it "refuses a block with no Coverage or no Findings section" $
+        it "names a Coverage or Findings section missing, a line above them an error" $
             map (parseBlock diff none . handback) [drop 1 finding, coverage]
-                `shouldBe` [Left (MissingSection Coverage), Left (MissingSection Findings)]
+                `shouldBe` [
+                               ( ReviewBlock {coverage = [], findings = [], requirements = Map.empty}
+                               , map StrayLine (drop 1 finding)
+                                    <> [MissingSection Coverage, MissingSection Findings]
+                               )
+                           , (clean [], [MissingSection Findings])
+                           ]
 
     describe "renderBlock" $ do
         it "is read back as the block it renders" . hedgehog $ do
@@ -491,19 +629,44 @@ spec = describe "State.Review.Handback" $ do
             readBack exampleBlock (renderBlock exampleBlock) `shouldBe` Right exampleBlock
 
     describe "renderBlockError" $
-        it "names what is wrong, then the shape to write" $
+        it "names what does not read, with the line as written" $
             map
                 renderBlockError
                 [ MalformedLine Findings "1. F1 src/a.ts Nit Typo"
+                , StrayLine "Looks good."
+                , UnratedFinding "F1 src/a.ts Typo"
+                , MissingSection Coverage
                 , MissingRequirements (ids ["R1", "R3"])
                 ]
-                `shouldBe` [ "This line under `## Findings` does not fit: \"1. F1 src/a.ts Nit Typo\". Under `## Findings`, write each finding as `F<k> <path>[:<line>[-<end>]] <Severity> <title>`, Severity one of Nit, Minor, Major, Blocker, then its why and its `Fix:` line indented. Write `none` for no finding. Keep every finding in that one list."
-                           , "No verdict on R1, R3. Under `## Requirements`, write one line per listed requirement: `R<n> Met|Not met|Unverified <reason>`."
+                `shouldBe` [ "Unread under `## Findings`: 1. F1 src/a.ts Nit Typo"
+                           , "Unread above every section: Looks good."
+                           , "No severity read, the finding kept as Minor for triage to rate: F1 src/a.ts Typo"
+                           , "No `## Coverage` section."
+                           , "No verdict on R1, R3."
                            ]
 
--- | A hand-back: line 1, the block's lines, then a trailer.
+-- | A hand-back's prose below line 1, its trailers left out: the block's lines.
 handback :: [Text] -> Text
-handback block = Text.unlines (["READY"] <> block <> ["Run: 0b1c"])
+handback = Text.unlines
+
+-- | A block read with no error.
+ok :: ReviewBlock -> (ReviewBlock, [BlockError])
+ok = (,[])
+
+-- | The findings' severities, beside the errors.
+severities :: (ReviewBlock, [BlockError]) -> ([Severity], [BlockError])
+severities (block, errors) = (map (.severity) block.findings, errors)
+
+-- | The line an error keeps as written, if it keeps one.
+unreadLine :: BlockError -> Maybe Text
+unreadLine = \case
+    MalformedLine _ line' -> Just line'
+    StrayLine line' -> Just line'
+    UnratedFinding header -> Just header
+    MissingSection _ -> Nothing
+    RepeatedRequirement _ -> Nothing
+    UnlistedRequirement _ -> Nothing
+    MissingRequirements _ -> Nothing
 
 coverage :: [Text]
 coverage = ["## Coverage", "src/a.ts", "src/b.ts"]
@@ -555,7 +718,6 @@ clean findings =
     ReviewBlock
         { coverage = [path "src/a.ts", path "src/b.ts"]
         , findings
-        , dropped = []
         , requirements = Map.empty
         }
 
@@ -566,10 +728,22 @@ none = Set.empty
 diff :: Set.Set Path
 diff = Set.fromList [path "src/a.ts", path "src/b.ts"]
 
--- | The block's text read with its own coverage as the diff's files.
-readBack :: ReviewBlock -> Text -> Either BlockError ReviewBlock
-readBack block =
+-- | The block's text read with its own coverage as the diff's files, and its own requirements listed.
+parseWith :: ReviewBlock -> Text -> (ReviewBlock, [BlockError])
+parseWith block =
     parseBlock (Set.fromList block.coverage) (Map.keysSet block.requirements)
+
+-- | 'parseWith', the block only when it reads with no error.
+readBack :: ReviewBlock -> Text -> Either [BlockError] ReviewBlock
+readBack block text' = case parseWith block text' of
+    (read', []) -> Right read'
+    (_, errors) -> Left errors
+
+metR1 :: (RequirementId, (Judgement, NonBlank))
+metR1 = (rid "R1", (Met, text "The command prints the block."))
+
+notMetR2 :: (RequirementId, (Judgement, NonBlank))
+notMetR2 = (rid "R2", (NotMet, text "A blank name throws."))
 
 {- | The block with @a/@ or @b/@ before some of its paths, never one that
 makes another diff file: git's prefix on @x@ cannot be told from a diff
@@ -610,9 +784,11 @@ genBlock = do
     requirements <-
         Gen.map
             (Range.linear 0 4)
-            ((,) <$> genRequirementId <*> ((,) <$> Gen.enumBounded <*> genReviewText))
-    pure ReviewBlock {coverage = covered, findings, dropped = [], requirements}
+            ((,) <$> genRequirementId <*> ((,) <$> Gen.enumBounded <*> genReason))
+    pure ReviewBlock {coverage = covered, findings, requirements}
   where
+    -- A word first: the lenient parser drops a separator leading the reason (@Met - why@).
+    genReason = knownNonBlank . ("why " <>) . nonBlankText <$> genReviewText
     placeIn covered =
         Gen.choice
             [InFile <$> Gen.element covered, AtLines <$> Gen.element covered <*> genLines]
@@ -643,3 +819,38 @@ genIncomplete = do
 
 genHeader :: Gen Text
 genHeader = ("F" <>) . findingNoText <$> genFindingNo
+
+-- | A line of prose: words with no colon, so never a path, a heading, @none@ or an item.
+genProse :: Gen Text
+genProse =
+    Text.unwords
+        <$> Gen.list (Range.linear 2 5) (Gen.text (Range.linear 1 6) Gen.lower)
+
+-- | Any line a hand-back may hold: block lines, prose and markup, in pieces.
+genAnyLine :: Gen Text
+genAnyLine =
+    Text.concat
+        <$> Gen.list
+            (Range.linear 0 4)
+            ( Gen.element
+                [ "## Coverage"
+                , "## Findings"
+                , "## Requirements"
+                , "F1 "
+                , "R1 "
+                , "Met "
+                , "src/a.ts"
+                , ":3"
+                , "#L2-L4"
+                , " Major "
+                , "Critical "
+                , "   "
+                , "Fix: "
+                , "- "
+                , "**"
+                , "`"
+                , "```"
+                , "none"
+                , "word "
+                ]
+            )

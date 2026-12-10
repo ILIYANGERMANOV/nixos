@@ -96,7 +96,7 @@ costs rework, tech debt and bugs.
     ask.
   - `timeout`, or no `ci:` line: run it again.
   - `merged` or `closed`: the PR is done; go on as your flow says.
-- Fanning out in parallel, launch one agent first and the rest after it, so
-  they share its cached prefix.
+- Fanning out in parallel, spawn every independent agent in one message:
+  several spawn calls in one reply.
 - `CLAUDE.md` is already in your context: read it only to edit it. For
   another revision, read `git diff <ref> -- CLAUDE.md`.

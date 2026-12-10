@@ -41,6 +41,7 @@ import State.Cli.Shell.World (
     nextIn,
     oneSliceTranscript,
     ownWorktreeNamed,
+    plantedReviewers,
     ready,
     reviewed,
     reviewerRole,
@@ -365,6 +366,59 @@ spec = describe "the state binary" $ do
                                [ "state init: --pr https://github.com/o/r/issues/7 - the PR is a GitHub PR URL, https://github.com/<owner>/<repo>/pull/<n>"
                                , "fix: state init --notes <dir> --pr https://github.com/<owner>/<repo>/pull/<n>"
                                ]
+                           )
+
+        it "starts a review with the deadline and the spawner its harness names" $ \repo -> do
+            let harnessed =
+                    exporting
+                        "STATE_SPAWNER"
+                        "spawn_agents"
+                        (exporting "REVIEW_DEADLINE" "1796904000" repo)
+            _ <-
+                startedIn
+                    bin
+                    harnessed
+                    ["--notes", repo.notes, "--flow", "review", "--base", "main"]
+            started <-
+                succeeded
+                    =<< state
+                        bin
+                        repo
+                        [ "sql"
+                        , "SELECT data ->> '$.deadline', data ->> '$.interface' FROM events WHERE type = 'started'"
+                        ]
+            drop 1 started
+                `shouldBe` [ "2026-12-10T12:00:00.000Z\t[\"ask_user\",\"await\",\"notify\",\"hooks\",\"background\",\"spawner\"]"
+                           ]
+
+        it "starts a run with no deadline and no spawner when its harness names neither" $ \repo -> do
+            _ <-
+                startedIn bin repo ["--notes", repo.notes, "--flow", "review", "--base", "main"]
+            started <-
+                succeeded
+                    =<< state
+                        bin
+                        repo
+                        [ "sql"
+                        , "SELECT data ->> '$.deadline', data ->> '$.interface' FROM events WHERE type = 'started'"
+                        ]
+            drop 1 started
+                `shouldBe` ["\\N\t[\"ask_user\",\"await\",\"notify\",\"hooks\",\"background\"]"]
+
+        it "refuses init under a REVIEW_DEADLINE that is no time, and starts no run" $ \repo -> do
+            refused <-
+                state
+                    bin
+                    (exporting "REVIEW_DEADLINE" "tomorrow" repo)
+                    ["init", "--notes", repo.notes, "--flow", "review", "--base", "main"]
+            shown <- state bin repo ["show"]
+            (refused.code, refused.err, shown.code == 0)
+                `shouldBe` ( 2
+                           ,
+                               [ "state init: REVIEW_DEADLINE tomorrow - it is no whole number of seconds since the Unix epoch"
+                               , "fix: unset REVIEW_DEADLINE  # a run with no deadline; else export it as epoch seconds"
+                               ]
+                           , False
                            )
 
         it "exits a clean review on to describe, and runs on to its end" $ \repo -> do
@@ -3288,8 +3342,8 @@ spec = describe "the state binary" $ do
                 $ \repo -> do
                     _ <-
                         startedIn bin repo ["--notes", repo.notes, "--flow", "review", "--base", "main"]
-                    done <- reviewedIn bin repo [] 0 []
-                    take 1 done `shouldBe` ["DONE findings: none"]
+                    done <- strictlyReviewed bin repo
+                    take 1 done `shouldBe` ["DONE R1=met findings: none"]
                     doesDirectoryExist repo.work `shouldReturn` True
 
             it "syncs the PR a review names on a detached HEAD" $ \repo -> do
@@ -3349,7 +3403,7 @@ spec = describe "the state binary" $ do
                     (Set.fromList exampleBlock.coverage)
                     (Map.keysSet exampleBlock.requirements)
                     (Text.unlines block)
-                    `shouldBe` Right exampleBlock
+                    `shouldBe` (exampleBlock, [])
 
             it "ends an engineer's brief with the line that starts its run under this one" $ \repo -> do
                 run <- tenXAtFanOut bin repo
@@ -5819,7 +5873,7 @@ reviewedIn bin lead groups kept judgement = do
         , ["record", "review_plan.done", "code"] <> groups
         ]
     tasks <- run ["tasks"]
-    let reviewers = plantedReviewers tasks
+    let reviewers = map Text.unpack (plantedReviewers tasks)
     mapM_ (\reviewer -> run ["reviewer", "spawned", reviewer]) reviewers
     mapM_
         ( \reviewer ->
@@ -5841,11 +5895,48 @@ reviewedIn bin lead groups kept judgement = do
         , ["record", "handback.done"]
         ]
     run ["next"]
-  where
-    -- The ids of @state tasks@' @reviewer <id> (...): planned@ lines.
-    plantedReviewers = concatMap $ \line -> case Text.words line of
-        "reviewer" : reviewer : _ -> [Text.unpack reviewer]
-        _ -> []
+
+{- | A review run the user started here, past its start, moved by legal
+moves alone, as a strict run must be: at Low, its gather ended by its
+records, one requirement R1 in one group, on a code tier, each reviewer it
+plants spawned and handed back clean by its hooks, triaged with
+R1 met, then @handback.done@;
+what its @state next@ then prints.
+-}
+strictlyReviewed :: FilePath -> Repo -> IO [Text]
+strictlyReviewed bin repo = do
+    hookBin <- getEnv "STATE_HOOK_BIN"
+    let run = succeeded <=< state bin repo
+        hooked name = succeeded <=< hook hookBin repo name
+    mapM_ run [["record", "fuel.set", "low"], ["next"]]
+    -- Each loop's researcher hands back READY with facts, by its hooks: a strict review plans on research.
+    for_ [("context", "researcher"), ("risk", "skeptic")] $ \(loop, role) -> do
+        let agent = "a-" <> role
+        _ <- run ["record", loop <> ".research"]
+        _ <- hooked "spawn" (spawnedWith repo role agent "Research it.\n")
+        _ <- hooked "bind" (spawnResult repo Null role agent)
+        _ <-
+            hooked "handback" (reportedBy repo (worker agent role) "READY\nThe facts.\n")
+        mapM_ run [["record", loop <> ".enough"], ["record", loop <> "/notes.done"]]
+    -- A review with no parent plans on a live requirement.
+    _ <- run ["requirement", "add", "--source", "plan", "The change holds"]
+    _ <- run ["record", "review_plan.done", "code", "R1"]
+    tasks <- run ["tasks"]
+    for_ (plantedReviewers tasks) $ \reviewer -> do
+        let role = reviewerRole reviewer
+            agent = "a-" <> reviewer
+        _ <-
+            hooked
+                "spawn"
+                (spawnedWith repo role agent ("Reviewer: " <> reviewer <> "\nReview it.\n"))
+        _ <- hooked "bind" (spawnResult repo Null role agent)
+        hooked
+            "handback"
+            (reportedBy repo (worker agent role) (childHandback 0 tasks reviewer))
+    mapM_
+        run
+        [["record", "triage.done", "--verdict", "R1=met"], ["record", "handback.done"]]
+    run ["next"]
 
 unstated :: Text -> Text
 unstated line = fromMaybe line (Text.stripPrefix "state: " line)
@@ -6137,7 +6228,9 @@ pullRequest :: Bool -> String -> String
 pullRequest isDraft prState =
     "{\"url\":\""
         <> prUrlString
-        <> "\",\"baseRefName\":\"main\",\"headRefName\":\"feat\",\"isDraft\":"
+        <> "\",\"baseRefName\":\"main\",\"baseRefOid\":\""
+        <> replicate 40 '0'
+        <> "\",\"headRefName\":\"feat\",\"isDraft\":"
         <> (if isDraft then "true" else "false")
         <> ",\"state\":\""
         <> prState
@@ -6200,7 +6293,7 @@ withRepo test = withSystemTempDirectory "state-e2e" $ \root -> do
     -- on a detached HEAD.
     writeExecutable (bin </> "gh") . unlines $
         [ "#!" <> sh
-        , "case \"$3\" in https://*) printf '{\"url\":\"%s\",\"baseRefName\":\"main\",\"headRefName\":\"feat\",\"isDraft\":false,\"state\":\"OPEN\"}' \"$3\"; exit 0;; esac"
+        , "case \"$3\" in https://*) printf '{\"url\":\"%s\",\"baseRefName\":\"main\",\"baseRefOid\":\"%s\",\"headRefName\":\"feat\",\"isDraft\":false,\"state\":\"OPEN\"}' \"$3\" \"$(git rev-parse main)\"; exit 0;; esac"
         , "if ! git symbolic-ref -q HEAD >/dev/null; then echo 'could not determine current branch: failed to run git: not on any branch' >&2; exit 1; fi"
         , "if [ -f '" <> prJson <> "' ]; then cat '" <> prJson <> "'"
         , "else echo 'no pull requests found for branch \"feat\"' >&2; exit 1; fi"

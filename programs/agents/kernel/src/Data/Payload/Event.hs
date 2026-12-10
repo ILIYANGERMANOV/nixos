@@ -21,6 +21,7 @@ import Data.Aeson (
     Value,
     eitherDecodeStrictText,
     withObject,
+    (.!=),
     (.:),
     (.:?),
     (.=),
@@ -82,16 +83,19 @@ import State.Category.Step (eventText)
 import State.FlowName (ledOf)
 import State.Requirement qualified as Requirement
 import State.Review.Finding qualified as Review
+import State.Review.Handback (Concern (..), concernItems)
 import State.Review.Log (
     Change (..),
     ChangeCase (..),
     DiffFile (..),
+    Raise (..),
     RaisedIn (..),
     Shard (..),
     ShardRef (..),
     SourceKind (..),
     changeCase,
     changeCaseText,
+    raisedConcern,
     sourceKind,
     sourceKindText,
     sourceOriginText,
@@ -109,6 +113,7 @@ import State.Review.Reviewer (
     reviewerId,
     reviewerIdText,
  )
+import State.Review.Skip (filterName)
 import State.Review.Slot (Placed (..), Slot (..), parseSlot, slotText)
 import State.Role (FlowName, drawnDecoders, flowText)
 import State.Run.Ask (
@@ -416,6 +421,7 @@ eventData = \case
             <> "notes_dir" .= start.notes
             <> "worktree" .= absPathText start.worktree
             <> repoData start.repo
+            <> foldMap (("deadline" .=) . Field.encode Field.time) start.deadline
             <> reviewsData start.flow
             <> pair "principal" (principalEncoding start.principal)
             <> "interface" .= map opText (Set.toList start.interface)
@@ -566,7 +572,8 @@ eventData = \case
             <> "origin" .= sourceOriginText origin
             <> case source of
                 Log.DiffIndex diff ->
-                    foldMap (("head_sha" .=) . Field.encode Field.sha) diff.headSha
+                    foldMap (\(Branch base) -> "base" .= base) diff.base
+                        <> foldMap (("head_sha" .=) . Field.encode Field.sha) diff.headSha
                         <> foldMap (("posted" .=) . Review.roundNumber) diff.lastPosted
                         <> pair "files" (list diffFileEncoding diff.files)
                 Log.Body _ body -> "body" .= body
@@ -576,13 +583,19 @@ eventData = \case
             <> "why" .= Artifact.nonBlankText shard.why
             <> "assigned" .= fmap Review.pathText shard.assigned
             <> "context" .= map Review.pathText shard.context
+            -- Optional, so a shard of no port writes what an older kernel wrote.
+            <> case shard.ports of
+                [] -> mempty
+                ports -> "ports" .= map Review.pathText ports
             <> "after" .= map shardIdText shard.after
     ShardDropped shard -> "shard" .= shardIdText shard
+    FileDeferred path reason ->
+        "path" .= Review.pathText path <> "reason" .= Artifact.nonBlankText reason
     FileReviewed reviewer shard path ->
         reviewerIdData reviewer <> shardRefData shard <> "path" .= Review.pathText path
-    FindingRaised raisedIn finding ->
+    FindingRaised raise finding ->
         findingIdData finding.id
-            <> raisedInData raisedIn
+            <> raiseData finding.id raise
             <> locationData finding.location
             <> "severity" .= Review.severityName finding.severity
             <> "title" .= Artifact.nonBlankText finding.title
@@ -592,8 +605,12 @@ eventData = \case
         findingIdData fid
             <> "decision" .= Review.decisionCaseText (Review.decisionCase decision)
             <> case decision of
-                Review.Kept severity -> "severity" .= Review.severityName severity
-                Review.Dropped reason -> "reason" .= Review.dropReasonText reason
+                Review.Kept severity category ->
+                    "severity" .= Review.severityName severity <> categoryData category
+                Review.Dropped reason -> dropReasonData reason
+    ConcernDropped cid discard ->
+        "concern" .= Review.concernIdText cid
+            <> dropReasonData (Review.Discarded discard)
     RequirementJudged slot rid judgement reason ->
         slotData slot
             <> requirementIdData rid
@@ -796,8 +813,9 @@ eventOf kind obj = case kind of
             <*> ( obj .: "source" >>= named "source" (parseByName sourceKindText) >>= \case
                     DiffIndexKind ->
                         Log.DiffIndex
-                            <$> ( Log.Diff
-                                    <$> (obj .:? "head_sha" >>= traverse (named "head sha" (Field.decode Field.sha)))
+                            <$> ( Log.Diff . fmap Branch
+                                    <$> obj .:? "base"
+                                    <*> (obj .:? "head_sha" >>= traverse (named "head sha" (Field.decode Field.sha)))
                                     <*> (obj .:? "posted" >>= traverse roundOf)
                                     <*> (obj .: "files" >>= traverse diffFileOf)
                                 )
@@ -811,33 +829,40 @@ eventOf kind obj = case kind of
                     <*> nonBlankAt "why"
                     <*> (obj .: "assigned" >>= traverse pathNamed)
                     <*> (obj .: "context" >>= traverse pathNamed)
+                    <*> (obj .:? "ports" .!= [] >>= traverse pathNamed)
                     <*> (obj .: "after" >>= traverse shardIdNamed)
                 )
     "shard_dropped" -> ShardDropped <$> (obj .: "shard" >>= shardIdNamed)
+    "file_deferred" -> FileDeferred <$> (obj .: "path" >>= pathNamed) <*> nonBlankAt "reason"
     "file_reviewed" ->
         FileReviewed
             <$> reviewerIdAt obj
             <*> shardRefAt obj
             <*> (obj .: "path" >>= pathNamed)
-    "finding" ->
-        FindingRaised
-            <$> raisedInAt obj
-            <*> ( Review.Finding
-                    <$> findingIdAt obj
-                    <*> locationAt obj
-                    <*> findingSeverityAt obj
-                    <*> nonBlankAt "title"
-                    <*> nonBlankAt "why"
-                    <*> nonBlankAt "fix"
+    "finding" -> do
+        finding <-
+            Review.Finding
+                <$> findingIdAt obj
+                <*> locationAt obj
+                <*> findingSeverityAt obj
+                <*> nonBlankAt "title"
+                <*> nonBlankAt "why"
+                <*> nonBlankAt "fix"
+        FindingRaised <$> raiseAt finding.id obj <*> pure finding
+    "concern_dropped" ->
+        ConcernDropped
+            <$> (obj .: "concern" >>= concernIdNamed)
+            <*> ( dropReasonAt obj >>= \case
+                    Review.Discarded discard -> pure discard
+                    Review.Fixed -> fail "a concern is dropped as a new finding is, never fixed"
+                    Review.Refuted -> fail "a concern is dropped as a new finding is, never refuted"
                 )
     "triaged" ->
         FindingTriaged
             <$> findingIdAt obj
             <*> ( obj .: "decision" >>= named "decision" (parseByName Review.decisionCaseText) >>= \case
-                    Review.KeptCase -> Review.Kept <$> findingSeverityAt obj
-                    Review.DroppedCase ->
-                        Review.Dropped
-                            <$> (obj .: "reason" >>= named "drop reason" Review.parseDropReason)
+                    Review.KeptCase -> Review.Kept <$> findingSeverityAt obj <*> categoryAt obj
+                    Review.DroppedCase -> Review.Dropped <$> dropReasonAt obj
                 )
     "requirement_judged" ->
         RequirementJudged
@@ -1001,16 +1026,20 @@ locationAt obj = do
                     pure (Review.AtLines path (Review.spanning (Review.linesStart lines') end))
             _ -> fail "\"end_line\" is a line past the location's own"
 
-{- | A hand-back as its end event tells it: the token, beside it the finding
-bullets the kernel dropped as @handback_dropped@, not empty, and for a
+{- | A hand-back as its end event tells it: the token, beside it what the
+kernel did not read as @handback_concern@, or in an older log the finding
+bullets it dropped as @handback_dropped@, either not empty, and for a
 rejected one @failed@ with the reason as @handback_error@. An event logged
-before the kernel rejected or dropped any has neither key and reads as
-told. @handback_error@ is refused beside any token but @failed@, so a ready
-hand-back never carries an error, and beside @handback_dropped@.
+before the kernel rejected or dropped any has none of these and reads as
+told. At most one of the three keys: @handback_error@ is refused beside any
+token but @failed@, so a ready hand-back never carries an error.
 -}
 toldData :: Told -> Series
 toldData = \case
     Told word -> "handback_token" .= tokenWordName word
+    Concerned word concern ->
+        "handback_token" .= tokenWordName word
+            <> "handback_concern" .= concernItems concern
     Trimmed word dropped ->
         "handback_token" .= tokenWordName word <> "handback_dropped" .= dropped
     Rejected reason ->
@@ -1021,19 +1050,24 @@ toldOf :: Object -> Parser Told
 toldOf obj = do
     word <-
         obj .: "handback_token" >>= named "handback token" (parseByName tokenWordName)
+    concern <- obj .:? "handback_concern"
     dropped <- obj .:? "handback_dropped"
-    obj .:? "handback_error" >>= \case
-        Nothing -> pure (maybe (Told word) (Trimmed word) dropped)
-        Just _
-            | Just _ <- dropped ->
-                fail "\"handback_error\" has no place beside \"handback_dropped\""
-        Just reason -> case word of
-            FailedWord -> Rejected <$> named "handback error" Artifact.parseNonBlank reason
-            ReadyWord -> besideToken word
-            NeedsDecisionWord -> besideToken word
-            AwaitWord -> besideToken word
-            BlockedWord -> besideToken word
+    error' <- obj .:? "handback_error"
+    case (concern, dropped, error') of
+        (Nothing, Nothing, Nothing) -> pure (Told word)
+        (Just items, Nothing, Nothing) -> pure (Concerned word (Concern items))
+        (Nothing, Just bullets, Nothing) -> pure (Trimmed word bullets)
+        (Nothing, Nothing, Just reason) -> rejected word reason
+        _ ->
+            fail
+                "at most one of \"handback_concern\", \"handback_dropped\" and \"handback_error\""
   where
+    rejected word reason = case word of
+        FailedWord -> Rejected <$> named "handback error" Artifact.parseNonBlank reason
+        ReadyWord -> besideToken word
+        NeedsDecisionWord -> besideToken word
+        AwaitWord -> besideToken word
+        BlockedWord -> besideToken word
     besideToken word =
         fail
             ( "\"handback_error\" has no place beside the handback token "
@@ -1196,12 +1230,106 @@ findingIdData :: Review.FindingId -> Series
 findingIdData fid = "finding" .= Review.findingIdText fid
 
 findingIdAt :: Object -> Parser Review.FindingId
-findingIdAt obj =
-    obj .: "finding"
-        >>= named "finding id, <round>.<reviewer>.<n>" Review.parseFindingId
+findingIdAt obj = obj .: "finding" >>= findingIdNamed
+
+findingIdNamed :: Text -> Parser Review.FindingId
+findingIdNamed = named "finding id, <round>.<reviewer>.<n>" Review.parseFindingId
+
+concernIdNamed :: Text -> Parser Review.ConcernId
+concernIdNamed = named "concern id, <round>.<reviewer>.c<n>" Review.parseConcernId
 
 findingSeverityAt :: Object -> Parser Review.Severity
 findingSeverityAt obj = obj .: "severity" >>= named "severity" (parseByName Review.severityName)
+
+{- | A kept finding's category, flat: its case under @category@, beside it
+the case's data: @confidence@, @cwe@ (optional), @requirement@ or @rule_path@.
+-}
+categoryData :: Review.Category -> Series
+categoryData category =
+    "category" .= Review.categoryCaseText (Review.categoryCase category)
+        <> case category of
+            Review.Bug confidence -> confidenceData confidence
+            Review.Security confidence cwe ->
+                confidenceData confidence <> foldMap (("cwe" .=) . Review.cweIdText) cwe
+            Review.DataIntegrity confidence -> confidenceData confidence
+            Review.Requirement rid -> requirementIdData rid
+            Review.Performance -> mempty
+            Review.Design -> mempty
+            Review.Rule path -> "rule_path" .= Review.pathText path
+            Review.Tests -> mempty
+            Review.Other -> mempty
+  where
+    confidenceData confidence = "confidence" .= Review.confidenceText confidence
+
+categoryAt :: Object -> Parser Review.Category
+categoryAt obj =
+    obj .: "category" >>= named "category" (parseByName Review.categoryCaseText) >>= \case
+        Review.BugCase -> Review.Bug <$> confidenceAt
+        Review.SecurityCase ->
+            Review.Security
+                <$> confidenceAt
+                <*> (obj .:? "cwe" >>= traverse (named "CWE id, CWE-<n>" Review.parseCweId))
+        Review.DataIntegrityCase -> Review.DataIntegrity <$> confidenceAt
+        Review.RequirementCase -> Review.Requirement <$> requirementIdAt obj
+        Review.PerformanceCase -> pure Review.Performance
+        Review.DesignCase -> pure Review.Design
+        Review.RuleCase -> Review.Rule <$> (obj .: "rule_path" >>= pathNamed)
+        Review.TestsCase -> pure Review.Tests
+        Review.OtherCase -> pure Review.Other
+  where
+    confidenceAt =
+        obj .: "confidence" >>= named "confidence" (parseByName Review.confidenceText)
+
+{- | A drop reason, flat: its case under @reason@, beside it a discard's
+evidence, @duplicate_of@, @path@ and @line@, or @dispute@, and its
+optional @note@.
+-}
+dropReasonData :: Review.DropReason -> Series
+dropReasonData reason =
+    "reason" .= Review.dropReasonCaseText (Review.dropReasonCase reason)
+        <> case reason of
+            Review.Discarded discard ->
+                evidenceData discard.reason
+                    <> foldMap (("note" .=) . Artifact.nonBlankText) discard.note
+            Review.Fixed -> mempty
+            Review.Refuted -> mempty
+  where
+    evidenceData = \case
+        Review.Duplicate fid -> "duplicate_of" .= Review.findingIdText fid
+        Review.FalsePositive path line ->
+            "path" .= Review.pathText path <> "line" .= Review.lineNumber line
+        Review.OutsideDiff -> mempty
+        Review.Disputed why -> "dispute" .= Artifact.nonBlankText why
+
+dropReasonAt :: Object -> Parser Review.DropReason
+dropReasonAt obj =
+    obj .: "reason" >>= named "drop reason" (parseByName Review.dropReasonCaseText) >>= \case
+        Review.DuplicateCase ->
+            discarded
+                (Review.Duplicate <$> (obj .: "duplicate_of" >>= findingIdNamed))
+        Review.FalsePositiveCase ->
+            discarded
+                ( Review.FalsePositive
+                    <$> (obj .: "path" >>= pathNamed)
+                    <*> ( obj .: "line"
+                            >>= maybe (fail "\"line\" is a line from 1") pure . Review.lineFrom
+                        )
+                )
+        Review.OutsideDiffCase -> discarded (pure Review.OutsideDiff)
+        Review.DisputedCase ->
+            discarded
+                ( Review.Disputed
+                    <$> (obj .: "dispute" >>= named "non-blank line" Artifact.parseNonBlank)
+                )
+        Review.FixedCase -> pure Review.Fixed
+        Review.RefutedCase -> pure Review.Refuted
+  where
+    discarded reason =
+        Review.Discarded
+            <$> ( Review.Discard
+                    <$> reason
+                    <*> (obj .:? "note" >>= traverse (named "non-blank line" Artifact.parseNonBlank))
+                )
 
 -- | The whole diff leaves the @shard@ key out: a review that plans no shards names none.
 shardRefData :: ShardRef -> Series
@@ -1220,6 +1348,32 @@ raisedInData :: RaisedIn -> Series
 raisedInData = \case
     ThisRound shard -> shardRefData shard
     PostedIn posted -> "posted" .= Review.roundNumber posted
+
+{- | A finding the lead raised from a concern names the concern as
+@from_concern@, its place the concern's slot; any other as 'raisedInData'.
+-}
+raiseData :: Review.FindingId -> Raise -> Series
+raiseData fid = \case
+    At raisedIn -> raisedInData raisedIn
+    FromConcern n -> "from_concern" .= Review.concernIdText (raisedConcern fid n)
+
+{- | A @from_concern@ is refused unless of the finding's own round and
+reviewer, or beside a @posted@ round. A @shard@ beside it, as the kernel that
+first wrote the key logged its concern's, is not read: the concern's slot
+places the finding.
+-}
+raiseAt :: Review.FindingId -> Object -> Parser Raise
+raiseAt fid obj =
+    obj .:? "from_concern" >>= \case
+        Nothing -> At <$> raisedInAt obj
+        Just raw -> concernIdNamed raw >>= fromConcern
+  where
+    fromConcern cid
+        | KeyMap.member "posted" obj =
+            fail "a finding raised from a concern names no posted round"
+        | raisedConcern fid cid.n /= cid =
+            fail "a finding raised from a concern is of the concern's round and reviewer"
+        | otherwise = pure (FromConcern cid.n)
 
 raisedInAt :: Object -> Parser RaisedIn
 raisedInAt obj =
@@ -1256,7 +1410,7 @@ diffFileEncoding file =
                 Modified -> mempty
                 Deleted -> mempty
                 TypeChanged -> mempty
-            <> "generated" .= file.generated
+            <> foldMap (("filtered" .=) . filterName) file.filtered
             <> pair "hunks" (list hunkEncoding file.hunks)
 
 diffFileOf :: Value -> Parser DiffFile
@@ -1271,7 +1425,7 @@ diffFileOf = withObject "diff file" $ \obj ->
                 CopiedCase -> Copied <$> (obj .: "from" >>= pathNamed)
                 TypeChangedCase -> pure TypeChanged
             )
-        <*> obj .: "generated"
+        <*> (obj .:? "filtered" >>= traverse (named "filter" (parseByName filterName)))
         <*> (obj .: "hunks" >>= traverse hunkOf)
 
 hunkEncoding :: Hunk -> Encoding
@@ -1415,6 +1569,7 @@ startOf obj = do
             )
         <*> (obj .: "worktree" >>= pathOf)
         <*> repoOf obj
+        <*> (obj .:? "deadline" >>= traverse (named "time" (Field.decode Field.time)))
 
 {- | What a review run reviews: its PR's url, or the base its diff is from.
 Flat keys beside @flow@ admit exactly the valid runs, so the wire needs no
@@ -1686,3 +1841,4 @@ opText = \case
     Notify -> "notify"
     Hooks -> "hooks"
     Background -> "background"
+    Spawner -> "spawner"

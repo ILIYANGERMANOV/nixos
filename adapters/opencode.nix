@@ -3,6 +3,8 @@
   pkgs,
   inputs,
   lib ? pkgs.lib,
+  # false builds the kernel without its test suite (programs/agents/kernel).
+  kernelTests ? true,
 }:
 
 import "${root}/programs/opencode" {
@@ -14,6 +16,8 @@ import "${root}/programs/opencode" {
       pkgs
       inputs
       lib
+      kernelTests
       ;
   };
+  dryRunGh = (import "${root}/adapters/harness-dry-run.nix" { inherit root pkgs inputs; }).gh;
 }

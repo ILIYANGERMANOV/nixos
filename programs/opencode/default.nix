@@ -13,6 +13,8 @@
   lib ? pkgs.lib,
   opencode,
   agents,
+  # harness-dry-run's fake GitHub, for checks.opencode-headless's review.
+  dryRunGh,
   ...
 }:
 
@@ -47,7 +49,7 @@ let
     permission = headlessPermission;
   };
 
-  review = mkFlavor {
+  reviewFlavor = {
     name = "opencode-kategory-review";
     profiles = [
       agents.profiles.base
@@ -61,6 +63,9 @@ let
     # the review gathers the repo's rules itself.
     env.OPENCODE_DISABLE_PROJECT_CONFIG = "1";
   };
+  review = mkFlavor reviewFlavor;
+  # The same, its gh the fake one: a review offline, in a check.
+  reviewOffline = mkFlavor (reviewFlavor // { gh = dryRunGh; });
 in
 {
   inherit (local) kategory;
@@ -88,12 +93,18 @@ in
   };
 
   # checks.opencode-headless: the review flavor, headless without browser QA,
-  # runs a scripted lead and reviewer, each on its own model, to the end with
-  # nobody there. See check-headless.sh.
+  # runs scripted agents to the end with nobody there, in two phases, each in
+  # its own dir: a lead and a reviewer, each on its own model
+  # (check-headless.sh), then a strict review over a fake PR whose spawns the
+  # spawner starts, one reviewer hung and one failed
+  # (check-headless-review.sh).
   checkHeadless =
     pkgs.runCommand "opencode-headless-check"
       {
         nativeBuildInputs = [
+          # For the review's report, as its run read the PR.
+          dryRunGh
+          pkgs.git
           pkgs.jq
           pkgs.python3
         ];
@@ -101,11 +112,17 @@ in
           kategory = lib.getExe review.kategory;
           plugin = "${review.kategory.configDir}/plugin/kategory.js";
           hook_manifest = review.hookAdapter.manifest;
+          review_kategory = lib.getExe reviewOffline.kategory;
+          state = lib.getExe agents.state;
+          inherit ((import ./codegen/tools.nix).delegate) spawner;
+          prelude = "${./headless-prelude.sh}";
           scripted_model = "${./scripted-model.py}";
         };
       }
       ''
-        bash ${./check-headless.sh}
+        mkdir lead review
+        (cd lead && bash ${./check-headless.sh})
+        (cd review && bash ${./check-headless-review.sh})
         touch "$out"
       '';
 

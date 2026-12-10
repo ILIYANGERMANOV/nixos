@@ -7,7 +7,9 @@ kernel.
 module State.Run.ReplaySpec (spec) where
 
 import Data.Aeson (Value, eitherDecodeStrictText, encode, withObject, (.:))
+import Data.Aeson qualified as Aeson
 import Data.Aeson.Types (Parser, parseEither)
+import Data.Bifunctor qualified as Bifunctor
 import Data.ByteString.Lazy qualified as LBS
 import Data.Entity.Event (EventRow (..))
 import Data.Foldable (toList)
@@ -29,6 +31,7 @@ import Data.Text.Encoding (decodeUtf8)
 import Data.Text.IO qualified as Text
 import Effects.Log (Logged (..), loggedUntil, shipped)
 import Effects.Store.Projected (inserted)
+import State.Category.Fuel (Fuel (Max))
 import State.Category.Graph (Node (Out), OpenGraph)
 import State.Category.Step (eventText)
 import State.Cli.Packet (utf8Bytes)
@@ -39,6 +42,10 @@ import State.Golden (golden)
 import State.Protocol.Advice (advise, nothingRead)
 import State.Protocol.AdviceLint (lint)
 import State.Protocol.Printed (printed)
+import State.Review.Finding qualified as Finding
+import State.Review.Fixtures (findingId, prUrl, reviewFacts, text)
+import State.Review.Log qualified as Log
+import State.Review.Report qualified as Report
 import State.Run.Codec qualified as Codec
 import State.Run.Event (
     Envelope (..),
@@ -57,6 +64,8 @@ import State.Run.Fold (
     unvoided,
  )
 import State.Run.RunGen (architectGraph, g, loadSteps, reviewGraph, tenXGraph)
+import State.Run.Work qualified as Work
+import State.Run.Work.Reviewer qualified as Reviewer
 import State.Step.Review (Outcome (PickFinal))
 import State.Step.Ship (Outcome (GapsDone))
 import State.Table (Steps)
@@ -129,6 +138,86 @@ spec = describe "an in-flight log, as stored" $ do
     -}
     oldIssue <- runIO (stored "architect-old-issue")
     oldArchitectSpec oldIssue
+    {- A review run as #805's run C logged it, through the commands and hooks
+    over the doubles: an override past review_plan before any plan, its
+    shards dropped, two reviewers whose briefs name no slot handing back READY
+    with a Blocker, then triage and the hand-back with no finding logged.
+    -}
+    runC <- runIO (stored "review-run-c")
+    it "reports run C's review incomplete, never mergeable: no plan, no file read" $
+        ( reviewFacts
+            <$> Bifunctor.first
+                show
+                ( uncurry
+                    (Report.reviewReport prUrl)
+                    (replayed reviewGraph runC)
+                )
+        )
+            `shouldBe` Right
+                ( Just
+                    ( Aeson.object
+                        [ "verdict" Aeson..= ("incomplete" :: Text)
+                        , "shortfalls"
+                            Aeson..= [ Aeson.object ["kind" Aeson..= ("no_plan" :: Text)]
+                                     , Aeson.object ["kind" Aeson..= ("low_coverage" :: Text)]
+                                     ]
+                        , "coverage"
+                            Aeson..= Aeson.object ["read" Aeson..= (0 :: Int), "total" Aeson..= (4 :: Int)]
+                        ]
+                    )
+                )
+    {- A review run at Max under the caps before a reviewer's 4 workers in
+    all: 5 workers on its group's slot, 3 handed over and 2 failed, written
+    by hand in the dump's shape.
+    -}
+    fiveSpans <- runIO (stored "review-five-spans")
+    it
+        "replays a slot's 5th worker past today's cap: the slot failed at 4, sent no more"
+        $ ( \state ->
+                ( [ ( length (Work.attemptsOf state.reviewers slot)
+                    , Reviewer.lifecycle Max state.reviewers slot
+                    )
+                  | slot <- Reviewer.liveSlots state.reviewers
+                  ]
+                , Reviewer.sendable Max state.reviewers
+                )
+          )
+            <$> replay reviewGraph (logOf fiveSpans)
+            `shouldBe` Right ([(4, Reviewer.Failed)], [])
+    -- The same run's first 4 workers, its 5th recorded by the lead as a hook missed it.
+    fiveSent <- runIO (stored "review-five-sent")
+    it
+        "replays a slot's 5th worker the lead recorded past today's cap: the slot failed at 4"
+        $ ( \state ->
+                [ ( length (Work.attemptsOf state.reviewers slot)
+                  , Reviewer.lifecycle Max state.reviewers slot
+                  )
+                | slot <- Reviewer.liveSlots state.reviewers
+                ]
+          )
+            <$> replay reviewGraph (logOf fiveSent)
+            `shouldBe` Right [(4, Reviewer.Failed)]
+    {- Run C with five findings and their triage written by hand at
+    version 1, the shape before #805's categories and closed discard
+    reasons: one kept, one dropped for each reason a new finding had.
+    -}
+    oldTriage <- runIO (stored "review-old-triage")
+    it "replays a review's version 1 triage as the decisions it upcasts to" $
+        let dropped reason =
+                Log.Triaged
+                    (Finding.Dropped (Finding.Discarded (Finding.Discard reason Nothing)))
+         in [ (fid, logged.triage)
+            | (fid, logged) <- Map.toList (snd (replayed reviewGraph oldTriage)).review.found
+            ]
+                `shouldBe` [
+                               ( findingId "1.blockers.1"
+                               , Log.Triaged (Finding.Kept Finding.Major Finding.Other)
+                               )
+                           , (findingId "1.blockers.2", dropped Finding.OutsideDiff)
+                           , (findingId "1.blockers.3", dropped (Finding.Disputed (text "no_rule")))
+                           , (findingId "1.blockers.4", dropped (Finding.Disputed (text "not_reproduced")))
+                           , (findingId "1.blockers.5", dropped (Finding.Disputed (text "duplicate")))
+                           ]
     it "prints for each pinned run an advice no lint rule flags" $
         [ violation
         | (graph, rows) <-

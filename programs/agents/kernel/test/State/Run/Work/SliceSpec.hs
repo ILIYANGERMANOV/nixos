@@ -222,8 +222,8 @@ spec = describe "State.Run.Work.Slice" $ do
                         ]
                 workers =
                     1
-                        + atFuel fuel Slice.kind.retries
-                        + atFuel fuel Slice.kind.runsAs.successors
+                        + atFuel fuel Slice.retries
+                        + atFuel fuel Slice.successors
             cover 5 "a version sent its cap of workers" (workers `elem` perVersion)
             filter (> workers) (Map.elems perVersion) === []
 
@@ -233,7 +233,7 @@ spec = describe "State.Run.Work.Slice" $ do
         $ do
             (fuel, work) <- spentVersions
             let retried = endedPerVersion (`elem` [Failed, Halted]) work
-                cap = 1 + atFuel fuel Slice.kind.retries
+                cap = 1 + atFuel fuel Slice.retries
             cover 5 "a version spent its retries" (cap `elem` retried)
             filter (> cap) (Map.elems retried) === []
 
@@ -243,7 +243,7 @@ spec = describe "State.Run.Work.Slice" $ do
         $ do
             (fuel, work) <- spentVersions
             let handedOver = endedPerVersion (== HandedOver) work
-                cap = 1 + atFuel fuel Slice.kind.runsAs.successors
+                cap = 1 + atFuel fuel Slice.successors
             cover 5 "a version spent its successors" (cap `elem` handedOver)
             filter (> cap) (Map.elems handedOver) === []
 

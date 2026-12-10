@@ -124,6 +124,9 @@ out_of_retries
 out_of_successors
   fix: state slice change s1 "<brief>"  # to re-plan it
   fix: state slice drop s1  # if the plan no longer needs it
+out_of_attempts
+  fix: state slice change s1 "<brief>"  # to re-plan it
+  fix: state slice drop s1  # if the plan no longer needs it
 never_sent
   fix: state slice spawned s1  # if its spawn went unrecorded
 ended_already
@@ -163,13 +166,20 @@ unassigned_files
 unmatched_paths
   fix: state shard drop "<id>"  # the shard assigning one, then add it again with paths the diff index lists
 seams_missing
-  fix: state shard add seams --title "<title>" --why "<why>" --assign 'src/Api.hs'  # an --assign per file where the shards meet, this one a path the plan assigns; it waits on every other shard with no --after
+  fix: state shard add seams --title "<title>" --why "<why>" --assign 'src/Api.hs'  # an --assign per file where the shards meet, this one a path the plan assigns; it starts with the first reviewers, with no --after
 seams_after
   fix: state shard add seams --title 'the seams' --why 'its files change together' --assign 'src/Wire.hs'  # without --after
 after_seams
   fix: state shard add ui --title 'the ui' --why 'its files change together' --assign 'src/Ui.hs' --after api  # without seams in --after
 shard_too_large
   fix: state shard add api --title 'the api' --why 'its files change together' --assign 'src/F1.hs' --assign 'src/F2.hs' --assign 'src/F3.hs' --assign 'src/F4.hs' --assign 'src/F5.hs' --assign 'src/F6.hs' --assign 'src/F7.hs' --assign 'src/F8.hs' --assign 'src/F9.hs' --assign 'src/F10.hs' --assign 'src/F11.hs' --assign 'src/F12.hs'  # its first 12; then another shard for the rest, 12 files at most each
+  fix: state shard defer 'src/F13.hs' --why "<why>"  # this or another file or directory no reviewer needs to read, so it leaves the plan
+ports_missing
+  fix: state shard add api --title 'the api' --why 'its files change together' --assign 'src/Api.hs'  # each --port a path as the repository's root names it, in the checkout or deleted by the diff
+nothing_to_defer
+  fix: state next  # then defer a path the diff index lists, not filtered nor deleted
+deferred_twice
+  fix: state next  # keep its first reason
 gathered_twice
   fix: state next
 gather_incomplete
@@ -177,21 +187,26 @@ gather_incomplete
 not_this_round
   fix: state next
 not_new
-  fix: state override triage "<why>" && state record triage.done --decide 1.blockers.1="<decision>"  # each kept with a severity or dropped with a reason, as the triage step's task says; with the --verdict flags it had
+  fix: state record triage.done --decide 1.blockers.1="<decision>"  # each kept with a severity or dropped with a reason, as the triage step's task says; with the --verdict flags it had
 findings_unsettled
-  fix: state override triage "<why>" && state record triage.done --decide 1.blockers.1="<decision>" --decide 1.G1.2="<decision>"  # each kept with a severity or dropped with a reason, as the triage step's task says; with the --verdict flags it had
+  fix: state concern raise 1.blockers.c1 < "<path>"  # when its text holds findings: the file holds them as a reviewer's ## Findings does
+  fix: state record triage.done --decide 1.blockers.1="<decision>" --decide 1.G1.2="<decision>" --decide 1.blockers.c1=dropped:"<drop-reason>"  # each kept with a severity or dropped with a reason, as the triage step's task says, each concern not raised dropped; with the --verdict flags it had
+unknown_concern
+  fix: state next
+concern_settled
+  fix: state next
 requirement_unjudged
   fix: state record pick.final --verdict R1="<verdict>"  # with the other flags it had
 grouped_not_live
-  fix: state override review_plan "<why>" && state record review_plan.done "<tier>" R1,R2  # one group of every live requirement; with the switches it had
+  fix: state record review_plan.done "<tier>" R1,R2  # one group of every live requirement; with the switches it had
 groups_overlap
-  fix: state override review_plan "<why>" && state record review_plan.done "<tier>" R1,R2  # one group of every live requirement; with the switches it had
+  fix: state record review_plan.done "<tier>" R1,R2  # one group of every live requirement; with the switches it had
 requirement_ungrouped
-  fix: state override review_plan "<why>" && state record review_plan.done "<tier>" R1,R2  # one group of every live requirement; with the switches it had
+  fix: state record review_plan.done "<tier>" R1,R2  # one group of every live requirement; with the switches it had
 too_many_groups
-  fix: state override review_plan "<why>" && state record review_plan.done "<tier>" R1,R2  # one group of every live requirement; with the switches it had
+  fix: state record review_plan.done "<tier>" R1,R2  # one group of every live requirement; with the switches it had
 groups_on_trivial
-  fix: state override review_plan "<why>" && state record review_plan.done "<tier>"  # with the switches it had
+  fix: state record review_plan.done "<tier>"  # with the switches it had
 not_at_fan
   fix: state next
 not_voidable
@@ -236,11 +251,27 @@ sql_error
   fix: state sql "SELECT sql FROM sqlite_schema"  # it prints every table and view
 re_review_left
   fix: state record pick.loop --verdict R2=not-met  # with the same --row flags: a fixer fixes them, then a re_review checks the fix
+no_requirement
+  fix: state requirement add --source plan "<text>"  # one per thing the change must do, from the PR's text and linked issue
 reviewers_past_cap
-  fix: state override review_plan "<why>" && state record review_plan.done "<tier>"  # with fewer requirement groups after it, and the switches it had
+  fix: state record review_plan.done "<tier>"  # with fewer requirement groups after it, and the switches it had
   fix: state shard drop "<id>"  # fewer shards, as each takes every lane; then record review_plan.done again
 shard_outside_plan
-  fix: state next  # a shard planned later gets no reviewer
+  fix: state next  # a plan changed later gets no reviewer
+strict_hatch
+  fix: state next  # it names the edge the run takes from where it is
+unready_research
+  fix: state next  # no research yet: record context.research to spawn a researcher, or end your turn while one runs
+research_spent
+  fix: state stop rounds "<why>"
+no_live_requirement
+  fix: state record triage.done --decide 1.blockers.2="<decision>"  # an id that state requirements lists, or another category; with the other --decide, --note and --verdict flags it had
+duplicate_not_kept
+  fix: state record triage.done --decide 1.blockers.2="<decision>"  # a duplicate of a kept finding, or another reason; with the other --decide, --note and --verdict flags it had
+no_file_at_head
+  fix: state record triage.done --decide 1.blockers.c1=dropped:"<drop-reason>"  # a path and line the reviewed head holds, or another reason; with the other --decide, --note and --verdict flags it had
+past_file_end
+  fix: state record triage.done --decide 1.blockers.2="<decision>"  # a path and line the reviewed head holds, or another reason; with the other --decide, --note and --verdict flags it had
 at_work
   fix: state next  # until its child hands back
   fix: state record gone r7f2 "<why>"  # if its agent is gone
@@ -261,6 +292,8 @@ out_of_retries
   fix: state next
 out_of_successors
   fix: state next
+out_of_attempts
+  fix: state next
 never_sent
   fix: state reviewer spawned blockers  # if its spawn went unrecorded
 ended_already
@@ -274,4 +307,10 @@ no_open_need
 outside_run_tree
   fix: state next  # the run has no open need
 grouped_not_live
-  fix: state override review_plan "<why>" && state record review_plan.done "<tier>"  # no requirement is live: no group; with the switches it had
+  fix: state record review_plan.done "<tier>"  # no requirement is live: no group; with the switches it had
+strict_hatch
+  fix: state next  # a logged line stays: it names the move on from it
+strict_hatch
+  fix: state next  # spawn the agent its SPAWN names: the spawn hook records it
+strict_hatch
+  fix: state next  # the hand-back hook records each one; end your turn: the stop hook closes an agent that ended with no hand-back, then state next spawns its retry

@@ -58,6 +58,12 @@ spec = describe "routing a shell command's state calls" $ do
             calls "state next 2>&1 | tail -3"
                 `shouldBe` [at "/work" "next" "state next 2>&1"]
 
+        it "reads a quoted redirection target as one word, spaces and all" $
+            calls "state next < \"/notes/plan one.md\" && state pending"
+                `shouldBe` [ at "/work" "next" "state next < \"/notes/plan one.md\""
+                           , at "/work" "pending" "state pending"
+                           ]
+
         it
             "routes no call that reads no run: init, help, render, or argv state refuses (#468)"
             $ map

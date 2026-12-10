@@ -21,24 +21,20 @@ from typing import cast
 
 import pytest
 from agent_hook import JsonObject
-from hypothesis import assume, given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 from plugin_envelopes import LEAD, after, answer, before, task_output
 from post import (
-    BODY_LIMIT,
     BOT,
-    COUNT_SENTENCE,
     SUMMARY_MARKER,
     Comment,
     GhError,
+    MarkedBody,
     Report,
     Sha,
-    Summary,
     UsageError,
     already_posted,
     fallback_payload,
-    fallback_summary,
-    fit,
     last_lines,
     main,
     parse_report,
@@ -76,36 +72,41 @@ def golden_json() -> dict[str, object]:
     return cast("dict[str, object]", json.loads(GOLDEN_TEXT))
 
 
-def report_json(summary: str, inline: list[dict[str, object]]) -> str:
-    """The golden report with its rendered summary and inline comments replaced."""
-    return json.dumps(
-        {**golden_json(), "rendered": {"summary": summary, "inline": inline}}
-    )
+def report_json(
+    summary: str, inline: list[dict[str, object]], fallback: object = None
+) -> str:
+    """The golden report with its rendered bodies and inline comments replaced,
+    the fallback by MARKER alone unless given."""
+    rendered = {
+        "summary": summary,
+        "fallback": MARKER if fallback is None else fallback,
+        "inline": inline,
+    }
+    return json.dumps({**golden_json(), "rendered": rendered})
 
 
 def marker(round_: int) -> str:
     return f"<!-- review:summary round:{round_} -->"
 
 
-MARKER = marker(1)
+MARKER = MarkedBody(marker(1))
 
 
 # The kernel's format
 
 
-def test_the_marker_and_count_constants_match_the_kernels_summary() -> None:
+def test_the_marker_constant_matches_the_kernels_summary() -> None:
     summary = kernel_golden("review-summary.md")
 
     assert summary.rstrip().splitlines()[-1].startswith(SUMMARY_MARKER)
-    assert COUNT_SENTENCE.search(summary) is not None
 
 
-def test_the_golden_report_parses_to_its_head_summary_and_inline_comment() -> None:
+def test_the_golden_report_parses_to_its_head_bodies_and_inline_comment() -> None:
+    rendered = cast("dict[str, str]", golden_json()["rendered"])
+
     assert golden().head_sha == HEAD
-    assert golden().summary.head + golden().summary.marker == kernel_golden(
-        "review-summary.md"
-    ).rstrip("\n")
-    assert golden().summary.marker == "<!-- review:summary round:2 -->"
+    assert golden().summary == kernel_golden("review-summary.md").rstrip("\n")
+    assert golden().fallback == rendered["fallback"]
     assert [(c.path, c.line) for c in golden().inline] == [("src/Api.hs", 12)]
 
 
@@ -120,7 +121,7 @@ def test_the_payload_comments_on_the_head_with_the_summary_and_right_side_commen
     assert payload == {
         "commit_id": HEAD,
         "event": "COMMENT",
-        "body": golden().summary.head + golden().summary.marker,
+        "body": golden().summary,
         "comments": [
             {
                 "path": "src/Api.hs",
@@ -133,7 +134,7 @@ def test_the_payload_comments_on_the_head_with_the_summary_and_right_side_commen
 
 
 def test_a_comment_over_lines_is_sent_from_its_start_line_on_the_new_side() -> None:
-    report = Report(HEAD, Summary("s\n", MARKER), (Comment("a.py", 9, "b", 3),))
+    report = Report(HEAD, MARKER, MARKER, (Comment("a.py", 9, "b", 3),))
 
     assert review_payload(report)["comments"] == [
         {
@@ -150,12 +151,16 @@ def test_a_comment_over_lines_is_sent_from_its_start_line_on_the_new_side() -> N
 def test_the_retry_after_a_422_sends_each_comment_on_its_last_line_alone() -> None:
     report = Report(
         HEAD,
-        Summary("s\n", MARKER),
+        MARKER,
+        MARKER,
         (Comment("a.py", 9, "b", 3), Comment("b.py", 4, "c")),
     )
 
     assert last_lines(report) == Report(
-        HEAD, report.summary, (Comment("a.py", 9, "b"), Comment("b.py", 4, "c"))
+        HEAD,
+        MARKER,
+        MARKER,
+        (Comment("a.py", 9, "b"), Comment("b.py", 4, "c")),
     )
 
 
@@ -177,60 +182,26 @@ def test_a_start_line_not_below_its_line_is_malformed(start: object) -> None:
         _ = parse_report(report)
 
 
-def test_the_422_fallback_names_a_comment_over_lines_by_its_range() -> None:
-    report = Report(
-        HEAD,
-        Summary("## Verdict\n\nI left 1 comment on the diff.\n\n", MARKER),
-        (Comment("a.py", 9, "first\n", 3),),
-    )
-
-    assert "**`a.py` lines 3-9**\n\nfirst\n" in str(fallback_payload(report)["body"])
+FALLBACK = f"## Fallback\n\n- 🟠 a finding\n\n{MARKER}"
 
 
-def test_the_422_fallback_moves_the_inline_bodies_before_the_marker_and_counts_0() -> (
+def test_the_422_fallback_posts_the_reports_fallback_verbatim_without_comments() -> (
     None
 ):
-    payload = fallback_payload(golden())
-    body = str(payload["body"])
-
-    assert payload["comments"] == []
-    assert payload["commit_id"] == HEAD
-    assert payload["event"] == "COMMENT"
-    assert body.endswith(golden().summary.marker)
-    assert golden().inline[0].body in body
-    assert body.index(golden().inline[0].body) < body.index(golden().summary.marker)
-    assert "I left 0 comments on the diff." in body
-    assert "I left 1 comment on the diff." not in body
-    assert (
-        "<details><summary>1 comment GitHub could not place on the diff</summary>"
-        in body
+    report = parse_report(
+        report_json(
+            f"## Summary\n\n{MARKER}",
+            [{"path": "a.py", "line": 9, "body": "b"}],
+            FALLBACK,
+        )
     )
 
-
-def test_the_422_fallback_lists_each_comment_under_its_path_and_line() -> None:
-    report = Report(
-        HEAD,
-        Summary("## Verdict\n\nI left 2 comments on the diff.\n\n", MARKER),
-        (Comment("a.py", 3, "first\n"), Comment("b.py", 9, "second\n")),
-    )
-
-    body = fallback_payload(report)["body"]
-
-    assert body == (
-        "## Verdict\n\nI left 0 comments on the diff.\n\n"
-        "<details><summary>2 comments GitHub could not place on the diff</summary>\n\n"
-        "**`a.py` line 3**\n\nfirst\n\n\n"
-        "**`b.py` line 9**\n\nsecond\n\n\n"
-        f"</details>\n\n{MARKER}"
-    )
-
-
-def test_the_422_fallback_of_a_review_with_no_inline_comment_is_its_summary() -> None:
-    summary = Summary("## Verdict\n\nI found nothing to change.\n\n", MARKER)
-
-    body = fallback_payload(Report(HEAD, summary, ()))["body"]
-
-    assert body == summary.head + summary.marker
+    assert fallback_payload(report) == {
+        "commit_id": HEAD,
+        "event": "COMMENT",
+        "body": FALLBACK,
+        "comments": [],
+    }
 
 
 def test_an_inline_comment_on_the_first_line_parses() -> None:
@@ -239,28 +210,15 @@ def test_an_inline_comment_on_the_first_line_parses() -> None:
     assert parse_report(report).inline == (Comment("a.py", 1, "b"),)
 
 
-def test_a_summary_ending_in_a_newline_keeps_it_after_its_marker() -> None:
-    report = report_json(f"text\n{MARKER}\n", [])
+def test_a_body_ending_in_a_newline_after_its_marker_parses_unchanged() -> None:
+    report = report_json(f"text\n{MARKER}\n", [], f"bullets\n{MARKER}\n")
 
     parsed = parse_report(report)
 
-    assert parsed.summary == Summary("text\n", f"{MARKER}\n")
-
-
-def test_a_summary_past_the_limit_is_cut_with_a_note_and_keeps_its_marker() -> None:
-    summary = Summary("x" * (BODY_LIMIT + 10) + "\n\n", MARKER)
-
-    body = fit(summary)
-
-    assert len(body) == BODY_LIMIT
-    assert body.endswith("\n\n" + MARKER)
-    assert "cut short" in body
-
-
-def test_a_summary_at_the_limit_is_sent_whole() -> None:
-    summary = Summary("x" * (BODY_LIMIT - len(MARKER)), MARKER)
-
-    assert fit(summary) == summary.head + MARKER
+    assert (parsed.summary, parsed.fallback) == (
+        f"text\n{MARKER}\n",
+        f"bullets\n{MARKER}\n",
+    )
 
 
 @pytest.mark.parametrize(
@@ -273,6 +231,9 @@ def test_a_summary_at_the_limit_is_sent_whole() -> None:
         json.dumps({**golden_json(), "headSha": HEAD.upper()}),
         json.dumps({k: v for k, v in golden_json().items() if k != "rendered"}),
         report_json("no marker", []),
+        report_json(f"{MARKER}\ntext", []),
+        report_json(MARKER, [], "no marker"),
+        report_json(MARKER, [], 0),
         report_json(MARKER, [{"path": "a", "line": True, "body": "b"}]),
         report_json(MARKER, [{"path": "a", "line": 0, "body": "b"}]),
     ],
@@ -284,6 +245,9 @@ def test_a_summary_at_the_limit_is_sent_whole() -> None:
         "upper-case-head",
         "no-rendered",
         "no-marker",
+        "marker-not-last",
+        "fallback-without-marker",
+        "fallback-not-text",
         "bool-line",
         "line-0",
     ],
@@ -298,6 +262,17 @@ def test_a_malformed_report_exits_2_before_any_gh_call(
     _ = path.write_text(report)
 
     assert main(["post", "--pr", "1", "--report", str(path)]) == 2
+
+
+@pytest.mark.parametrize(
+    ("summary", "fallback", "field"),
+    [("no marker", MARKER, "summary"), (MARKER, "no marker", "fallback")],
+)
+def test_a_body_without_its_marker_is_named_in_the_error(
+    summary: str, fallback: str, field: str
+) -> None:
+    with pytest.raises(UsageError, match=rf"rendered\.{field} "):
+        _ = parse_report(report_json(summary, [], fallback))
 
 
 @pytest.mark.parametrize("sha", ["abc", HEAD.upper(), HEAD + "0", ""])
@@ -382,12 +357,12 @@ def rest_review(login: str, commit: str, body: str) -> dict[str, object]:
 @pytest.mark.parametrize(
     ("review", "expected"),
     [
-        (rest_review(BOT, HEAD, golden().summary.marker), True),
-        (rest_review("someone", HEAD, golden().summary.marker), False),
-        (rest_review(BOT, "f" * 40, golden().summary.marker), False),
+        (rest_review(BOT, HEAD, golden().summary), True),
+        (rest_review("someone", HEAD, golden().summary), False),
+        (rest_review(BOT, "f" * 40, golden().summary), False),
         (rest_review(BOT, HEAD, "a comment of another workflow"), False),
         (
-            {"id": 1, "user": None, "body": golden().summary.marker, "commit_id": HEAD},
+            {"id": 1, "user": None, "body": golden().summary, "commit_id": HEAD},
             False,
         ),
     ],
@@ -409,7 +384,7 @@ def test_reviews_refuse_an_answer_that_is_no_list() -> None:
 def test_reviews_reads_every_page_gh_paginate_prints() -> None:
     first, second = (
         rest_review("a", HEAD, ""),
-        rest_review(BOT, HEAD, golden().summary.marker),
+        rest_review(BOT, HEAD, golden().summary),
     )
 
     listed = reviews(json.dumps([first]) + "\n" + json.dumps([second]) + "\n")
@@ -602,52 +577,28 @@ comments = st.integers(min_value=1, max_value=10**6).flatmap(
 )
 
 
-def summary(head: str, count: int, marker: str) -> Summary:
-    """A summary as the kernel lays it out: the count sentence, then the marker."""
-    return Summary(f"{head}\n\nI left {count} comments on the diff.\n\n", marker)
-
-
-def repeated(unit: str, times: int) -> str:
-    return unit * times
+def body(text: str, marker: str, end: str) -> MarkedBody:
+    """A body as the kernel lays it out: any text, then the marker line last."""
+    return MarkedBody(f"{text}\n{marker}{end}")
 
 
 markers = st.integers(min_value=1, max_value=999).map(marker)
-summaries = st.builds(
-    summary,
-    # Short, or about the limit and past it, which a drawn text cannot reach.
-    st.text(max_size=300)
-    | st.builds(
-        repeated,
-        st.text(min_size=1, max_size=20),
-        st.integers(min_value=BODY_LIMIT // 20, max_value=BODY_LIMIT),
-    ),
-    st.integers(min_value=0, max_value=99),
-    markers,
-)
+bodies = st.builds(body, st.text(max_size=300), markers, st.sampled_from(["", "\n"]))
 reports = st.builds(
     Report,
     head_sha=st.just(HEAD),
-    summary=summaries,
+    summary=bodies,
+    fallback=bodies,
     inline=st.lists(comments, max_size=5).map(tuple),
 )
 
 
-@given(reports)
-def test_both_bodies_end_with_the_marker_within_the_limit(report: Report) -> None:
-    for payload in (review_payload(report), fallback_payload(report)):
-        body = str(payload["body"])
-        assert body.endswith(report.summary.marker)
-        assert len(body) <= BODY_LIMIT
+@given(bodies, bodies)
+def test_both_bodies_post_as_the_report_gives_them(summary: str, fallback: str) -> None:
+    report = parse_report(report_json(summary, [], fallback))
 
-
-@given(reports)
-def test_the_fallback_keeps_every_inline_body_when_it_fits(report: Report) -> None:
-    fallback = fallback_summary(report)
-    _ = assume(len(fallback.head + fallback.marker) <= BODY_LIMIT)
-
-    body = str(fallback_payload(report)["body"])
-
-    assert all(comment.body in body for comment in report.inline)
+    assert review_payload(report)["body"] == summary
+    assert fallback_payload(report)["body"] == fallback
 
 
 @given(reports)
@@ -692,6 +643,9 @@ def test_a_redacted_text_file_never_holds_the_secret(
         st.tuples(st.text(max_size=30), st.text(max_size=30)), min_size=1, max_size=5
     ),
 )
+# Each example writes and redacts a live SQLite store on disk: a loaded CI
+# runner took 393ms against the 200ms default deadline.
+@settings(deadline=None)
 def test_a_redacted_store_never_holds_the_secret(
     secret: str, rows: list[tuple[str, str]]
 ) -> None:
@@ -786,21 +740,19 @@ def gh_json(env: dict[str, str], args: list[str]) -> dict[str, str]:
 
 
 def run_post(
-    env: dict[str, str], tmp_path: Path, inline: list[dict[str, object]] | None = None
+    env: dict[str, str], tmp_path: Path, rendered: dict[str, object] | None = None
 ) -> subprocess.CompletedProcess[str]:
-    """Posts the golden report on the PR's head, its inline comments replaced
-    when given."""
+    """Posts the golden report on the PR's head, the rendered fields given
+    replaced."""
     golden_report = golden_json()
-    rendered = cast("dict[str, object]", golden_report["rendered"])
+    golden_rendered = cast("dict[str, object]", golden_report["rendered"])
     report = tmp_path / "review.json"
     _ = report.write_text(
         json.dumps(
             {
                 **golden_report,
                 "headSha": head_of(env),
-                "rendered": rendered
-                if inline is None
-                else {**rendered, "inline": inline},
+                "rendered": {**golden_rendered, **(rendered or {})},
             }
         )
     )
@@ -841,7 +793,7 @@ def test_a_post_creates_one_review_with_the_summary_and_inline_comment(
     ] == [
         (
             {"login": BOT},
-            golden().summary.head + golden().summary.marker,
+            golden().summary,
             {"oid": head_of(github)},
             "COMMENTED",
         )
@@ -882,19 +834,16 @@ def test_posted_finds_the_review_a_post_made(
 
 
 @needs_fake_gh
-def test_after_a_422_one_retry_posts_every_inline_body_in_the_summary(
+def test_after_a_422_one_retry_posts_the_reports_fallback_alone(
     github: dict[str, str], tmp_path: Path
 ) -> None:
     (Path(github["HARNESS_DRY_RUN_GH_STATE"]) / "review-422").touch()
 
-    result = run_post(github, tmp_path)
+    result = run_post(github, tmp_path, {"fallback": FALLBACK})
 
     assert result.returncode == 0, result.stderr
     pr = stored_pr(github)
-    assert [r["body"] for r in pr["reviews"]] == [
-        str(fallback_payload(golden())["body"])
-    ]
-    assert golden().inline[0].body in str(pr["reviews"][0]["body"])
+    assert [r["body"] for r in pr["reviews"]] == [FALLBACK]
     assert pr.get("reviewThreads", []) == []
     assert create_calls(github) == 2
 
@@ -908,7 +857,7 @@ RANGED: list[dict[str, object]] = [
 def test_a_post_puts_a_comment_over_lines_on_one_thread_from_its_start_line(
     github: dict[str, str], tmp_path: Path
 ) -> None:
-    result = run_post(github, tmp_path, RANGED)
+    result = run_post(github, tmp_path, {"inline": RANGED})
 
     assert result.returncode == 0, result.stderr
     threads = stored_pr(github)["reviewThreads"]
@@ -924,13 +873,11 @@ def test_after_a_422_a_comment_over_lines_is_posted_on_its_last_line_first(
 ) -> None:
     (Path(github["HARNESS_DRY_RUN_GH_STATE"]) / "review-422").touch()
 
-    result = run_post(github, tmp_path, RANGED)
+    result = run_post(github, tmp_path, {"inline": RANGED, "fallback": FALLBACK})
 
     assert result.returncode == 0, result.stderr
     pr = stored_pr(github)
-    assert [r["body"] for r in pr["reviews"]] == [
-        golden().summary.head + golden().summary.marker
-    ]
+    assert [r["body"] for r in pr["reviews"]] == [golden().summary]
     assert [
         (t["path"], t.get("startLine"), t["line"]) for t in pr["reviewThreads"]
     ] == [("src/a.py", None, 2)]
@@ -946,9 +893,17 @@ PR_URL = "https://github.com/o/r/pull/1"
 # Each shard the review plan adds, by the one file it assigns.
 SHARDS = {"sa": "src/a.py", "sb": "src/b.py", "seams": "README.md"}
 # What review_plan.done plants for them: the code tier locks house-rules and
-# blockers, at balanced Fuel, on each shard; R1's group G1 reviews seams alone.
-SHARD_SLOTS = {"house-rules@sa", "blockers@sa", "house-rules@sb", "blockers@sb"}
-SEAMS_SLOTS = {"house-rules@seams", "blockers@seams", "G1@seams"}
+# blockers, at balanced Fuel: blockers on each shard, house-rules on sb and sa
+# as a pair, its slot on sb, the first in the plan's order; R1's group G1
+# reviews seams alone.
+SLOTS = {
+    "house-rules@sb",
+    "blockers@sa",
+    "blockers@sb",
+    "house-rules@seams",
+    "blockers@seams",
+    "G1@seams",
+}
 # blockers@sa's one finding, by the id triage's `state next` lists it under.
 FINDING = "1.blockers.1"
 SPAWN = re.compile(r"^SPAWN (\S+) --reviewer (\S+) ", re.MULTILINE)
@@ -957,8 +912,9 @@ SPAWN = re.compile(r"^SPAWN (\S+) --reviewer (\S+) ", re.MULTILINE)
 @dataclass(frozen=True)
 class ReviewRun:
     env: dict[str, str]
-    # Each batch of reviewers `state next` told the lead to spawn, slot to role.
-    batches: list[dict[str, str]]
+    # The reviewers the first `state next` of review_group told the lead to
+    # spawn, slot to role.
+    batch: dict[str, str]
     # `state report review --json`, as the workflow writes it.
     report: Path
 
@@ -967,8 +923,8 @@ class ReviewRun:
 def review_run(
     github: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> ReviewRun:
-    """A finished review run of PR #1, with two file shards and seams after
-    them, one finding kept. The lead's loop is `state next`, then its record;
+    """A finished review run of PR #1, with two file shards and seams, one
+    finding kept. The lead's loop is `state next`, then its record;
     the hooks record each spawn and hand-back, in OpenCode's order."""
     repo = tmp_path / "repo"
     env = github | {
@@ -1008,26 +964,44 @@ def review_run(
     command: JsonObject = {"command": shlex.join(["state", *init])}
     _ = answer(after("bash", command, started, directory=repo))
     step("fuel.set", "balanced")
-    step("context.enough")
-    step("context/notes.done")
-    step("risk.enough")
-    step("risk/notes.done")
+    # A strict run plans on research: each loop's agent hands back READY with facts.
+    for loop, role in [("context", "researcher"), ("risk", "skeptic")]:
+        step(f"{loop}.research")
+        research(repo, role)
+        step(f"{loop}.enough")
+        step(f"{loop}/notes.done")
     _ = state("requirement", "add", "--source", "pr_body", "a is 2")
     for shard, path in SHARDS.items():
         add = ["shard", "add", shard, "--title", shard, "--why", shard]
         _ = state(*add, "--assign", path)
     step("review_plan.done", "code", "R1")
-    batches: list[dict[str, str]] = []
-    for _ in range(2):
-        spawns = cast("list[tuple[str, str]]", SPAWN.findall(state("next")))
-        batch = {slot: role for role, slot in spawns}
-        review(repo, batch)
-        batches.append(batch)
-    step("triage.done", "--decide", f"{FINDING}=kept:major", "--verdict", "R1=met")
+    spawns = cast("list[tuple[str, str]]", SPAWN.findall(state("next")))
+    batch = {slot: role for role, slot in spawns}
+    review(repo, batch)
+    step(
+        "triage.done",
+        "--decide",
+        f"{FINDING}=kept:major:bug:confirmed",
+        "--verdict",
+        "R1=met",
+    )
     step("handback.done", "--assessment", "a changed its value")
     report = tmp_path / "review.json"
     _ = report.write_text(state("report", "review", "--pr", PR_URL, "--json"))
-    return ReviewRun(env, batches, report)
+    return ReviewRun(env, batch, report)
+
+
+def research(repo: Path, role: str) -> None:
+    """A research loop's agent of `role` spawned by its task call, then
+    handing back READY with facts after its line 1."""
+    args: JsonObject = {
+        "description": role,
+        "prompt": "Fuel: Balanced\nResearch the diff.",
+        "subagent_type": role,
+    }
+    _ = answer(before("task", args, directory=repo, call=f"call_{role}"))
+    text = task_output("completed", "READY\nThe facts.\n", child=f"ses_{role}")
+    _ = answer(after("task", args, text, directory=repo, call=f"call_{role}"))
 
 
 def review(repo: Path, batch: dict[str, str]) -> None:
@@ -1051,16 +1025,19 @@ def reviewer_call(slot: str, role: str) -> JsonObject:
 
 
 def handback(slot: str) -> str:
-    """A reviewer's hand-back in the bar's shape: it covers its shard's file;
+    """A reviewer's hand-back in the bar's shape: it covers the files of the
+    shards it reads, its own and, for the paired house-rules@sb, sa's too;
     blockers@sa finds one problem there, G1 settles R1."""
     path = SHARDS[slot.split("@")[1]]
+    covered = [path, SHARDS["sa"]] if slot == "house-rules@sb" else [path]
     found = (
         f"F1 {path}:1 Major a changed its value\n   callers read 1\n   Fix: keep 1"
         if slot == "blockers@sa"
         else "none"
     )
     settled = "\n## Requirements\nR1 Met a is 2" if slot.startswith("G") else ""
-    return f"READY\n## Coverage\n{path}\n## Findings\n{found}{settled}"
+    coverage = "\n".join(covered)
+    return f"READY\n## Coverage\n{coverage}\n## Findings\n{found}{settled}"
 
 
 @needs_fake_gh
@@ -1085,31 +1062,32 @@ def test_a_review_run_posts_its_kept_finding_on_the_prs_head(
 
 
 @needs_fake_gh
-def test_a_review_run_spawns_the_shards_reviewers_together_and_seams_after(
+def test_a_review_run_spawns_every_reviewer_together_seams_included(
     review_run: ReviewRun,
 ) -> None:
     spans = reviewer_spans(Path(review_run.env["XDG_STATE_HOME"]))
 
-    assert [set(batch) for batch in review_run.batches] == [SHARD_SLOTS, SEAMS_SLOTS]
-    assert set(spans) == SHARD_SLOTS | SEAMS_SLOTS
+    assert set(review_run.batch) == SLOTS
+    assert set(spans) == SLOTS
     ended = {slot: end for slot, (_, end) in spans.items() if end is not None}
     assert set(ended) == set(spans)
-    for a, b in combinations(sorted(SHARD_SLOTS), 2):
+    for a, b in combinations(sorted(SLOTS), 2):
         assert spans[a][0] < ended[b] and spans[b][0] < ended[a], (a, b)
-    last_shard_end = max(ended[slot] for slot in SHARD_SLOTS)
-    assert all(spans[slot][0] >= last_shard_end for slot in SEAMS_SLOTS)
 
 
 def reviewer_spans(
     state_home: Path,
 ) -> dict[str, tuple[datetime, datetime | None]]:
     """Each reviewer's span in the run store, by the slot its brief names:
-    when it started, and when it ended if it did."""
+    when it started, and when it ended if it did. The gather's researchers
+    are no reviewer."""
     store = state_home / "state" / "kernel-v2.db"
     with closing(sqlite3.connect(store)) as db:
         rows = cast(
             "list[tuple[str, str, str | None]]",
-            db.execute("SELECT brief, started_at, ended_at FROM spans").fetchall(),
+            db.execute(
+                "SELECT brief, started_at, ended_at FROM spans WHERE agent_role NOT IN ('researcher', 'skeptic')"
+            ).fetchall(),
         )
     return {
         slot_of(brief): (

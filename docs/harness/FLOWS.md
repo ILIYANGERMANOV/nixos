@@ -329,7 +329,7 @@ One review of a PR, or of the diff from a base, led by the review-lead:
      shard that reads another's findings).
    - Every file must sit in some shard, at most 12 files of the diff a
      shard. Two or more shards hold the `seams` shard, with no `--after`:
-     it waits on every other one.
+     it starts with the first reviewers.
    - `state record review_plan.done <tier> <groups>` records the tier and
      facts. The kernel seeds the locked reviewers from them by one rule,
      house-rules always.
@@ -337,15 +337,19 @@ One review of a PR, or of the diff from a base, led by the review-lead:
      `seams`, or the only shard. The slots per plan are capped
      ([ADR 0025](../adr/0025-review-shards-on-the-work-graph.md)).
 4. **Fork** one reviewer per slot, a lane or group on a shard. Slots with
-   no edge run in parallel, up to the in-flight cap; `seams`
-   waits for the others. The kernel parses each hand-back into coverage,
+   no edge run in parallel, up to the in-flight cap, `seams` among
+   them. The kernel parses each hand-back into coverage,
    findings and verdicts. Their await goes on by itself once every slot
    is done.
 5. **Triage** at `triage`: `state record triage.done` with one
-   `--decide <finding>=kept:<severity>` or `dropped:<reason>` per logged
-   finding, and one `--verdict` per live requirement. The kernel refuses
-   it while a finding is undecided, and derives from it the judgement a
-   parent engineer picks from.
+   `--decide <finding>=kept:<severity>:<category>` or `dropped:<reason>`
+   per logged finding, an optional `--note <finding>=<text>` per discard,
+   and one `--verdict` per live requirement. A reviewer's text
+   the kernel did not read is a concern, `<round>.<reviewer>.c<k>`: the
+   lead raises the findings it holds with `state concern raise`, or drops
+   it with `--decide <concern>=dropped:<reason>`. The kernel refuses the
+   triage while a finding or concern is undecided, and derives from it
+   the judgement a parent engineer picks from.
 6. **Hand back** once: `state record handback.done --assessment "<text>"`.
    The kernel renders the report and derives the verdict from the kept
    findings and the requirement verdicts.
@@ -395,6 +399,7 @@ stateDiagram-v2
   review_agents --> triage: done
   review_agents --> review_agents: handed_back
   triage --> handback: done
+  triage --> review_plan: regroup
   handback --> [*]: done
   classDef scheduler fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
   class review_group,review_agents scheduler

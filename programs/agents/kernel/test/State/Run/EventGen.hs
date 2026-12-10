@@ -41,6 +41,7 @@ module State.Run.EventGen (
     genTasks,
     genTaskAt,
     genTaskId,
+    genAgentRole,
     genWorker,
     genTaskRef,
     genSliceId,
@@ -153,8 +154,10 @@ import State.Protocol.Advice qualified as Advice
 import State.Protocol.Record (Option, commandOption)
 import State.Requirement (Version (..))
 import State.Requirement qualified as Requirement
+import State.Review.FindingGen (requirementId)
 import State.Review.FindingGen qualified as Review
 import State.Review.Fixtures qualified as ReviewFixture
+import State.Review.Handback (Concern (..))
 import State.Review.Log qualified as Log
 import State.Review.Render (Hunk (..))
 import State.Review.Reviewer (LockedReviewer (..), Reviewer (..), reviewerId)
@@ -364,11 +367,13 @@ genEvent =
         , ReviewGathered <$> Gen.enumBounded <*> genSource
         , ShardPlanned <$> genShard
         , ShardDropped <$> genShardId
+        , FileDeferred <$> Review.genPath <*> genNonBlank
         , FileReviewed <$> Review.genReviewerId <*> genShardRef <*> Review.genPath
         , FindingRaised
-            <$> genRaisedIn
+            <$> genRaise
             <*> Review.genFinding Review.genFindingId Review.genLocation
         , FindingTriaged <$> Review.genFindingId <*> Review.genDecision
+        , ConcernDropped <$> Review.genConcernId <*> Review.genDiscard
         , RequirementJudged
             <$> genSlot
             <*> genRequirementId
@@ -596,7 +601,14 @@ genSpanEnding =
 
 -- | A hand-back as told: by any token, or rejected with a reason.
 genTold :: Gen Told
-genTold = Gen.choice [Told <$> Gen.enumBounded, Rejected <$> genNonBlank]
+genTold =
+    Gen.choice
+        [ Told <$> Gen.enumBounded
+        , Concerned
+            <$> Gen.enumBounded
+            <*> (Concern <$> Gen.nonEmpty (Range.linear 1 3) genText)
+        , Rejected <$> genNonBlank
+        ]
 
 -- | Token counts, each reported or not, independently.
 genUsage :: Gen Usage
@@ -739,6 +751,7 @@ plannedShard shard =
         (ReviewFixture.path "src/Main.hs" :| [])
         []
         []
+        []
 
 shardId :: Text -> ShardId
 shardId = either (error . show) id . newShardId
@@ -748,6 +761,9 @@ genShardRef = Gen.choice [pure Log.WholeDiff, Log.Planned <$> genShardId]
 
 genRaisedIn :: Gen Log.RaisedIn
 genRaisedIn = Gen.choice [Log.ThisRound <$> genShardRef, Log.PostedIn <$> Review.genRound]
+
+genRaise :: Gen Log.Raise
+genRaise = Gen.choice [Log.At <$> genRaisedIn, Log.FromConcern <$> Review.genFindingNo]
 
 -- | How a review reads the diff: whole, or in the shards the lead plans.
 data Split = Whole | Sharded
@@ -765,7 +781,7 @@ genSplitRef = \case
     Whole -> pure Log.WholeDiff
     Sharded -> Log.Planned <$> genShardId
 
--- | A shard of one to three files, reading a few more, after none to a few others.
+-- | A shard of one to three files, reading a few more, porting from none to a few, after none to a few others.
 genShard :: Gen Log.Shard
 genShard =
     Log.Shard
@@ -773,6 +789,7 @@ genShard =
         <*> genNonBlank
         <*> genNonBlank
         <*> Gen.nonEmpty (Range.linear 1 3) Review.genPath
+        <*> Gen.list (Range.linear 0 2) Review.genPath
         <*> Gen.list (Range.linear 0 2) Review.genPath
         <*> Gen.list (Range.linear 0 2) genShardId
 
@@ -786,7 +803,8 @@ genSourceOf = \case
     Log.DiffIndexKind ->
         Log.DiffIndex
             <$> ( Log.Diff
-                    <$> Gen.maybe genSha
+                    <$> Gen.maybe (Branch <$> genText)
+                    <*> Gen.maybe genSha
                     <*> Gen.maybe Review.genRound
                     <*> Gen.list (Range.linear 0 3) genDiffFile
                 )
@@ -804,7 +822,7 @@ genDiffFile =
             , Log.Copied <$> Review.genPath
             , pure Log.TypeChanged
             ]
-        <*> Gen.bool
+        <*> Gen.maybe Gen.enumBounded
         <*> Gen.list (Range.linear 0 3) (Hunk <$> genIJsonNatural <*> genIJsonNatural)
 
 -- | The slice of this id waiting on these, briefed to build it.
@@ -848,13 +866,6 @@ genPlaced =
 -- | A requirement from any source, its text one line.
 genRequirement :: Gen Requirement.Requirement
 genRequirement = Requirement.Requirement <$> Gen.enumBounded <*> genNonBlank
-
--- | @R<n>@, n from 1.
-requirementId :: Natural -> Requirement.RequirementId
-requirementId n =
-    fromMaybe
-        (error "R<n> from 1 is an id")
-        (Requirement.parseRequirementId ("R" <> Text.pack (show n)))
 
 genTaskRef :: Gen TaskRef
 genTaskRef = TaskRef <$> genTaskId <*> genSeq
@@ -1025,6 +1036,7 @@ genStart =
         <*> genSet Gen.enumBounded
         <*> genAbsPath
         <*> Gen.maybe genRepo
+        <*> Gen.maybe genTime
 
 -- | Who starts a run: the user, a parent run of any link, or a caller.
 genPrincipal :: Gen Principal
@@ -1100,6 +1112,7 @@ templates =
     , outcome (ReviewPlanDone (Tiered (Code NotTrivial) noFacts) [])
     , outcome ReviewGroupDone
     , outcome (TriageDone Map.empty)
+    , outcome TriageRegroup
     , outcome (HandBackDone Nothing)
     , outcome (DescribeDone (Sha ""))
     , outcome (VisualDone (Sha ""))
@@ -1202,6 +1215,7 @@ likeIn = \case
                 <*> Gen.list (Range.linear 0 3) (Gen.nonEmpty (Range.linear 1 3) genRequirementId)
         ReviewGroupDone -> pure ReviewGroupDone
         TriageDone _ -> TriageDone <$> genVerdicts
+        TriageRegroup -> pure TriageRegroup
         HandBackDone _ -> HandBackDone <$> Gen.maybe genNonBlank
     ShipLayer -> \case
         DescribeDone _ -> DescribeDone <$> genSha
@@ -1461,6 +1475,7 @@ start =
         (ByUser OwnPr)
         (Set.fromList [AskUser, Hooks])
         (absolutePath "/work")
+        Nothing
         Nothing
 
 started :: Event

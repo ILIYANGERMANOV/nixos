@@ -11,6 +11,7 @@ module Effects.FileSystem (
     absolute,
     resolved,
     readContents,
+    exists,
     listDirectory,
     inDirectory,
     writeText,
@@ -60,6 +61,7 @@ data RoFileSystem :: Effect where
     Absolute :: FilePath -> RoFileSystem m AbsPath
     Resolved :: FilePath -> RoFileSystem m AbsPath
     ReadContents :: AbsPath -> RoFileSystem m Contents
+    Exists :: FilePath -> RoFileSystem m Bool
     ListDirectory :: FilePath -> RoFileSystem m [FilePath]
     InDirectory :: FilePath -> m a -> RoFileSystem m a
 
@@ -98,6 +100,10 @@ may not be read. Any other failure throws.
 -}
 readContents :: (RoFileSystem :> es) => AbsPath -> Eff es Contents
 readContents = send . ReadContents
+
+-- | Whether a file or directory is at the path.
+exists :: (RoFileSystem :> es) => FilePath -> Eff es Bool
+exists = send . Exists
 
 -- | The names in a directory, none when it does not exist.
 listDirectory :: (RoFileSystem :> es) => FilePath -> Eff es [FilePath]
@@ -154,6 +160,7 @@ runRoFileSystemIO = interpret $ \env -> \case
                 (\e -> guard (isDoesNotExistError e || isPermissionError e))
                 (Readable <$> BS.readFile (absPathText path))
                 (const (pure Unreadable))
+    Exists path -> liftIO (Directory.doesPathExist path)
     ListDirectory dir -> liftIO (orIfAbsent [] (Directory.listDirectory dir))
     InDirectory dir act -> localSeqUnliftIO env $ \unlift -> withCurrentDirectory dir (unlift act)
   where

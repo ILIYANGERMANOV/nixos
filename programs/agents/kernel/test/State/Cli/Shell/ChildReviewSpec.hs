@@ -7,6 +7,7 @@ child or by the parent's fallback, settles the await on to pick.
 module State.Cli.Shell.ChildReviewSpec (spec) where
 
 import Control.Monad ((<=<))
+import Data.Entity.Event (EventRow (..))
 import Data.IORef (IORef, modifyIORef', readIORef)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
@@ -64,6 +65,23 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                            ]
                        )
 
+    it
+        "with no requirement group under a parent of none, plants the regressions reviewer too"
+        $ \world -> do
+            engineer <- startedRun world
+            parent <-
+                maybe (fail ("no run id: " <> show engineer)) pure (parseRunId engineer)
+            reviewUnder world parent "balanced"
+            _ <- succeeded =<< state world ["record", "review_plan.done", "code"]
+            listed <-
+                filter ("reviewer " `Text.isPrefixOf`) <$> (succeeded =<< state world ["tasks"])
+
+            listed
+                `shouldBe` [ "reviewer house-rules (locked): planned"
+                           , "reviewer blockers (locked, standard): planned"
+                           , "reviewer regressions (locked): planned"
+                           ]
+
     it "refuses a triage lacking a verdict on a parent's requirement" $ \world -> do
         engineer <- engineerWithRequirements world
         houseRulesAlone world engineer
@@ -79,6 +97,31 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
         take 1 added.err
             `shouldBe` [ "state requirement: a requirement's edit - a review run under a parent run reviews the parent's requirements: it keeps none of its own"
                        ]
+
+    it
+        "keeps every hatch a strict run refuses: the hint, a spawn and a hand-back by hand, a void"
+        $ \world -> do
+            engineer <- engineerWithRequirements world
+            -- 'reviewUnder' moves it by state override.
+            reviewUnder world engineer "low"
+            _ <-
+                succeeded =<< state world ["record", "review_plan.done", "code", "--trivial"]
+            advice <- succeeded =<< state world ["next"]
+            sent <- state world ["reviewer", "spawned", "house-rules"]
+            handed <-
+                stateIn
+                    world
+                    (encodeUtf8 (cleanHandback [] "house-rules"))
+                    ["handback", reviewerRole "house-rules", "--reviewer", "house-rules"]
+            lastSeq <- maximum . map (.seq) <$> logRowsIn world "/review"
+            voided <-
+                state world ["void", Text.pack (show lastSeq), "a", "wrong", "hand-back"]
+
+            filter ("  if a hook missed: " `Text.isPrefixOf`) advice
+                `shouldBe` [ "  if a hook missed: after the spawn, if state next does not count it running, run state reviewer spawned house-rules once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback house-rules-reviewer --reviewer house-rules, or echo FAILED \"<why>\" | state handback house-rules-reviewer --reviewer house-rules if it died with none"
+                           ]
+            map (\ran -> (ran.code, ran.err)) [sent, handed, voided]
+                `shouldBe` [(0, []), (0, []), (0, [])]
 
     describe "the parent reads the child's judgement" $ do
         it "as the child's triage derived it" $ \world -> do
@@ -624,7 +667,7 @@ skeptic in its derisk, each spawned and handed back by the hooks; its id.
 engineerResearchedAtReview :: IORef World -> IO Text
 engineerResearchedAtReview world = do
     _ <- drive world atResearch
-    researched "researcher" "a1" "READY callers of parse"
+    researched world "researcher" "a1" "READY callers of parse"
     _ <-
         driveOn
             world
@@ -632,7 +675,7 @@ engineerResearchedAtReview world = do
             , Record ["gather/notes.done"]
             , Record ["derisk.research"]
             ]
-    researched "skeptic" "a2" "READY it breaks on empty input"
+    researched world "skeptic" "a2" "READY it breaks on empty input"
     _ <-
         driveOn
             world
@@ -643,12 +686,6 @@ engineerResearchedAtReview world = do
             )
     addRequirements world
     runOf world
-  where
-    researched role agent report = do
-        _ <- succeeded =<< hook world "spawn" (spawnedAs role agent)
-        _ <- succeeded =<< hook world "bind" (spawnResultOf role agent)
-        _ <- succeeded =<< hook world "handback" (handedBackBy role agent report)
-        pure ()
 
 {- | A Balanced review run of the diff from @main@ started under this run,
 at its gather, ctx holding that diff; later calls run in the child's own worktree.
@@ -662,7 +699,11 @@ baseReview world parent = do
     modifyIORef' world $ \w ->
         w
             { ctxDiffs =
-                [((Branch "main", headOf w.commits), CtxDiff (DiffFolder "" "" "" "") "" "")]
+                [
+                    ( (Branch "main", headOf w.commits)
+                    , CtxDiff (DiffFolder "" "" "" Map.empty) "" ""
+                    )
+                ]
             }
     _ <- succeeded =<< state world ["record", "fuel.set", "balanced"]
     pure ()

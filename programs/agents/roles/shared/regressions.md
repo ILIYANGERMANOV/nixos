@@ -1,9 +1,9 @@
 ## Regressions
 
-Does the diff break its first run, or break something that worked? Read one
-hop out from the diff and no further: a deeper trace spends the bar's budget
-on code the diff does not drive. Security holes and destructive statements
-belong to the blockers agent.
+Does the diff break its first run, or break something that worked? Follow
+callers two hops out from the diff and no further: a deeper trace spends the
+bar's budget on code the diff does not drive. Security holes and destructive
+statements belong to the blockers agent.
 
 ### Steps
 
@@ -13,7 +13,9 @@ belong to the blockers agent.
    renamed.
 2. **Find the callers.** For each changed or removed public name, run
    `rg -n '\b<name>\b'` outside the diff, or `ast-grep run -p '<name>($$$)'`.
-   Read one caller per distinct call shape, one hop out.
+   Read one caller per distinct call shape. Then hop 2: `rg` the callers of
+   each caller whose result or behaviour changed, and read only as many as
+   the bar's budget leaves room for.
 3. **Check each contract**, after Google AIP-180
    (<https://google.aip.dev/180>). Ask of each changed item:
    - Is it removed or renamed?

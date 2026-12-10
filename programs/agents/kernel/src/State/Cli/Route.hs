@@ -98,8 +98,9 @@ stateCalls steps cwd command =
         Render _ _ -> False
         RenderFuel _ -> False
         Reviewers {} -> False
-        Next -> True
+        Next _ -> True
         HandbackOf {} -> True
+        ConcernRaise _ -> True
         Move _ -> True
         Tasks -> True
         -- It names its run and writes nothing, whatever directory it runs in.
@@ -511,17 +512,23 @@ ansiQuoted acc value text = \case
             | otherwise -> [c, '\\']
 
 {- | A redirection, out of the words: its operator's rest (@>>@, @>&@) and
-its target word, kept in the written text.
+its target word, kept in the written text. A target quoted whole, as a
+fix line quotes a path, is read to its closing quote, spaces and all.
 -}
 redirect :: String -> Acc -> String -> Maybe Acc
 redirect operator acc input = scan (wrote (operator <> more <> spaces <> target) (endWord acc)) after
   where
     (more, afterOperator) = span (`elem` ['>', '&', '|']) input
     (spaces, afterSpaces) = span (== ' ') afterOperator
-    (target, after) =
-        break
-            (\c -> isSpace c || c `elem` [';', '|', '&', '<', '>', '(', ')'])
-            afterSpaces
+    (target, after) = case afterSpaces of
+        quote : rest
+            | quote `elem` ['"', '\'']
+            , (quoted, closing : after') <- break (== quote) rest ->
+                (quote : quoted <> [closing], after')
+        _ ->
+            break
+                (\c -> isSpace c || c `elem` [';', '|', '&', '<', '>', '(', ')'])
+                afterSpaces
 
 -- | The file descriptor a redirection names (@2>@) is no word.
 dropFd :: Acc -> Acc

@@ -2,19 +2,21 @@
 slot per node, a reviewer on a shard ("State.Review.Slot"), each a span of
 the lead's session, waiting on the slots of its shard's @after@ shards.
 Any finished or dropped slot frees the slots waiting on it, and so does one
-whose retries or successors are spent ('sendable').
+that failed ('sendable').
 
-A reviewer moves Planned, Running, Done, read off its workers alone: no
-status is recorded. Its workers move by their spans, or by the lead's
-record when a hook missed one ('moved'); a move recorded twice holds.
-Done once a worker completed its live version, it is then settled; spent,
-it settles as dropped ('unsettled').
+A reviewer moves Planned, Running, then Done or Failed, read off its
+workers alone: no status is recorded. Its workers move by their spans, each
+span a worker ('sent'), or by the lead's record when a hook missed one
+('moved'); a move the lead records twice holds. Done once a worker
+completed it, it is then settled. Failed once it took its cap of workers in
+all, none running and none completed: it settles as dropped ('unsettled').
 
 The kernel's rule plants the locked reviewers, one per lane on each shard,
-and the lead's requirement groups one reviewer each, on the last shard. A
-locked reviewer is never dropped. A regroup drops the live group reviewers
-and plants one per new group, numbered past every group the plan ever had,
-so no id comes back.
+or on each pair of shards for a paired lane ("State.Review.Seed.Reach"),
+and the lead's requirement groups one reviewer each, on seams or the only
+shard. A locked reviewer is never dropped. A regroup drops the live group
+reviewers and plants one per new group, numbered past every group the plan
+ever had, so no id comes back.
 -}
 module State.Run.Work.Reviewer (
     ReviewerWork,
@@ -24,29 +26,38 @@ module State.Run.Work.Reviewer (
     planted,
     PastCap (..),
     pastCap,
+    shardsFit,
     unplanned,
     dropped,
     planting,
     liveSlots,
+    Duty (..),
+    duties,
     briefPrefix,
     briefSlot,
     sent,
+    spanned,
     ended,
     replaced,
     moved,
+    recorded,
     holds,
     sendable,
     unsettled,
+    failed,
     Lifecycle (..),
     lifecycle,
     reviewerLine,
 ) where
 
 import Data.Bifunctor (first)
-import Data.Foldable (toList)
-import Data.List (genericLength)
-import Data.List.NonEmpty (NonEmpty)
-import Data.Maybe (isJust, isNothing)
+import Data.Either (fromRight)
+import Data.Foldable (find, toList)
+import Data.List (genericLength, nub, sortOn)
+import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty qualified as NonEmpty
+import Data.Map.Strict qualified as Map
+import Data.Maybe (isNothing)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Void (Void, absurd)
@@ -55,6 +66,7 @@ import State.Category.Flow (AgentRole)
 import State.Category.Fuel (Fuel, PerFuel (..), atFuel)
 import State.Requirement.Id (RequirementId)
 import State.Review.Reviewer (
+    Lane (..),
     LockedReviewer,
     Reviewer (..),
     ReviewerId (..),
@@ -64,14 +76,18 @@ import State.Review.Reviewer (
     originText,
     reviewerId,
  )
+import State.Review.Seed (Tier (..), reachOf)
 import State.Review.Slot (
     Placed (..),
     ShardRef,
     Slot (..),
     parseSlot,
     placedSlot,
+    readings,
+    slotReads,
     slotText,
  )
+import State.Review.Slot qualified as Slot
 import State.Run.Event (
     ChildTask (..),
     Event (ReviewerDropped, ReviewerPlanted),
@@ -81,19 +97,22 @@ import State.Run.Event (
     Told,
     toldWord,
  )
+import State.Run.Id (newShardId, seamsShard)
 import State.Run.Work (
     AsSpan (..),
     Closed (..),
     Edit (Add),
-    Ending (..),
+    Ending (Completed, HandedOver),
     InFlight (..),
     Kind (..),
     Releases (..),
+    Respawns (..),
     Settling (..),
     SpanRefusal (SpanGraph),
     Work (breakdown),
  )
 import State.Run.Work qualified as Work
+import State.Show (tshow)
 import State.Step.Fan qualified as Fan
 
 -- | No status is recorded of a slot: its lifecycle is its workers'.
@@ -108,8 +127,8 @@ roleOf = \case
     GroupId _ -> groupRole
 
 {- | A slot per node, as a span. Its caps by Fuel: live slots per plan
-('pastCap'); retries and successors of a version. The advice sends at most
-24 workers at once ('sendable'), whatever the Fuel.
+('pastCap'). At every Fuel: 4 workers in all, the first included, and at
+most 24 workers at once ('sendable').
 -}
 kind :: Kind AsSpan Slot Placed Void
 kind =
@@ -118,7 +137,7 @@ kind =
         , worker = Fan.reviewer
         , runsAs =
             AsSpan
-                { successors = PerFuel {low = 1, balanced = 2, max = 3}
+                { respawns = MaxAttempts 4
                 , perPlan = PerFuel {low = 8, balanced = 24, max = 80}
                 , inFlight = AtMost 24
                 }
@@ -133,7 +152,6 @@ kind =
         , enables = absurd
         , releases = OnDoneOrDrop
         , seed = []
-        , retries = PerFuel {low = 1, balanced = 1, max = 2}
         }
 
 -- | Why a reviewer's event is refused.
@@ -170,6 +188,26 @@ pastCap fuel events work = case compare slots (toInteger cap) of
             + genericLength [() | ReviewerPlanted _ <- events]
             - genericLength [() | ReviewerDropped _ <- events]
 
+{- | The most shards a fresh plan of these locked lanes and groups may have
+within the cap at this Fuel, as 'planting' plants it, paired lanes on two
+shards a slot: one shard alone, or named shards and 'seamsShard' after them
+all. None when even one shard is past the cap.
+-}
+shardsFit :: Fuel -> [LockedReviewer] -> [NonEmpty RequirementId] -> Natural
+shardsFit fuel locked groups =
+    genericLength (takeWhile fits [1 .. 2 * atFuel fuel kind.runsAs.perPlan])
+  where
+    -- A paired lane's slot reads two shards, so past twice the cap no plan fits.
+    fits count =
+        isNothing
+            (pastCap fuel (planting (freshPlan count) locked groups Work.empty) Work.empty)
+    freshPlan count = case [Slot.Planned shard | Right shard <- map named [1 .. count - 1]] of
+        [] -> (Slot.Planned seamsShard, []) :| []
+        first' : rest ->
+            fmap (,[]) (first' :| rest) <> ((Slot.Planned seamsShard, first' : rest) :| [])
+    -- "s1", "s2": one word each, so every one is a shard id.
+    named n = newShardId ("s" <> tshow (n :: Natural))
+
 {- | A worker's record naming this slot, refused when the plan holds
 reviewers but not this slot: checked as it is recorded, since the fold
 skips it ('sent'). A run with no reviewer planted refuses none: a
@@ -193,10 +231,11 @@ dropped slot work = case slot.reviewer of
 {- | The events that plant a review's plan, its shards in dependency order
 each with those it waits on ("State.Review.Log.shardOrder"): each live
 group reviewer dropped, then on each shard in order a reviewer for each
-locked lane it lacks there, and, on each shard no other waits on, one per
-group, numbered past every group the plan ever had, so no id comes back.
-Each slot waits on every slot of its shard's @after@ shards. The locked
-slots planted stay.
+locked lane it lacks there whose slots start on it ('readings'), and, on
+'seamsShard', else on the only shard, one per group, numbered past every
+group the plan ever had, so no id comes back. A slot waits on every slot
+reading a shard its shards wait on, less its own shards, so a pair never
+waits on itself. The locked slots planted stay.
 -}
 planting ::
     NonEmpty (ShardRef, [ShardRef]) ->
@@ -206,25 +245,51 @@ planting ::
     [Event]
 planting shards locked groups work =
     [ReviewerDropped slot | slot@Slot {reviewer = GroupId _} <- live]
-        <> [ ReviewerPlanted (Placed reviewer shard (concatMap slotsOn after))
-           | (shard, after) <- toList shards
-           , reviewer <- newOn shard
+        <> [ ReviewerPlanted
+                ( Placed
+                    reviewer
+                    shard
+                    (nub (concatMap slotsOn (waits (reviewerId reviewer) shard)))
+                )
+           | (shard, reviewer) <- new
            ]
   where
     live = liveSlots work
     kept = [slot | slot@Slot {reviewer = LaneId _} <- live]
+    order = map fst (toList shards)
+    readBy reviewer = slotReads (reachOf reviewer) order
     newOn shard =
         [ Locked reviewer
         | reviewer <- locked
-        , Slot (LaneId (laneOf reviewer)) shard `notElem` kept
+        , let lane = LaneId (laneOf reviewer)
+        , shard `elem` map NonEmpty.head (readings (reachOf lane) order)
+        , Slot lane shard `notElem` kept
         ]
             <> [ Grouped n group
-               | shard `notElem` concatMap snd shards
+               | shard == groupsOn
                , (n, group) <- zip [next ..] groups
                ]
-    slotsOn shard =
-        [slot | slot <- kept, slot.shard == shard]
-            <> map (\reviewer -> Slot (reviewerId reviewer) shard) (newOn shard)
+    -- A plan of two or more shards holds seams ("State.Review.Log.planHolds").
+    groupsOn = case find (== Slot.Planned seamsShard) (fmap fst shards) of
+        Just seams -> seams
+        Nothing -> fst (NonEmpty.head shards)
+    waits reviewer shard =
+        [ after
+        | own <- toList (readBy reviewer shard)
+        , Just ownAfter <- [lookup own (toList shards)]
+        , after <- ownAfter
+        , after `notElem` readBy reviewer shard
+        ]
+    new = [(shard, reviewer) | shard <- order, reviewer <- newOn shard]
+    -- Each shard's slots, kept ones first, each slot under every shard it reads.
+    readers =
+        Map.fromListWith
+            (flip (<>))
+            [ (read', [slot])
+            | slot <- kept <> [Slot (reviewerId reviewer) shard | (shard, reviewer) <- new]
+            , read' <- toList (readBy slot.reviewer slot.shard)
+            ]
+    slotsOn shard = Map.findWithDefault [] shard readers
     next =
         1
             + maximum
@@ -233,6 +298,35 @@ planting shards locked groups work =
 -- | The plan's slots no drop took, in its order, done ones too.
 liveSlots :: ReviewerWork -> [Slot]
 liveSlots = map placedSlot . Work.nodesOf kind
+
+{- | A duty a reviewer carries for a lane the seed rule
+("State.Review.Seed.lockedReviewers") left out of a code or sensitive
+review: the Regressions steps, or asking for a test red before each bug fix.
+-}
+data Duty = RegressionsSteps | RedFirstTest
+    deriving stock (Eq, Show)
+
+{- | The duties this slot's reviewer carries, by the plan's live slots, at
+code and sensitive alone. With no regressions reviewer, the lowest live
+group's reviewer runs the Regressions steps: a regroup numbers groups anew.
+With no tests reviewer, whoever runs those steps asks for the red-first
+test.
+-}
+duties :: Tier -> [Slot] -> Slot -> [Duty]
+duties tier live slot = case tier of
+    DocsOnly _ _ -> []
+    Code _ -> carried
+    Sensitive -> carried
+  where
+    carried =
+        [RegressionsSteps | slot `elem` firstGroup, not (onPlan RegressionsLane)]
+            <> [RedFirstTest | slot `elem` stepsRunners, not (onPlan TestsLane)]
+    stepsRunners = case onLane RegressionsLane of
+        [] -> firstGroup
+        lanes -> lanes
+    firstGroup = take 1 (sortOn (.reviewer) [s | s@Slot {reviewer = GroupId _} <- live])
+    onPlan = not . null . onLane
+    onLane lane = [s | s <- live, s.reviewer == LaneId lane]
 
 -- | The line in a reviewer's brief, @Reviewer: <slot>@, names the slot it works.
 briefPrefix :: Text
@@ -243,16 +337,28 @@ briefSlot :: AgentRole -> Text -> Maybe Slot
 briefSlot = Work.briefNode kind briefPrefix parseSlot
 
 {- | A worker's span started on the slot its brief names: its next attempt,
-refused once its retries or successors are spent. A brief naming no slot of
-the plan moves none: a review-lead working as another run's worker spawns
-reviewers the run never planted, and an older log may hold such a span. The
-record of one is refused instead ('unplanned'). A spawn the lead recorded
-already holds ('moved').
+a respawn while another runs too, refused once the slot took its cap of
+workers. A brief naming no slot of the plan moves none: a review-lead
+working as another run's worker spawns reviewers the run never planted, and
+an older log may hold such a span. The record of one is refused instead
+('unplanned'). A span after the lead's record of the same spawn counts as
+a second worker: the lead records one only when its hook missed it
+('moved').
 -}
 sent :: Fuel -> Slot -> ReviewerWork -> Either Refusal ReviewerWork
 sent fuel reviewer work = case Work.lookupNode kind work reviewer of
-    Just _ -> moved fuel reviewer ReviewerSent work
+    Just _ ->
+        first
+            SpanRefused
+            (Work.started kind fuel reviewer (Work.versionOf work reviewer) work)
     Nothing -> Right work
+
+{- | A span on the slot as the fold takes it: 'sent', but a span 'sent'
+refuses moves no reviewer. The hook refuses such a spawn as it starts, so
+only an older log holds one, written under looser caps: it replays.
+-}
+spanned :: Fuel -> Slot -> ReviewerWork -> ReviewerWork
+spanned fuel reviewer work = fromRight work (sent fuel reviewer work)
 
 {- | A reviewer's worker's span ended: @READY@ does the reviewer, @FAILED@
 or @BLOCKED@ or no hand-back, a closing message too, fails it, so a retry
@@ -277,8 +383,8 @@ ended reviewer ending work = case (Work.lookupNode kind work reviewer, Work.span
   where
     spanEndingOf = \case
         WithHandback told _ -> endingOf told
-        NoHandback -> Failed
-        FinalMessage _ -> Failed
+        NoHandback -> Work.Failed
+        FinalMessage _ -> Work.Failed
 
 {- | A reviewer's worker handed back so after its span ended on a closing
 message: the failure that message counted ('ended') ends as the hand-back
@@ -305,6 +411,24 @@ moved fuel reviewer move work =
   where
     version = Work.versionOf work reviewer
 
+{- | The lead's record of a reviewer's worker as the fold takes it: 'moved',
+but a worker past the slot's cap of workers moves none, as 'spanned': not
+its send, nor its hand-back once every counted worker ended. The shell
+refuses such a record as the lead makes it ('moved'), so only an older log
+holds one, written under looser caps: it replays.
+-}
+recorded ::
+    Fuel ->
+    Slot ->
+    ReviewerMove ->
+    ReviewerWork ->
+    Either Refusal ReviewerWork
+recorded fuel reviewer move work = case (move, moved fuel reviewer move work) of
+    (ReviewerSent, Left (SpanRefused (Work.OutOfAttempts _ _))) -> Right work
+    (ReviewerHandedBack _ _, Left (SpanRefused (Work.EndedAlready _ _)))
+        | Just (AttemptsSpent _) <- closedAt fuel work reviewer -> Right work
+    (_, result) -> result
+
 {- | The move holds already on a live reviewer, so recording it again logs
 nothing. A reviewer the plan lacks holds nothing: the record is refused.
 -}
@@ -315,16 +439,15 @@ holds fuel reviewer move work = moved fuel reviewer move work == Right work
 endingOf :: Told -> Ending
 endingOf told = case toldWord told of
     ReadyWord -> Completed
-    FailedWord -> Failed
-    BlockedWord -> Failed
+    FailedWord -> Work.Failed
+    BlockedWord -> Work.Failed
     NeedsDecisionWord -> HandedOver
     AwaitWord -> HandedOver
 
 {- | The slots to send a worker to now, in the plan's order: none of its
 workers runs, none completed it, each slot it waits on finished, dropped or
-closed to workers at this Fuel, and its own retries and successors are not
-spent at this Fuel. No more than the kind's 'inFlight' less the workers
-running.
+failed, and it has not taken its cap of workers. No more than the kind's
+'inFlight' less the workers running.
 -}
 sendable :: Fuel -> ReviewerWork -> [Placed]
 sendable fuel work =
@@ -334,22 +457,29 @@ sendable fuel work =
         , isNothing (closedAt fuel work (placedSlot placed))
         ]
   where
-    -- A slot no worker takes again frees its dependents, as a finished one does.
-    released slot = Work.enabled kind work slot || isJust (closedAt fuel work slot)
+    -- A failed slot frees its dependents, as a finished one does.
+    released slot = Work.enabled kind work slot || failed fuel work slot
     trimmed = case kind.runsAs.inFlight of
         Unbounded -> id
         AtMost most -> take (fromIntegral most - length (Work.busy kind work))
 
 {- | The live slots the reviewers' await waits on, in the plan's order: those
-not settled ('Work.unsettled'), less each whose retries or successors are
-spent at this Fuel. A spent slot takes no worker again ('sent' refuses one),
-so it settles as dropped, with no event: its files stay uncovered. A spent
-slice does not settle so: it waits on the lead.
+not settled ('Work.unsettled'), less each that failed. A failed slot takes
+no worker again ('sent' refuses one), so it settles as dropped, with no
+event: its files stay uncovered. A spent slice does not settle so: it waits
+on the lead.
 -}
 unsettled :: Fuel -> ReviewerWork -> [Slot]
-unsettled fuel work = filter (not . spent) (Work.unsettled kind work)
-  where
-    spent slot = case closedAt fuel work slot of
+unsettled fuel work = filter (not . failed fuel work) (Work.unsettled kind work)
+
+{- | The slot failed: it takes no worker again, none of its workers runs and
+none completed it.
+-}
+failed :: Fuel -> ReviewerWork -> Slot -> Bool
+failed fuel work slot =
+    not (Work.spanning work slot) && case closedAt fuel work slot of
+        Just (AttemptsSpent _) -> True
+        -- A reviewer's workers are capped in all, never per version: neither is reached.
         Just RetriesSpent -> True
         Just SuccessorsSpent -> True
         Just VersionCompleted -> False
@@ -367,28 +497,33 @@ data Lifecycle
       Running
     | -- | A worker completed its live version.
       Done
+    | -- | It took its cap of workers, none completed it, and none runs ('failed').
+      Failed
     deriving stock (Eq, Ord, Show, Enum, Bounded)
 
-lifecycle :: ReviewerWork -> Slot -> Lifecycle
-lifecycle work reviewer =
+lifecycle :: Fuel -> ReviewerWork -> Slot -> Lifecycle
+lifecycle fuel work reviewer =
     case ( Completed `elem` Work.endingsAt work reviewer (Work.versionOf work reviewer)
          , Work.spanning work reviewer
+         , failed fuel work reviewer
          ) of
-        (True, _) -> Done
-        (False, True) -> Running
-        (False, False) -> Planned
+        (True, _, _) -> Done
+        (False, True, _) -> Running
+        (False, False, True) -> Failed
+        (False, False, False) -> Planned
 
 -- | A slot as @state show@ and @state tasks@ list it: @blockers\@api (locked, deep): planned@.
-reviewerLine :: ReviewerWork -> Placed -> Text
-reviewerLine work placed =
+reviewerLine :: Fuel -> ReviewerWork -> Placed -> Text
+reviewerLine fuel work placed =
     slotText (placedSlot placed)
         <> " ("
         <> originText placed.reviewer
         <> "): "
-        <> lifecycleText (lifecycle work (placedSlot placed))
+        <> lifecycleText (lifecycle fuel work (placedSlot placed))
 
 lifecycleText :: Lifecycle -> Text
 lifecycleText = \case
     Planned -> "planned"
     Running -> "running"
     Done -> "done"
+    Failed -> "failed"

@@ -23,6 +23,8 @@ module State.Run.Event (
     Digest (..),
     Event (..),
     Start (..),
+    epochDeadline,
+    childDeadline,
     Handover (..),
     HandoverReason (..),
     AgentGone (..),
@@ -118,14 +120,15 @@ module State.Run.Event (
     placeOf,
 ) where
 
-import Data.Char (isAlphaNum, isAscii, isSpace)
+import Data.Char (isAlphaNum, isAscii, isDigit, isSpace)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Set (Set)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Time (UTCTime)
+import Data.Time (UTCTime, addUTCTime, diffUTCTime)
+import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Numeric.Natural (Natural)
 import State.Artifact (AbsPath, Artifact, Uri)
 import State.Category.Effect (Waiting (..))
@@ -134,6 +137,7 @@ import State.Category.Step (EventName, Outcome, StateName (..))
 import State.FlowName (LedFlow (..))
 import State.Requirement qualified as Requirement
 import State.Review.Finding qualified as Review
+import State.Review.Handback (Concern)
 import State.Review.Log qualified as Log
 import State.Review.Reviewer (ReviewerId)
 import State.Review.Slot (Placed, Slot)
@@ -205,6 +209,7 @@ import State.Step.Artifact (
     tasksInOrder,
  )
 import State.Step.Catalog (AnyOutcome, KnownLayer, outcome, outcomeEvent)
+import Text.Read (readMaybe)
 
 {- | The id is not stored: a CLI record's is its run and seq, so only a hook
 record carries one of its own.
@@ -426,15 +431,22 @@ data Event
       (@state shard drop@): dropping one the plan lacks is a no-op.
       -}
       ShardDropped ShardId
+    | {- | The lead leaves the diff's files under this path out of the plan,
+      for this reason (@state shard defer@): they stay in the coverage count.
+      -}
+      FileDeferred Review.Path NonBlank
     | -- | A reviewer read a file of the diff, in its shard.
       FileReviewed ReviewerId Log.ShardRef Review.Path
-    | {- | A finding raised by a reviewer in its shard, or posted by an
-      earlier round: the same again is a no-op, another under its id is
-      refused.
+    | {- | A finding raised by a reviewer in its shard, posted by an earlier
+      round, or raised by the lead from a reviewer's concern (@state concern
+      raise@), which settles the concern: the same again is a no-op, another
+      under its id is refused.
       -}
-      FindingRaised Log.RaisedIn (Review.Finding Review.FindingId)
+      FindingRaised Log.Raise (Review.Finding Review.FindingId)
     | -- | The lead's call on a raised finding from here on: the latest wins.
       FindingTriaged Review.FindingId Review.Decision
+    | -- | The lead discarded an open concern at the triage, for this reason, which settles it.
+      ConcernDropped Review.ConcernId Review.Discard
     | {- | A reviewer's judgement of a requirement in its slot, and its
       reason: the latest per requirement wins.
       -}
@@ -469,8 +481,31 @@ data Start = Start
     -- ^ The git top of the directory @init@ ran in.
     , repo :: Maybe Repo
     -- ^ The worktree's GitHub repo, when its @origin@ names one.
+    , deadline :: Maybe UTCTime
+    {- ^ When the job that runs it is killed, as @REVIEW_DEADLINE@ told
+    @init@: none for a run with no time budget.
+    -}
     }
     deriving stock (Eq, Show)
+
+{- | A run's deadline from @REVIEW_DEADLINE@'s text: whole seconds since
+the Unix epoch, digits only. Any other text is none, which @init@ refuses.
+-}
+epochDeadline :: Text -> Maybe UTCTime
+epochDeadline raw
+    -- readMaybe alone takes a sign and spaces.
+    | Text.all isDigit raw =
+        posixSecondsToUTCTime . fromInteger <$> readMaybe (Text.unpack raw)
+    | otherwise = Nothing
+
+{- | When each child of a run that started at this time must have ended,
+under the run's deadline: three quarters of the way there, so the lead
+keeps the last quarter to triage and report. A deadline already past gives
+one past too.
+-}
+childDeadline :: UTCTime -> UTCTime -> UTCTime
+childDeadline started deadline =
+    addUTCTime (diffUTCTime deadline started * 3 / 4) started
 
 -- | A hand-over to a fresh agent: why, where the work stands, and what to do next.
 data Handover = Handover
@@ -573,19 +608,25 @@ data SpanEnding = WithHandback Told Text | NoHandback | FinalMessage Text
     deriving stock (Eq, Show)
 
 {- | What a hand-back's end event tells of it: the token its line 1 opened
-with; that token for a reviewer's hand-back the kernel took without the
-finding bullets it could not read, each kept as written; or the kernel's
-rejection of a reviewer's hand-back it could not take (a malformed block,
-or events the log refused), with the reason. A rejection counts as
-@FAILED@, so a retry may follow.
+with; that token for a reviewer's hand-back the kernel took with what of it
+did not read, its concern; or the kernel's rejection of a reviewer's
+hand-back it could not take (events the log refused, or once a malformed
+block), with the reason. A rejection counts as @FAILED@, so a retry may
+follow. 'Trimmed' is how logs before concerns kept a reviewer's finding
+bullets it could not read, each as written: replay only, no code writes it.
 -}
-data Told = Told TokenWord | Trimmed TokenWord (NonEmpty Text) | Rejected NonBlank
+data Told
+    = Told TokenWord
+    | Concerned TokenWord Concern
+    | Trimmed TokenWord (NonEmpty Text)
+    | Rejected NonBlank
     deriving stock (Eq, Show)
 
 -- | The token the hand-back counts as: a rejected one failed.
 toldWord :: Told -> TokenWord
 toldWord = \case
     Told word -> word
+    Concerned word _ -> word
     Trimmed word _ -> word
     Rejected _ -> FailedWord
 
@@ -829,9 +870,11 @@ labelsOf = \case
     ReviewGathered {} -> mempty
     ShardPlanned {} -> mempty
     ShardDropped {} -> mempty
+    FileDeferred {} -> mempty
     FileReviewed {} -> mempty
     FindingRaised {} -> mempty
     FindingTriaged {} -> mempty
+    ConcernDropped {} -> mempty
     RequirementJudged {} -> mempty
     Observed _ -> mempty
     SelfResumed _ -> mempty
@@ -901,9 +944,11 @@ isObservation = \case
     ReviewGathered {} -> False
     ShardPlanned {} -> False
     ShardDropped {} -> False
+    FileDeferred {} -> False
     FileReviewed {} -> False
     FindingRaised {} -> False
     FindingTriaged {} -> False
+    ConcernDropped {} -> False
     RequirementJudged {} -> False
     SelfResumed {} -> False
 

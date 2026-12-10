@@ -131,6 +131,7 @@ import State.Run.RunGen (
     sha,
  )
 import State.Run.Stopgap (StopgapAt (..), stopgapKeyRule)
+import State.Run.Strictness (Strictness (..))
 import State.Run.Tier (Tier (Archive, Core, Useful))
 import State.Run.Tier qualified as Item
 import State.Run.Work qualified as Work
@@ -139,6 +140,7 @@ import State.Step.Artifact (
     ReviewTarget (..),
     Shape (..),
     Url (..),
+    knownNonBlank,
     shellPathText,
  )
 import State.Step.Catalog (
@@ -194,7 +196,12 @@ spec = describe "State.Cli.Command" $ do
             Left why -> Left why
         -- A triage's decisions and outcome, no verdict to key.
         triagedBy argv = case parse ("record" : "triage.done" : argv) of
-            Right (OnRun (Record (Triaging decisions [] event))) -> Right (decisions, event Map.empty)
+            Right (OnRun (Record (Triaging decisions [] [] event))) -> Right (decisions, event Map.empty)
+            Right _ -> Left "not a triage"
+            Left why -> Left why
+        -- The concerns a triage drops, and why.
+        droppedBy argv = case parse ("record" : "triage.done" : argv) of
+            Right (OnRun (Record (Triaging _ concerns [] _))) -> Right concerns
             Right _ -> Left "not a triage"
             Left why -> Left why
         -- The gap @record gap@ drafts, before the run fills in its area and reporter.
@@ -410,35 +417,134 @@ spec = describe "State.Cli.Command" $ do
         it "records each decision a triage takes, in order" $
             triagedBy
                 [ "--decide"
-                , "1.blockers.1=kept:minor"
+                , "1.blockers.1=kept:minor:bug:potential"
                 , "--decide"
                 , "2.G1.3=dropped:fixed"
                 , "--decide"
-                , "1.tests.2=dropped:out_of_scope"
+                , "1.tests.2=dropped:outside_diff"
                 ]
                 `shouldBe` Right
                     (
-                        [ (Review.findingId "1.blockers.1", Review.Kept Review.Minor)
-                        , (Review.findingId "2.G1.3", Review.Dropped Review.Fixed)
-                        ,
-                            ( Review.findingId "1.tests.2"
-                            , Review.Dropped (Review.Rejected Review.OutOfScope)
+                        [
+                            ( Review.findingId "1.blockers.1"
+                            , Review.Kept Review.Minor (Review.Bug Review.Potential)
                             )
+                        , (Review.findingId "2.G1.3", Review.Dropped Review.Fixed)
+                        , (Review.findingId "1.tests.2", discarded Review.OutsideDiff)
                         ]
                     , stepTook (TriageDone Map.empty)
                     )
 
-        it "reads every drop reason a triage may give back as itself" . hedgehog $ do
-            reason <- forAll (Gen.element Review.dropReasons)
-            (fmap fst . triagedBy)
-                ["--decide", "1.G1.1=dropped:" <> Review.dropReasonText reason]
-                === Right [(Review.findingId "1.G1.1", Review.Dropped reason)]
-
-        it "refuses a decision that is none, an unknown reason, or no finding id" $
+        it "reads each category a keep takes, with its data" $
             map
-                (fmap fst . triagedBy . ("--decide" :) . pure)
-                ["1.G1.1=gone", "1.G1.1=dropped:stale", "1.G1.1=kept:huge", "F1=kept:minor"]
-                `shouldBe` replicate 4 (Left "record triage.done")
+                (fmap fst . triagedBy . ("--decide" :) . pure . ("1.G1.1=kept:major:" <>) . fst)
+                categories
+                `shouldBe` map
+                    ( \(_, category) -> Right [(Review.findingId "1.G1.1", Review.Kept Review.Major category)]
+                    )
+                    categories
+
+        it "reads each drop reason, with its evidence" $
+            map
+                (fmap fst . triagedBy . ("--decide" :) . pure . ("1.G1.1=dropped:" <>) . fst)
+                reasons
+                `shouldBe` map
+                    (\(_, reason) -> Right [(Review.findingId "1.G1.1", Review.Dropped reason)])
+                    reasons
+
+        it
+            "refuses a keep with no category, a category or reason missing its data or given data it takes none of, and an unknown word"
+            $ map
+                (fmap fst . triagedBy . ("--decide" :) . pure . ("1.G1.1=" <>))
+                malformed
+                `shouldBe` map (const (Left "record triage.done")) malformed
+
+        it "refuses a decision with every form, each category and each reason" $
+            (.why) <$> refusal ["record", "triage.done", "--decide", "1.G1.1=kept:minor"]
+                `shouldSatisfy` either
+                    (const False)
+                    ( \why ->
+                        all
+                            (`Text.isInfixOf` why)
+                            [ "kept:<nit|minor|major|blocker>:<category>|dropped:<reason>"
+                            , "security:<confirmed|potential>[:CWE-<n>]"
+                            , "rule:<path>"
+                            , "false_positive:<path>:<line>"
+                            , "disputed:<text>"
+                            ]
+                    )
+
+        it "refuses a decision no id names" $
+            (fmap fst . triagedBy) ["--decide", "F1=kept:minor:other"]
+                `shouldBe` Left "record triage.done"
+
+        it "puts a --note on the discard of its id alone" $
+            (fmap fst . triagedBy)
+                [ "--decide"
+                , "1.G1.1=dropped:outside_diff"
+                , "--decide"
+                , "1.G1.2=dropped:outside_diff"
+                , "--note"
+                , "1.G1.2=the parser is out of this PR"
+                ]
+                `shouldBe` Right
+                    [ (Review.findingId "1.G1.1", discarded Review.OutsideDiff)
+                    ,
+                        ( Review.findingId "1.G1.2"
+                        , Review.Dropped
+                            ( Review.Discarded
+                                ( Review.Discard
+                                    Review.OutsideDiff
+                                    (Just (knownNonBlank "the parser is out of this PR"))
+                                )
+                            )
+                        )
+                    ]
+
+        it
+            "refuses a --note on a kept id, an earlier thread's drop, an id not decided, or a second one"
+            $ map
+                (fmap fst . triagedBy)
+                [ ["--decide", "1.G1.1=kept:minor:other", "--note", "1.G1.1=why"]
+                , ["--decide", "1.G1.1=dropped:fixed", "--note", "1.G1.1=why"]
+                , ["--decide", "1.G1.1=dropped:outside_diff", "--note", "1.G1.2=why"]
+                ,
+                    [ "--decide"
+                    , "1.G1.1=dropped:outside_diff"
+                    , "--note"
+                    , "1.G1.1=a"
+                    , "--note"
+                    , "1.G1.1=b"
+                    ]
+                , ["--decide", "1.G1.1=dropped:outside_diff", "--note", "1.G1.1="]
+                ]
+                `shouldBe` replicate 5 (Left "record triage.done")
+
+        it "drops a concern with any discard, and its note" $
+            droppedBy
+                [ "--decide"
+                , "1.blockers.c1=dropped:disputed:a matter of taste"
+                , "--note"
+                , "1.blockers.c1=the repo has no rule on it"
+                ]
+                `shouldBe` Right
+                    [
+                        ( Review.concernId "1.blockers.c1"
+                        , Review.Discard
+                            (Review.Disputed (knownNonBlank "a matter of taste"))
+                            (Just (knownNonBlank "the repo has no rule on it"))
+                        )
+                    ]
+
+        it
+            "refuses a concern kept, fixed or refuted: findings are raised from it instead"
+            $ map
+                (droppedBy . ("--decide" :) . pure)
+                [ "1.blockers.c1=kept:minor:other"
+                , "1.blockers.c1=dropped:fixed"
+                , "1.blockers.c1=dropped:refuted"
+                ]
+                `shouldBe` replicate 3 (Left "record triage.done")
 
         it "refuses an option the event does not take" $
             recorded ["refactor.done", "--row", "R1"]
@@ -1254,7 +1360,13 @@ spec = describe "State.Cli.Command" $ do
         it
             "explains a void that breaks the replay by what breaks, fixing it by voiding the later line first"
             $ (\failure -> (failure.why, failure.fixes))
-                (explain g Balanced (runAt fueled).at (VoidBreaks 5 (BreaksAt 6 StartedTwice)))
+                ( explain
+                    g
+                    Lenient
+                    Balanced
+                    (runAt fueled).at
+                    (VoidBreaks 5 (BreaksAt 6 StartedTwice))
+                )
                 `shouldBe` ( "the log without it does not replay: line 6 refuses, started - the run has started already"
                            , pure
                                 "state void 6 \"<why>\" && state void 5 \"<why>\"  # the later line that needs it first"
@@ -1262,7 +1374,7 @@ spec = describe "State.Cli.Command" $ do
 
         it "refuses a void of the started line for good, the run going on" $
             (\failure -> (failure.why, failure.fixes))
-                (explain g Balanced (runAt fueled).at (VoidBreaks 0 StartGone))
+                (explain g Lenient Balanced (runAt fueled).at (VoidBreaks 0 StartGone))
                 `shouldBe` ( "it is the run's started line: the log without it has no run"
                            , pure "state next  # the run keeps its started line"
                            )
@@ -1271,6 +1383,7 @@ spec = describe "State.Cli.Command" $ do
             "fixes a question past the gather's questions by extending, or going back to the gather's pick"
             $ ( explain
                     g
+                    Lenient
                     Balanced
                     (runAt interviewing).at
                     (OutOfBudget (capOf "Interview questions") 30)
@@ -1278,12 +1391,19 @@ spec = describe "State.Cli.Command" $ do
                 `shouldBe` ("state record extend \"<why>\"" :| ["state record interview.asked"])
 
         it "fixes a researcher past the cap at the research state by extending" $
-            (explain g Balanced (runAt researching).at (OutOfBudget (capOf "Researchers") 5)).fixes
+            ( explain
+                g
+                Lenient
+                Balanced
+                (runAt researching).at
+                (OutOfBudget (capOf "Researchers") 5)
+            ).fixes
                 `shouldBe` ("state record extend \"<why>\"" :| ["state record gather/research.spawned"])
 
         it "fixes a plan round past the cap by stopping" $
             ( explain
                 g
+                Lenient
                 Balanced
                 (runAt (planned <> [stepTook ConfirmAdjusted])).at
                 (OutOfBudget (capOf "Plan rounds") 5)
@@ -1291,13 +1411,25 @@ spec = describe "State.Cli.Command" $ do
                 `shouldBe` pure "state stop rounds \"<why>\""
 
         it "fixes a question past the cap by extending, confirming or adjusting" $
-            (explain g Balanced (runAt planned).at (OutOfBudget (capOf "Questions") 10)).fixes
+            ( explain
+                g
+                Lenient
+                Balanced
+                (runAt planned).at
+                (OutOfBudget (capOf "Questions") 10)
+            ).fixes
                 `shouldBe` ( "state record extend \"<why>\""
                                 :| ["state record confirm.adjusted", "state record confirm.confirmed"]
                            )
 
         it "fixes a re-review past the cap by the loop's exit alone" $
-            (explain g Balanced (runAt picking).at (OutOfBudget (capOf "Re-reviews") 3)).fixes
+            ( explain
+                g
+                Lenient
+                Balanced
+                (runAt picking).at
+                (OutOfBudget (capOf "Re-reviews") 3)
+            ).fixes
                 `shouldBe` pure
                     "state record pick.final  # with --row, --verdict as it needs"
 
@@ -1305,6 +1437,7 @@ spec = describe "State.Cli.Command" $ do
             "fixes a breakdown refused while agents work by the in-place edit at its own fan-out"
             $ ( explain
                     g
+                    Lenient
                     Balanced
                     (At (Place [] (scopePath "a/b") (StateName "breakdown")))
                     (FanRefused (Task.WorkRefused (Work.Busy (TaskId "t1" :| []))))
@@ -1313,12 +1446,13 @@ spec = describe "State.Cli.Command" $ do
                     "state override a/b/engineers \"<why>\"  # then edit the breakdown in place: add, change, drop or park a task"
 
         it "explains an extend where no budget asks the user to go on" $
-            (explain g Balanced (runAt fueled).at NothingToExtend).fixes
+            (explain g Lenient Balanced (runAt fueled).at NothingToExtend).fixes
                 `shouldBe` pure "state next"
 
         it "fixes an event with no arrow by the events out of the step the Fuel takes" $
             [ ( explain
                     g
+                    Lenient
                     fuel
                     (runAt skipping).at
                     (NoEdge (runAt skipping).at (outcomeEvent (outcome (ReviewClean sha))))
@@ -1333,6 +1467,7 @@ spec = describe "State.Cli.Command" $ do
             "fixes an event with no arrow at the gather's pick by its picks, a researcher open or not: a hand-back is no pick"
             $ [ ( explain
                     g
+                    Lenient
                     Balanced
                     (runAt events).at
                     (NoEdge (runAt events).at (outcomeEvent (outcome (ReviewClean sha))))
@@ -1536,3 +1671,74 @@ spec = describe "State.Cli.Command" $ do
     notesOf = \case
         Init args -> Just (shellPathText args.notes)
         _ -> Nothing
+
+-- | A discard of this round's finding, with no note.
+discarded :: Review.DiscardReason -> Review.Decision
+discarded = Review.Dropped . discardedFor
+
+-- | A drop for a discard reason, with no note.
+discardedFor :: Review.DiscardReason -> Review.DropReason
+discardedFor reason = Review.Discarded (Review.Discard reason Nothing)
+
+-- | Each category's form after a keep's severity, and the category it reads as.
+categories :: [(Text, Review.Category)]
+categories =
+    [ ("bug:confirmed", Review.Bug Review.Confirmed)
+    , ("bug:potential", Review.Bug Review.Potential)
+    , ("security:potential", Review.Security Review.Potential Nothing)
+    ,
+        ( "security:confirmed:CWE-79"
+        , Review.Security Review.Confirmed (Review.cweIdFrom 79)
+        )
+    , ("data_integrity:potential", Review.DataIntegrity Review.Potential)
+    , ("requirement:R2", Review.Requirement (requirementId 2))
+    , ("performance", Review.Performance)
+    , ("design", Review.Design)
+    , ("rule:docs/rules.md", Review.Rule (Review.path "docs/rules.md"))
+    , ("tests", Review.Tests)
+    , ("other", Review.Other)
+    ]
+
+-- | Each drop reason's form after @dropped:@, and the reason it reads as.
+reasons :: [(Text, Review.DropReason)]
+reasons =
+    [
+        ( "duplicate:2.blockers.1"
+        , discardedFor (Review.Duplicate (Review.findingId "2.blockers.1"))
+        )
+    ,
+        ( "false_positive:src/Api.hs:12"
+        , discardedFor (Review.FalsePositive (Review.path "src/Api.hs") (Review.line 12))
+        )
+    , ("outside_diff", discardedFor Review.OutsideDiff)
+    ,
+        ( "disputed:a style call: no harm"
+        , discardedFor (Review.Disputed (knownNonBlank "a style call: no harm"))
+        )
+    , ("fixed", Review.Fixed)
+    , ("refuted", Review.Refuted)
+    ]
+
+-- | Decisions after the @=@ that read as none.
+malformed :: [Text]
+malformed =
+    [ "gone"
+    , "kept:huge:other"
+    , "kept:minor"
+    , "kept:minor:"
+    , "kept:minor:bug"
+    , "kept:minor:bug:sure"
+    , "kept:minor:design:clean"
+    , "kept:minor:security:confirmed:79"
+    , "kept:minor:requirement:2"
+    , "kept:minor:rule:"
+    , "dropped:stale"
+    , "dropped:duplicate"
+    , "dropped:duplicate:F1"
+    , "dropped:false_positive:src/Api.hs"
+    , "dropped:false_positive:src/Api.hs:0"
+    , "dropped:disputed:"
+    , "dropped:disputed: "
+    , "dropped:outside_diff:far"
+    , "dropped:fixed:since"
+    ]

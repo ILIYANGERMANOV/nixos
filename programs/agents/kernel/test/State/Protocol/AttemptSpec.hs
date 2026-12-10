@@ -1,5 +1,6 @@
 module State.Protocol.AttemptSpec (spec) where
 
+import Data.List.NonEmpty (nonEmpty)
 import Data.Maybe (fromMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
@@ -16,8 +17,13 @@ import State.Review.Finding (
     spanning,
  )
 import State.Review.Fixtures (findingId, line, path, rid, text)
-import State.Review.Handback (BlockError (..), Section (..), renderBlockError)
-import State.Review.Log (RaisedIn (..), Remaining (..))
+import State.Review.Handback (
+    BlockError (..),
+    Concern (..),
+    Section (..),
+    renderBlockError,
+ )
+import State.Review.Log (Raise (..), RaisedIn (..), Remaining (..))
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
 import State.Review.Slot (ShardRef (..), Slot (..))
 import State.Run.Ask (flattened)
@@ -44,22 +50,19 @@ spec = describe "State.Protocol.Attempt" $ do
     it
         "takes a READY block: each file read, each finding under the next free id in F<k> order"
         $ settle (lane NeverHandsOver) taken (twoFindings "READY")
-            `shouldBe` Accepted
-                [ FileReviewed blockers (Planned api) (path "src/Api.hs")
-                , FileReviewed blockers (Planned api) (path "src/Types.hs")
-                , FindingRaised
-                    (ThisRound (Planned api))
-                    (raised "1.blockers.4" (atLine (path "src/Api.hs") (line 3)) Major "the first")
-                , FindingRaised
-                    (ThisRound (Planned api))
-                    (raised "1.blockers.5" (InFile (path "src/Types.hs")) Minor "the second")
-                ]
-                ReadyWord
-                []
+            `shouldBe` Accepted twoRaised ReadyWord Nothing
 
-    it "reads a hand-back with no token as READY, so its block is taken too" $
-        settle (lane NeverHandsOver) taken (twoFindings "Done.")
-            `shouldBe` settle (lane NeverHandsOver) taken (twoFindings "READY")
+    it
+        "reads a hand-back with no token as READY, its block taken and its line 1 prose"
+        $ settle (lane NeverHandsOver) taken (twoFindings "Done.")
+            `shouldBe` Accepted
+                twoRaised
+                ReadyWord
+                (concern [renderBlockError (StrayLine "Done.")])
+
+    it "reads a hand-back that opens with its block, no token above it, as READY" $
+        settle (lane NeverHandsOver) taken (Text.drop (Text.length "READY\n") clean)
+            `shouldBe` settle (lane NeverHandsOver) taken clean
 
     it "takes a finding cited as a line range" $
         settle
@@ -69,7 +72,7 @@ spec = describe "State.Protocol.Attempt" $ do
             `shouldBe` Accepted
                 [ FileReviewed blockers (Planned api) (path "src/Api.hs")
                 , FindingRaised
-                    (ThisRound (Planned api))
+                    (At (ThisRound (Planned api)))
                     ( raised
                         "1.blockers.4"
                         (AtLines (path "src/Api.hs") (spanning (line 64) (line 72)))
@@ -78,30 +81,59 @@ spec = describe "State.Protocol.Attempt" $ do
                     )
                 ]
                 ReadyWord
-                []
+                Nothing
 
-    it "takes the readable findings and keeps a bullet with no path as written" $
+    it "takes the readable findings, a bullet with no path its concern as written" $
         settle (lane NeverHandsOver) taken (twoFindings "READY" <> noPath)
             `shouldBe` Accepted
-                [ FileReviewed blockers (Planned api) (path "src/Api.hs")
-                , FileReviewed blockers (Planned api) (path "src/Types.hs")
-                , FindingRaised
-                    (ThisRound (Planned api))
-                    (raised "1.blockers.4" (atLine (path "src/Api.hs") (line 3)) Major "the first")
-                , FindingRaised
-                    (ThisRound (Planned api))
-                    (raised "1.blockers.5" (InFile (path "src/Types.hs")) Minor "the second")
-                ]
+                twoRaised
                 ReadyWord
-                [Text.stripEnd noPath]
+                (concern [renderBlockError (MalformedLine Findings (Text.stripEnd noPath))])
 
-    it "rejects a READY with no block, saying what to write" $
+    it "takes a READY with no block, its concern naming what is missing" $
         settle (lane NeverHandsOver) taken "READY\nOk.\n"
-            `shouldBe` Refused (text (renderBlockError (MissingSection Coverage)))
+            `shouldBe` Accepted
+                []
+                ReadyWord
+                ( concern
+                    ( map
+                        renderBlockError
+                        [StrayLine "Ok.", MissingSection Coverage, MissingSection Findings]
+                    )
+                )
 
-    it "rejects a hand-back whose trailers do not parse" $
-        settle (lane NeverHandsOver) taken (clean <> "Run: no:run\n")
-            `shouldBe` Refused (text "Run: no:run is no run id")
+    it
+        "takes a hand-back whose trailers do not parse, the trailer's refusal its concern"
+        $ settle (lane NeverHandsOver) taken (clean <> "Run: no:run\n")
+            `shouldBe` Accepted
+                [FileReviewed blockers (Planned api) (path "src/Api.hs")]
+                ReadyWord
+                (concern ["Run: no:run is no run id"])
+
+    it "reads no trailer, Gap line or ruling as prose, wherever it stands" $
+        settle
+            (lane NeverHandsOver)
+            taken
+            ( "READY\nGap: harness tool papercut slow\n"
+                <> Text.drop (Text.length "READY\n") clean
+                <> "Reviewed head: abc123\nRuling IMPORTANT kept the old name\n"
+            )
+            `shouldBe` Accepted
+                [FileReviewed blockers (Planned api) (path "src/Api.hs")]
+                ReadyWord
+                Nothing
+
+    it "takes prose after the block as its concern, the findings standing" $
+        settle
+            (lane NeverHandsOver)
+            taken
+            (twoFindings "READY" <> "Overall the change is sound.\n")
+            `shouldBe` Accepted
+                twoRaised
+                ReadyWord
+                ( concern
+                    [renderBlockError (MalformedLine Findings "Overall the change is sound.")]
+                )
 
     it "rejects a block whose events the run refuses, with the run's reason" $
         settle
@@ -115,15 +147,35 @@ spec = describe "State.Protocol.Attempt" $ do
             (lane (Remaining (Set.fromList [path "src/Api.hs", path "src/Ui.hs"])))
             taken
             clean
-            `shouldBe` Accepted [FileReviewed blockers (Planned api) (path "src/Api.hs")] AwaitWord []
+            `shouldBe` Accepted
+                [FileReviewed blockers (Planned api) (path "src/Api.hs")]
+                AwaitWord
+                Nothing
 
     it "ends READY once the slot's attempts read every file left" $
         settle (lane (Remaining (Set.fromList [path "src/Api.hs"]))) taken clean
-            `shouldBe` Accepted [FileReviewed blockers (Planned api) (path "src/Api.hs")] ReadyWord []
+            `shouldBe` Accepted
+                [FileReviewed blockers (Planned api) (path "src/Api.hs")]
+                ReadyWord
+                Nothing
 
-    it "takes a worker's own FAILED, adding nothing" $
+    it "takes a worker's own FAILED with no block, adding nothing and no concern" $
         settle (lane NeverHandsOver) taken "FAILED out of calls\n"
-            `shouldBe` Accepted [] FailedWord []
+            `shouldBe` Accepted [] FailedWord Nothing
+
+    it "keeps the findings of a BLOCKED or FAILED hand-back, its token unchanged" $
+        map
+            (settle (lane NeverHandsOver) taken . twoFindings)
+            ["BLOCKED no shell", "FAILED out of calls"]
+            `shouldBe` map (\word -> Accepted twoRaised word Nothing) [BlockedWord, FailedWord]
+
+    it
+        "takes prose a BLOCKED hand-back wrote as its concern, never a section it left out"
+        $ settle (lane NeverHandsOver) taken "BLOCKED no shell\nI could not run git.\n"
+            `shouldBe` Accepted
+                []
+                BlockedWord
+                (concern [renderBlockError (StrayLine "I could not run git.")])
 
     it "takes a group's verdict on each requirement it lists" $
         settle
@@ -141,7 +193,7 @@ spec = describe "State.Protocol.Attempt" $ do
                 , RequirementJudged group' (rid "R1") NotMet (text "the store drops the id")
                 ]
                 ReadyWord
-                []
+                Nothing
 
     describe "its Gap lines" $ do
         it "log as gaps met here by the reviewer, its hand-back taken" $
@@ -154,9 +206,9 @@ spec = describe "State.Protocol.Attempt" $ do
                 <> [gapsOf (const (Just "the shard left the plan")) (clean <> gapLine)]
                 `shouldBe` replicate 3 [truncates]
 
-        it "log none from a hand-back with none, or whose trailers do not parse" $
-            map (gapsOf taken) [clean, clean <> gapLine <> "Run: no:run\n"]
-                `shouldBe` [[], []]
+        it "log however its trailers read, and none from a hand-back with none" $
+            map (gapsOf taken) [clean <> gapLine <> "Run: no:run\n", clean]
+                `shouldBe` [[truncates], []]
   where
     taken = const Nothing
     settle ctx refusal = snd . settleAttempt ctx here reviewer refusal
@@ -243,6 +295,22 @@ apiFinding header =
 -- | A finding bullet whose place names no file.
 noPath :: Text
 noPath = "F3 :3 Major no path\n   it breaks\n   Fix: mend it\n"
+
+-- | The concern of these items, none for none.
+concern :: [Text] -> Maybe Concern
+concern = fmap Concern . nonEmpty
+
+twoRaised :: [Event]
+twoRaised =
+    [ FileReviewed blockers (Planned api) (path "src/Api.hs")
+    , FileReviewed blockers (Planned api) (path "src/Types.hs")
+    , FindingRaised
+        (At (ThisRound (Planned api)))
+        (raised "1.blockers.4" (atLine (path "src/Api.hs") (line 3)) Major "the first")
+    , FindingRaised
+        (At (ThisRound (Planned api)))
+        (raised "1.blockers.5" (InFile (path "src/Types.hs")) Minor "the second")
+    ]
 
 raised :: Text -> Location -> Severity -> Text -> Finding FindingId
 raised fid location severity title =

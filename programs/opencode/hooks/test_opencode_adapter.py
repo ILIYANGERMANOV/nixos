@@ -27,6 +27,7 @@ from agent_hook import (
     JsonObject,
     Model,
     ModelId,
+    Origin,
     PromptExpansion,
     ProviderName,
     Role,
@@ -282,6 +283,25 @@ def test_a_spawn_of_an_agent_with_no_model_names_the_spawners() -> None:
 
 def test_a_spawn_with_no_model_known_names_none() -> None:
     assert spawn_model(before("task", SPAWN_ARGS)) == (None, None)
+
+
+def spawn_origin(payload: JsonObject) -> Origin:
+    """Who made a call, as the kernel reads it."""
+    event = parse_opencode(payload, TOOLS)
+    assert isinstance(event, BeforeTool)
+    return event.origin
+
+
+def test_the_spawners_envelope_reaches_the_kernel_as_the_spawners_call() -> None:
+    assert spawn_origin(before("task", SPAWN_ARGS) | {"origin": "spawner"}) == (
+        Origin.SPAWNER
+    )
+
+
+def test_a_call_whose_args_claim_the_spawner_is_the_agents_own() -> None:
+    args = SPAWN_ARGS | {"origin": "spawner"}
+
+    assert spawn_origin(before("task", args)) == Origin.AGENT
 
 
 def test_a_configured_model_splits_at_its_first_slash() -> None:

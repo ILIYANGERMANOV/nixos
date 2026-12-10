@@ -15,6 +15,9 @@ module State.Protocol.Handback (
     refusalText,
     areaNames,
     parseHandback,
+    proseLines,
+    lineOneWord,
+    messageGaps,
     parseTouches,
     renderHandback,
     tokenLine,
@@ -22,7 +25,6 @@ module State.Protocol.Handback (
     Typed (..),
     typeHandback,
     stepArea,
-    handbackGaps,
     handbackEnding,
     handbackWord,
     typeDirectHandback,
@@ -241,14 +243,14 @@ parseHandback message = do
             ( \raw ->
                 maybe (Left (Why ("Run: " <> raw <> " is no run id"))) Right (parseRunId raw)
             )
-            (trailer "Run: ")
+            (trailer RunLine)
     token <- parseToken run first
-    reviewedHead <- traverse (sha "Reviewed head:") (trailer "Reviewed head:")
-    simplified <- traverse (sha "Simplified:") (trailer "Simplified:")
-    touches <- traverse parseTouches (trailer "Touches:")
-    brief <- traverse parseBrief (trailer "Brief:")
-    let remaining = Text.strip <$> trailer "Remaining:"
-        gaps = mapMaybe parseGapLine rest
+    reviewedHead <- traverse (sha "Reviewed head:") (trailer ReviewedHeadLine)
+    simplified <- traverse (sha "Simplified:") (trailer SimplifiedLine)
+    touches <- traverse parseTouches (trailer TouchesLine)
+    brief <- traverse parseBrief (trailer BriefLine)
+    let remaining = Text.strip <$> trailer RemainingLine
+        gaps = gapLines rest
         important = values (rulingPrefix Important)
     Right
         Handback
@@ -263,18 +265,71 @@ parseHandback message = do
             , important
             }
   where
-    (first, rest) = case Text.lines message of
-        [] -> ("", [])
-        -- An agent may paste the line as @state next@ delivered it.
-        top : below -> (fromMaybe top (Text.stripPrefix "HANDBACK " top), below)
+    (first, rest) = lineOne message
     values prefix = [value | line <- rest, Just value <- [Text.stripPrefix prefix line]]
     -- The last such line wins, as a re-review's report repeats its head.
-    trailer prefix = case values prefix of
+    trailer label = case values (trailerLabel label) of
         [] -> Nothing
         found -> Just (last found)
     sha label raw = case Text.strip raw of
         "" -> Left (Why (label <> " names no sha"))
         named -> Right (Sha named)
+
+-- | A line below line 1 that 'parseHandback' reads once, the last one with its label.
+data Trailer
+    = RunLine
+    | ReviewedHeadLine
+    | SimplifiedLine
+    | TouchesLine
+    | BriefLine
+    | RemainingLine
+    deriving stock (Eq, Show, Enum, Bounded)
+
+trailerLabel :: Trailer -> Text
+trailerLabel = \case
+    RunLine -> "Run: "
+    ReviewedHeadLine -> "Reviewed head:"
+    SimplifiedLine -> "Simplified:"
+    TouchesLine -> "Touches:"
+    BriefLine -> "Brief:"
+    RemainingLine -> "Remaining:"
+
+-- | Line 1, less the @HANDBACK @ an agent may paste as @state next@ delivered it, and the lines below.
+lineOne :: Text -> (Text, [Text])
+lineOne message = case Text.lines message of
+    [] -> ("", [])
+    top : below -> (fromMaybe top (Text.stripPrefix "HANDBACK " top), below)
+
+{- | The lines 'parseHandback' does not read: the worker's prose, its block
+among them. Line 1 is prose too when it opens with no token word.
+-}
+proseLines :: Text -> [Text]
+proseLines message = filter (not . readsLine) $ case tokenWordOf first of
+    Just _ -> rest
+    Nothing -> first : rest
+  where
+    (first, rest) = lineOne message
+
+-- | Whether 'parseHandback' reads this line, below line 1: a trailer, a @Gap:@ line or a ruling.
+readsLine :: Text -> Bool
+readsLine line =
+    any
+        (`Text.isPrefixOf` line)
+        (rulingPrefix Important : map trailerLabel [minBound .. maxBound])
+        || not (null (gapLines [line]))
+
+gapLines :: [Text] -> [GapLine]
+gapLines = mapMaybe parseGapLine
+
+{- | The token word line 1 opens with, as 'parseHandback' reads it, also
+when the rest of the hand-back does not parse.
+-}
+lineOneWord :: Text -> Maybe TokenWord
+lineOneWord = tokenWordOf . fst . lineOne
+
+-- | The gaps a hand-back's @Gap:@ lines log, as 'typeHandback' logs them, also when the rest of it does not parse.
+messageGaps :: GapArea -> AgentRole -> Text -> [Event]
+messageGaps here agent = gapEvents here agent . gapLines . snd . lineOne
 
 -- | A @Brief:@ line's version: @v@ and a number from 1, as the brief names it.
 parseBrief :: Text -> Either Refusal Natural
@@ -291,7 +346,7 @@ parseBrief raw = case Slice.parseVersion raw of
 
 -- | Line 1's token, of the hand-back whose @Run:@ line names this run, if any.
 parseToken :: Maybe RunId -> Text -> Either Refusal (Maybe Token)
-parseToken run line = case parseByName tokenWordText word of
+parseToken run line = case tokenWordOf line of
     Just ReadyWord -> Just . Ready <$> line1 payload
     Just NeedsDecisionWord -> Just . NeedsDecision <$> Bifunctor.first Why (parseNeed payload)
     Just AwaitWord -> case (parseByName waitingText what, handover) of
@@ -302,14 +357,23 @@ parseToken run line = case parseByName tokenWordText word of
     Just FailedWord -> Just . Failed <$> line1 payload
     Nothing -> Right Nothing
   where
-    (written, payload) = Text.drop 1 <$> Text.breakOn " " line
-    -- "READY: done" reads as "READY done": agents often colon the token.
-    word = fromMaybe written (Text.stripSuffix ":" written)
+    payload = snd (tokenSplit line)
     (what, refs) = Text.drop 1 <$> Text.breakOn " " payload
     handover
         | what == handoverWord = parseByName handoverReasonText refs
         | otherwise = Nothing
     line1 = Bifunctor.first Why . oneLine
+
+-- | The token word a line 1 opens with, if any.
+tokenWordOf :: Text -> Maybe TokenWord
+tokenWordOf line = parseByName tokenWordText (fromMaybe written (Text.stripSuffix ":" written))
+  where
+    -- "READY: done" reads as "READY done": agents often colon the token.
+    written = fst (tokenSplit line)
+
+-- | Line 1's first word, and the payload after the space past it.
+tokenSplit :: Text -> (Text, Text)
+tokenSplit = fmap (Text.drop 1) . Text.breakOn " "
 
 parseNeed :: Text -> Either Text Need
 parseNeed payload = case (labelled "stuck:", labelled "plan wrong:", asks) of
@@ -465,20 +529,20 @@ typeHandback steps g state worktreeHead next agent agentId slice message handbac
     closed more typed = typed {events = typed.events <> more <> gaps}
     ending = handbackEnding handback.token message
     gaps =
-        handbackGaps
+        gapEvents
             ( stepArea
                 (maybe (askedAt state) (placeName . fst) (stepHere steps g state agent))
             )
             agent
-            handback
+            handback.gaps
 
 -- | Where a gap was met: the step's name, on one line.
 stepArea :: StateName -> GapArea
 stepArea = GapArea . flattened . stateNameText
 
 -- | The gaps a hand-back's @Gap:@ lines log, in order, met here by the worker that sent it.
-handbackGaps :: GapArea -> AgentRole -> Handback -> [Event]
-handbackGaps here agent handback = map (Gapped . lineGap here agent) handback.gaps
+gapEvents :: GapArea -> AgentRole -> [GapLine] -> [Event]
+gapEvents here agent = map (Gapped . lineGap here agent)
 
 {- | The slice's worker ended by its hand-back, at the version its @Brief:@
 line names, else the one its latest running worker was briefed at: @READY@

@@ -1,6 +1,6 @@
 {- | A worktree as git reports it: its git dir, HEAD, branch, the
-@--numstat@ of HEAD against each base that origin has, and the commits it
-has and origin can send. Or no git on the
+@--numstat@ of HEAD against each base the repo has, the commits it
+has and origin can send, and the files at its commits. Or no git on the
 @PATH@ at all. A directory in one of the other worktrees ('OtherTops') is
 in that one; a worktree added or removed joins or leaves them, its
 directories on the disk with it. Every worktree shares HEAD and branch.
@@ -17,13 +17,22 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
 import Doubles.FileSystem (Disk (..), absolute, ancestors)
 import Effectful (Eff, (:>))
 import Effectful.Dispatch.Dynamic (interpret)
 import Effectful.Exception (throwIO)
 import Effectful.State.Static.Local (State, get, gets, modify)
-import Effects.Git (Fetch (..), Git (..), fetchRef)
+import Effects.Git (
+    Fetch (..),
+    Git (..),
+    Since,
+    fetchRef,
+    lineCount,
+    sinceRevision,
+ )
 import Numeric.Natural (Natural)
+import State.Review.Finding (FileAt (..), pathText)
 import State.Run.Event (Branch (..), Sha (..))
 import System.FilePath (splitDirectories, takeDirectory, (</>))
 import System.IO.Error (doesNotExistErrorType, mkIOError)
@@ -33,8 +42,8 @@ data Worktree = Worktree
     -- ^ Or why git found no work tree.
     , head :: Maybe Sha
     , branch :: Maybe Branch
-    , numstats :: [(Branch, Text)]
-    -- ^ By base branch; a base origin lacks fails as git does.
+    , numstats :: [(Since, Text)]
+    -- ^ By what the diff runs from; one the repo lacks fails as git does.
     , origin :: Maybe Text
     -- ^ The URL of the remote @origin@ every worktree shares, if there is one.
     , history :: [Sha]
@@ -43,6 +52,8 @@ data Worktree = Worktree
     -- ^ The commits origin serves by sha.
     , pullHeads :: [(Natural, Sha)]
     -- ^ Origin's @pull/<n>/head@ refs, each at its PR's head.
+    , committed :: [((Sha, Text), Text)]
+    -- ^ Each file's text at a commit, by its path from the top: the repo has each such commit.
     }
 
 -- | The other worktrees' tops, each with its git dir at its top's @.git@.
@@ -58,16 +69,18 @@ runGitScripted worktree = interpret $ \_ -> \case
     Toplevel -> fmap takeDirectory <$> gitDirHere worktree
     HeadSha -> pure worktree.head
     HeadBranch -> pure worktree.branch
-    Numstat base@(Branch name) -> pure $ case lookup base worktree.numstats of
+    Numstat since -> pure $ case lookup since worktree.numstats of
         Just out -> Right out
         Nothing ->
             Left
-                ( "git diff --numstat origin/"
-                    <> name
-                    <> "...HEAD: fatal: ambiguous argument 'origin/"
-                    <> name
-                    <> "...HEAD': unknown revision or path not in the working tree."
+                ( "git diff --numstat "
+                    <> range
+                    <> ": fatal: ambiguous argument '"
+                    <> range
+                    <> "': unknown revision or path not in the working tree."
                 )
+      where
+        range = sinceRevision since <> "...HEAD"
     OriginUrl ->
         pure
             ( maybe
@@ -137,7 +150,7 @@ runGitScripted worktree = interpret $ \_ -> \case
             <$ modify (\(OtherTops tops) -> OtherTops (filter (`Set.member` dirs) tops))
     -- A fetched commit is not kept: a second fetch of it fetches again, to the same end.
     FetchCommit sha@(Sha text) from
-        | Just sha == worktree.head || sha `elem` worktree.history -> pure (Right ())
+        | hasCommit worktree sha -> pure (Right ())
         | otherwise -> pure $ case (worktree.origin, from) of
             (Nothing, _) ->
                 Left
@@ -166,6 +179,24 @@ runGitScripted worktree = interpret $ \_ -> \case
                         )
       where
         ref = fetchRef sha from
+    FileAtCommit sha@(Sha text) path
+        | hasCommit worktree sha ->
+            pure
+                ( maybe
+                    Absent
+                    (Present . lineCount . encodeUtf8)
+                    (lookup (sha, pathText path) worktree.committed)
+                )
+        | otherwise ->
+            throwIO
+                (userError ("git ls-tree: fatal: not a tree object " <> Text.unpack text))
+
+-- | Whether the repo holds the commit: its HEAD, one in its history, or one a file was committed at.
+hasCommit :: Worktree -> Sha -> Bool
+hasCommit worktree sha =
+    Just sha == worktree.head
+        || sha `elem` worktree.history
+        || any ((== sha) . fst . fst) worktree.committed
 
 -- | The git dir of the worktree the current directory is in.
 gitDirHere ::

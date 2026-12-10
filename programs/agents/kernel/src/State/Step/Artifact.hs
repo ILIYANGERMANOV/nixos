@@ -358,7 +358,7 @@ character at least that is no space, and no line break. Built by
 'parseNonBlank' alone.
 -}
 newtype NonBlank = NonBlank Text
-    deriving stock (Eq, Show)
+    deriving stock (Eq, Ord, Show)
 
 parseNonBlank :: Text -> Maybe NonBlank
 parseNonBlank raw

@@ -86,6 +86,9 @@ rules:
       - "programs/opencode/check.sh"
       - "programs/claude-code/relay/e2e.sh"
       - "programs/opencode/check-headless.sh"
+      - "programs/opencode/check-headless-review.sh"
+      # The setup the two above source: their check runs it.
+      - "programs/opencode/headless-prelude.sh"
 
       # Accepted without a test: what each needs cannot run in a check.
       # Runs on the server, and is read by eye.

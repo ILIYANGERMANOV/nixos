@@ -432,8 +432,12 @@ its 'State.Run.Id.TaskRef' as the parent's fan-out keeps it.
 data ChildTask task = Tasked task | Untasked
     deriving stock (Eq, Show, Functor, Foldable, Traversable)
 
--- | What the run's interface can do: a subagent cannot ask the user or wait.
-data Op = AskUser | Await | Notify | Hooks | Background
+{- | What the run's interface can do: a subagent cannot ask the user or wait.
+'Spawner': the harness gives the lead a tool that starts the spawns the
+kernel lists, which a strict run's spawns go through
+('State.Run.Strictness.spawning').
+-}
+data Op = AskUser | Await | Notify | Hooks | Background | Spawner
     deriving stock (Eq, Ord, Show, Enum, Bounded)
 
 -- | Where a question goes next.
