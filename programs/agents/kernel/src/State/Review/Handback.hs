@@ -346,13 +346,15 @@ severityAfterPlace written =
 
 {- | A path a reviewer meant as one: it holds a @/@ or a @.@ before its last
 character, or names a diff or Coverage file, such as @Justfile@. A word
-such as @Major@ or @Typo@ is none, and nor is a sentence's last word.
+such as @Major@ or @Typo@ is none, nor is a sentence's last word, and nor is
+one with no letter or digit, such as a title's @...@.
 -}
 pathLike :: Set Path -> Path -> Bool
 pathLike known file =
     Set.member file known
-        || Text.any (== '/') written
-        || Text.any (== '.') (Text.dropEnd 1 written)
+        || ( Text.any isAlphaNum written
+                && (Text.any (== '/') written || Text.any (== '.') (Text.dropEnd 1 written))
+           )
   where
     written = pathText file
 

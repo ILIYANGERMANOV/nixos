@@ -82,7 +82,7 @@ Round 1 · Fuel Max · 12m 34s
 
 4 reviewers: 2 on claude-opus-4-5 · 1 on claude-sonnet-4-5 · 1 on the default model
 
-Reviewer tokens: 182400 in · 9310 out
+Reviewer tokens: 182400 in (150000 cached) · 9310 out
 
 </details>
 

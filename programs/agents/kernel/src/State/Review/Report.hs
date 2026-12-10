@@ -186,7 +186,7 @@ reviewReport pr events state =
 {- | How the run went, from its whole log. A reviewer span is one whose
 brief names a slot ('Reviewer.briefSlot'). Its tokens are known when its
 end reported both counts; the sum is known when every reviewer span's is,
-and there is one.
+and there is one. Its cached part likewise, when every end reported it.
 -}
 runFacts :: NonEmpty Envelope -> RunFacts
 runFacts events =
@@ -199,9 +199,17 @@ runFacts events =
                 ]
         , wallTime = diffUTCTime (maximum stamps) (minimum stamps)
         , reviewerTokens =
-            traverse (\(span', _, _) -> tokensOf =<< Map.lookup span' usages) spans >>= \case
+            traverse (\(span', _, _) -> Map.lookup span' usages) spans >>= \case
                 [] -> Nothing
-                counts -> Just (Tokens (sum (map (.input) counts)) (sum (map (.output) counts)))
+                used -> do
+                    inputs <- traverse (.inputTokens) used
+                    outputs <- traverse (.outputTokens) used
+                    pure
+                        ( Tokens
+                            (sum inputs)
+                            (sum <$> traverse (.cacheReadTokens) used)
+                            (sum outputs)
+                        )
         }
   where
     spans =
@@ -212,7 +220,6 @@ runFacts events =
     usages =
         Map.fromList
             [(ended, usage) | SpanEnded ended _ usage <- map (.event) (toList events)]
-    tokensOf usage = Tokens <$> usage.inputTokens <*> usage.outputTokens
     stamps = fmap (.ts) events
     -- Free text a spawn named: its line breaks as spaces, and a blank one names none.
     modelName model =

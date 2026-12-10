@@ -459,6 +459,17 @@ spec = describe "State.Review.Gather" $ do
                         , "**@alice** (2026-01-02T03:04:05Z): It does not reset"
                         ]
 
+        it "reads #811's pre-parser summary as no finding, its bullet as text" $ do
+            earlierOf [ours summaryOf811] [] `shouldBe` Right []
+            lastPostedOf [ours summaryOf811] [] `shouldBe` Right (Just 1)
+            threadsText [ours summaryOf811] []
+                `shouldSatisfy` \body ->
+                    all
+                        (`Text.isInfixOf` body)
+                        [ "Summary bullets not read as findings"
+                        , "The secret-redaction list is duplicated"
+                        ]
+
         it "names the threads a page left out" $
             threadsText [] []
                 `shouldSatisfy` Text.isInfixOf "3 more review threads not read."
@@ -871,6 +882,53 @@ summaryWithTestGap =
 raisedAgain :: Text
 raisedAgain =
     "## 🟠 Changes needed\n\n- 🟠 Major · 🐛 Bug · Confirmed\n  [The limit resets.](https://github.com/o/r/pull/1/files#diff-0a1bR42) · Still open\n  <!-- review-location: src/limiter.ts:42 -->\n  <!-- review:F1.regressions.1 round:2 -->"
+
+{- | The summary review the bot posted on PR #811, before the read-back parser:
+its bullet bears a marker but no location marker nor link.
+-}
+summaryOf811 :: Text
+summaryOf811 =
+    Text.intercalate
+        "\n"
+        [ "## ✅ Mergeable"
+        , ""
+        , "Adds a dogfood dispatch workflow and hardens pr-review.yml (budget timeouts, opt-in redacted debug artifact, agent output to a redacted file, best-effort agent kill, fresh post.py checkout) plus a record-everything lead rule; one Minor kept (duplicated redact env list), all five requirements Met, Mergeable."
+        , ""
+        , "- **Minor** - The secret-redaction list is duplicated `.github/workflows/pr-review.yml`"
+        , "  <!-- review:F1.house-rules.1 round:1 -->"
+        , ""
+        , "Read 9 changed files for 6 aspects."
+        , ""
+        , "<details><summary>What I checked</summary>"
+        , ""
+        , "- blockers: 9 files"
+        , "- house-rules: 9 files"
+        , "- G1: 1 file"
+        , "- G2: 9 files"
+        , "- G3: 3 files"
+        , "- G4: 6 files"
+        , ""
+        , "</details>"
+        , ""
+        , "<details><summary>Requirements: 5 met</summary>"
+        , ""
+        , "- R1 Met: state-lead.md lines 6-8 now tell the lead to record each important fact and decision as it lands via `state note --topic <t> --tier core|useful \"<text>\"` and `state requirement add --source <s> \"<text>\"`. Both commands exist: `note` takes `--topic` and optional `--tier` (Tier choices core/useful/archive, Tier.hs:19-26), and `requirement add` takes `--source` plus text (Command.hs:1393-1411). The addition is small (204 bytes; topic set ~31KB) and budget.json's `instructions` ceiling is unchanged. The budget compares rendered instructions against 9135 tokens (~36.5KB), so the 4-line addition leaves headroom; no bump was needed. Placement at the top of the file before `## Gaps` fits the existing structure."
+        , "- R2 Met: pr-review.yml timeouts 110/115/120 leave a 5-min reserve; finished only on success; post gated; REVIEW_DEADLINE unread."
+        , "- R3 Met: The models query writes opencode.db into models.tsv before the fresh post.py checkout; the debug redact step stages db, log dir, bindings and models.tsv/models.log and redacts API_KEY, GH_TOKEN, CACHIX_AUTH_TOKEN via post.py; upload is a separate name with `retention-days: private && 14 || 1`; models, redact and upload all carry `continue-on-error`, and the normal artifact/post do not depend on them."
+        , "- R4 Met: Traced tool_run: stderr to run.log, review stdout to run.log, state_report stdout to review.json/review.md; run.log is in the redacted set. env -u strips GITHUB_ENV/PATH/OUTPUT/STATE/STEP_SUMMARY from nix run."
+        , "- R5 Met: Stop the agents kills KEY_VAR processes before redaction; a fresh tool checkout replaces the workspace before post.py runs; budget-minutes reaches run: via env ($BUDGET, START); expressions use fromJSON/conditionals only, arithmetic is in shell."
+        , ""
+        , "</details>"
+        , ""
+        , "<details><summary>How this review ran</summary>"
+        , ""
+        , "Round 1 · Fuel Balanced · 1 shard · 6 reviewers · run `1f495683`"
+        , ""
+        , "</details>"
+        , ""
+        , "<!-- review:summary round:1 -->"
+        , ""
+        ]
 
 -- * Similar PRs
 

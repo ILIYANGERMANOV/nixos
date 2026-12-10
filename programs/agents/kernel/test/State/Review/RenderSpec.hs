@@ -38,6 +38,7 @@ import State.Review.Finding (
     atLine,
     categoryCase,
     categoryConfidence,
+    enoughCoverage,
     lineNumber,
     linesEnd,
     linesStart,
@@ -270,7 +271,7 @@ spec = describe "State.Review.Render" $ do
         it "opens with the verdict, one impact sentence and the counts" $
             Text.unlines
                 (take 5 (Text.lines (summaryOf (render limiterHunks changesNeededView))))
-                `shouldBe` "## 🟠 Changes needed\n\n1 major finding should be fixed before merge, and 1 requirement is not met.\n\n**2 findings** · 1 nit · read 2 of 2 files\n"
+                `shouldBe` "## 🟠 Changes needed\n\n1 major finding should be fixed before merge, and 1 requirement is not met.\n\n**2 findings** · 1 nit · read 9 of 10 files\n"
 
         it "needs changes for a requirement Not met, with only a Minor kept" $ do
             let view =
@@ -329,7 +330,7 @@ spec = describe "State.Review.Render" $ do
             "tells how the review ran: round, fuel, wall time, reviewers by model and their tokens"
             $ summaryOf (render Map.empty (viewOf []))
                 `shouldSatisfy` Text.isInfixOf
-                    "<details><summary>How this review ran</summary>\n\nRound 2 · Fuel Max · 12m 34s\n\n4 reviewers: 2 on claude-opus-4-5 · 1 on claude-sonnet-4-5 · 1 on the default model\n\nReviewer tokens: 182400 in · 9310 out\n\n</details>"
+                    "<details><summary>How this review ran</summary>\n\nRound 2 · Fuel Max · 12m 34s\n\n4 reviewers: 2 on claude-opus-4-5 · 1 on claude-sonnet-4-5 · 1 on the default model\n\nReviewer tokens: 182400 in (150000 cached) · 9310 out\n\n</details>"
 
         it "states the wall time in whole seconds, from the first unit not zero" $
             for_ [(0, "0s"), (59.9, "59s"), (3600, "1h 0m 0s"), (3725, "1h 2m 5s")] $ \(time, spelled) ->
@@ -340,6 +341,14 @@ spec = describe "State.Review.Render" $ do
             summaryOf
                 (render Map.empty (ranWith (\facts -> facts {reviewerTokens = Nothing})))
                 `shouldNotSatisfy` Text.isInfixOf "tokens"
+
+        it "omits the cached part of the reviewers' input when it is not known" $
+            summaryOf
+                ( render
+                    Map.empty
+                    (ranWith (\facts -> facts {reviewerTokens = Just (Tokens 182400 Nothing 9310)}))
+                )
+                `shouldSatisfy` Text.isInfixOf "Reviewer tokens: 182400 in · 9310 out\n"
 
         it
             "tells new, still open, fixed and refuted findings apart since the last review"
@@ -357,7 +366,7 @@ spec = describe "State.Review.Render" $ do
                 filter (\body -> any (`Text.isInfixOf` body) ids) visible `shouldBe` []
 
         it
-            "lists the concerns the lead discarded, each item in a fence no backtick run inside closes"
+            "lists the concerns the lead discarded, each note collapsed, each item in a fence no backtick run inside closes"
             $ do
                 let concern = Concern ("Unread: a ````` b" :| ["two\nlines"])
                     review =
@@ -366,7 +375,7 @@ spec = describe "State.Review.Render" $ do
                             (viewOf []) {discardedConcerns = [(concern, Discard OutsideDiff Nothing)]}
                 summaryOf review
                     `shouldSatisfy` Text.isInfixOf
-                        "- **Outside the diff**: a reviewer's note the review could not read\n  ``````\n  Unread: a ````` b\n  ``````\n  ```\n  two\n  lines\n  ```"
+                        "- **Outside the diff**: a reviewer's note the review could not read\n\n  <details><summary>The note</summary>\n\n  ``````\n  Unread: a ````` b\n  ``````\n\n  ```\n  two\n  lines\n  ```\n\n  </details>"
 
         it
             "ends a concern's line at a lone CR or a CRLF, as Markdown does, inside its fence"
@@ -377,7 +386,7 @@ spec = describe "State.Review.Render" $ do
                             Map.empty
                             (viewOf []) {discardedConcerns = [(concern, Discard OutsideDiff Nothing)]}
                 summaryOf review
-                    `shouldSatisfy` Text.isInfixOf "\n  ```\n  a\n  b\n  ```\n  ```\n  c\n  d\n  ```"
+                    `shouldSatisfy` Text.isInfixOf "\n  ```\n  a\n  b\n  ```\n\n  ```\n  c\n  d\n  ```"
 
     describe "the header" $ do
         it "shows the severity, the category and its confidence" $
@@ -667,6 +676,12 @@ spec = describe "State.Review.Render" $ do
             goldenReview "review/dont-merge.md" limiterHunks dontMergeView
         it "renders a review that falls short of a verdict" $
             goldenReview "review/incomplete.md" limiterHunks incompleteView
+        it
+            "pins only views the log builds: LowCoverage exactly when too few files were read"
+            $ for_ [cleanView, changesNeededView, dontMergeView, incompleteView]
+            $ \view ->
+                [coverage | LowCoverage coverage <- view.shortfalls]
+                    `shouldBe` [view.filesRead | not (enoughCoverage view.filesRead)]
   where
     goldenReview file hunks view = golden file (asFile (render hunks view))
 
@@ -989,7 +1004,8 @@ viewWith current findings =
                         , (GroupId 2, Set.empty)
                         ]
                 , wallTime = 754
-                , reviewerTokens = Just Tokens {input = 182400, output = 9310}
+                , reviewerTokens =
+                    Just Tokens {input = 182400, cached = Just 150000, output = 9310}
                 }
         , assessment = Just (text "This PR adds rate limiting to the API.")
         , findings
@@ -1097,6 +1113,15 @@ changesNeededView =
                 ( text
                     "This PR adds rate limiting to the API. One problem: the limit resets when the server restarts."
                 )
+        , checked =
+            Map.fromList
+                [ (LaneId lane', Set.fromList (limiter : apiTest : routes))
+                | lane' <- [minBound .. maxBound]
+                ]
+        , -- A deferred file is out of the plan, not of the files to cover
+          -- ('toCover'). Nine of ten read is enough for a verdict.
+          toCover = Set.fromList (limiter : apiTest : docs : routes)
+        , filesRead = Coverage {read = 9, total = 10}
         , skipped =
             [ (path "package-lock.json", Filtered Generated)
             , (docs, Deferred (text "prose only <!-- no code"))
@@ -1114,6 +1139,7 @@ changesNeededView =
             ]
         }
   where
+    routes = [path ("src/routes/" <> Text.pack (show n) <> ".ts") | n <- [1 .. 7 :: Int]]
     findings =
         [ (resets, Kept Major (Bug Confirmed))
         , (testGap, Kept Minor Tests)

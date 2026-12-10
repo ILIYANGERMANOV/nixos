@@ -121,8 +121,11 @@ the locked lanes. Your Output is the report.
 
 In a run, `state next` reads the PR, the diff and the repo's rules, logs
 each as a source for the reviewers and records `gather.done` itself. Once
-it has passed gather, before review_plan, write `$D` as below. Write the
-diff once with `ctx`, for every agent to read; none derives it again.
+it has passed gather, before the first researcher, write `$D` as below.
+Write the diff once with `ctx`, for every agent to read; none derives it
+again. Name `$D` in each researcher's and skeptic's `known`: its `stat`,
+`index` and `diff` are the PR's changes. `gh pr diff` has no `--stat` or
+path filter.
 
 ```sh
 BASE=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/main)

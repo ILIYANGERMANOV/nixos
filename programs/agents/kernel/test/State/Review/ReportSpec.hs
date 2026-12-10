@@ -263,9 +263,9 @@ spec = describe "State.Review.Report" $ do
                         :| [ spawned reviewer "Reviewer: tests@api" (Just "claude-sonnet-4-5")
                            , spawned reviewer "Reviewer: tests@ui" Nothing
                            , spawned (AgentRole "implementer") "Reviewer: G2" Nothing
-                           , ended 0 (counts 1200 80)
-                           , ended 1 (counts 300 20)
-                           , ended 2 (counts 500 0)
+                           , ended 0 (counts 1200 80) {cacheReadTokens = Just 1000}
+                           , ended 1 (counts 300 20) {cacheReadTokens = Just 200}
+                           , ended 2 (counts 500 0) {cacheReadTokens = Just 0}
                            , ended 3 unreported
                            ]
                     )
@@ -277,8 +277,22 @@ spec = describe "State.Review.Report" $ do
                             , (LaneId TestsLane, Set.singleton (text "claude-sonnet-4-5"))
                             ]
                     , wallTime = 7
-                    , reviewerTokens = Just Tokens {input = 2000, output = 100}
+                    , reviewerTokens = Just Tokens {input = 2000, cached = Just 1200, output = 100}
                     }
+
+        it
+            "states no cached part of the reviewers' input when one reviewer span reported none"
+            $ ( runFacts
+                    ( logOf
+                        ( spawned reviewer "Reviewer: G1" Nothing
+                            :| [ spawned reviewer "Reviewer: G2" Nothing
+                               , ended 0 (counts 1200 80) {cacheReadTokens = Just 1000}
+                               , ended 1 (counts 300 20)
+                               ]
+                        )
+                    )
+              ).reviewerTokens
+                `shouldBe` Just Tokens {input = 1500, cached = Nothing, output = 100}
 
         it "states no reviewers' tokens when one reviewer span reported none" $
             ( runFacts

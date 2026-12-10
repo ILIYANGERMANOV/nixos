@@ -2,7 +2,7 @@
 
 1 major finding should be fixed before merge, and 1 requirement is not met.
 
-**2 findings** · 1 nit · read 2 of 2 files
+**2 findings** · 1 nit · read 9 of 10 files
 
 - 🟠 Major · 🐛 Bug · Confirmed
   [The limit resets when the server restarts.](https://github.com/o/r/pull/1/files#diff-e5dc3bf6eb0828c0f06d81c0870634da77211acd0505554d93c3e268999e3fccR42) · New
@@ -55,9 +55,14 @@ This PR adds rate limiting to the API. One problem: the limit resets when the se
 - **Duplicate**: The limit resets when the server restarts. `src/limiter.ts:42`
 
 - **Outside the diff**: a reviewer's note the review could not read (about the old limiter)
+
+  <details><summary>The note</summary>
+
   ```
   Unread under `## Findings`: the limiter is `fine`
   ```
+
+  </details>
 
 </details>
 
@@ -88,7 +93,7 @@ Round 2 · Fuel Max · 12m 34s
 
 4 reviewers: 2 on claude-opus-4-5 · 1 on claude-sonnet-4-5 · 1 on the default model
 
-Reviewer tokens: 182400 in · 9310 out
+Reviewer tokens: 182400 in (150000 cached) · 9310 out
 
 </details>
 

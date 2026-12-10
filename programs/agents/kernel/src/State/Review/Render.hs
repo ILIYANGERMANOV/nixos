@@ -175,9 +175,11 @@ data RunFacts = RunFacts
     deriving stock (Eq, Show)
 
 {- | Tokens summed over spans: @input@ includes the cached ones, as
-OpenTelemetry's @gen_ai.usage.input_tokens@ does.
+OpenTelemetry's @gen_ai.usage.input_tokens@ does; @cached@ is the part of
+it read from a cache (@gen_ai.usage.cache_read.input_tokens@), none unless
+every span reported it.
 -}
-data Tokens = Tokens {input :: Natural, output :: Natural}
+data Tokens = Tokens {input :: Natural, cached :: Maybe Natural, output :: Natural}
     deriving stock (Eq, Show)
 
 data RenderedReview = RenderedReview
@@ -330,11 +332,6 @@ summaryParts detailOf view =
     detailed kept =
         bullet view.pr view.round kept
             <> foldMap (("\n\n" <>) . indented) (detailOf kept)
-    -- To the list item's content, so the detail stays in its bullet (CommonMark 0.31.2 §5.2).
-    indented =
-        Text.intercalate "\n"
-            . map (\l -> if Text.null l then l else "  " <> l)
-            . Text.lines
     (shown, more) = splitAt visibleBullets findings'
     unread = unreadFiles view.toCover view.checked view.skipped
     discards = discarded view.round view.findings view.discardedConcerns
@@ -572,7 +569,9 @@ discarded current findings concerns =
                 <> discardLabel discard
                 <> "**: a reviewer's note the review could not read"
                 <> discardDetail discard
-                <> foldMap (("\n" <>) . fenced "  " . pingless) (concernItems concern)
+                <> "\n\n"
+                <> indented
+                    (collapsed "The note" (map (fenced . pingless) (toList (concernItems concern))))
            | (concern, discard) <- concerns
            ]
 
@@ -591,13 +590,12 @@ discardDetail discard =
         Disputed why -> ": " <> reviewerText why
 
 {- | Text as written, in a code fence longer than any backtick run in it, so
-nothing in it closes the fence; each line indented to the list item's content
-(CommonMark 0.31.2 §4.5, §5.2). A lone CR ends a line too (§2.1), so it
-must not reach the post unindented.
+nothing in it closes the fence (CommonMark 0.31.2 §4.5). A lone CR ends a
+line too (§2.1), so each becomes a line break 'indented' sees.
 -}
-fenced :: Text -> Text -> Text
-fenced indent body =
-    Text.intercalate "\n" (map (indent <>) ([fence] <> lines' <> [fence]))
+fenced :: Text -> Text
+fenced body =
+    Text.intercalate "\n" ([fence] <> lines' <> [fence])
   where
     lines' = Text.lines (Text.replace "\r" "\n" (Text.replace "\r\n" "\n" body))
     fence = Text.replicate (max 3 (longestRun + 1)) "`"
@@ -663,7 +661,9 @@ howItRan round' fuel ran =
     ]
         <> [ "Reviewer tokens: "
                 <> tshow tokens.input
-                <> " in · "
+                <> " in"
+                <> foldMap (\cached -> " (" <> tshow cached <> " cached)") tokens.cached
+                <> " · "
                 <> tshow tokens.output
                 <> " out"
            | Just tokens <- [ran.reviewerTokens]
@@ -782,6 +782,15 @@ collapsed title body =
         <> "\n\n"
         <> Text.intercalate "\n\n" body
         <> "\n\n</details>"
+
+{- | Text indented to a list item's content, so it stays in its bullet
+(CommonMark 0.31.2 §5.2).
+-}
+indented :: Text -> Text
+indented =
+    Text.intercalate "\n"
+        . map (\l -> if Text.null l then l else "  " <> l)
+        . Text.lines
 
 -- | The line a collapsed block opens with, its title shown.
 detailsOpening :: Text -> Text
