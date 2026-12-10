@@ -162,13 +162,7 @@ spec = describe "State.Cli.Shell gather" $ do
             _ <- World.startedIn world ["--flow", "review", "--pr", World.prUrl]
             _ <- ran ["record", "fuel.set", "balanced"]
             _ <- ran ["next"]
-            for_
-                [ ["context.enough"]
-                , ["context/notes.done"]
-                , ["risk.enough"]
-                , ["risk/notes.done"]
-                ]
-                (ran . ("record" :))
+            _ <- World.researchedLoops world
             advice <- ran ["next"]
             resumed <- World.hook world "resume" World.sessionStart
 

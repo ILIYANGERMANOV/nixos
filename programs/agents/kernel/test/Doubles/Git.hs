@@ -23,7 +23,14 @@ import Effectful (Eff, (:>))
 import Effectful.Dispatch.Dynamic (interpret)
 import Effectful.Exception (throwIO)
 import Effectful.State.Static.Local (State, get, gets, modify)
-import Effects.Git (Fetch (..), Git (..), Since, fetchRef, lineCount, sinceRevision)
+import Effects.Git (
+    Fetch (..),
+    Git (..),
+    Since,
+    fetchRef,
+    lineCount,
+    sinceRevision,
+ )
 import Numeric.Natural (Natural)
 import State.Review.Finding (FileAt (..), pathText)
 import State.Run.Event (Branch (..), Sha (..))

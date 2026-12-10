@@ -5898,8 +5898,8 @@ reviewedIn bin lead groups kept judgement = do
 
 {- | A review run the user started here, past its start, moved by legal
 moves alone, as a strict run must be: at Low, its gather ended by its
-records, one requirement R1, on a code tier with no requirement group, each
-reviewer it plants spawned and handed back clean by its hooks, triaged with
+records, one requirement R1 in one group, on a code tier, each reviewer it
+plants spawned and handed back clean by its hooks, triaged with
 R1 met, then @handback.done@;
 what its @state next@ then prints.
 -}
@@ -5920,7 +5920,7 @@ strictlyReviewed bin repo = do
         mapM_ run [["record", loop <> ".enough"], ["record", loop <> "/notes.done"]]
     -- A review with no parent plans on a live requirement.
     _ <- run ["requirement", "add", "--source", "plan", "The change holds"]
-    _ <- run ["record", "review_plan.done", "code"]
+    _ <- run ["record", "review_plan.done", "code", "R1"]
     tasks <- run ["tasks"]
     for_ (plantedReviewers tasks) $ \reviewer -> do
         let role = reviewerRole reviewer
@@ -5933,7 +5933,9 @@ strictlyReviewed bin repo = do
         hooked
             "handback"
             (reportedBy repo (worker agent role) (childHandback 0 tasks reviewer))
-    mapM_ run [["record", "triage.done", "--verdict", "R1=met"], ["record", "handback.done"]]
+    mapM_
+        run
+        [["record", "triage.done", "--verdict", "R1=met"], ["record", "handback.done"]]
     run ["next"]
 
 unstated :: Text -> Text
