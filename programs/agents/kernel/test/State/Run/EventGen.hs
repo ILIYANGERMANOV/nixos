@@ -41,6 +41,7 @@ module State.Run.EventGen (
     genTasks,
     genTaskAt,
     genTaskId,
+    genAgentRole,
     genWorker,
     genTaskRef,
     genSliceId,

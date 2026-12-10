@@ -100,6 +100,7 @@ module State.Cli.Shell.World (
     handedBack,
     handedBackBy,
     spawnedWith,
+    bySpawner,
     spawned,
     spawnedAs,
     spawnedSlice,
@@ -721,7 +722,7 @@ reviewerHandsBack world agent reviewer report = do
 -- | A researcher of this role and agent id spawned and handing back this report, each by its hook.
 researched :: IORef World -> Text -> Text -> Text -> IO ()
 researched world role agent report = do
-    _ <- succeeded =<< hook world "spawn" (spawnedAs role agent)
+    _ <- succeeded =<< harnessSpawn world (spawnedAs role agent)
     _ <- succeeded =<< hook world "bind" (spawnResultOf role agent)
     _ <- succeeded =<< hook world "handback" (handedBackBy role agent report)
     pure ()
@@ -1213,6 +1214,22 @@ spawnedWith role agent prompt =
         , "history" .= ([] :: [Text])
         , "usage" .= Null
         ]
+
+{- | The lead's spawn as its harness starts it: by the harness's spawner
+tool where it names one (@STATE_SPAWNER@), which starts every spawn of a
+strict run then, else by the lead's own call.
+-}
+harnessSpawn :: IORef World -> LBS.ByteString -> IO Ran
+harnessSpawn world event = do
+    named <- Map.member "STATE_SPAWNER" . (.env) <$> readIORef world
+    hook world "spawn" (if named then bySpawner event else event)
+
+-- | A spawn as the harness's spawner tool sends it: the event names the spawner its origin.
+bySpawner :: LBS.ByteString -> LBS.ByteString
+bySpawner event = case decode event of
+    Just (Object fields) -> encode (Object (KeyMap.insert "origin" (String "spawner") fields))
+    Just other -> error ("a test's hook event is no object: " <> show other)
+    Nothing -> error "a test's hook event is no JSON"
 
 {- | The tool call that spawns this agent: its spawn and its result share it.
 Named by the agent, which the harness tells only in the result, so a test

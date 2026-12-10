@@ -45,6 +45,7 @@ module State.Protocol.Relay (
     spawnRefusal,
     spawnsInHandover,
     spawnHeldText,
+    unadmittedText,
     drainRule,
     drainFix,
     handoverCommand,
@@ -365,7 +366,8 @@ spawnsInHandover = (== Just (AgentRole "researcher"))
 
 {- | Why a spawn is denied, and the fix, as the route hook tells the lead
 in this mode, its session ending so: before its handover, drain and record
-it; after it, the line that ends the session, as @state next@ names it.
+it; after it, the line that ends the session, as @state next@ names it. The
+spawn hook tells a spawn its spawner run does not admit the same way.
 -}
 spawnHeldText :: Strictness -> Mode -> Ending -> SpawnRefusal -> Text
 spawnHeldText strictness mode ending = \case
@@ -383,12 +385,33 @@ spawnHeldText strictness mode ending = \case
         "state: "
             <> tshow maxChildLeads
             <> " child leads are at work, the most at once\nfix: wait for one to hand back, then spawn"
+    SpawnerOnly -> spawnerOnlyText
+    NotReady -> notReadyText
   where
     drainingText =
         "state: the lead hands its run over, its context past its handover limit: "
             <> drainRule
             <> "\nfix: "
             <> drainFix strictness
+
+{- | Why the spawn hook denies a spawn its spawner run does not admit
+("State.Protocol.Ready"'s @admit@), and the fix: none for a relay's
+refusal, which the route hook tells.
+-}
+unadmittedText :: SpawnRefusal -> Maybe Text
+unadmittedText = \case
+    Draining -> Nothing
+    AtCap -> Nothing
+    SpawnerOnly -> Just spawnerOnlyText
+    NotReady -> Just notReadyText
+
+spawnerOnlyText :: Text
+spawnerOnlyText =
+    "state: this run's spawns are started by its spawner tool alone: a spawn call of your own is denied\nfix: run `state next`: each SPAWN line names the tool that starts it"
+
+notReadyText :: Text
+notReadyText =
+    "state: the run's ready list holds no such spawn now: not its role, not what its brief assigns, or one past how many may start\nfix: run `state next --json` and start only the spawns it lists"
 
 {- | What a lead that drains may spawn, as every drain text says it: the
 spawns its drain owes ('owing'), then a researcher alone. A text that only

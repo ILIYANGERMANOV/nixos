@@ -445,7 +445,7 @@ import State.Run.Stall (
     stallAfter,
     stalls,
  )
-import State.Run.Strictness (Hatch, Strictness (..), strictness)
+import State.Run.Strictness (Hatch, Strictness (..), spawning, strictness)
 import State.Run.Tier (Tier (..), tierChoice)
 import State.Run.Wake qualified as Wake
 import State.Run.Work qualified as Work
@@ -702,12 +702,14 @@ jobReply steps name input call job = case job of
                     maybe Quiet Deny <$> spawnHeld call.session run spawned toolCall
             Nothing -> maybe Quiet Deny <$> unboundGate call slot gate
     Asks want ->
-        callerBinding call >>= \(slot, bound) ->
-            replyOf job
-                <$> telling
-                    name
-                    bound
-                    (wantAnswer steps name input call want slot bound)
+        callerBinding call >>= \(slot, bound) -> do
+            said <- telling name bound (wantAnswer steps name input call want slot bound)
+            -- Asked after the spawn's own write: what it logged decides the deny.
+            unadmitted <- case spawnCallOf want of
+                Just toolCall ->
+                    boundOrHere call bound >>= maybe (pure Nothing) (`spawnUnadmitted` toolCall)
+                Nothing -> pure Nothing
+            pure (maybe (replyOf job said) Deny unadmitted)
     Binds bind ->
         callerBinding call >>= \(slot, bound) ->
             replyOf job
@@ -782,6 +784,35 @@ spawnHeld session run spawned toolCall = do
             (Relay.modeOf session (keptLines loaded))
             (relayEnding launcher loaded.state (keptEvents loaded))
             <$> spawnRefusalIn session loaded spawned toolCall
+
+{- | Why the spawn hook denies this call of the lead's: the ready list's
+refusal its own write logged for it ('runAnswer'), naming the run. A relay's
+refusal is the route hook's to tell ('spawnHeld'); a log that does not read
+denies nothing.
+-}
+spawnUnadmitted :: (Log :> es) => RunId -> ToolCallId -> Eff es (Maybe Text)
+spawnUnadmitted run toolCall =
+    Log.readUntil run Nothing <&> \case
+        Right logged ->
+            aboutRun run
+                <$> listToMaybe
+                    [ told
+                    | envelope <- toList logged.events
+                    , SelfResumed step@(SpawnRefused _ why) <- [envelope.event]
+                    , envelope.source == selfResumeSource run (Just toolCall) step
+                    , Just told <- [Relay.unadmittedText why]
+                    ]
+        Left _ -> Nothing
+
+-- | The call of a lead's spawn, when it names one: the spawn hook may deny it.
+spawnCallOf :: Want -> Maybe ToolCallId
+spawnCallOf = \case
+    SpawnRole _ spawn _ -> (.toolCall) <$> spawn
+    ResumeRun _ -> Nothing
+    StartsSpan _ -> Nothing
+    Hook.HandedBack {} -> Nothing
+    SpanHandback {} -> Nothing
+    ContextGrew {} -> Nothing
 
 {- | The deadline @REVIEW_DEADLINE@ gives the run: none when unset. A
 value that is no deadline is refused, never read as none: a run would
@@ -1004,7 +1035,7 @@ wantAt steps name call want bound linked = case want of
             <$> stashModel name call opened.model
             <*> atRun steps name call want bound
     -- The route hook denies an unbound lead's spawn: no agent runs, so its run records none.
-    SpawnRole role spawn -> case bound of
+    SpawnRole role spawn _ -> case bound of
         Just _ -> atRun steps name call want bound
         Nothing ->
             slotFor call.session (keyOf call.agent)
@@ -1693,7 +1724,7 @@ runAnswer steps call found want = case want of
                         <> showRun steps after.g after.state (keptLines after)
                         <> out.text
                     )
-    SpawnRole spawned spawn -> do
+    SpawnRole spawned spawn origin -> do
         parent <- callerSpan call
         (facts, told) <- readFacts
         tool <- spawnerTool
@@ -1738,8 +1769,34 @@ runAnswer steps call found want = case want of
                                     <> adviceText
                                     <> foldMap (<> "\n") warning
                                 )
-        onHook facts.pr $ \stamp run -> case spawnRefusalIn stamp.session run spawned ((.toolCall) <$> spawn) of
-            -- The route hook denies it: the refusal is logged in place of a span, as no agent runs.
+            {- The ready list before this spawn admits it, read under the lock its span
+            is logged under, so two starts of one slot never both pass. A hook fired
+            again for a spawn it admitted finds that spawn's own span: admitted. -}
+            unadmitted stamp run
+                | any
+                    (\started -> isJust (spanOfCall run.state.run started.toolCall run.logged))
+                    spawn =
+                    Nothing
+                | otherwise =
+                    let (_, settled, _, advice) = settledAdvice steps facts stamp run
+                     in Ready.admit
+                            (spawning run.state.start)
+                            ( Ready.listed
+                                settled.g
+                                (keptLines settled)
+                                settled.state
+                                settled.state.start
+                                advice
+                            )
+                            origin
+                            ( ( \started -> Ready.askedOf (familyOf steps started.role) started.role started.brief
+                              )
+                                <$> spawn
+                            )
+        onHook facts.pr $ \stamp run -> case spawnRefusalIn stamp.session run spawned ((.toolCall) <$> spawn)
+            <|> unadmitted stamp run of
+            {- The route hook denies a relay's refusal, the spawn hook the ready list's
+            ('spawnUnadmitted'): the refusal is logged in place of a span, as no agent runs. -}
             Just why ->
                 either
                     (\refusal -> ([], failureText "spawn" (explainIn run.g run.state refusal)))

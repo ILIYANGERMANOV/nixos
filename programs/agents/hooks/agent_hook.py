@@ -5,7 +5,7 @@ as JSON on stdout, or nothing, which allows:
 
     stdin:  {event, session, cwd, agent: {id, role} | null, lead_role, harness,
              transcript_path, launch_dir, tool, call, input, output, source,
-             request_model, provider_name, history, context,
+             request_model, provider_name, origin, history, context,
              skill, running, usage, final_message, error_type, detail, reason,
              context_peak_tokens, waits}
     stdout: beforeTool: {decision: allow | deny, reason, context, updatedInput}
@@ -41,7 +41,10 @@ provider's own id of it (`gen_ai.request.model`), never `provider/model`, and
 does not tell it or names no model. A spawn's beforeTool names its agent's
 model as Claude Code's `Agent` call does, `input.model`, and its provider as
 `provider_name`; every other beforeTool's `provider_name` is `null`. A wire
-that leaves `provider_name` out reads as `null`.
+that leaves `provider_name` out reads as `null`. A beforeTool names who made
+the call (`origin`): `agent`, the agent itself, or `spawner`, the harness's
+spawner tool starting a spawn for the lead; a wire that leaves it out or
+`null` reads as `agent`.
 
 A beforeTool or afterTool names its tool call (`call`, the harness's own id of
 it, OpenTelemetry's `gen_ai.tool.call.id`), `null` when the harness gives none:
@@ -169,6 +172,15 @@ class ErrorKind(StrEnum):
     SERVER_ERROR = "server_error"
     OUTPUT_LIMIT = "output_limit"
     UNKNOWN = "unknown"
+
+
+class Origin(StrEnum):
+    """Who made a tool's call: the agent itself, or the harness's spawner
+    tool, which starts a run's spawns for its lead. Only a backend sets it,
+    never from the call's input, so no agent can claim the spawner's."""
+
+    AGENT = "agent"
+    SPAWNER = "spawner"
 
 
 class EndReason(StrEnum):
@@ -302,6 +314,7 @@ class BeforeTool:
     call: CallId | None = field(default=None, kw_only=True)
     usage: Usage | None = field(default=None, kw_only=True)
     provider: ProviderName | None = field(default=None, kw_only=True)
+    origin: Origin = field(default=Origin.AGENT, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -716,6 +729,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
                 provider=parse_spawn_provider(
                     tool_input.get("model"), wire.get("provider_name")
                 ),
+                origin=parse_origin(wire.get("origin")),
             )
         case {
             "event": "afterTool",
@@ -938,6 +952,17 @@ def parse_model(model: Json, provider: Json) -> Model | None:
             raise ValueError(f"not a model and its provider: {model!r}, {provider!r}")
 
 
+def parse_origin(origin: Json) -> Origin:
+    """Left out or null is the agent's own call."""
+    match origin:
+        case None:
+            return Origin.AGENT
+        case str():
+            return Origin(origin)
+        case _:
+            raise ValueError(f"origin {origin!r} is not a string")
+
+
 def parse_spawn_provider(model: Json, provider: Json) -> ProviderName | None:
     """A spawn's provider is that of its `input.model`: one with no model is
     an error. A tool's `input.model` with no provider stays the tool's own."""
@@ -1072,6 +1097,7 @@ def emit_event(event: Event) -> str:  # noqa: PLR0911 - one return per event
             history=history,
             usage=usage,
             provider=provider,
+            origin=origin,
         ):
             return json.dumps(
                 common
@@ -1082,6 +1108,7 @@ def emit_event(event: Event) -> str:  # noqa: PLR0911 - one return per event
                     "history": list(history),
                     "usage": emit_usage(usage),
                     "provider_name": provider,
+                    "origin": origin.value,
                 }
             )
         case AfterTool(

@@ -1605,7 +1605,10 @@ eventGoldens =
     , SelfResumed (HardStopCrossed (Tokens 300000)) :| []
     , SelfResumed (DrainStarted (Tokens 400123)) :| []
     , SelfResumed (SpawnRefused (Just (AgentRole "engineer")) Draining)
-        :| [SelfResumed (SpawnRefused Nothing AtCap)]
+        :| [ SelfResumed (SpawnRefused Nothing AtCap)
+           , SelfResumed (SpawnRefused (Just (AgentRole "reviewer")) SpawnerOnly)
+           , SelfResumed (SpawnRefused (Just (AgentRole "researcher")) NotReady)
+           ]
     , SelfResumed DrainFinished :| []
     , SelfResumed
         ( SuccessorLaunched

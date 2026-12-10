@@ -1252,6 +1252,74 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             length briefs `shouldBe` length groupedReviewers
             [brief | (_, _, brief) <- readySpawns listed] `shouldBe` briefs
 
+    describe "a spawner run's spawn hook" $ do
+        it
+            "denies the lead's own spawn, one whose input claims the spawner too, logging each refusal"
+            $ \world -> do
+                spawnerHarness world
+                grouped world
+                planned <- loggedEvents world
+                own <- hook world "spawn" houseRules
+                claimed <-
+                    hook
+                        world
+                        "spawn"
+                        (inputClaimingSpawner (spawnedWith "house-rules-reviewer" "a1" houseRulesBrief))
+                events <- drop (length planned) <$> loggedEvents world
+
+                map (fmap ("spawner tool alone" `Text.isInfixOf`) . denialOf) [own, claimed]
+                    `shouldBe` [Just True, Just True]
+                (counted "spawn_refused" events, counted "span_started" events)
+                    `shouldBe` (2, 0)
+
+        it
+            "starts a listed reviewer by the spawner, and denies a second start of its slot"
+            $ \world -> do
+                spawnerHarness world
+                grouped world
+                planned <- loggedEvents world
+                started <- hook world "spawn" (bySpawner houseRules)
+                again <-
+                    hook
+                        world
+                        "spawn"
+                        (bySpawner (spawnedWith "house-rules-reviewer" "a9" houseRulesBrief))
+                events <- drop (length planned) <$> loggedEvents world
+
+                (denialOf started, fmap ("ready list" `Text.isInfixOf`) (denialOf again))
+                    `shouldBe` (Nothing, Just True)
+                (counted "span_started" events, counted "spawn_refused" events)
+                    `shouldBe` (1, 1)
+
+        it "admits again a spawn whose hook fires twice" $ \world -> do
+            spawnerHarness world
+            grouped world
+            planned <- loggedEvents world
+            fired <-
+                traverse (const (hook world "spawn" (bySpawner houseRules))) [1 :: Int, 2]
+
+            map denialOf fired `shouldBe` [Nothing, Nothing]
+            counted "span_started" . drop (length planned) <$> loggedEvents world
+                `shouldReturn` 1
+
+        it "denies the spawner a role its ready list does not name" $ \world -> do
+            spawnerHarness world
+            grouped world
+            refused <- hook world "spawn" (bySpawner (spawnedAs "researcher" "a5"))
+
+            fmap ("ready list" `Text.isInfixOf`) (denialOf refused) `shouldBe` Just True
+
+        it
+            "never denies the lead's spawn in a strict run its harness names no spawner for"
+            $ \world -> do
+                grouped world
+                planned <- loggedEvents world
+                spawned' <- hook world "spawn" houseRules
+
+                denialOf spawned' `shouldBe` Nothing
+                counted "span_started" . drop (length planned) <$> loggedEvents world
+                    `shouldReturn` 1
+
     describe "a strict run's lost hand-back" $ do
         it "is never released by a FAILED pipe when a drain holds a reviewer's spawn" $ \world -> do
             grouped world
@@ -1796,6 +1864,35 @@ readyScene (title, reach) = do
         Aeson.String text -> Aeson.String (Text.takeWhile (/= '\n') text <> " ...")
         other -> other
     jsonLine = decodeUtf8 . LBS.toStrict . Aeson.encode
+
+-- | The lead's spawn of the house-rules reviewer, by agent @a0@, briefed as 'houseRulesBrief'.
+houseRules :: LBS.ByteString
+houseRules = spawnedWith "house-rules-reviewer" "a0" houseRulesBrief
+
+houseRulesBrief :: Text
+houseRulesBrief = "Reviewer: house-rules\nReview it.\n"
+
+-- | A spawn whose input claims the spawner's origin, the event itself naming none.
+inputClaimingSpawner :: LBS.ByteString -> LBS.ByteString
+inputClaimingSpawner = editedEvent claim
+  where
+    claim fields = case KeyMap.lookup "input" fields of
+        Just (Aeson.Object input) ->
+            KeyMap.insert
+                "input"
+                (Aeson.Object (KeyMap.insert "origin" (Aeson.String "spawner") input))
+                fields
+        _ -> error "a test's spawn event has no input object"
+
+editedEvent ::
+    (Aeson.Object -> Aeson.Object) -> LBS.ByteString -> LBS.ByteString
+editedEvent edit event = case Aeson.decode event of
+    Just (Aeson.Object fields) -> Aeson.encode (Aeson.Object (edit fields))
+    _ -> error "a test's hook event is no JSON object"
+
+-- | How many of the events are of this type.
+counted :: Text -> [Text] -> Int
+counted named = length . filter (== named)
 
 -- | A harness that names its spawner tool and a deadline four hours past the world's clock.
 spawnerHarness :: IORef World -> IO ()

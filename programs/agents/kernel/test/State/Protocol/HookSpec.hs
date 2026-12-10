@@ -122,6 +122,7 @@ spec = describe "the hooks" $ do
                         (message "READY")
                         Nothing
                         unreported
+                        ByAgentCall
                     )
 
         it "reads a spawn's model, its input.model with the provider of it" $
@@ -140,6 +141,7 @@ spec = describe "the hooks" $ do
                         (KeyMap.insert "model" "deepseek-v4" spawnInput)
                         (Just (Model "deepseek-v4" (Just (Provider "deepseek"))))
                         unreported
+                        ByAgentCall
                     )
 
         it "reads a beforeTool's provider left out or null as none" $
@@ -157,6 +159,34 @@ spec = describe "the hooks" $ do
                     "deepseek"
                     (beforeTool "delegate" Null (Object spawnInput))
                 )
+                `shouldSatisfy` isLeft
+
+        it "reads who made a call: the spawner by the wire's origin, else the agent" $
+            map
+                (fmap originOf . parseHookEvent)
+                [ withField "origin" "spawner" (beforeTool "delegate" Null (Object spawnInput))
+                , withField "origin" "agent" (beforeTool "delegate" Null (Object spawnInput))
+                , without "origin" (beforeTool "delegate" Null (Object spawnInput))
+                , withNull "origin" (beforeTool "delegate" Null (Object spawnInput))
+                ]
+                `shouldBe` map (Right . Just) [BySpawnerTool, ByAgentCall, ByAgentCall, ByAgentCall]
+
+        it "never reads the spawner's origin off the call's own input" $
+            originOf
+                <$> parseHookEvent
+                    ( without
+                        "origin"
+                        ( beforeTool
+                            "delegate"
+                            Null
+                            (Object (KeyMap.insert "origin" "spawner" spawnInput))
+                        )
+                    )
+                `shouldBe` Right (Just ByAgentCall)
+
+        it "refuses an origin it does not know" $
+            parseHookEvent
+                (withField "origin" "plugin" (beforeTool "delegate" Null (Object spawnInput)))
                 `shouldSatisfy` isLeft
 
         it "reads the lead, whose agent is null" $
@@ -463,7 +493,15 @@ spec = describe "the hooks" $ do
             $ [ wants
                     steps
                     SpawnHook
-                    (BeforeTool (called (Just reviewLead)) Delegate toolCall input Nothing unreported)
+                    ( BeforeTool
+                        (called (Just reviewLead))
+                        Delegate
+                        toolCall
+                        input
+                        Nothing
+                        unreported
+                        ByAgentCall
+                    )
               | (toolCall, input) <-
                     [ (Just spawnCall, spawnInput)
                     , (Nothing, spawnInput)
@@ -479,7 +517,7 @@ spec = describe "the hooks" $ do
             [ wants
                 steps
                 SpawnHook
-                (BeforeTool (called Nothing) Delegate toolCall input model unreported)
+                (BeforeTool (called Nothing) Delegate toolCall input model unreported ByAgentCall)
             | (toolCall, input, model) <-
                 [ (Nothing, KeyMap.fromList [("subagent_type", String "implementer")], Nothing)
                 ,
@@ -489,7 +527,8 @@ spec = describe "the hooks" $ do
                     )
                 ]
             ]
-                `shouldBe` [ Right (Just (Asks (SpawnRole (Just (AgentRole "implementer")) Nothing)))
+                `shouldBe` [ Right
+                                (Just (Asks (SpawnRole (Just (AgentRole "implementer")) Nothing ByAgentCall)))
                            , Right
                                 ( Just
                                     ( Asks
@@ -503,10 +542,27 @@ spec = describe "the hooks" $ do
                                                     (Just (Model "opus" (Just (Provider "anthropic"))))
                                                 )
                                             )
+                                            ByAgentCall
                                         )
                                     )
                                 )
                            ]
+
+        it "tells the run who made the lead's spawn call" $
+            wants
+                steps
+                SpawnHook
+                ( BeforeTool
+                    (called Nothing)
+                    Delegate
+                    Nothing
+                    (KeyMap.fromList [("subagent_type", String "implementer")])
+                    Nothing
+                    unreported
+                    BySpawnerTool
+                )
+                `shouldBe` Right
+                    (Just (Asks (SpawnRole (Just (AgentRole "implementer")) Nothing BySpawnerTool)))
 
         it "records a step runner's hand-back in its run, any other's in its span alone" $
             [ wants
@@ -519,6 +575,7 @@ spec = describe "the hooks" $ do
                     (message "READY")
                     Nothing
                     tokens
+                    ByAgentCall
                 )
             | agent <-
                 [ reviewLead
@@ -606,6 +663,7 @@ spec = describe "the hooks" $ do
                         (KeyMap.fromList [("command", String command)])
                         Nothing
                         unreported
+                        ByAgentCall
                     )
         it "routes any agent's shell command" $
             map (\agent -> shell agent Shell "state next") [Nothing, Just reviewLead]
@@ -629,6 +687,7 @@ spec = describe "the hooks" $ do
                         (KeyMap.fromList [("file_path", String file)])
                         Nothing
                         unreported
+                        ByAgentCall
                     )
               | (tool, file) <- [(Edit, "a/notes.md"), (Write, "/n/notes.md")]
               ]
@@ -657,6 +716,7 @@ spec = describe "the hooks" $ do
                         (KeyMap.fromList [("skill", String skill)])
                         Nothing
                         unreported
+                        ByAgentCall
                     )
         it "begins a spawned lead's run, and a step runner's brief" $
             map (startOf . Just) ["engineer", "10x", "implementer", "review-lead"]
@@ -820,7 +880,7 @@ spec = describe "the hooks" $ do
             [ delivery want worker slot Nothing Nothing
             | want <-
                 [ ResumeRun (claudeOpened Startup)
-                , SpawnRole Nothing Nothing
+                , SpawnRole Nothing Nothing ByAgentCall
                 , StartsSpan explored
                 ]
             ]
@@ -1034,7 +1094,10 @@ spec = describe "the hooks" $ do
 
         it "never denies: a spawn's error is context" $
             decoded
-                (toldOf (Asks (SpawnRole Nothing Nothing)) "state hook spawn: disk full")
+                ( toldOf
+                    (Asks (SpawnRole Nothing Nothing ByAgentCall))
+                    "state hook spawn: disk full"
+                )
                 `shouldBe` Right
                     ( object
                         [ "decision" .= ("allow" :: Text)
@@ -1354,7 +1417,18 @@ eventOf = \case
 
 providerOf :: HookEvent -> Maybe Provider
 providerOf = \case
-    BeforeTool _ _ _ _ model _ -> (.provider) =<< model
+    BeforeTool _ _ _ _ model _ _ -> (.provider) =<< model
+    SessionStart _ _ -> Nothing
+    AfterTool {} -> Nothing
+    AgentStart _ -> Nothing
+    PromptExpansion {} -> Nothing
+    AgentStop {} -> Nothing
+    AgentError {} -> Nothing
+    SessionEnded {} -> Nothing
+
+originOf :: HookEvent -> Maybe Origin
+originOf = \case
+    BeforeTool _ _ _ _ _ _ origin -> Just origin
     SessionStart _ _ -> Nothing
     AfterTool {} -> Nothing
     AgentStart _ -> Nothing
@@ -1365,7 +1439,7 @@ providerOf = \case
 
 toolOf :: HookEvent -> Maybe Tool
 toolOf = \case
-    BeforeTool _ tool _ _ _ _ -> Just tool
+    BeforeTool _ tool _ _ _ _ _ -> Just tool
     AfterTool _ tool _ _ _ _ -> Just tool
     SessionStart _ _ -> Nothing
     AgentStart _ -> Nothing

@@ -5,6 +5,7 @@ remembering to (#360's hooks contract): the neutral hook event in
 @
 resume    sessionStart          records session_started, and restarted for a fresh or resumed session; context: show and next
 spawn     beforeTool delegate   records span_started, and a slice's worker sent when its brief names the slice; to the lead, context: next, and a warning off the advice
+                                denies, in a spawner's run, a spawn its ready list does not admit, recording spawn_refused
 handback  beforeTool handback   records span_ended and a worker's hand-back, an implementer's for the slice its span's brief names; context: what it recorded
 bind      afterTool shell       binds the agent to the run its @state init@ started or resumed; records session_started when another session bound it last
           afterTool delegate    links a subagent to its span, binds a worker to its spawner's run; records a hand-back or stop it made first
@@ -27,9 +28,12 @@ Each finds the caller's run through its binding ("State.Protocol.Binding"),
 and its reply names the run it acted on; @begin@ reads no run, and @stop@
 says nothing at an agent's stop, as any context there keeps the agent going.
 
-Only @route@ denies: a @state@ call at another run than the one the agent is
+@route@ denies a @state@ call at another run than the one the agent is
 bound to, a lead's write before its run exists, and a lead's spawn its run
-holds ("State.Protocol.Relay"). None rewrites a call:
+holds ("State.Protocol.Relay"). @spawn@ denies, in a run whose spawner starts
+its spawns, a lead's spawn the ready list does not admit
+("State.Protocol.Ready"'s @admit@): it decides and logs that in one write, so
+two starts of one slot never both pass. None rewrites a call:
 what a hook says is context, a refusal or an error too (fail open and tell);
 auto mode denies a call a hook rewrote. Only the lead steers: a subagent's
 spawn or question is ignored, but a hand-back, which only a subagent makes. A child run's hand-back is its own
@@ -44,6 +48,7 @@ module State.Protocol.Hook (
     Caller (..),
     callOf,
     ToolCallId (..),
+    Origin (..),
     Spawn (..),
     Agent (..),
     Tool (..),
@@ -251,10 +256,10 @@ hand-back and a stop the tokens the agent's own requests used.
 data HookEvent
     = SessionStart Call Opened
     | {- | The tool's call, its input, a spawn's model and its provider
-      ('spawnModel'), and the tokens of a hand-back ('unreported' for any
-      other tool).
+      ('spawnModel'), the tokens of a hand-back ('unreported' for any
+      other tool), and who made the call.
       -}
-      BeforeTool Call Tool (Maybe ToolCallId) Object (Maybe Model) Usage
+      BeforeTool Call Tool (Maybe ToolCallId) Object (Maybe Model) Usage Origin
     | {- | The tool's call, its input, its output as the client gave it, and
       the context the agent's newest model call sent, when the client knows it.
       -}
@@ -314,7 +319,7 @@ instance HasField "agent" Call (Maybe Agent) where
 callOf :: HookEvent -> Call
 callOf = \case
     SessionStart call _ -> call
-    BeforeTool call _ _ _ _ _ -> call
+    BeforeTool call _ _ _ _ _ _ -> call
     AfterTool call _ _ _ _ _ -> call
     AgentStart call -> call
     PromptExpansion call _ _ -> call
@@ -327,6 +332,20 @@ callOf = \case
 -}
 newtype ToolCallId = ToolCallId Text
     deriving stock (Eq, Show)
+
+{- | Who made a tool's call, as the wire's @origin@ names it: the agent
+itself (@agent@, the wire's default), or the harness's spawner tool
+(@spawner@), which starts a run's spawns for its lead. Only the harness sets
+it, in no field of the call's input, so no agent can claim the spawner's.
+-}
+data Origin = ByAgentCall | BySpawnerTool
+    deriving stock (Eq, Show, Enum, Bounded)
+
+-- | As the wire spells it.
+originName :: Origin -> Text
+originName = \case
+    ByAgentCall -> "agent"
+    BySpawnerTool -> "spawner"
 
 -- | The subagent making the call; the lead is none. Either field is absent when its agent gives none.
 data Agent = Agent {agentId :: Maybe AgentId, role :: Maybe AgentRole}
@@ -454,6 +473,8 @@ parseHookEvent input = either (Left . Text.pack) Right $ do
                     <*> pure toolInput
                     <*> spawnModel o toolInput
                     <*> usage o
+                    -- Left out or null is the agent's own, as @agent_hook.py@ reads it.
+                    <*> (o .:? "origin" >>= maybe (pure ByAgentCall) (named "origin" originName))
             "afterTool" ->
                 AfterTool call
                     <$> tool o
@@ -562,8 +583,10 @@ data Gate
 data Want
     = -- | Why the session started.
       ResumeRun Opened
-    | -- | The role the lead spawns, when its input names one, and the span it starts, when its call makes one.
-      SpawnRole (Maybe AgentRole) (Maybe Spawn)
+    | {- | The role the lead spawns, when its input names one, the span it
+      starts, when its call makes one, and who made the call.
+      -}
+      SpawnRole (Maybe AgentRole) (Maybe Spawn) Origin
     | -- | A subagent's spawn: only the span it starts.
       StartsSpan Spawn
     | {- | A step runner's hand-back ('trackedRole'): its message, who sent it,
@@ -655,8 +678,8 @@ wants steps hook event = case hook of
         SessionEnded {} -> undeclared
     -- Every spawn in a run starts a span; only the lead's is a step of its flow.
     SpawnHook -> case event of
-        BeforeTool call _ toolCall input model _ ->
-            Right $ case lead call (SpawnRole role spawn) of
+        BeforeTool call _ toolCall input model _ origin ->
+            Right $ case lead call (SpawnRole role spawn origin) of
                 Just job -> Just job
                 Nothing -> Asks . StartsSpan <$> spawn
           where
@@ -676,7 +699,7 @@ wants steps hook event = case hook of
         SessionEnded {} -> undeclared
     -- Every subagent's hand-back ends its span; a step runner's is also its run's ('trackedRole').
     HandbackHook -> case event of
-        BeforeTool call _ _ input _ usage -> Right $ case (call.agent, textAt "message" input) of
+        BeforeTool call _ _ input _ usage _ -> Right $ case (call.agent, textAt "message" input) of
             (Just agent, Just message) -> Just . Asks $ case trackedRole steps agent of
                 Just role -> HandedBack message agent role usage
                 Nothing -> SpanHandback message usage
@@ -698,7 +721,7 @@ wants steps hook event = case hook of
         AgentError {} -> undeclared
         SessionEnded {} -> undeclared
     RouteHook -> case event of
-        BeforeTool call tool toolCall input _ _ ->
+        BeforeTool call tool toolCall input _ _ _ ->
             Right $
                 Routes <$> case tool of
                     Shell -> RunsShell <$> textAt "command" input
@@ -725,7 +748,7 @@ wants steps hook event = case hook of
                 ( (\typedLead -> Begins (TypedSkill typedLead (typedOf =<< args)))
                     <$> leadSkill skill
                 )
-        BeforeTool _ tool _ input _ _ ->
+        BeforeTool _ tool _ input _ _ _ ->
             Right
                 ( Begins . CalledSkill
                     <$> (guard (tool == Skill) *> textAt "skill" input >>= leadSkill)
@@ -881,7 +904,7 @@ delivery want key slot bound linked = case want of
     HandedBack {} -> waits bound
     SpanHandback {} -> waits linked
     ResumeRun _ -> ToRun
-    SpawnRole _ _ -> ToRun
+    SpawnRole {} -> ToRun
     StartsSpan _ -> ToRun
     ContextGrew {} -> ToRun
   where
@@ -1239,7 +1262,7 @@ data Reply
     = Quiet
     | -- | @beforeTool@'s context.
       Allow Text
-    | -- | @beforeTool@'s refusal of the call, and why: @route@'s alone.
+    | -- | @beforeTool@'s refusal of the call, and why: @route@'s, and @spawn@'s in a spawner's run.
       Deny Text
     | -- | The context of every other event.
       Note Text
@@ -1255,7 +1278,7 @@ replyOf job said
 toldOf :: Job -> Text -> Reply
 toldOf job said = case job of
     Asks (ResumeRun _) -> Note said
-    Asks (SpawnRole _ _) -> Allow said
+    Asks (SpawnRole {}) -> Allow said
     Asks (StartsSpan _) -> Allow said
     Asks (HandedBack {}) -> Allow said
     Asks (SpanHandback {}) -> Allow said
