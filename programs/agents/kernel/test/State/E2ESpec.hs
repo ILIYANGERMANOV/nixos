@@ -3343,7 +3343,7 @@ spec = describe "the state binary" $ do
                     _ <-
                         startedIn bin repo ["--notes", repo.notes, "--flow", "review", "--base", "main"]
                     done <- strictlyReviewed bin repo
-                    take 1 done `shouldBe` ["DONE findings: none"]
+                    take 1 done `shouldBe` ["DONE R1=met findings: none"]
                     doesDirectoryExist repo.work `shouldReturn` True
 
             it "syncs the PR a review names on a detached HEAD" $ \repo -> do
@@ -5898,8 +5898,9 @@ reviewedIn bin lead groups kept judgement = do
 
 {- | A review run the user started here, past its start, moved by legal
 moves alone, as a strict run must be: at Low, its gather ended by its
-records, on a code tier with no requirement group, each reviewer it plants
-spawned and handed back clean by its hooks, triaged, then @handback.done@;
+records, one requirement R1, on a code tier with no requirement group, each
+reviewer it plants spawned and handed back clean by its hooks, triaged with
+R1 met, then @handback.done@;
 what its @state next@ then prints.
 -}
 strictlyReviewed :: FilePath -> Repo -> IO [Text]
@@ -5917,6 +5918,8 @@ strictlyReviewed bin repo = do
         _ <-
             hooked "handback" (reportedBy repo (worker agent role) "READY\nThe facts.\n")
         mapM_ run [["record", loop <> ".enough"], ["record", loop <> "/notes.done"]]
+    -- A review with no parent plans on a live requirement.
+    _ <- run ["requirement", "add", "--source", "plan", "The change holds"]
     _ <- run ["record", "review_plan.done", "code"]
     tasks <- run ["tasks"]
     for_ (plantedReviewers tasks) $ \reviewer -> do
@@ -5930,7 +5933,7 @@ strictlyReviewed bin repo = do
         hooked
             "handback"
             (reportedBy repo (worker agent role) (childHandback 0 tasks reviewer))
-    mapM_ run [["record", "triage.done"], ["record", "handback.done"]]
+    mapM_ run [["record", "triage.done", "--verdict", "R1=met"], ["record", "handback.done"]]
     run ["next"]
 
 unstated :: Text -> Text

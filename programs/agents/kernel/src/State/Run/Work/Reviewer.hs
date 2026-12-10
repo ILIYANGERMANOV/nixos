@@ -276,8 +276,8 @@ planting shards locked groups work =
     waits reviewer shard =
         [ after
         | own <- toList (readBy reviewer shard)
-        , Just befores <- [lookup own (toList shards)]
-        , after <- befores
+        , Just ownAfter <- [lookup own (toList shards)]
+        , after <- ownAfter
         , after `notElem` readBy reviewer shard
         ]
     new = [(shard, reviewer) | shard <- order, reviewer <- newOn shard]

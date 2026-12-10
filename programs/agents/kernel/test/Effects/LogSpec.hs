@@ -18,7 +18,7 @@ import Data.List (isPrefixOf)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Payload.Event (eventRow, runRow)
 import Data.Payload.Fixtures (retiring)
-import Data.Payload.Upcast (Upcasts)
+import Data.Payload.Upcast (Upcasts, versionOf)
 import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Data.Time (UTCTime (..), addUTCTime, fromGregorian)
@@ -69,6 +69,7 @@ import State.Run.Event (
     runIdText,
  )
 import State.Run.EventGen (absolutePath, genEnvelope, genStart, genTime, runId)
+import State.Run.Codec (eventType)
 import State.Run.Fold (Append (..), append, replay)
 import State.Run.Fold qualified as Fold
 import State.Run.RunGen (g)
@@ -139,7 +140,7 @@ spec = describe "Effects.Log" $ do
 
         modifyMaxSuccess (const 30) $ do
             it
-                "writes each event's row in the DDL's shape: 24-character time, schema_version 1, 16-hex hook_digest"
+                "writes each event's row in the DDL's shape: 24-character time, the schema_version the codec ships for its type, 16-hex hook_digest"
                 . hedgehog
                 $ do
                     events <- forAll (Gen.list (Range.linear 1 8) genEnvelope)
@@ -153,7 +154,7 @@ spec = describe "Effects.Log" $ do
                     annotateShow stored
                     for_ (zip logged stored) $ \(e, (time, version, digest)) -> do
                         Text.length time === 24
-                        version === (1 :: Int)
+                        version === versionOf shipped (eventType e.event)
                         case e.source of
                             Cli -> digest === Nothing
                             Hook (Digest hook) -> digest === Just hook
