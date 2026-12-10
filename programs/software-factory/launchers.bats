@@ -20,6 +20,8 @@ trusted() { [ "$(jq --arg dir "$1" '.projects[$dir].hasTrustDialogAccepted' "$HO
   trusted /elsewhere || fail "trusting one repo lost another's trust"
   [ "$(jq '.remoteDialogSeen' "$HOME/.claude.json")" = true ] ||
     fail "Remote Control would wait on its first-run prompt"
+  [ "$(jq '.hasSeenAutoModeOutsideReadPrompt' "$HOME/.claude.json")" = true ] ||
+    fail "auto mode would wait on its first outside read"
 }
 
 @test "factory-rc: refuses a directory that is not a clone, and unsafe names" {

@@ -13,15 +13,26 @@ setup() {
   config="$HOME/.claude.json"
 }
 
-@test "trust records both answers and keeps the user's keys" {
+@test "trust records every answer and keeps the user's keys" {
   echo '{"oauthAccount":{"id":1},"projects":{"/elsewhere":{"hasTrustDialogAccepted":true}}}' >"$config"
 
   trust /work
 
-  jq -e '.projects["/work"].hasTrustDialogAccepted and .remoteDialogSeen' "$config" >/dev/null ||
+  jq -e '.projects["/work"].hasTrustDialogAccepted and .remoteDialogSeen and .hasSeenAutoModeOutsideReadPrompt' "$config" >/dev/null ||
     fail_showing "$config" "the answers were not recorded"
   jq -e '.oauthAccount.id == 1 and .projects["/elsewhere"].hasTrustDialogAccepted' "$config" >/dev/null ||
     fail_showing "$config" "the user's keys were lost"
+}
+
+@test "trust twice leaves the file as trust once does" {
+  echo '{"oauthAccount":{"id":1}}' >"$config"
+  trust /work
+  local once
+  once=$(cat "$config")
+
+  trust /work
+
+  [ "$(cat "$config")" = "$once" ] || fail_showing "$config" "a second trust changed the file"
 }
 
 @test "trust writes the .claude.json of CLAUDE_CONFIG_DIR when it is set" {
@@ -79,11 +90,19 @@ setup() {
   [ "$status" -eq 1 ] || fail "trusted relative/dir gave $status"
 }
 
-@test "a session asks nothing once its folder is trusted and Remote Control's answer is recorded" {
+@test "a session asks nothing once its folder is trusted and the global answers are recorded" {
   echo '{"projects":{"/work":{"hasTrustDialogAccepted":true}}}' >"$config"
   ! asks_nothing /work || fail "Remote Control's answer is missing"
 
-  remote_dialog_seen
+  dialogs_seen
 
   asks_nothing /work || fail_showing "$config" "it still asks"
+}
+
+# Auto mode's one-time "read outside the working directory?" prompt, which a
+# relay successor otherwise waits on.
+@test "a session still asks while auto mode's outside-read answer is missing" {
+  echo '{"remoteDialogSeen":true,"projects":{"/work":{"hasTrustDialogAccepted":true}}}' >"$config"
+
+  ! asks_nothing /work || fail "the outside-read answer is missing, yet nothing asks"
 }
