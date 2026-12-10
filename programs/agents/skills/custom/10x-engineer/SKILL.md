@@ -338,6 +338,7 @@ held wakes carry on:
   flags to replace, as `--base <base> --after <t>,...|none`. The rest stay.
   The base may name any task. `--after none` clears the deps. A cycle is
   refused `task_cycle`.
+- An epic's task added, dropped or parked: update its draft's task table (Epics).
 
 A real next round (Next round) starts a fresh plan at its first `state task
 add` at the breakdown step, refused while an agent works on a task. Its
@@ -421,12 +422,17 @@ friction three of them hit, and fix each wrong source. Fix or close none.
 
 ## Epics
 
-- Before the breakdown that bases tasks on it, fetch, then
-  `git -C <clone> push origin origin/main:refs/heads/epic/<name>` and
-  `state epic open <name> --repo <owner>/<repo> --branch epic/<name>`.
+- Before the breakdown that bases tasks on it, fetch, then push the branch
+  with one empty commit, as GitHub refuses a PR with no commits:
+  `git -C <clone> push origin "$(git -C <clone> commit-tree 'origin/main^{tree}' -p origin/main -m 'Draft: epic <name>')":refs/heads/epic/<name>`,
+  and `state epic open <name> --repo <owner>/<repo> --branch epic/<name>`.
+- Then open the final PR to `main` as a draft (`gh pr create --draft`). Its
+  body leads with a task table `| Task | What | PR | Status |`: ✅ merged,
+  🔨 in progress, ⏳ waiting, ⏸️ parked. Keep it current with
+  `gh pr edit --body-file` after each merge and Re-plan. A draft joins no queue.
 - Child PRs target `epic/<name>` and take the merge loop.
 - Children of a later wave branch from the epic.
-- After the last child, open the final PR to `main` yourself with
+- After the last child, finish the draft final PR's body yourself with
   `pr-description`: it is your own step, never a task or a child, as it holds
   no code of its own. It
   lists every `Closes #n`, since issues auto-close only on the default branch.
@@ -436,8 +442,8 @@ friction three of them hit, and fix each wrong source. Fix or close none.
   CI, the queue and the merge loop like any PR: the user reviews it and
   approves. It is never `delivered`: it waits in review until it merges.
   Its queue entry summarises per child: PR link, what, rulings.
-  Once it opens, `state epic ready <name> --pr <url>`, again for a
-  replacement final PR; once it merges, `state epic merged <name>`.
+  Once its body is done, `gh pr ready <n>`, and only then
+  `state epic ready <name> --pr <url>`, again for a replacement final PR; once it merges, `state epic merged <name>`.
 - A parked child holds the final PR. `state ask --kind <K>` once: retry it, ship the rest as a
   partial final PR, or drop the child. A partial final PR leaves the parked
   child's issues out of `Closes`.

@@ -91,7 +91,8 @@ yourself:
    the base, at once. A task with an agent is
    skipped: the Current gate catches it. One merely behind rebases when its turn
    comes, so CI does not run for nothing.
-5. Dispatch what the merge unblocked, then take the next approved PR.
+5. An epic child: update the epic draft's task table. Dispatch what the merge
+   unblocked, then take the next approved PR.
 
 ## Wakes
 
