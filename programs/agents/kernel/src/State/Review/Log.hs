@@ -43,6 +43,7 @@ module State.Review.Log (
     settled,
     untriaged,
     Staffing (..),
+    SlotStanding (..),
     reviewView,
     shortfalls,
     diffOf,
@@ -693,13 +694,19 @@ whether the lead planned it, and how its reviewers' slots stand.
 data Staffing = Staffing
     { tiered :: Maybe Tiered
     -- ^ The plan step's tier: none when an override went past the step.
-    , live :: [Slot]
-    -- ^ The slots no drop took, in the plan's order.
-    , failed :: [Slot]
-    -- ^ The live slots whose retries or successors are spent.
-    , unsettled :: [Slot]
-    -- ^ The live slots no worker settled, none of them spent.
+    , live :: [(Slot, SlotStanding)]
+    -- ^ The slots no drop took, in the plan's order, each as it stands.
     }
+    deriving stock (Eq, Show)
+
+-- | How a live slot stands: one case each, so no slot both failed and waits.
+data SlotStanding
+    = -- | A worker settled it.
+      LiveSettled
+    | -- | Its retries or successors are spent, none settled it.
+      LiveFailed
+    | -- | No worker settled it yet, and one may still.
+      LiveUnsettled
     deriving stock (Eq, Show)
 
 {- | The view the posted review shows: the fuel, run, the lead's
@@ -731,7 +738,7 @@ reviewView fuel run assessment verdicts staffing log' =
             , requirements =
                 Map.mapWithKey (\rid j -> (j, snd <$> Map.lookup rid log'.judged)) verdicts
             , checked
-            , uncovered = uncovered staffing.live log'
+            , uncovered = uncovered (map fst staffing.live) log'
             , skipped =
                 [ file.path
                 | file <- diffFiles log'
@@ -759,11 +766,13 @@ judge it.
 shortfalls :: Staffing -> Coverage -> [Shortfall]
 shortfalls staffing coverage =
     [NoPlan | Nothing <- [staffing.tiered]]
-        <> map SlotFailed (reviewersOf staffing.failed)
-        <> map SlotUnsettled (reviewersOf staffing.unsettled)
+        <> map SlotFailed (reviewersOf LiveFailed)
+        <> map SlotUnsettled (reviewersOf LiveUnsettled)
         <> [LowCoverage coverage | not (enoughCoverage coverage)]
   where
-    reviewersOf = Set.toAscList . Set.fromList . map (.reviewer)
+    reviewersOf standing =
+        Set.toAscList
+            (Set.fromList [slot.reviewer | (slot, stands) <- staffing.live, stands == standing])
 
 {- | How many of the diff's files to review, neither generated nor deleted,
 are among those read.

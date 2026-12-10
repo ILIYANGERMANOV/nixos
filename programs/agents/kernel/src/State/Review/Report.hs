@@ -134,12 +134,17 @@ reviewReport pr state =
                         verdicts
                         Log.Staffing
                             { tiered = state.tiered
-                            , live = Reviewer.liveSlots state.reviewers
-                            , failed = Reviewer.failed (fuelOf state) state.reviewers
-                            , unsettled = Reviewer.unsettled (fuelOf state) state.reviewers
+                            , live =
+                                [ (slot, standing slot)
+                                | slot <- Reviewer.liveSlots state.reviewers
+                                ]
                             }
                         state.review
   where
+    standing slot
+        | slot `elem` Reviewer.failed (fuelOf state) state.reviewers = Log.LiveFailed
+        | slot `elem` Reviewer.unsettled (fuelOf state) state.reviewers = Log.LiveUnsettled
+        | otherwise = Log.LiveSettled
     verdicts =
         Map.fromList
             [ (rid, judgement)

@@ -59,6 +59,7 @@ import State.Review.Log (
     Source (..),
     SourceKind (..),
     SourceOrigin (..),
+    SlotStanding (..),
     Staffing (..),
     Triage (..),
     concernDropped,
@@ -885,11 +886,12 @@ spec = describe "State.Review.Log" $ do
         it "names each failed and each unsettled reviewer once, failed first" $
             shortfalls
                 (staffed [])
-                    { failed =
-                        [ Slot (LaneId BlockersLane) (Planned (shardId "api"))
-                        , Slot (LaneId BlockersLane) (Planned (shardId "ui"))
+                    { live =
+                        [ (Slot (GroupId 1) WholeDiff, LiveUnsettled)
+                        , (Slot (LaneId BlockersLane) (Planned (shardId "api")), LiveFailed)
+                        , (Slot (LaneId BlockersLane) (Planned (shardId "ui")), LiveFailed)
+                        , (Slot (GroupId 2) WholeDiff, LiveSettled)
                         ]
-                    , unsettled = [Slot (GroupId 1) WholeDiff]
                     }
                 (Coverage 3 3)
                 `shouldBe` [SlotFailed (LaneId BlockersLane), SlotUnsettled (GroupId 1)]
@@ -940,9 +942,7 @@ staffed :: [Slot] -> Staffing
 staffed live =
     Staffing
         { tiered = Just (Tiered (Code NotTrivial) (DiffFacts False False))
-        , live
-        , failed = []
-        , unsettled = []
+        , live = map (,LiveSettled) live
         }
 
 -- | The reads, logged after the split's plan.
