@@ -4,16 +4,19 @@ tier to the locked reviewers it seeds.
 -}
 module State.Cli.Shell.ReviewRunSpec (spec) where
 
-import Control.Monad ((<=<))
+import Control.Monad (void, (<=<))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
+import Data.Aeson.Types (parseMaybe, withObject, (.:))
 import Data.ByteString qualified as BS
+import Data.ByteString.Lazy qualified as LBS
 import Data.Entity.Event (EventRow (..))
-import Data.Foldable (for_)
+import Data.Foldable (for_, toList)
 import Data.IORef (IORef, modifyIORef')
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Text.Encoding (encodeUtf8)
+import Data.Text.Encoding (decodeUtf8, encodeUtf8)
 import Effects.Ctx (CtxDiff (..))
 import State.Cli.Shell.World
 import State.Review.Finding (
@@ -1228,6 +1231,27 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 optionsOf advised
                     `shouldBe` ["    state record context.enough - on to context/researchers", stopAdvised]
 
+    describe "state next --json, the ready list" $ do
+        it
+            "lists the spawns state next's SPAWN lines name, at each step that spawns, as pinned"
+            $ \_ -> do
+                printouts <- traverse readyScene readyScenes
+                pinned <- decodeUtf8 <$> BS.readFile "test/golden/ready/review.txt"
+
+                Text.unlines printouts `shouldBe` pinned
+
+        it "briefs each reviewer as state brief does" $ \world -> do
+            spawnerHarness world
+            grouped world
+            listed <- readyList world
+            briefs <-
+                traverse
+                    (\(role, slot, _) -> briefPrinted world ["brief", role, "--reviewer", slot])
+                    (readySpawns listed)
+
+            length briefs `shouldBe` length groupedReviewers
+            [brief | (_, _, brief) <- readySpawns listed] `shouldBe` briefs
+
     describe "a strict run's lost hand-back" $ do
         it "is never released by a FAILED pipe when a drain holds a reviewer's spawn" $ \world -> do
             grouped world
@@ -1700,6 +1724,118 @@ refusedPlanOf world switches line = do
 
     (refused.code, take 1 refused.err) `shouldBe` (2, [line])
     filter (== "reviewer_planted") events `shouldBe` []
+
+{- | Each step of a review that spawns, reached in a fresh world: titled,
+with how the run gets there.
+-}
+readyScenes :: [(Text, IORef World -> IO ())]
+readyScenes =
+    [
+        ( "at the context loop's research, in a run whose harness names a spawner and a deadline"
+        , \world -> do
+            spawnerHarness world
+            gatherAt world [] "balanced"
+            tookOutcome world "context.research"
+        )
+    ,
+        ( "at it again, its first researcher back with no facts: each spawn now a respawn"
+        , \world -> do
+            spawnerHarness world
+            gatherAt world [] "balanced"
+            researchedIn world "context" "researcher" "researcher-1" "READY\n\n"
+            tookOutcome world "context.research"
+        )
+    ,
+        ( "at the risk loop's research: SPAWN names the step's runner, the list its skeptic, first and alone"
+        , \world -> do
+            spawnerHarness world
+            gatherAt world [] "balanced"
+            researchedIn world "context" "researcher" "researcher-1" "READY\nThe code.\n"
+            for_
+                ["context.enough", "context/notes.done", "risk.research"]
+                (tookOutcome world)
+        )
+    ,
+        ( "at review_agents, in a run whose harness names a spawner and a deadline"
+        , \world -> spawnerHarness world >> grouped world
+        )
+    , ("at review_agents, in a run whose harness names neither", grouped)
+    ]
+
+{- | A scene's title, then @state next@'s SPAWN lines there and its ready
+list: the list's fields, then each spawn, its brief cut to its first line.
+-}
+readyScene :: (Text, IORef World -> IO ()) -> IO Text
+readyScene (title, reach) = do
+    world <- newWorld
+    reach world
+    spawns <- spawnsAdvised world
+    listed <- readyList world
+    pure
+        ( Text.unlines
+            ( ("## " <> title)
+                : "$ state next"
+                : spawns
+                    <> ("$ state next --json" : readyLines listed)
+            )
+        )
+  where
+    readyLines = \case
+        Aeson.Object top ->
+            jsonLine (Aeson.Object (KeyMap.delete "spawns" top))
+                : case KeyMap.lookup "spawns" top of
+                    Just (Aeson.Array spawns) -> map (("  " <>) . jsonLine . cut) (toList spawns)
+                    _ -> []
+        other -> [jsonLine other]
+    cut = \case
+        Aeson.Object spawn ->
+            Aeson.Object
+                (KeyMap.mapWithKey (\key -> if key == "brief" then firstLine else id) spawn)
+        other -> other
+    firstLine = \case
+        Aeson.String text -> Aeson.String (Text.takeWhile (/= '\n') text <> " ...")
+        other -> other
+    jsonLine = decodeUtf8 . LBS.toStrict . Aeson.encode
+
+-- | A harness that names its spawner tool and a deadline four hours past the world's clock.
+spawnerHarness :: IORef World -> IO ()
+spawnerHarness world = do
+    exported world "STATE_SPAWNER" "spawn_agents"
+    exported world "REVIEW_DEADLINE" "1794542400"
+
+-- | @state record@ of this event, which succeeds.
+tookOutcome :: IORef World -> Text -> IO ()
+tookOutcome world event = void (succeeded =<< state world ["record", event])
+
+-- | The ready list @state next --json@ prints, once it succeeded.
+readyList :: IORef World -> IO Aeson.Value
+readyList world = do
+    ran <- state world ["next", "--json"]
+    _ <- succeeded ran
+    either fail pure (Aeson.eitherDecodeStrict ran.stdout)
+
+-- | Each spawn of a ready list on an assignment: its role, the assignment's id and its brief.
+readySpawns :: Aeson.Value -> [(Text, Text, Text)]
+readySpawns =
+    fromMaybe []
+        . parseMaybe
+            ( withObject "ready list" $ \top ->
+                top .: "spawns"
+                    >>= traverse
+                        ( withObject "spawn" $ \spawn ->
+                            (,,)
+                                <$> spawn .: "role"
+                                <*> (spawn .: "assignment" >>= withObject "assignment" (.: "id"))
+                                <*> spawn .: "brief"
+                        )
+            )
+
+-- | What this @state brief@ call prints, once it succeeded.
+briefPrinted :: IORef World -> [Text] -> IO Text
+briefPrinted world argv = do
+    ran <- state world argv
+    _ <- succeeded ran
+    pure (decodeUtf8 ran.stdout)
 
 -- | At @review_agents@: 'groupedReviewers' planted by a code tier, no worker sent.
 grouped :: IORef World -> IO ()

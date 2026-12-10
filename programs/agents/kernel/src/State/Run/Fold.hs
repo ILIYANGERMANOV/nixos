@@ -113,6 +113,8 @@ module State.Run.Fold (
     researchRespawnCap,
     researchSpentText,
     spentResearch,
+    respawnsLeft,
+    researcherRoles,
     picksFrom,
 ) where
 
@@ -2406,6 +2408,20 @@ respawns logged =
     missedBefore at other = case other.ended of
         Just (endedAt, ending) -> endedAt < at && not (qualifies ending)
         Nothing -> False
+
+{- | The respawns a review's gather may still make when its research loop of
+this name spawns again: none charged while none of the loop's researchers
+ended with no facts, as its first wave is never charged ('respawns').
+-}
+respawnsLeft :: [Envelope] -> Name -> Maybe Natural
+respawnsLeft logged loop
+    | loop `elem` researchLoops && any missed (researchersIn logged loop) =
+        Just (researchRespawnCap - min researchRespawnCap (respawns logged))
+    | otherwise = Nothing
+
+-- | The role of each researcher of a research loop, in the order they were spawned.
+researcherRoles :: [Envelope] -> Name -> [AgentRole]
+researcherRoles logged = map (.role) . researchersIn logged
 
 -- | The researcher ended with no facts to plan on.
 missed :: Researcher -> Bool

@@ -1,0 +1,43 @@
+## at the context loop's research, in a run whose harness names a spawner and a deadline
+$ state next
+SPAWN researcher by spawn_agents
+$ state next --json
+{"deadline":"2026-11-13T03:00:00Z","spawning":"spawner","strict":true,"version":1}
+  {"allowed":5,"assignment":null,"brief":"## research ...","role":"researcher"}
+
+## at it again, its first researcher back with no facts: each spawn now a respawn
+$ state next
+SPAWN researcher by spawn_agents
+$ state next --json
+{"deadline":"2026-11-13T03:00:00Z","spawning":"spawner","strict":true,"version":1}
+  {"allowed":3,"assignment":null,"brief":"## research ...","role":"researcher"}
+
+## at the risk loop's research: SPAWN names the step's runner, the list its skeptic, first and alone
+$ state next
+SPAWN researcher by spawn_agents
+$ state next --json
+{"deadline":"2026-11-13T03:00:00Z","spawning":"spawner","strict":true,"version":1}
+  {"allowed":1,"assignment":null,"brief":"## derisk_research ...","role":"skeptic"}
+
+## at review_agents, in a run whose harness names a spawner and a deadline
+$ state next
+SPAWN house-rules-reviewer --reviewer house-rules by spawn_agents
+SPAWN blockers-reviewer --reviewer blockers by spawn_agents
+SPAWN requirement-reviewer --reviewer G1 by spawn_agents
+$ state next --json
+{"deadline":"2026-11-13T03:00:00Z","spawning":"spawner","strict":true,"version":1}
+  {"assignment":{"id":"house-rules","kind":"reviewer"},"brief":"Reviewer: house-rules ...","role":"house-rules-reviewer"}
+  {"assignment":{"id":"blockers","kind":"reviewer"},"brief":"Reviewer: blockers ...","role":"blockers-reviewer"}
+  {"assignment":{"id":"G1","kind":"reviewer"},"brief":"Reviewer: G1 ...","role":"requirement-reviewer"}
+
+## at review_agents, in a run whose harness names neither
+$ state next
+SPAWN house-rules-reviewer --reviewer house-rules background: no
+SPAWN blockers-reviewer --reviewer blockers background: no
+SPAWN requirement-reviewer --reviewer G1 background: no
+$ state next --json
+{"deadline":null,"spawning":"lead","strict":true,"version":1}
+  {"assignment":{"id":"house-rules","kind":"reviewer"},"brief":"Reviewer: house-rules ...","role":"house-rules-reviewer"}
+  {"assignment":{"id":"blockers","kind":"reviewer"},"brief":"Reviewer: blockers ...","role":"blockers-reviewer"}
+  {"assignment":{"id":"G1","kind":"reviewer"},"brief":"Reviewer: G1 ...","role":"requirement-reviewer"}
+

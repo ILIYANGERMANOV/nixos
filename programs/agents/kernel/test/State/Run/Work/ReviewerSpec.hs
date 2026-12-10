@@ -362,6 +362,20 @@ spec = describe "State.Run.Work.Reviewer" $ do
             cover 10 "past 24 slots" (count > 24)
             assert (inFlight <= max 24 (length sentTo))
 
+        it "law: a slot sent a worker is sendable no more while it runs" . hedgehog $ do
+            fuel <- forAll Gen.enumBounded
+            count <- forAll (Gen.integral (Range.constant 1 40))
+            let work = planted (groupsTo count)
+                listed = map placedSlot (Reviewer.sendable fuel work)
+                started =
+                    foldl
+                        (\now slot -> fromRight now (Work.sent Reviewer.kind fuel slot (Revision 1) now))
+                        work
+                        listed
+            assert (not (null listed))
+            assert
+                (all ((`notElem` listed) . placedSlot) (Reviewer.sendable fuel started))
+
         it "seeds only the lanes the plan lacks" $
             Reviewer.planting
                 wholeOnly

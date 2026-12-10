@@ -20,6 +20,8 @@ module State.Protocol.Advice (
     Awaited (..),
     Prs (..),
     Assignment (..),
+    assignmentKind,
+    assignmentId,
     End (..),
     explained,
     due,
@@ -31,7 +33,10 @@ module State.Protocol.Advice (
     unreadyDropped,
     drained,
     handedOn,
+    SpawnerTool (..),
     deliver,
+    AdvisedSpawn (..),
+    spawnsOf,
     copiedAsWritten,
     Expected (..),
     expected,
@@ -39,6 +44,7 @@ module State.Protocol.Advice (
     reopenRetry,
     deliverMore,
     handsBack,
+    handsBackOn,
     atWorkName,
     workerHandback,
     resumeFresh,
@@ -282,7 +288,12 @@ import State.Run.Fold (
     usedUp,
  )
 import State.Run.Id (seamsShard, shardIdText, sliceIdText)
-import State.Run.Strictness (Strictness (..), strictness)
+import State.Run.Strictness (
+    Spawning (..),
+    Strictness (..),
+    spawning,
+    strictness,
+ )
 import State.Run.Work (ChildRun (..), Work (..))
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer (ReviewerWork)
@@ -1796,7 +1807,7 @@ delivered line, so 'advise' stays principal-blind. Names the oldest worker.
 heldBy :: Start -> [Worker] -> Advice -> Advice
 heldBy start workers advice = case workers of
     worker : _
-        | handsBack (deliver start advice.action) ->
+        | handsBackOn start advice.action ->
             advice
                 { action = AwaitWorker worker
                 , more = []
@@ -2004,6 +2015,13 @@ drained end handing owing workers fans advice =
 outcomeWords :: OutcomeName -> Text
 outcomeWords (OutcomeName outcome) = Text.replace "_" " " outcome
 
+-- | What a spawn takes, as its flag names it: @task@, @slice@ or @reviewer@.
+assignmentKind :: Assignment -> Text
+assignmentKind = \case
+    ForTask _ -> "task"
+    ForSlice _ -> "slice"
+    ForReviewer _ -> "reviewer"
+
 -- | The id of the task, slice or reviewer a spawn takes.
 assignmentId :: Assignment -> Text
 assignmentId = \case
@@ -2054,17 +2072,28 @@ workerName worker = case worker.node of
     OnReviewer slot -> "for reviewer " <> slotText slot
     OnNoNode -> "(spawned at event " <> tshow worker.spawnedAt <> ")"
 
-{- | The advice as its first line, for this principal and interface: the only
-place either is read.
+{- | The tool a harness's spawner runs as, by the name @STATE_SPAWNER@ gives
+it: the kernel names no harness, so it prints the name it is told.
 -}
-deliver :: Start -> Action -> Text
-deliver start = \case
+newtype SpawnerTool = SpawnerTool Text
+    deriving stock (Eq, Show)
+
+{- | The advice as its first line, for this principal and interface: the only
+place either is read. A spawn the spawner starts ('SpawnerSpawns') names the
+spawner's tool, given when the harness names it, in place of how it runs.
+-}
+deliver :: Maybe SpawnerTool -> Start -> Action -> Text
+deliver tool start = \case
     Spawn (AgentRole role) task ->
         "SPAWN "
             <> role
             <> foldMap assignmentArg task
-            <> " background: "
-            <> if has Event.Background && inBackground task then "yes" else "no"
+            <> case spawning start of
+                LeadSpawns ->
+                    " background: "
+                        <> if has Event.Background && inBackground task then "yes" else "no"
+                SpawnerSpawns ->
+                    " by " <> maybe "your spawner tool" (\(SpawnerTool name) -> name) tool
     Ask kind what -> "ASK " <> kindName kind <> " " <> what
     Triage question RulesOrForwards ->
         ruleLine question
@@ -2141,12 +2170,7 @@ deliver start = \case
   where
     above = upTo (Ask.deliver start.principal)
     has op = Set.member op start.interface
-    assignmentArg assignment = " --" <> assignmentFlag <> " " <> assignmentId assignment
-      where
-        assignmentFlag = case assignment of
-            ForTask _ -> "task"
-            ForSlice _ -> "slice"
-            ForReviewer _ -> "reviewer"
+    assignmentArg assignment = " --" <> assignmentKind assignment <> " " <> assignmentId assignment
     -- A run that cannot be woken hands the wait up to the run above (#360's AWAIT).
     awaiting awaited
         | has Event.Await =
@@ -2304,12 +2328,28 @@ reopenRetry :: TaskId -> Text
 reopenRetry task = "state retry " <> taskIdText task <> " --reopen --why " <> slotName WhySlot
 
 {- | The unindented lines after the advice's first: each other action it
-takes at once, none when the first hands the run back, which ends its turn.
+takes at once ('takenAtOnce').
 -}
-deliverMore :: Start -> Advice -> [Text]
-deliverMore start advice
-    | handsBack (deliver start advice.action) = []
-    | otherwise = map (deliver start) advice.more
+deliverMore :: Maybe SpawnerTool -> Start -> Advice -> [Text]
+deliverMore tool start = map (deliver tool start) . drop 1 . takenAtOnce start
+
+-- | A spawn the advice takes now: its role, and the task, slice or reviewer it takes, if any.
+data AdvisedSpawn = AdvisedSpawn {role :: AgentRole, assignment :: Maybe Assignment}
+    deriving stock (Eq, Show)
+
+{- | Each spawn the advice takes now, as 'deliver' prints its lines: the one
+list @state next@'s SPAWN lines and its ready list (@--json@) both show.
+-}
+spawnsOf :: Start -> Advice -> [AdvisedSpawn]
+spawnsOf start advice = [AdvisedSpawn role task | Spawn role task <- takenAtOnce start advice]
+
+{- | The advice's action, then each other it takes at once: none when the
+first hands the run back, which ends its turn.
+-}
+takenAtOnce :: Start -> Advice -> [Action]
+takenAtOnce start advice
+    | handsBackOn start advice.action = [advice.action]
+    | otherwise = advice.action : advice.more
 
 -- | The user's own line, or the hand-back carrying it to a parent run or the caller.
 upTo :: Above -> Text -> Text -> Text
@@ -2325,6 +2365,12 @@ byAbove above user handback = case above of
 -- | A delivered line that hands the run back to its parent.
 handsBack :: Text -> Bool
 handsBack = ("HANDBACK " `Text.isPrefixOf`)
+
+{- | Whether this principal's line for the action hands the run back
+('handsBack'): never a spawn, so the spawner's name never turns it.
+-}
+handsBackOn :: Start -> Action -> Bool
+handsBackOn start = handsBack . deliver Nothing start
 
 -- | What @state next@ prints for a step: an agent step's lead part, then the task.
 promptOf :: Row -> Text

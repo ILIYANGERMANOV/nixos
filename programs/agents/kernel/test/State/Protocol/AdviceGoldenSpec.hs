@@ -157,7 +157,7 @@ spec = describe "the advice at every state" $ do
         $ [ (action, problem)
           | action <- arms
           , from <- [userLead, childLead]
-          , problem <- firstLineProblems from action (deliver from action)
+          , problem <- firstLineProblems from action (deliver Nothing from action)
           ]
             `shouldBe` []
     it
@@ -380,7 +380,7 @@ armLines steps action =
         ( ("== " <> name <> ", " <> lead <> " lead, " <> whoName who)
             : flowLines who
                 <> ["at: " <> stateNameText state | Just state <- [seedAt]]
-                <> (deliver from action : expectLines (toList (expected steps from action)))
+                <> (deliver Nothing from action : expectLines (toList (expected steps from action)))
         )
     | (lead, from) <- [("user", userLead), ("child", childLead)]
     ]
@@ -483,7 +483,7 @@ probeLines steps (name, notice, action) =
         "\n"
         ( ("== " <> name <> ", user lead, " <> whoName who)
             : flowLines who
-                <> ( Text.stripEnd notice <> " " <> deliver userLead action
+                <> ( Text.stripEnd notice <> " " <> deliver Nothing userLead action
                         : expectLines (toList (expected steps userLead action))
                    )
         )

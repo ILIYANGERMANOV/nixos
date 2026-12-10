@@ -19,8 +19,8 @@ events it records, its refusals and its unsynced PR notes.
 printed :: RunState -> Advice -> Text
 printed run advice =
     Text.unlines
-        ( deliver run.start advice.action
-            : deliverMore run.start advice
+        ( deliver Nothing run.start advice.action
+            : deliverMore Nothing run.start advice
                 <> [ "  " <> line
                    | line <- explained run.start advice <> advice.facts <> skippable run
                    ]

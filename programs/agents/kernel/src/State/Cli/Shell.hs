@@ -115,6 +115,7 @@ import State.Cli.Command (
     Failure (..),
     InitArgs (..),
     Location (..),
+    NextFormat (..),
     Origin (..),
     Raise (..),
     Retrying (..),
@@ -196,6 +197,7 @@ import State.Protocol.Advice (
     Facts (..),
     PrRef (BranchPr),
     PullRequest (..),
+    SpawnerTool (..),
     advise,
     changedLinesOf,
     deliver,
@@ -204,6 +206,7 @@ import State.Protocol.Advice (
     due,
     explained,
     handsBack,
+    handsBackOn,
     nothingRead,
     ownAsk,
     prRef,
@@ -303,6 +306,7 @@ import State.Protocol.Hook (
     wants,
  )
 import State.Protocol.Hook qualified as Hook
+import State.Protocol.Ready qualified as Ready
 import State.Protocol.Record (
     Option (..),
     Recording (..),
@@ -448,7 +452,7 @@ import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task qualified as Task
-import State.Show (tshow)
+import State.Show (jsonText, tshow)
 import State.Step.Artifact (
     PlanCall (ChildConfirms, ParentDecided),
     PrAddress (..),
@@ -805,10 +809,14 @@ the tool's name, which only the harness knows, is read where it is
 printed.
 -}
 spawnerOffered :: (Environment :> es) => Eff es (Set Ask.Op)
-spawnerOffered =
+spawnerOffered = maybe Set.empty (const (Set.singleton Ask.Spawner)) <$> spawnerTool
+
+-- | The spawner tool @STATE_SPAWNER@ names: none when unset or empty.
+spawnerTool :: (Environment :> es) => Eff es (Maybe SpawnerTool)
+spawnerTool =
     lookupEnv "STATE_SPAWNER" <&> \case
-        Just (_ : _) -> Set.singleton Ask.Spawner
-        _ -> Set.empty
+        Just name@(_ : _) -> Just (SpawnerTool (Text.pack name))
+        _ -> Nothing
 
 -- | The launcher @AGENT_RELAY@ names, which starts a successor session: none when unset or empty.
 relayLauncher :: (Shell es) => Eff es (Maybe Text)
@@ -1469,7 +1477,7 @@ ledRun slot = do
 
 -- | Whether the run's @state next@ hands it back now, read with no GitHub facts: what it delivers ('handsBack').
 handsBackNow :: Steps -> Stamp -> Loaded -> Bool
-handsBackNow steps stamp run = handsBack (deliver settled.state.start advice.action)
+handsBackNow steps stamp run = handsBackOn settled.state.start advice.action
   where
     (_, settled, _, advice) = settledAdvice steps nothingRead stamp run
 
@@ -1665,6 +1673,7 @@ runAnswer steps call found want = case want of
     ResumeRun opened -> do
         -- Read before the lock, as @state next@ does: GitHub may take its whole timeout.
         (facts, told) <- readFacts
+        tool <- spawnerTool
         onHook facts.pr $ \stamp run -> case commit
             stamp
             run
@@ -1678,7 +1687,7 @@ runAnswer steps call found want = case want of
                     (explainIn run.g run.state refusal)
                 )
             Right (restart, after) ->
-                let (new, _, out) = adviceOf steps facts told Nothing stamp after
+                let (new, _, out) = adviceOf steps facts told Nothing tool stamp after
                  in ( map (.envelope) restart <> new
                     , recordedLines restart
                         <> showRun steps after.g after.state (keptLines after)
@@ -1687,6 +1696,7 @@ runAnswer steps call found want = case want of
     SpawnRole spawned spawn -> do
         parent <- callerSpan call
         (facts, told) <- readFacts
+        tool <- spawnerTool
         let spawnLogged stamp run =
                 -- At a fork, or a choice with one pick into it, the spawn of its worker opens a child; elsewhere it records nothing.
                 let opening =
@@ -1715,7 +1725,7 @@ runAnswer steps call found want = case want of
                         (Nothing, Nothing, Left refusal) -> spanAlone refusal
                         (Nothing, Nothing, Right (written, after)) ->
                             let opened = take (length opening) written
-                                (new, action, out) = adviceOf steps facts told Nothing stamp after
+                                (new, action, out) = adviceOf steps facts told Nothing tool stamp after
                                 warning = case (action, spawned) of
                                     (Advice.Spawn advised _, Just role) -> offAdvice steps after.state.at advised role
                                     _ -> Nothing
@@ -2071,10 +2081,11 @@ execute steps = \case
     ReportReview pr format -> reportReview pr format
     Sql statement -> saying $ Bifunctor.first sqlRefused <$> Log.sql statement
     Resume run k -> saying $ resumePacket run k
-    Next -> saying $ do
+    Next format -> saying $ do
         -- Read before the lock: GitHub may take its whole timeout.
         (facts, told) <- readFacts
         top <- either (const Nothing) Just <$> Git.toplevel
+        tool <- spawnerTool
         -- Next reads no registered file: what it decides comes from the fold.
         gatheredHere >>= \case
             Left failure -> pure (Left failure)
@@ -2086,11 +2097,17 @@ execute steps = \case
                             Just failure -> (eventsOnly [], Left failure)
                             Nothing -> case commit stamp run (map (Cli,) (stillAtGather run.state gathered)) of
                                 Left refusal -> (eventsOnly [], Left (explainIn run.g run.state refusal))
-                                Right (written, after) ->
-                                    let (new, _, out) = adviceOf steps facts told top stamp after
-                                     in ( eventsOnly (map (.envelope) written <> new)
-                                        , Right (printed (recordedLines written) <> out)
-                                        )
+                                Right (written, after) -> case format of
+                                    NextLines ->
+                                        let (new, _, out) = adviceOf steps facts told top tool stamp after
+                                         in ( eventsOnly (map (.envelope) written <> new)
+                                            , Right (printed (recordedLines written) <> out)
+                                            )
+                                    ReadyList ->
+                                        let (new, ready) = readyOf steps facts stamp after
+                                         in ( eventsOnly (map (.envelope) written <> new)
+                                            , printed . (<> "\n") . jsonText <$> ready
+                                            )
                         )
     HandbackOf role child worked -> saying $ do
         input <- stdinText "the hand-back"
@@ -2988,7 +3005,7 @@ handedOverAdvice ::
     RunId -> Start -> Relay.Ending -> Event.HandoverReason -> Text
 handedOverAdvice run start ending' = \case
     Event.Context -> case ending' of
-        Relay.Launches _ -> deliver start (Advice.handedOn ending') <> "\n"
+        Relay.Launches _ -> deliver Nothing start (Advice.handedOn ending') <> "\n"
         Relay.UserResumes _ -> nextLine
         Relay.EndsByHand -> nextLine
     Event.User -> resumeLine
@@ -3323,6 +3340,7 @@ tasks = do
                         <> at
                         <> "\n  "
                         <> deliver
+                            Nothing
                             start
                             ( Advice.resumeFresh
                                 child.run
@@ -3803,7 +3821,7 @@ planOf steps worktreeHead file atHead unstoredEvidence reviewing judged g state 
                         askedLine question
                             <> delivered
                                 after
-                                (deliver after.start (Triage question (Fold.triaging after asking)))
+                                (deliver Nothing after.start (Triage question (Fold.triaging after asking)))
                     )
                 )
     RecordUnknown name -> Left (Told (unknownEvent g state name))
@@ -3824,7 +3842,7 @@ planOf steps worktreeHead file atHead unstoredEvidence reviewing judged g state 
                         \after _ ->
                             printed ("forwarded " <> qidText qid <> "\n")
                                 <> mconcat
-                                    [ delivered after (deliver after.start (AwaitAnswer p.asking.question))
+                                    [ delivered after (deliver Nothing after.start (AwaitAnswer p.asking.question))
                                     | p <- after.pending
                                     , p.asking.question.qid == qid
                                     ]
@@ -3851,7 +3869,7 @@ planOf steps worktreeHead file atHead unstoredEvidence reviewing judged g state 
                 [Event.Stopped stop]
                 ( \after _ ->
                     printed "stopped\n"
-                        <> delivered after (deliver after.start (Advice.Stopped stop))
+                        <> delivered after (deliver Nothing after.start (Advice.Stopped stop))
                 )
             )
     ShowRun -> Right (Plan [] (\_ _ -> printed (showRun steps g state kept)))
@@ -4403,18 +4421,19 @@ adviceOf ::
     Facts ->
     [Text] ->
     Maybe FilePath ->
+    Maybe SpawnerTool ->
     Stamp ->
     Loaded ->
     ([Envelope], Action, Output)
-adviceOf steps facts told top stamp run = (map (.envelope) new, advice.action, out)
+adviceOf steps facts told top tool stamp run = (map (.envelope) new, advice.action, out)
   where
     (new, settled, unsynced, advice) = settledAdvice steps facts stamp run
     out =
         printed (recordedLines new)
-            <> delivered settled.state (deliver settled.state.start advice.action)
+            <> delivered settled.state (deliver tool settled.state.start advice.action)
             <> printed
                 ( parentRuns top settled.state.start advice
-                    <> foldMap (<> "\n") (deliverMore settled.state.start advice)
+                    <> foldMap (<> "\n") (deliverMore tool settled.state.start advice)
                     <> foldMap (foldMap (<> "\n") . noteLines) settled.state.refused
                     <> Text.concat
                         [ "  " <> line <> "\n"
@@ -4432,6 +4451,43 @@ adviceOf steps facts told top stamp run = (map (.envelope) new, advice.action, o
                             else "\n" <> deliverPrompt settled.state.start advice <> "\n"
                        )
                 )
+
+{- | What @state next --json@ records and prints: what 'adviceOf' records,
+then the ready list of the same advice ('Ready.readyJson'), each spawn with
+the brief @state brief@ prints for it.
+-}
+readyOf ::
+    Steps -> Facts -> Stamp -> Loaded -> ([Envelope], Either Failure Aeson.Value)
+readyOf steps facts stamp run =
+    ( map (.envelope) new
+    , Ready.readyJson start (NonEmpty.head settled.logged).ts
+        <$> traverse
+            briefed
+            (Ready.listed settled.g kept settled.state start advice)
+    )
+  where
+    (new, settled, _, advice) = settledAdvice steps facts stamp run
+    start = settled.state.start
+    kept = keptLines settled
+    briefed listed =
+        let (role, part) = case listed of
+                Ready.OnAssignment r assignment -> (r, assignmentPart assignment)
+                Ready.OfStep r _ -> (r, Whole Nothing)
+         in either
+                (Left . unbriefed role)
+                (Right . (listed,))
+                (briefPart steps settled.g settled.state (worktreeOf start kept) role part)
+    assignmentPart = \case
+        Advice.ForTask task -> Whole (Just task)
+        Advice.ForSlice slice -> OfSlice slice
+        Advice.ForReviewer slot -> OfReviewer slot
+    -- A spawn the kernel lists is one it briefs: a refusal here is the kernel's fault.
+    unbriefed role refusal =
+        Failure
+            Outage
+            ("the ready list's " <> roleText role)
+            ("the kernel lists a spawn it cannot brief: " <> tshow refusal)
+            (pure "state next")
 
 {- | The stall report of a live run as it was loaded, before this command
 wrote: one line per run, open span or running child run quiet past
