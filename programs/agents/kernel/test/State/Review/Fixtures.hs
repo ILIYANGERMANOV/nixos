@@ -10,8 +10,12 @@ module State.Review.Fixtures (
     text,
     findingAt,
     known,
+    reviewFacts,
 ) where
 
+import Data.Aeson (Value)
+import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Numeric.Natural (Natural)
@@ -33,6 +37,7 @@ import State.Review.Finding (
     parsePath,
     roundFrom,
  )
+import State.Review.Report (Format (Json), ReviewReport, printed)
 import State.Step.Artifact (NonBlank, knownNonBlank)
 
 path :: Text -> Path
@@ -74,3 +79,15 @@ findingAt fid location severity =
 
 known :: Maybe a -> a
 known = fromMaybe (error "a test's literal parses")
+
+-- | The verdict, shortfalls and coverage the report's JSON states.
+reviewFacts :: ReviewReport -> Maybe Value
+reviewFacts report = do
+    Aeson.Object json <- Aeson.decodeStrictText (printed Json report)
+    pure
+        ( Aeson.Object
+            ( KeyMap.filterWithKey
+                (\key _ -> key `elem` ["verdict", "shortfalls", "coverage"])
+                json
+            )
+        )

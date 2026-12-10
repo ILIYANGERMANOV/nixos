@@ -48,6 +48,7 @@ import State.Review.Finding (
     findingNoText,
     findingNosPast,
     lineFrom,
+    locationPath,
     locationText,
     parseFindingNo,
     parsePath,
@@ -342,11 +343,6 @@ severityAfterPlace written =
         , ("info", Nit)
         , ("none", Nit)
         ]
-
-locationPath :: Location -> Path
-locationPath = \case
-    InFile file -> file
-    AtLines file _ -> file
 
 {- | A path a reviewer meant as one: it holds a @/@ or a @.@ before its last
 character, or names a diff or Coverage file, such as @Justfile@. A word

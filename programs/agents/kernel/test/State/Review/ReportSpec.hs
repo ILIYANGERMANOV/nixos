@@ -25,7 +25,14 @@ import State.Review.Finding (
     spanning,
  )
 import State.Review.FindingGen (genSeverity, genShortfall)
-import State.Review.Fixtures (findingAt, known, line, path, round')
+import State.Review.Fixtures (
+    findingAt,
+    known,
+    line,
+    path,
+    reviewFacts,
+    round',
+ )
 import State.Review.Render (Hunk (..), Placement (..), ReviewView (..))
 import State.Review.Report (
     BaselineState (..),
@@ -128,7 +135,7 @@ spec = describe "State.Review.Report" $ do
     describe "the verdict" $ do
         it
             "states each shortfall by its kind, a slot's with its reviewer, and the coverage once"
-            $ reviewFacts
+            $ viewFacts
                 ( (finished [])
                     { filesRead = Coverage {read = 1, total = 4}
                     , shortfalls =
@@ -162,7 +169,7 @@ spec = describe "State.Review.Report" $ do
                 cover 10 "short" (not (null shortfalls'))
                 cover 10 "judged" (null shortfalls')
                 let facts =
-                        reviewFacts
+                        viewFacts
                             (finished [findingAt "2.blockers.1" inHunk s | s <- kept])
                                 { shortfalls = shortfalls'
                                 }
@@ -176,27 +183,15 @@ spec = describe "State.Review.Report" $ do
                     === Just (not (null shortfalls'), length shortfalls')
   where
     -- The verdict, shortfalls and coverage the report's JSON states of this view.
-    reviewFacts view =
-        ( \case
-            Aeson.Object o ->
-                Aeson.Object
-                    ( KeyMap.filterWithKey
-                        (\key _ -> key `elem` ["verdict", "shortfalls", "coverage"])
-                        o
-                    )
-            other -> other
-        )
-            <$> Aeson.decodeStrictText
-                ( printed
-                    Json
-                    ReviewReport
-                        { run = known (parseRunId "00010203")
-                        , pr = Url "https://github.com/o/r/pull/1"
-                        , headSha = Nothing
-                        , round = round' 2
-                        , outcome = Finished hunks view
-                        }
-                )
+    viewFacts view =
+        reviewFacts
+            ReviewReport
+                { run = known (parseRunId "00010203")
+                , pr = Url "https://github.com/o/r/pull/1"
+                , headSha = Nothing
+                , round = round' 2
+                , outcome = Finished hunks view
+                }
     hunks = Map.fromList [(path "src/a.ts", [Hunk {start = 3, count = 2}])]
     wideHunks =
         Map.fromList
