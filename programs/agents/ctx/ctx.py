@@ -534,14 +534,19 @@ def sources(repo: Path, target: Range, names: list[bytes], noise: NoiseGlobs) ->
 
 
 def added(repo: Path, target: Range) -> set[bytes]:
-    """The paths the range adds. A delta's are those added since prev: one
-    the PR added in an earlier round was added in that round's diff."""
+    """The paths the from commit lacks. A file renamed or copied into a path
+    counts, so a PR cannot hide new code by moving it under vendor/. A
+    delta's are those absent at prev: one the PR added in an earlier round
+    was added in that round's diff.
+
+    `--no-renames` makes every new path an A row, whatever `-M` or the
+    user's config would pair it with."""
     return set(
         nul_split(
             git(
                 repo,
                 "diff",
-                *DIFF_FLAGS,
+                "--no-renames",
                 "--name-only",
                 "-z",
                 "--diff-filter=A",

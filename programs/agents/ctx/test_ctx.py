@@ -753,6 +753,21 @@ def test_default_filters_skip_a_file_the_pr_adds_but_the_base_gitattributes_do_n
     ]
 
 
+def test_default_filters_skip_a_file_the_pr_moves_into_a_vendored_path(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    body = "".join(f"line {i}\n" for i in range(20))
+    topic(repo, {"app.py": body, "vendor/old.py": "x\n"}, {"c": "c\n"})
+    _ = git(repo, "mv", "app.py", "vendor/app.py")
+    _ = commit(
+        repo,
+        {"vendor/app.py": body + "evil()\n", "vendor/old.py": "edit\n"},
+        "move",
+    )
+
+    assert source(repo, tmp_path, capsys, "vendored") == ["vendor/old.py"]
+
+
 def test_review_noise_globs_mark_noise_and_a_dir_means_the_files_under_it(
     repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
