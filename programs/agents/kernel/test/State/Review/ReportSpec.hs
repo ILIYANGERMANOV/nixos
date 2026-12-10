@@ -43,6 +43,7 @@ import State.Review.Fixtures (
     known,
     line,
     path,
+    prUrl,
     reviewFacts,
     rid,
     round',
@@ -86,7 +87,6 @@ import State.Run.Event (
 import State.Run.EventGen (logOf)
 import State.Run.Id (SpanId (..), parseRunId)
 import State.Show (jsonText, tshow)
-import State.Step.Artifact (Url (..))
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
 import Test.Hspec.Hedgehog (hedgehog)
 
@@ -341,7 +341,7 @@ spec = describe "State.Review.Report" $ do
                         Json
                         ReviewReport
                             { run = known (parseRunId "00010203")
-                            , pr = Url "https://github.com/o/r/pull/1"
+                            , pr = prUrl
                             , headSha = Nothing
                             , round = round' 2
                             , outcome =
@@ -464,7 +464,7 @@ spec = describe "State.Review.Report" $ do
     reportOf view =
         ReviewReport
             { run = known (parseRunId "00010203")
-            , pr = Url "https://github.com/o/r/pull/1"
+            , pr = prUrl
             , headSha = Nothing
             , round = round' 2
             , outcome = Finished hunks view
@@ -480,7 +480,7 @@ spec = describe "State.Review.Report" $ do
     finished findings =
         ReviewView
             { round = round' 2
-            , pr = Url "https://github.com/o/r/pull/1"
+            , pr = prUrl
             , fuel = Balanced
             , ran = bareRun
             , assessment = Nothing

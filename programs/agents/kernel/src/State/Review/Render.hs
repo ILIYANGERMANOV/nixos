@@ -37,7 +37,7 @@ import Data.Bifunctor (first)
 import Data.ByteString qualified as ByteString
 import Data.Char (isAscii, isPunctuation, isSpace, isSymbol, toLower)
 import Data.Foldable (toList)
-import Data.List (find, isPrefixOf, sortOn)
+import Data.List (find, isPrefixOf, partition, sortOn)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -296,16 +296,14 @@ summaryParts view =
            ]
   where
     verdict = verdictOf view
-    (nitsKept, findingsKept) = partitionNits (sortOn keptOrder (keptFindings view))
+    (nitsKept, findingsKept) =
+        partition ((== Nit) . (.severity)) (sortOn keptOrder (keptFindings view))
     findings' = map (bullet view.pr view.round) findingsKept
     nits = map (bullet view.pr view.round) nitsKept
     (shown, more) = splitAt visibleBullets findings'
     unread = unreadFiles view
     discards = discarded view
     titled title items = title <> " (" <> tshow (length items) <> ")"
-
-partitionNits :: [Kept] -> ([Kept], [Kept])
-partitionNits kept = ([k | k <- kept, k.severity == Nit], [k | k <- kept, k.severity /= Nit])
 
 {- | What the kept findings and the requirement verdicts say about merging,
 or none while the review falls short ('verdictFrom').
@@ -408,9 +406,7 @@ shortfallText kind n = case kind of
     Diffless -> "No diff was gathered, so no changed file was read."
     TooFewRead coverage ->
         "Read "
-            <> tshow coverage.read
-            <> " of "
-            <> counted (fromIntegral coverage.total) "file" "files"
+            <> readOf coverage
             <> " to review: a verdict needs "
             <> tshow coveragePercent
             <> "%."
@@ -422,12 +418,15 @@ countsLine findings' nits coverage =
         " · "
         ( ["**" <> counted findings' "finding" "findings" <> "**"]
             <> [counted nits "nit" "nits" | nits > 0]
-            <> [ "read "
-                    <> tshow coverage.read
-                    <> " of "
-                    <> counted (fromIntegral coverage.total) "file" "files"
-               ]
+            <> ["read " <> readOf coverage]
         )
+
+-- | @47 of 50 files@.
+readOf :: Coverage -> Text
+readOf coverage =
+    tshow coverage.read
+        <> " of "
+        <> counted (fromIntegral coverage.total) "file" "files"
 
 {- | A summary bullet: its header, its title linking into the diff, then its
 location and marker, each on a line of its own in the list item, so a
@@ -735,11 +734,14 @@ dropLast parts = fmap reverse <$> go (reverse parts)
 -}
 collapsed :: Text -> [Text] -> Text
 collapsed title body =
-    "<details><summary>"
-        <> title
-        <> "</summary>\n\n"
+    detailsOpening title
+        <> "\n\n"
         <> Text.intercalate "\n\n" body
         <> "\n\n</details>"
+
+-- | The line a collapsed block opens with, its title shown.
+detailsOpening :: Text -> Text
+detailsOpening title = "<details><summary>" <> title <> "</summary>"
 
 -- * The finding header
 
@@ -867,7 +869,7 @@ parseInline :: Text -> Maybe (Finding FindingId, Round)
 parseInline body = case Text.splitOn "\n\n" (Text.strip body) of
     [heading, bold, impact, fix', markers] -> readBack heading bold impact fix' Nothing markers
     [heading, bold, impact, fix', opened, more, closed, markers]
-        | opened == "<details><summary>" <> whyTitle <> "</summary>"
+        | opened == detailsOpening whyTitle
             && closed == "</details>" ->
             readBack heading bold impact fix' (Just more) markers
     _ -> Nothing
@@ -1080,20 +1082,17 @@ unmentions = Text.replace "@&#8203;" "@"
 
 -- | No @<!--@, @-->@, @<details@ nor @</details@ left in the text.
 html :: Text -> Text
-html = Text.replace "-->" "--&gt;" . openers
-  where
-    openers text = case Text.splitOn "<" text of
-        start : rest ->
-            start <> foldMap (\part -> (if opens part then "&lt;" else "<") <> part) rest
-        [] -> text
+html = Text.replace "-->" "--&gt;" . openers "<" "&lt;"
 
 unhtml :: Text -> Text
-unhtml = openers . Text.replace "--&gt;" "-->"
-  where
-    openers text = case Text.splitOn "&lt;" text of
-        start : rest ->
-            start <> foldMap (\part -> (if opens part then "<" else "&lt;") <> part) rest
-        [] -> text
+unhtml = openers "&lt;" "<" . Text.replace "--&gt;" "-->"
+
+-- | Each @from@ before text that 'opens' a comment or a collapsed block, as @to@.
+openers :: Text -> Text -> Text -> Text
+openers from to text = case Text.splitOn from text of
+    start : rest ->
+        start <> foldMap (\part -> (if opens part then to else from) <> part) rest
+    [] -> text
 
 -- | Whether a line starting with the text opens a code fence or an HTML block.
 startsBlock :: Text -> Bool

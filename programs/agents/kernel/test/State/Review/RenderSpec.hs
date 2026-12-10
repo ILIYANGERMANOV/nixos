@@ -271,10 +271,10 @@ spec = describe "State.Review.Render" $ do
         it "never reads Mergeable while the review falls short" $ hedgehog $ do
             (current, hunks, findings) <- forAll genReview
             missed <-
-                forAll ((:|) <$> genShortfall <*> Gen.list (Range.linear 0 3) genShortfall)
+                forAll ((:) <$> genShortfall <*> Gen.list (Range.linear 0 3) genShortfall)
             let summary =
                     markdownText
-                        (render hunks (viewWith current findings) {shortfalls = toList' missed}).summary
+                        (render hunks (viewWith current findings) {shortfalls = missed}).summary
             assert (Text.isPrefixOf "## ❓ Review incomplete\n" summary)
             assert (not (Text.isInfixOf "Mergeable" summary))
 
@@ -597,7 +597,6 @@ spec = describe "State.Review.Render" $ do
             goldenReview "review/incomplete.md" limiterHunks incompleteView
   where
     goldenReview file hunks view = golden file (asFile (render hunks view))
-    toList' (a :| rest) = a : rest
 
 {- | The summary, then each inline comment after an HTML comment naming its
 place, as one file @vale-house@ lints.

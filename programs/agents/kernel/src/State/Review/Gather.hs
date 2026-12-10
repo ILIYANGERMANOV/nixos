@@ -518,8 +518,9 @@ fromPr reply =
                        ]
         }
   where
+    -- The comment's own location marker places it, not the line GitHub shows it on, which an outdated thread loses.
     threads =
-        [ (thread, marker, readInline first)
+        [ (thread, marker, fst <$> parseInline first)
         | thread <- reply.threads.nodes
         , Just (first, marker) <- [ourMarker thread]
         ]
@@ -545,10 +546,6 @@ ourMarker thread = case thread.comments.nodes of
         Nothing -> Nothing
     Comment {author = Login _} : _ -> Nothing
     [] -> Nothing
-
--- | The comment's own location marker places it, not the line GitHub shows it on, which an outdated thread loses.
-readInline :: Text -> Maybe (Finding FindingId)
-readInline body = fst <$> parseInline body
 
 -- | A bullet shows no why nor fix: the finding points at the summary that listed it.
 summaryFinding :: PostedBullet -> Finding FindingId
