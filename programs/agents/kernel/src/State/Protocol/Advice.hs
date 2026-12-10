@@ -322,6 +322,7 @@ import State.Step.Artifact (
     Sha,
     VerdictKey (..),
     judgementText,
+    named,
     parseSha,
     shaText,
     verdictKeyText,
@@ -529,9 +530,7 @@ pullRequestOf = \case
                     <$> o .: "url"
                     <*> (Branch <$> o .: "baseRefName")
                     <*> (Branch <$> o .: "headRefName")
-            rawOid <- o .: "baseRefOid"
-            baseOid <-
-                maybe (fail ("not a commit sha: " <> Text.unpack rawOid)) pure (parseSha rawOid)
+            baseOid <- o .: "baseRefOid" >>= named "commit sha" parseSha
             isDraft <- o .: "isDraft"
             prState <- o .: "state"
             PullRequest draft baseOid <$> case (prState :: Text, isDraft) of
@@ -2197,9 +2196,9 @@ deliver tool start = \case
         above
             ("STOP " <> stopText stop <> " - the run is over: say why in one line")
             (stopLine stop)
-    Done end -> above ("DONE" <> named) (tokenWordText ReadyWord <> named)
+    Done end -> above ("DONE" <> refs) (tokenWordText ReadyWord <> refs)
       where
-        named = foldMap (" " <>) (endRefs end)
+        refs = foldMap (" " <>) (endRefs end)
   where
     above = upTo (Ask.deliver start.principal)
     has op = Set.member op start.interface

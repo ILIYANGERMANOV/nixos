@@ -98,6 +98,7 @@ import State.Step.Artifact (
     Repo (..),
     Sha,
     knownNonBlank,
+    named,
     parseRepo,
     parseSha,
     shaText,
@@ -376,14 +377,13 @@ parseGather value = do
             <$> repoNamed repo
             <*> pr .: "title"
             <*> bodyOf pr
-            <*> (pr .: "baseRefOid" >>= sha)
-            <*> (pr .: "headRefOid" >>= sha)
+            <*> (pr .: "baseRefOid" >>= named "commit sha" parseSha)
+            <*> (pr .: "headRefOid" >>= named "commit sha" parseSha)
             <*> commentsOf pr
             <*> for linked (\() -> pr .: "closingIssuesReferences" >>= page issue)
             <*> (pr .: "reviews" >>= page comment)
             <*> threadsOf pr
   where
-    sha raw = maybe (fail ("not a commit sha: " <> Text.unpack raw)) pure (parseSha raw)
     issue = withObject "issue" $ \o ->
         Issue
             <$> o .: "number"
@@ -392,9 +392,7 @@ parseGather value = do
             <*> o .: "url"
             <*> (o .: "repository" >>= repoNamed)
             <*> commentsOf o
-    repoNamed o = do
-        raw <- o .: "nameWithOwner"
-        maybe (fail ("not a repository: " <> Text.unpack raw)) pure (parseRepo raw)
+    repoNamed o = o .: "nameWithOwner" >>= named "repo" parseRepo
 
 commentsOf :: Object -> Parser (Page Comment)
 commentsOf o = oldestFirst <$> (o .: "comments" >>= page comment)

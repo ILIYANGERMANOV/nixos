@@ -224,14 +224,7 @@ spec = describe "State.Run.Work.Reviewer" $ do
             . hedgehog
             $ do
                 count <- forAll (Gen.int (Range.linear 0 9))
-                locked <-
-                    forAll
-                        ( Gen.filter
-                            (not . null)
-                            ( Gen.subsequence
-                                [HouseRules, Blockers Standard, Regressions, DataModel, Tests, Scream]
-                            )
-                        )
+                locked <- forAll genLocked
                 let named = [Slot.Planned (shardId ("s" <> tshow n)) | n <- [1 .. count]]
                     order = named <> [seams]
                     shards = case named of
@@ -343,14 +336,7 @@ spec = describe "State.Run.Work.Reviewer" $ do
             . hedgehog
             $ do
                 fuel <- forAll Gen.enumBounded
-                locked <-
-                    forAll
-                        ( Gen.filter
-                            (not . null)
-                            ( Gen.subsequence
-                                [HouseRules, Blockers Standard, Regressions, DataModel, Tests, Scream]
-                            )
-                        )
+                locked <- forAll genLocked
                 groups <- forAll (Gen.integral (Range.linear 0 4))
                 let groups' = [r n :| [] | n <- [1 .. groups]]
                     fit = Reviewer.shardsFit fuel locked groups'
@@ -898,6 +884,15 @@ slots =
     | shard <- [WholeDiff, api, seams]
     , reviewer <- [LaneId TestsLane, LaneId ScreamLane, GroupId 1, GroupId 2]
     ]
+
+-- | A review's locked reviewers: one or more, in the order the lanes run.
+genLocked :: Gen [LockedReviewer]
+genLocked =
+    Gen.filter
+        (not . null)
+        ( Gen.subsequence
+            [HouseRules, Blockers Standard, Regressions, DataModel, Tests, Scream]
+        )
 
 genSmallReviewer :: Gen Reviewer
 genSmallReviewer =

@@ -192,7 +192,8 @@ spec = describe "State.Cli.Shell gather" $ do
             modifyIORef' world (\w -> (onGitHub w) {pr = World.prOn "gone" IsReady})
             _ <- World.startedIn world ["--flow", "review", "--pr", World.prUrl]
             advice <- World.succeeded =<< World.state world ["next"]
-            filter (Text.isInfixOf "changed lines unknown") advice `shouldBe` []
+            map Text.strip (filter (Text.isInfixOf "changed lines") advice)
+                `shouldBe` ["changed lines: 0"]
     it
         "takes a run past gather in one write, with every source it reads and our earlier finding"
         $ do

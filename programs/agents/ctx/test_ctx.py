@@ -675,7 +675,11 @@ def test_filters_read_the_base_gitattributes_so_a_pr_cannot_hide_its_own_files(
 def test_a_delta_reads_filters_from_its_base_never_from_prev(
     repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    topic(repo, {".gitattributes": "flake.lock -linguist-generated\n"}, {"c": "c\n"})
+    topic(
+        repo,
+        {".gitattributes": "flake.lock -linguist-generated\n", "flake.lock": "a\n"},
+        {"c": "c\n"},
+    )
     prev = commit(repo, {".gitattributes": "src/** review-noise\n"}, "round 1")
     _ = commit(repo, {"src/evil.py": "x\n", "flake.lock": "x\n"}, "round 2")
 
@@ -693,28 +697,27 @@ def test_a_delta_reads_filters_from_its_base_never_from_prev(
 def test_default_filters_hold_lockfiles_and_vendored_code_never_files_that_run(
     repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    paths = [
+        "package-lock.json",
+        "web/yarn.lock",
+        "Cargo.lock",
+        "src/__snapshots__/a.test.ts.snap",
+        "web/node_modules/x/index.js",
+        "vendor/github.com/x/y.go",
+        "web/app.min.js",
+        "src/main.py",
+        "gradlew",
+        "gradle/wrapper/gradle-wrapper.jar",
+        "mvnw",
+        ".yarn/releases/yarn-4.0.0.cjs",
+        ".pnp.cjs",
+        ".secrets.baseline",
+    ]
     topic(
         repo,
-        {".gitattributes": "Cargo.lock -linguist-generated\n"},
-        dict.fromkeys(
-            [
-                "package-lock.json",
-                "web/yarn.lock",
-                "Cargo.lock",
-                "src/__snapshots__/a.test.ts.snap",
-                "web/node_modules/x/index.js",
-                "vendor/github.com/x/y.go",
-                "web/app.min.js",
-                "src/main.py",
-                "gradlew",
-                "gradle/wrapper/gradle-wrapper.jar",
-                "mvnw",
-                ".yarn/releases/yarn-4.0.0.cjs",
-                ".pnp.cjs",
-                ".secrets.baseline",
-            ],
-            "x\n",
-        ),
+        {".gitattributes": "Cargo.lock -linguist-generated\n"}
+        | dict.fromkeys(paths, "x\n"),
+        dict.fromkeys(paths, "edit\n"),
     )
 
     assert {
@@ -733,6 +736,21 @@ def test_default_filters_hold_lockfiles_and_vendored_code_never_files_that_run(
         ],
         "noise": [],
     }
+
+
+def test_default_filters_skip_a_file_the_pr_adds_but_the_base_gitattributes_do_not(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    topic(
+        repo,
+        {".gitattributes": "lib/** linguist-vendored\n", "src/vendor/old.py": "x\n"},
+        {"src/vendor/x.py": "x\n", "src/vendor/old.py": "edit\n", "lib/y.js": "y\n"},
+    )
+
+    assert source(repo, tmp_path, capsys, "vendored") == [
+        "lib/y.js",
+        "src/vendor/old.py",
+    ]
 
 
 def test_review_noise_globs_mark_noise_and_a_dir_means_the_files_under_it(

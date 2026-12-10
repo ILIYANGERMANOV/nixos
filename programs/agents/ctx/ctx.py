@@ -85,8 +85,9 @@ Folder files (ancestor: delta only)
     + f"         prints, an absolute path: <folder>/diff, with {READ_RANGE}\n"
     + """\
 Attrs    generated, vendored and noise read the merge-base's .gitattributes over
-         ctx's defaults (lockfiles, node_modules/, *.min.js, ...); a delta reads
-         merge-base(--base, head)'s, or the defaults alone without --base
+         ctx's defaults (lockfiles, node_modules/, *.min.js, ...), which skip
+         files the range adds; a delta reads merge-base(--base, head)'s, or the
+         defaults alone without --base
 Env      REVIEW_NOISE: more review-noise globs, one gitattributes pattern per
          line; a dir/ means the files under it
 Exit     0 ok (cached reruns too)  2 bad usage, ref or REVIEW_NOISE  1 git or disk failure
@@ -527,7 +528,28 @@ def sources(repo: Path, target: Range, names: list[bytes], noise: NoiseGlobs) ->
                     for path in rules(repo, target.head.tree, touched)
                 ),
                 "similar": similar(repo, from_commit(target), names),
-            } | filtered(repo, attributes_commit(target), names, noise)
+            } | filtered(
+                repo, attributes_commit(target), names, added(repo, target), noise
+            )
+
+
+def added(repo: Path, target: Range) -> set[bytes]:
+    """The paths the range adds. A delta's are those added since prev: one
+    the PR added in an earlier round was added in that round's diff."""
+    return set(
+        nul_split(
+            git(
+                repo,
+                "diff",
+                *DIFF_FLAGS,
+                "--name-only",
+                "-z",
+                "--diff-filter=A",
+                from_commit(target),
+                target.head.tree,
+            )
+        )
+    )
 
 
 # Instruction files in each directory: Claude Code's in the order it reads
@@ -875,22 +897,46 @@ def similar(repo: Path, start: str, names: list[bytes]) -> bytes:
 
 
 def filtered(
-    repo: Path, attributes_from: str, names: list[bytes], noise: NoiseGlobs
+    repo: Path,
+    attributes_from: str,
+    names: list[bytes],
+    added: set[bytes],
+    noise: NoiseGlobs,
 ) -> Files:
     """Per filter, the paths of `names` whose attribute is set or true.
 
     Read from `attributes_from`, a tree the reviewed work did not write, so a
     PR that edits `.gitattributes` cannot hide its own files. Its
     `.gitattributes` override the defaults and REVIEW_NOISE, which sit in
-    `core.attributesFile`, as on GitHub. Read through a temp index:
-    `check-attr --source` needs git 2.40, and ctx runs the session's git. A
-    path may land in more than one filter.
+    `core.attributesFile`, as on GitHub. The defaults skip the `added`
+    paths: a guess must never hide a file the PR adds, such as its own
+    `vendor/` code. The repo's `.gitattributes` and REVIEW_NOISE, its
+    owner's word, still filter them. A path may land in more than one filter.
     """
+    own = "".join(f"{glob} review-noise\n" for glob in noise.globs)
+    hits = set_attributes(
+        repo,
+        attributes_from,
+        [n for n in names if n not in added],
+        NOISE_DEFAULTS + own,
+    ) | set_attributes(repo, attributes_from, [n for n in names if n in added], own)
+    return {
+        file: b"".join(
+            path + b"\n" for path in names if (path, attribute.encode()) in hits
+        )
+        for file, attribute in FILTERS.items()
+    }
+
+
+def set_attributes(
+    repo: Path, attributes_from: str, names: list[bytes], defaults: str
+) -> set[tuple[bytes, bytes]]:
+    """The (path, attribute) pairs of FILTERS set or true on `names`, with
+    `defaults` as `core.attributesFile`. Read through a temp index:
+    `check-attr --source` needs git 2.40, and ctx runs the session's git."""
     with temp_index() as (index, env):
         attributes = index.parent / "attributes"
-        _ = attributes.write_text(
-            NOISE_DEFAULTS + "".join(f"{glob} review-noise\n" for glob in noise.globs)
-        )
+        _ = attributes.write_text(defaults)
         _ = git(repo, "read-tree", attributes_from, env=env)
         out = git(
             repo,
@@ -905,18 +951,12 @@ def filtered(
             input=b"".join(name + b"\0" for name in names),
         )
     fields = out.split(b"\0")
-    hits = {
+    return {
         (path, attribute)
         for path, attribute, value in zip(
             fields[0::3], fields[1::3], fields[2::3], strict=False
         )
         if value in {b"set", b"true"}
-    }
-    return {
-        file: b"".join(
-            path + b"\n" for path in names if (path, attribute.encode()) in hits
-        )
-        for file, attribute in FILTERS.items()
     }
 
 
@@ -927,7 +967,9 @@ def filtered(
 # in with `-linguist-generated` or `-linguist-vendored` in its .gitattributes,
 # as this repo does for flake.lock. Never a script or allowlist that runs or
 # vets what runs (gradlew, mvnw, gradle/wrapper, .yarn/releases, .pnp.*,
-# .secrets.baseline): no repo would think to opt one back in.
+# .secrets.baseline): no repo would think to opt one back in. They never apply
+# to a file the PR adds (see `filtered`): a large vendor import is the review
+# lead's to defer, with a reason.
 NOISE_DEFAULTS = """\
 package-lock.json linguist-generated
 npm-shrinkwrap.json linguist-generated
