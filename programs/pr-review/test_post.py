@@ -1081,16 +1081,19 @@ def reviewer_call(slot: str, role: str) -> JsonObject:
 
 
 def handback(slot: str) -> str:
-    """A reviewer's hand-back in the bar's shape: it covers its shard's file;
+    """A reviewer's hand-back in the bar's shape: it covers the files of the
+    shards it reads, its own and, for the paired house-rules@sb, sa's too;
     blockers@sa finds one problem there, G1 settles R1."""
     path = SHARDS[slot.split("@")[1]]
+    covered = [path, SHARDS["sa"]] if slot == "house-rules@sb" else [path]
     found = (
         f"F1 {path}:1 Major a changed its value\n   callers read 1\n   Fix: keep 1"
         if slot == "blockers@sa"
         else "none"
     )
     settled = "\n## Requirements\nR1 Met a is 2" if slot.startswith("G") else ""
-    return f"READY\n## Coverage\n{path}\n## Findings\n{found}{settled}"
+    coverage = "\n".join(covered)
+    return f"READY\n## Coverage\n{coverage}\n## Findings\n{found}{settled}"
 
 
 @needs_fake_gh

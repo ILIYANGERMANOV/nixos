@@ -672,6 +672,24 @@ def test_filters_read_the_base_gitattributes_so_a_pr_cannot_hide_its_own_files(
     } == {"generated": ["gen/a.js"], "vendored": ["lib/l.js"], "noise": []}
 
 
+def test_a_delta_reads_filters_from_its_base_never_from_prev(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    topic(repo, {".gitattributes": "flake.lock -linguist-generated\n"}, {"c": "c\n"})
+    prev = commit(repo, {".gitattributes": "src/** review-noise\n"}, "round 1")
+    _ = commit(repo, {"src/evil.py": "x\n", "flake.lock": "x\n"}, "round 2")
+
+    def filters(*argv: str) -> dict[str, list[str]]:
+        _, out, _ = run(repo, tmp_path / "store", capsys, "delta", *argv)
+        return {
+            name: (folder_of(out) / name).read_text().splitlines()
+            for name in ("generated", "noise")
+        }
+
+    assert filters("--base", "main", prev, "HEAD") == {"generated": [], "noise": []}
+    assert filters(prev, "HEAD") == {"generated": ["flake.lock"], "noise": []}
+
+
 def test_default_filters_hold_lockfiles_and_vendored_code_never_files_that_run(
     repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

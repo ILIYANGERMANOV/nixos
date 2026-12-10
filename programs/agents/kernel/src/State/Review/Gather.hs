@@ -98,6 +98,7 @@ import State.Step.Artifact (
     Repo (..),
     Sha,
     knownNonBlank,
+    parseRepo,
     parseSha,
     shaText,
  )
@@ -219,8 +220,8 @@ made LF. Each list of comments is oldest first, so a thread's first
 comment is its first: 'parseGather' sorts them, whatever order GitHub gave.
 -}
 data GatherReply = GatherReply
-    { repository :: Text
-    -- ^ The PR's repository as GitHub names it, @owner/name@.
+    { repository :: Repo
+    -- ^ The PR's repository, from GitHub's @nameWithOwner@.
     , title :: Text
     , body :: Text
     , baseOid :: Sha
@@ -289,8 +290,8 @@ data Issue = Issue
     , title :: Text
     , body :: Text
     , url :: Text
-    , repository :: Text
-    -- ^ The issue's repository, @owner/name@: a PR may close another repository's issue.
+    , repository :: Repo
+    -- ^ The issue's repository: a PR may close another repository's issue.
     , comments :: Page Comment
     }
     deriving stock (Eq, Show)
@@ -372,7 +373,7 @@ parseGather value = do
         repo <- objectAt ["data", "repository"] reply
         pr <- objectAt ["pullRequest"] repo
         GatherReply
-            <$> repo .: "nameWithOwner"
+            <$> repoNamed repo
             <*> pr .: "title"
             <*> bodyOf pr
             <*> (pr .: "baseRefOid" >>= sha)
@@ -389,8 +390,11 @@ parseGather value = do
             <*> o .: "title"
             <*> bodyOf o
             <*> o .: "url"
-            <*> (o .: "repository" >>= (.: "nameWithOwner"))
+            <*> (o .: "repository" >>= repoNamed)
             <*> commentsOf o
+    repoNamed o = do
+        raw <- o .: "nameWithOwner"
+        maybe (fail ("not a repository: " <> Text.unpack raw)) pure (parseRepo raw)
 
 commentsOf :: Object -> Parser (Page Comment)
 commentsOf o = oldestFirst <$> (o .: "comments" >>= page comment)
@@ -593,7 +597,7 @@ prBody reply others =
 comments as a 'timeline'. Another repository's issue is left out: anyone
 may write one, and @Fixes other/repo#1@ links it.
 -}
-issuesBody :: Text -> Page Issue -> Text
+issuesBody :: Repo -> Page Issue -> Text
 issuesBody repository issues =
     paragraphs
         ( concatMap issuePart own

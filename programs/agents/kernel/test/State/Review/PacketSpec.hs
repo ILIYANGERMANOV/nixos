@@ -1,6 +1,6 @@
 module State.Review.PacketSpec (spec) where
 
-import Control.Monad ((>=>))
+import Control.Monad (when, (>=>))
 import Data.Char (isSpace, toUpper)
 import Data.Either (isRight)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -173,7 +173,8 @@ spec = describe "State.Review.Packet" $ do
             cover 20 "every source fits" (null cut)
             Hedgehog.assert (Text.length shown <= budget)
             closingTags shown === length (fencedSources shown)
-            null cut === (lines' == whole)
+            null cut === (Text.length (Text.unlines whole) <= budget)
+            when (null cut) (lines' === whole)
 
 -- | The sources the lead reads at review_plan.
 kinds :: [BodyKind]

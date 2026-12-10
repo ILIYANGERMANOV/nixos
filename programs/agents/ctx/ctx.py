@@ -63,7 +63,8 @@ HELP = (
 ctx - write a branch diff to a cached folder; print its path and manifest
 
   ctx diff  <base> [<head>]   merge-base(base, head) .. head  (review a branch)
-  ctx delta <prev> [<head>]   prev .. head, no merge-base     (what changed since a review)
+  ctx delta [--base <base>] <prev> [<head>]
+                              prev .. head, no merge-base     (what changed since a review)
   <head> omitted: the work tree, uncommitted and untracked files included
               (.gitignore respected; your index is not touched)
 
@@ -83,8 +84,9 @@ Folder files (ancestor: delta only)
     + "Read     index first, then diff. Both are files in the folder line 1\n"
     + f"         prints, an absolute path: <folder>/diff, with {READ_RANGE}\n"
     + """\
-Attrs    generated, vendored and noise read the from-commit's .gitattributes over
-         ctx's defaults (lockfiles, node_modules/, *.min.js, ...)
+Attrs    generated, vendored and noise read the merge-base's .gitattributes over
+         ctx's defaults (lockfiles, node_modules/, *.min.js, ...); a delta reads
+         merge-base(--base, head)'s, or the defaults alone without --base
 Env      REVIEW_NOISE: more review-noise globs, one gitattributes pattern per
          line; a dir/ means the files under it
 Exit     0 ok (cached reruns too)  2 bad usage, ref or REVIEW_NOISE  1 git or disk failure
@@ -119,11 +121,13 @@ class WorkTreeHead:
 
 @dataclass(frozen=True)
 class Request:
-    """A diff or delta from `ref` to `head`."""
+    """A diff or delta from `ref` to `head`. A delta's `base` is the branch the
+    reviewed work forks from: its filter attributes come from there."""
 
     kind: Kind
     ref: str
     head: HeadRef | WorkTreeHead
+    base: str | None = None
 
 
 @dataclass(frozen=True)
@@ -142,10 +146,10 @@ def parse_args(argv: list[str]) -> Help | Request | Failure:
             return Help()
         case _ if "-h" in argv or "--help" in argv:
             return Help()
-        case ["diff" | "delta" as kind, ref]:
-            return Request(kind, ref, WorkTreeHead())
-        case ["diff" | "delta" as kind, ref, head]:
-            return Request(kind, ref, HeadRef(head))
+        case ["delta", "--base", base, ref, *head] if len(head) <= 1:
+            return Request("delta", ref, head_of(head), base)
+        case ["diff" | "delta" as kind, ref, *head] if len(head) <= 1:
+            return Request(kind, ref, head_of(head))
         case ["diff" | "delta" as kind, *_]:
             return Failure(
                 f"ctx {kind}: takes <ref> [<head>], got {len(argv) - 1} arguments",
@@ -158,6 +162,15 @@ def parse_args(argv: list[str]) -> Help | Request | Failure:
                 "ctx --help",
                 2,
             )
+
+
+def head_of(given: list[str]) -> HeadRef | WorkTreeHead:
+    """The head named after the ref, else the work tree."""
+    match given:
+        case [ref]:
+            return HeadRef(ref)
+        case _:
+            return WorkTreeHead()
 
 
 @dataclass(frozen=True)
@@ -237,12 +250,17 @@ class DiffRange:
 
 @dataclass(frozen=True)
 class DeltaRange:
-    """prev .. head, and whether prev is an ancestor of head."""
+    """prev .. head, and whether prev is an ancestor of head.
+
+    `attributes_from` is merge-base(base, head), else the empty tree: never
+    prev, a commit the reviewed work wrote, so it cannot hide its own files.
+    """
 
     prev: str
     prev_commit: str
     head: Head
     ancestor: bool
+    attributes_from: str
 
 
 type Range = DiffRange | DeltaRange
@@ -260,7 +278,7 @@ def resolve(repo: Path, request: Request) -> Range | Failure:
         case "diff":
             return resolve_diff(repo, request.ref, head)
         case "delta":
-            return resolve_delta(repo, request.ref, head)
+            return resolve_delta(repo, request.ref, head, request.base)
 
 
 def resolve_head(repo: Path, request: Request) -> Head | Failure:
@@ -313,7 +331,9 @@ def resolve_diff(repo: Path, base: str, head: Head) -> DiffRange | Failure:
             )
 
 
-def resolve_delta(repo: Path, prev: str, head: Head) -> DeltaRange | Failure:
+def resolve_delta(
+    repo: Path, prev: str, head: Head, base: str | None
+) -> DeltaRange | Failure:
     prev_commit = rev_parse(repo, prev)
     if prev_commit is None:
         return Failure(
@@ -321,8 +341,36 @@ def resolve_delta(repo: Path, prev: str, head: Head) -> DeltaRange | Failure:
             "git fetch origin <branch>, or review the whole branch: ctx diff origin/main",
             2,
         )
-    ancestor = run_git(repo, "merge-base", "--is-ancestor", prev_commit, head.commit)
-    return DeltaRange(prev, prev_commit, head, ancestor.returncode == 0)
+    attributes_from = delta_attributes(repo, base, head)
+    match attributes_from:
+        case Failure():
+            return attributes_from
+        case str():
+            ancestor = run_git(
+                repo, "merge-base", "--is-ancestor", prev_commit, head.commit
+            )
+            return DeltaRange(
+                prev, prev_commit, head, ancestor.returncode == 0, attributes_from
+            )
+
+
+def delta_attributes(repo: Path, base: str | None, head: Head) -> str | Failure:
+    """merge-base(base, head); with no base, the empty tree, so only ctx's
+    defaults and REVIEW_NOISE apply."""
+    match base:
+        case None:
+            return decoded(git(repo, "mktree", input=b""))
+        case str():
+            found = run_git(repo, "merge-base", base, head.commit)
+            match found.returncode:
+                case 0:
+                    return decoded(found.stdout)
+                case _:
+                    return Failure(
+                        f"ctx delta: no merge-base between --base '{base}' and the head",
+                        "git fetch origin && ctx delta --base origin/main <prev>",
+                        2,
+                    )
 
 
 def snapshot(repo: Path) -> str:
@@ -357,6 +405,14 @@ def from_commit(target: Range) -> str:
             return sha
 
 
+def attributes_commit(target: Range) -> str:
+    """The tree whose .gitattributes the filters read: one the reviewed work
+    did not write."""
+    match target:
+        case DiffRange(merge_base=sha) | DeltaRange(attributes_from=sha):
+            return sha
+
+
 def kind_of(target: Range) -> Kind:
     match target:
         case DiffRange():
@@ -370,6 +426,7 @@ def key(target: Range, version: str, noise: NoiseGlobs) -> str:
     parts = [
         kind_of(target),
         from_commit(target),
+        attributes_commit(target),
         target.head.commit,
         target.head.tree,
         version,
@@ -400,7 +457,7 @@ def build(repo: Path, target: Range, noise: NoiseGlobs) -> Files:
             repo, "log", "--oneline", "--no-decorate", f"{start}..{target.head.commit}"
         ),
         "diff": patch,
-    } | sources(repo, start, tree, names, noise)
+    } | sources(repo, target, names, noise)
     match target:
         case DeltaRange(ancestor=ancestor):
             return files | {"ancestor": b"yes\n" if ancestor else b"no\n"}
@@ -454,9 +511,7 @@ def nul_split(data: bytes) -> list[bytes]:
 # ---- Rules, similar commits and filtered paths ------------------------------
 
 
-def sources(
-    repo: Path, start: str, tree: str, names: list[bytes], noise: NoiseGlobs
-) -> Files:
+def sources(repo: Path, target: Range, names: list[bytes], noise: NoiseGlobs) -> Files:
     """What a reviewer reads beside the diff, for the changed paths `names`.
     Each file is always there, empty when nothing applies."""
     match names:
@@ -469,10 +524,10 @@ def sources(
             return {
                 "rules": b"".join(
                     os.fsencode(f"{path}{UNTRUSTED if path in changed else ''}\n")
-                    for path in rules(repo, tree, touched)
+                    for path in rules(repo, target.head.tree, touched)
                 ),
-                "similar": similar(repo, start, names),
-            } | filtered(repo, start, names, noise)
+                "similar": similar(repo, from_commit(target), names),
+            } | filtered(repo, attributes_commit(target), names, noise)
 
 
 # Instruction files in each directory: Claude Code's in the order it reads
@@ -819,21 +874,24 @@ def similar(repo: Path, start: str, names: list[bytes]) -> bytes:
     )
 
 
-def filtered(repo: Path, start: str, names: list[bytes], noise: NoiseGlobs) -> Files:
+def filtered(
+    repo: Path, attributes_from: str, names: list[bytes], noise: NoiseGlobs
+) -> Files:
     """Per filter, the paths of `names` whose attribute is set or true.
 
-    Read from the from-commit `start`, so a PR that edits `.gitattributes`
-    cannot hide its own files. Its `.gitattributes` override the defaults and
-    REVIEW_NOISE, which sit in `core.attributesFile`, as on GitHub. Read
-    through a temp index: `check-attr --source` needs git 2.40, and ctx runs
-    the session's git. A path may land in more than one filter.
+    Read from `attributes_from`, a tree the reviewed work did not write, so a
+    PR that edits `.gitattributes` cannot hide its own files. Its
+    `.gitattributes` override the defaults and REVIEW_NOISE, which sit in
+    `core.attributesFile`, as on GitHub. Read through a temp index:
+    `check-attr --source` needs git 2.40, and ctx runs the session's git. A
+    path may land in more than one filter.
     """
     with temp_index() as (index, env):
         attributes = index.parent / "attributes"
         _ = attributes.write_text(
             NOISE_DEFAULTS + "".join(f"{glob} review-noise\n" for glob in noise.globs)
         )
-        _ = git(repo, "read-tree", start, env=env)
+        _ = git(repo, "read-tree", attributes_from, env=env)
         out = git(
             repo,
             "-c",
@@ -864,9 +922,12 @@ def filtered(repo: Path, start: str, names: list[bytes], noise: NoiseGlobs) -> F
 
 # Linguist's path-only generated.rb and vendor.yml rules, plus lockfiles and
 # snapshots it misses, as gitattributes(5) lines. Content checks (minified,
-# "Code generated") are left out. Never a file that runs or vets what runs
-# (gradlew, mvnw, gradle/wrapper, .yarn/releases, .pnp.*, .secrets.baseline):
-# hiding one would hide a change to what CI executes or allows.
+# "Code generated") are left out. Lockfiles and vendored code are filtered,
+# though they pin or hold what builds run: a repo that reviews one opts it back
+# in with `-linguist-generated` or `-linguist-vendored` in its .gitattributes,
+# as this repo does for flake.lock. Never a script or allowlist that runs or
+# vets what runs (gradlew, mvnw, gradle/wrapper, .yarn/releases, .pnp.*,
+# .secrets.baseline): no repo would think to opt one back in.
 NOISE_DEFAULTS = """\
 package-lock.json linguist-generated
 npm-shrinkwrap.json linguist-generated

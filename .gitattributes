@@ -1,0 +1,3 @@
+# Keep flake.lock in review: ctx filters lockfiles by default, and an input
+# rev here decides what code nix builds.
+flake.lock -linguist-generated

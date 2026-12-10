@@ -13,29 +13,23 @@ import Data.ByteString.Lazy qualified as LBS
 import Data.Entity.Event (EventRow (..))
 import Data.Foldable (for_, toList)
 import Data.IORef (IORef, modifyIORef', readIORef)
-import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8, encodeUtf8)
 import Doubles.FileSystem (Disk (..))
-import Effects.Ctx (CtxDiff (..))
 import State.Cli.Shell.World
 import State.Review.Finding (
     Finding (..),
     FindingId (..),
     Location (InFile),
-    Path,
     Severity (Major, Minor, Nit),
     atLine,
-    pathText,
  )
 import State.Review.Fixtures qualified as Review
-import State.Review.Gather (DiffFolder (..))
 import State.Review.Log qualified as Log
 import State.Review.Render (Hunk (..))
 import State.Run.Event (
-    Branch (..),
     Event (FindingRaised, ShardPlanned),
  )
 import State.Run.EventGen (plannedShard, shardId)
@@ -1811,17 +1805,6 @@ atShardsAt fuel world = do
         ]
         $ \(shard, assigned) -> succeeded =<< addShard world shard assigned []
 
--- | At @review_plan@ at this Fuel with R1 and R2 and a gathered diff of these files, each modified.
-atPlanWithDiff :: Text -> IORef World -> [Text] -> IO ()
-atPlanWithDiff fuel world files = do
-    _ <-
-        atPlanOf
-            (withChanges [(Review.path file, Hunk 1 1) | file <- files])
-            fuel
-            world
-            ["--pr", prUrl]
-    addRequirements world
-
 -- | @state shard add@ of this shard, assigning these paths, after these shards.
 addShard :: IORef World -> Text -> [Text] -> [Text] -> IO Ran
 addShard world shard assigned after =
@@ -2287,26 +2270,6 @@ gather; @state next@'s advice at @review_plan@.
 atPlan :: IORef World -> [Text] -> IO [Text]
 atPlan = atPlanAt "balanced"
 
--- | 'atPlan' at this Fuel.
-atPlanAt :: Text -> IORef World -> [Text] -> IO [Text]
-atPlanAt = atPlanOf id
-
-{- | 'atPlanAt' in the world 'onGitHub' gives, ctx giving the same diff of
-the branch from @main@, then changed by this: @state next@ gathers, then the
-context and risk loops each take a researcher's READY with facts and end by
-their records.
--}
-atPlanOf :: (World -> World) -> Text -> IORef World -> [Text] -> IO [Text]
-atPlanOf edit fuel world target = do
-    modifyIORef' world (edit . fromMain . onGitHub)
-    _ <- startedIn world (["--flow", "review"] <> target)
-    _ <- succeeded =<< state world ["record", "fuel.set", fuel]
-    _ <- succeeded =<< state world ["next"]
-    _ <- researchedLoops world
-    succeeded =<< state world ["next"]
-  where
-    fromMain w = w {ctxDiffs = ((Branch "main", headOf w.commits), prDiff) : w.ctxDiffs}
-
 {- | A Balanced review of the PR started with these further init
 arguments, its context loop's one researcher handing back this report;
 then its @context.enough@.
@@ -2351,34 +2314,6 @@ stopAdvised = "    state stop rounds <why> - stops the run: the budget is used u
 unreadyFix :: Text
 unreadyFix =
     "fix: state next  # end your turn while a researcher of the loop runs; else it spawns one again"
-
--- | ctx giving a diff of these files, each modified in this one hunk.
-withChanges :: [(Path, Hunk)] -> World -> World
-withChanges files w =
-    w
-        { ctxDiffs = [(pair, diff {folder = changed files}) | (pair, diff) <- w.ctxDiffs]
-        }
-
-{- | ctx's folder for a diff of these files, each modified in this one hunk:
-per file an index row over two diff lines, its header and its hunk header.
--}
-changed :: [(Path, Hunk)] -> DiffFolder
-changed files =
-    DiffFolder
-        { index = Text.unlines (zipWith row [1 :: Int, 3 ..] paths)
-        , status = Text.unlines (map ("M\t" <>) paths)
-        , diff = Text.unlines (concatMap fileLines files)
-        , filtered = Map.empty
-        }
-  where
-    paths = map (pathText . fst) files
-    row first path = Text.unwords [path, tshow first, tshow (first + 1)]
-    fileLines (path, hunk) =
-        [ "diff --git a/" <> pathText path <> " b/" <> pathText path
-        , "@@ -1 +" <> tshow hunk.start <> "," <> tshow hunk.count <> " @@"
-        ]
-    tshow :: (Show a) => a -> Text
-    tshow = Text.pack . show
 
 -- | GitHub holding our round 1 summary of the PR, with no finding.
 postedRound1 :: World -> World

@@ -590,6 +590,22 @@ spec = describe "State.Review.Log" $ do
                 )
                     `shouldBe` (True, Left (DeferredTwice (path "src")))
 
+        it
+            "skips each file under a deferred directory, for the longest deferred path over it"
+            $ let files =
+                    [ DiffFile (path p) Modified Nothing [Hunk 1 1]
+                    | p <- ["src/Api.hs", "src/db/Pool.hs", "docs/a.md"]
+                    ]
+                  later =
+                    either (error . show) id $
+                        deferred (path "src/db") (titled "the pool") (empty `withIndex` files)
+                            >>= deferred (path "src") (titled "the sources")
+               in map (skip later.deferred) files
+                    `shouldBe` [ Just (Deferred (titled "the sources"))
+                               , Just (Deferred (titled "the pool"))
+                               , Nothing
+                               ]
+
         it "leaves the plan but stays in the coverage count" $
             let later =
                     either (error . show) id (deferred (path "src/Db.hs") (titled "a fixture") log')
@@ -620,7 +636,8 @@ spec = describe "State.Review.Log" $ do
                     for_ (zip files skipped) $ \(file, got) -> case (file.filtered, lookup file.path deferrals) of
                         (Just kind, _) -> got === Just (Filtered kind)
                         (Nothing, Just why) -> got === Just (Deferred why)
-                        (Nothing, Nothing) -> pure ()
+                        (Nothing, Nothing) ->
+                            isJust got === any (\(p, _) -> covers p file.path) deferrals
 
         it "law: deferring never changes the coverage, so it never raises it" . hedgehog $ do
             files <- forAll genSkipFiles
