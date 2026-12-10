@@ -739,6 +739,53 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             map (.code) [empty', unknown] `shouldBe` [2, 2]
             ofType "finding" rows `shouldBe` []
 
+        -- No verdict without a decision on each: an override never ends the run.
+        it
+            "refuses the hand-back past an override of the triage while a concern is open, the report never final"
+            $ \world -> do
+                atConcern world
+                _ <-
+                    succeeded
+                        =<< state world ["override", "handback", "the", "triage", "is", "skipped"]
+                ended <- state world ["record", "handback.done", "--assessment", "Ship it."]
+                report <- state world ["report", "review", "--pr", prUrl]
+                run <- runOf world
+
+                (ended.code, take 1 ended.err)
+                    `shouldBe` (2, [unsettledLine "1.blockers.c1"])
+                (report.code, report.err)
+                    `shouldBe` ( 3
+                               ,
+                                   [ "state report review: run "
+                                        <> run
+                                        <> " is active - its review is final once the run finishes"
+                                   ]
+                               )
+
+        it
+            "refuses a void that reopens a settled concern once the review is handed back"
+            $ \world -> do
+                atConcern world
+                _ <-
+                    succeeded
+                        =<< state
+                            world
+                            ( ["record", "triage.done", "--decide", "1.blockers.c1=dropped:out_of_scope"]
+                                <> verdicts
+                            )
+                _ <-
+                    succeeded
+                        =<< state world ["record", "handback.done", "--assessment", "Ship it."]
+                dropped <- ofType "concern_dropped" <$> logRows world
+                voids <-
+                    traverse
+                        (\row -> state world ["void", Text.pack (show row.seq), "dropped", "in", "error"])
+                        dropped
+                report <- state world ["report", "review", "--pr", prUrl]
+
+                map (.code) voids `shouldBe` [2]
+                report.code `shouldBe` 0
+
         it
             "fails a block the run refuses, saying why on its end, and its retry's brief says it too"
             $ \world -> do

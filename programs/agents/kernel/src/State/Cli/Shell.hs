@@ -3481,46 +3481,32 @@ reviewerAlready rejected reviewer move = case (move, Map.lookup reviewer rejecte
   where
     named what = "reviewer " <> slotText reviewer <> " " <> what
 
-{- | The findings the lead raises from an open concern, read strictly
-('findingBlocks'): under its reviewer's next ids this round, in its shard,
-each naming it. Refused, writing nothing, for blocks that do not all read,
-and for a concern no hand-back left or one settled already: a second raise
-or a retried one changes nothing.
+{- | The findings the lead raises from a concern, read strictly
+('findingBlocks'), each naming it, as 'ReviewLog.raiseFrom' places them.
+Refused, writing nothing, for blocks that do not all read, and as
+'ReviewLog.raiseFrom' refuses.
 -}
 raisedFrom :: ReviewLog.ReviewLog -> ConcernId -> Text -> Either Unplanned Plan
-raisedFrom review cid input = case Map.lookup cid review.concerns of
-    Nothing -> refusedAs (ReviewLog.UnknownConcern cid)
-    Just logged -> case logged.settling of
-        ReviewLog.Open -> case findingBlocks diffPaths input of
-            Left why ->
-                Left
-                    ( Told
-                        ( Failure
-                            BadInput
-                            ("the findings of " <> concernIdText cid)
-                            why
-                            (pure (concernRaiseCommand (concernIdText cid)))
-                        )
-                    )
-            Right findings ->
-                Right
-                    ( Plan
-                        ( zipWith
-                            ( \fid finding ->
-                                FindingRaised
-                                    (ReviewLog.ThisRound logged.slot.shard)
-                                    (fid <$ finding)
-                                    (Just cid)
-                            )
-                            (ReviewLog.freshFindingIds logged.slot.reviewer review)
-                            (toList findings)
-                        )
-                        (const recorded)
-                    )
-        ReviewLog.RaisedAs _ -> refusedAs (ReviewLog.ConcernSettled cid)
-        ReviewLog.DroppedFor _ -> refusedAs (ReviewLog.ConcernSettled cid)
+raisedFrom review cid input = case findingBlocks diffPaths input of
+    Left why ->
+        Left
+            ( Told
+                ( Failure
+                    BadInput
+                    ("the findings of " <> concernIdText cid)
+                    why
+                    (pure (concernRaiseCommand (concernIdText cid)))
+                )
+            )
+    Right findings -> case ReviewLog.raiseFrom cid findings review of
+        Left refusal -> Left (Refusing (FoldRefused (Fold.ReviewRefused refusal)))
+        Right (raisedIn, raises) ->
+            Right
+                ( Plan
+                    (map (\finding -> FindingRaised raisedIn finding (Just cid)) raises)
+                    (const recorded)
+                )
   where
-    refusedAs = Left . Refusing . FoldRefused . Fold.ReviewRefused
     diffPaths = Set.fromList (map (.path) (ReviewLog.diffFiles review))
 
 {- | Why a @review_plan.done@ planting these reviewers is refused: its plan

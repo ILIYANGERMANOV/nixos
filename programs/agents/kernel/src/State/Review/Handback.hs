@@ -83,6 +83,10 @@ data BlockError
       MalformedLine Section Text
     | -- | A line above every section, kept as written.
       StrayLine Text
+    | {- | A finding header with no severity read, kept as written: its
+      finding stays, Minor until the lead's triage sets its severity.
+      -}
+      UnratedFinding Text
     | RepeatedRequirement RequirementId
     | UnlistedRequirement RequirementId
     | MissingRequirements (Set RequirementId)
@@ -116,8 +120,9 @@ block or kept, as written, in an error. It tolerates what reviewers write:
 * A finding's place reads leniently ('readLocation'): a line range, a
   GitHub anchor, backticks, or a path whose lines do not read.
 * A finding bullet with no severity, title, why or @Fix:@ line is kept
-  with a neutral stand-in for each ('findingOf'). One with no path-like
-  place is an error, kept as written.
+  with a neutral stand-in for each ('findingOf'); with no severity, its
+  header is an error too, so triage rates it. One with no path-like place
+  is an error, kept as written.
 * A finding in a file @## Coverage@ does not list is kept, and a number
   given again is taken anew past the highest ('renumbered').
 * A verdict's reason loses a dash, colon, period, comma or semicolon before
@@ -168,7 +173,7 @@ parseBlock diffFiles listed raw =
 {- | The finding blocks the lead raises from a concern, as a reviewer writes
 them under @## Findings@, given the diff's files. Strict, unlike
 'parseBlock': refused, saying why, unless every non-blank line but a code
-fence reads into a finding and one does at least.
+fence reads into a finding with its severity, and one does at least.
 -}
 findingBlocks :: Set Path -> Text -> Either Text (NonEmpty (Finding FindingNo))
 findingBlocks diffFiles raw =
@@ -231,8 +236,8 @@ renumbered findings =
     fresh = Map.fromList (zip repeats (findingNosPast nos))
 
 {- | The lines under Findings, each with the blank or indented lines below
-it: a finding bullet read as a finding, or else an error keeping it as
-written.
+it: a finding bullet read as a finding, and its header as written an error
+too when no severity reads in it; or else an error keeping it as written.
 -}
 findingsIn :: Set Path -> [Text] -> [Either BlockError (Finding FindingNo)]
 findingsIn known = \case
@@ -241,13 +246,18 @@ findingsIn known = \case
         | Text.null line || isNone line -> findingsIn known rest
         | otherwise ->
             let (body, after) = span (\l -> Text.null l || indented l) rest
-             in maybe
-                    (Left (MalformedLine Findings (Text.stripEnd (Text.unlines (line : body)))))
-                    Right
-                    ( findingHeader line >>= \header ->
+                read' =
+                    findingHeader line >>= \header ->
                         findingOf known header (filter (not . Text.null) (map Text.strip body))
-                    )
-                    : findingsIn known after
+             in ( case read' of
+                    Nothing -> [Left (MalformedLine Findings (Text.stripEnd (Text.unlines (line : body))))]
+                    Just (finding, Rated) -> [Right finding]
+                    Just (finding, Unrated) -> [Right finding, Left (UnratedFinding line)]
+                )
+                    <> findingsIn known after
+
+-- | Whether a finding's header named its severity, or it took Minor for none.
+data Rating = Rated | Unrated
 
 {- | The header as @F<k> ...@, from @F1@, a CommonMark bullet (@- F1@,
 @* F1@, @+ F1@) or bold (@**F1**@).
@@ -277,22 +287,23 @@ the one above it. Only a header with no path-like word reads as no
 finding: a part left out takes a neutral stand-in triage corrects, so no
 finding is lost. The place is the first path-like word ('pathLike'). The
 severity is the word after it, a name or a synonym ('severityAfterPlace'),
-else a severity name before it, else Minor; the other words make the title,
-and a missing title is the header as written; a missing why or fix says so.
+else a severity name before it, else Minor, 'Unrated'; the other words make
+the title, and a missing title is the header as written; a missing why or
+fix says so.
 -}
-findingOf :: Set Path -> Text -> [Text] -> Maybe (Finding FindingNo)
+findingOf :: Set Path -> Text -> [Text] -> Maybe (Finding FindingNo, Rating)
 findingOf known header body = do
     let (k, afterK) = word header
     no <- Text.stripPrefix "F" k >>= parseFindingNo
     (before, location, after) <- splitAtFirst place (Text.words afterK)
-    let (severity, titleWords) = case after of
-            rated : rest | Just given <- severityAfterPlace rated -> (given, before <> rest)
+    let ((severity, rating), titleWords) = case after of
+            rated : rest | Just given <- severityAfterPlace rated -> ((given, Rated), before <> rest)
             _ -> case splitAtFirst severityWord before of
-                Just (pre, given, post) -> (given, pre <> post <> after)
-                Nothing -> (Minor, before <> after)
+                Just (pre, given, post) -> ((given, Rated), pre <> post <> after)
+                Nothing -> ((Minor, Unrated), before <> after)
     title <- parseNonBlank (Text.unwords titleWords) <|> parseNonBlank header
     pure
-        Finding
+        ( Finding
             { id = no
             , location
             , severity
@@ -303,6 +314,8 @@ findingOf known header body = do
                     fixLine : more -> joined (Text.drop (Text.length "Fix:") fixLine : more)
                     [] -> Nothing
             }
+        , rating
+        )
   where
     (whyLines, fixLines) = break (Text.isPrefixOf "fix:" . Text.toLower) body
     joined = parseNonBlank . Text.strip . Text.unwords
@@ -439,6 +452,7 @@ omission = \case
     MissingRequirements _ -> True
     MalformedLine _ _ -> False
     StrayLine _ -> False
+    UnratedFinding _ -> False
     RepeatedRequirement _ -> False
     UnlistedRequirement _ -> False
 
@@ -448,6 +462,8 @@ renderBlockError = \case
     MissingSection section -> "No " <> code (headingText section) <> " section."
     MalformedLine section line -> "Unread under " <> code (headingText section) <> ": " <> line
     StrayLine line -> "Unread above every section: " <> line
+    UnratedFinding header ->
+        "No severity read, the finding kept as Minor for triage to rate: " <> header
     RepeatedRequirement rid ->
         requirementIdText rid <> " has more than one verdict: the first counts."
     UnlistedRequirement rid ->

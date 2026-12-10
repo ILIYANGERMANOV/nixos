@@ -111,8 +111,9 @@ data Unfinished = Going | Stopped
     deriving stock (Eq, Show)
 
 {- | The report of the run, on this PR. Refused, as 'Log.reviewView' is,
-when a finished run holds an untriaged finding, which its hand-back rules
-out.
+when a finished run holds a finding or concern with no decision, which its
+hand-back rules out: only @handback.done@ finishes a review, an override
+never does, and a void that reopens one breaks the replay.
 -}
 reviewReport :: Url -> RunState -> Either Log.Refusal ReviewReport
 reviewReport pr state =

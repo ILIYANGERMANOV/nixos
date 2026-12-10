@@ -31,6 +31,7 @@ module State.Review.Log (
     shardOrder,
     reviewed,
     raised,
+    raiseFrom,
     LoggedConcern (..),
     ConcernState (..),
     concerned,
@@ -529,10 +530,31 @@ raised raisedIn finding from log' =
             | otherwise -> inPlan shard log'.plan
         PostedIn _ -> Right ()
 
+{- | The findings the lead raises from an open concern, as 'raised' logs
+each: in its reviewer's shard this round, under the reviewer's next ids.
+Refused for a concern no hand-back left, and for one settled already: a
+concern settles once, so a second raise or a retried one changes nothing.
+-}
+raiseFrom ::
+    ConcernId ->
+    NonEmpty (Finding a) ->
+    ReviewLog ->
+    Either Refusal (RaisedIn, [Finding FindingId])
+raiseFrom cid findings log' = case Map.lookup cid log'.concerns of
+    Nothing -> Left (UnknownConcern cid)
+    Just logged -> case logged.settling of
+        Open ->
+            Right
+                ( ThisRound logged.slot.shard
+                , zipWith (<$) (freshFindingIds logged.slot.reviewer log') (toList findings)
+                )
+        RaisedAs _ -> Left (ConcernSettled cid)
+        DroppedFor _ -> Left (ConcernSettled cid)
+
 {- | The finding joins the findings the lead raised from the concern,
 which settles it. Each finding of one raise joins it, and the same again is
-a no-op; a second raise is refused by @state concern raise@, which reads the
-concern open first. Refused for a concern no hand-back left, or one dropped.
+a no-op: a second raise is refused before it is logged ('raiseFrom').
+Refused for a concern no hand-back left, or one dropped.
 -}
 raisedFrom :: ConcernId -> FindingId -> ReviewLog -> Either Refusal ReviewLog
 raisedFrom cid fid = settlingConcern cid $ \case
@@ -685,8 +707,8 @@ assessment, the requirements' verdicts and the review's staffing, given, and
 the rest, the round too, from the log. A verdict shows the reason of the
 latest reviewer that judged its requirement ('judged'), alone when none did.
 The shards and reviewers counted are those that read a file. Refused, as
-'settled' is, while any finding is untriaged: the review shows a decision on
-each.
+'settled' is, while any finding or concern has no decision: the review shows
+a decision on each, so no 'Shortfall' names an undecided one.
 -}
 reviewView ::
     Fuel ->

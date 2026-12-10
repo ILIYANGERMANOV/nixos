@@ -1,6 +1,6 @@
 module State.Review.LogSpec (spec) where
 
-import Control.Monad (foldM, unless, void, (>=>))
+import Control.Monad (foldM, void)
 import Data.Foldable (for_)
 import Data.Functor ((<&>))
 import Data.List (nubBy)
@@ -76,6 +76,7 @@ import State.Review.Log (
     planHolds,
     plannable,
     planned,
+    raiseFrom,
     raised,
     remaining,
     reviewView,
@@ -363,18 +364,24 @@ spec = describe "State.Review.Log" $ do
                         (Unsettled (OnConcern (cid (GroupId 1) 1) :| [OnConcern (cid (GroupId 1) 2)]))
 
         it
-            "law: a concern raised from or dropped is settled, and refuses another drop, a dropped one a raise too"
+            "law: a concern raised from or dropped is settled, and refuses another raise or drop"
             . hedgehog
             $ do
                 reviewer <- forAll genReviewerId
-                finding <- forAll (thisRound (round' 1) <$> genFinding genFindingId genLocation)
+                finding <- forAll (genFinding genFindingId genLocation)
                 reason <- forAll Gen.enumBounded
                 again <- forAll Gen.enumBounded
                 byRaise <- forAll Gen.bool
                 let open = concerned (Slot reviewer WholeDiff) concernOf empty
-                    raiseFrom = raised (ThisRound WholeDiff) finding (Just (cid reviewer 1))
+                    raiseOnce log' = do
+                        (raisedIn, raises) <- raiseFrom (cid reviewer 1) (finding :| []) log'
+                        foldM
+                            ( \acc f -> raised raisedIn f (Just (cid reviewer 1)) acc >>= triaged f.id (Kept Minor)
+                            )
+                            log'
+                            raises
                     settle
-                        | byRaise = raiseFrom >=> triaged finding.id (Kept Minor)
+                        | byRaise = raiseOnce
                         | otherwise = concernDropped (cid reviewer 1) reason
                 cover 10 "raised from" byRaise
                 cover 10 "dropped" (not byRaise)
@@ -384,12 +391,30 @@ spec = describe "State.Review.Log" $ do
                         void (settled once) === Right ()
                         concernDropped (cid reviewer 1) again once
                             === Left (ConcernSettled (cid reviewer 1))
-                        unless byRaise $
-                            raiseFrom once === Left (ConcernSettled (cid reviewer 1))
+                        void (raiseFrom (cid reviewer 1) (finding :| []) once)
+                            === Left (ConcernSettled (cid reviewer 1))
+
+        it
+            "raises a concern's findings in its reviewer's shard under the reviewer's next ids"
+            $ let slot = Slot (GroupId 1) WholeDiff
+               in ( raised
+                        (ThisRound WholeDiff)
+                        (findingAt "1.G1.1" (InFile api) Minor)
+                        Nothing
+                        (concerned slot concernOf empty)
+                        >>= raiseFrom (cid (GroupId 1) 1) (resets :| [resets])
+                  )
+                    `shouldBe` Right
+                        ( ThisRound WholeDiff
+                        ,
+                            [ findingAt "1.G1.2" (atLine limiter (line 42)) Major
+                            , findingAt "1.G1.3" (atLine limiter (line 42)) Major
+                            ]
+                        )
 
         it "refuses a raise from or a drop of a concern no hand-back left" $
             ( concernDropped (cid (GroupId 1) 1) NoRule empty
-            , raised (ThisRound WholeDiff) resets (Just (cid (GroupId 1) 1)) empty
+            , raiseFrom (cid (GroupId 1) 1) (resets :| []) empty
             )
                 `shouldBe` ( Left (UnknownConcern (cid (GroupId 1) 1))
                            , Left (UnknownConcern (cid (GroupId 1) 1))

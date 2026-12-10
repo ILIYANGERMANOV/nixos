@@ -298,17 +298,22 @@ spec = describe "State.Review.Handback" $ do
             map
                 (parseBlock diff none . handback . (coverage <>) . withHeader)
                 ["F1 Critical src/a.ts:42 Bad", "F1 src/a.ts:42 Major High load"]
-                `shouldBe` [ ok (clean [blankName {severity = Minor, title = text "Critical Bad"}])
+                `shouldBe` [
+                               ( clean [blankName {severity = Minor, title = text "Critical Bad"}]
+                               , [UnratedFinding "F1 Critical src/a.ts:42 Bad"]
+                               )
                            , ok (clean [blankName {title = text "High load"}])
                            ]
 
         it
-            "keeps a bullet with a severity it does not know as Minor, the word starting its title"
+            "keeps a bullet with a severity it does not know as Minor, the word starting its title, and the header an error"
             $ parseBlock
                 diff
                 none
                 (handback (coverage <> withHeader "F1 src/a.ts:42 Severe Bad"))
-                `shouldBe` ok (clean [blankName {severity = Minor, title = text "Severe Bad"}])
+                `shouldBe` ( clean [blankName {severity = Minor, title = text "Severe Bad"}]
+                           , [UnratedFinding "F1 src/a.ts:42 Severe Bad"]
+                           )
 
         it "keeps every finding past a stray indented line, the line an error" $
             parseBlock
@@ -611,11 +616,13 @@ spec = describe "State.Review.Handback" $ do
                 renderBlockError
                 [ MalformedLine Findings "1. F1 src/a.ts Nit Typo"
                 , StrayLine "Looks good."
+                , UnratedFinding "F1 src/a.ts Typo"
                 , MissingSection Coverage
                 , MissingRequirements (ids ["R1", "R3"])
                 ]
                 `shouldBe` [ "Unread under `## Findings`: 1. F1 src/a.ts Nit Typo"
                            , "Unread above every section: Looks good."
+                           , "No severity read, the finding kept as Minor for triage to rate: F1 src/a.ts Typo"
                            , "No `## Coverage` section."
                            , "No verdict on R1, R3."
                            ]
@@ -637,6 +644,7 @@ unreadLine :: BlockError -> Maybe Text
 unreadLine = \case
     MalformedLine _ line' -> Just line'
     StrayLine line' -> Just line'
+    UnratedFinding header -> Just header
     MissingSection _ -> Nothing
     RepeatedRequirement _ -> Nothing
     UnlistedRequirement _ -> Nothing
