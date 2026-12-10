@@ -3,6 +3,10 @@
 A lead writes its run's log; a worker only hands back. These rules are the
 lead's part of that log.
 
+- Record each important fact and decision as it lands, so a fresh agent
+  resumes from the log alone: `state note --topic <t> --tier core|useful
+  "<text>"`, and `state requirement add --source <s> "<text>"`.
+
 ## Gaps
 
 - Log each gap as you hit it, so the run keeps it even if you stop:
