@@ -32,6 +32,8 @@ module State.Protocol.Record (
     sliceAddUsage,
     shardAddUsage,
     shardDropUsage,
+    concernRaiseCommand,
+    concernDropFlag,
     shardDropCommand,
     requirementAddUsage,
     gapSourceUsage,
@@ -48,6 +50,7 @@ module State.Protocol.Record (
 import Data.Aeson.Key qualified as Key
 import Data.Bifunctor qualified as Bifunctor
 import Data.Char (ord)
+import Data.Either (partitionEithers)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
@@ -84,14 +87,18 @@ import State.Protocol.Handback (parseTouches, refusalText)
 import State.Requirement (RequirementId)
 import State.Requirement qualified as Requirement
 import State.Review.Finding (
+    ConcernId,
     DecisionCase (..),
     FindingId,
+    NewReason,
+    Undecided (..),
+    concernIdText,
     decisionCaseText,
     dropReasonText,
     dropReasons,
     parseDropReason,
-    parseFindingId,
     parseSeverity,
+    parseUndecided,
     severityName,
  )
 import State.Review.Finding qualified as Finding
@@ -219,12 +226,13 @@ data Recording
       judgement instead.
       -}
       Picking (Set Label) [(RequirementId, Judgement)] (Picks -> Event)
-    | {- | A triage: the lead's decision on each finding, each logged as its
-      own @triaged@ before the outcome, then the outcome, its verdicts keyed as
-      'Judging''s.
+    | {- | A triage: the lead's decision on each finding and the reason it
+      drops each concern for, each logged as its own event before the
+      outcome, then the outcome, its verdicts keyed as 'Judging''s.
       -}
       Triaging
         [(FindingId, Finding.Decision)]
+        [(ConcernId, NewReason)]
         [(RequirementId, Judgement)]
         (Map VerdictKey Judgement -> Event)
 
@@ -391,6 +399,8 @@ data Slot
     | TierSlot
     | -- | A decision on a finding, as @--decide@ takes it after the @=@.
       DecisionSlot
+    | -- | Why a concern is dropped, as @--decide@ takes it after @dropped:@.
+      DropReasonSlot
     | -- | A failing CI check's name.
       CheckSlot
     | -- | A URL that is no PR's: a ticket's.
@@ -426,6 +436,7 @@ slotName = \case
     FuelSlot -> "<fuel>"
     TierSlot -> "<tier>"
     DecisionSlot -> "<decision>"
+    DropReasonSlot -> "<drop-reason>"
     CheckSlot -> "<check>"
     UrlSlot -> "<url>"
     VerdictSlot -> "<verdict>"
@@ -487,6 +498,19 @@ shardDropUsage = shardDropCommand "<id>"
 -- | @state shard drop@ of one shard, its id already a shell word or a slot.
 shardDropCommand :: Text -> Text
 shardDropCommand = ("state shard drop " <>)
+
+{- | @state concern raise@ of one concern, its id already a shell word or a
+slot: the findings its text holds on stdin, as finding blocks a reviewer
+writes under @## Findings@.
+-}
+concernRaiseCommand :: Text -> Text
+concernRaiseCommand cid = "state concern raise " <> cid <> " < " <> slot PathSlot
+
+{- | The @--decide@ flag of @triage.done@ that drops one concern, its id and
+reason already shell words or slots: a concern is never kept, only raised.
+-}
+concernDropFlag :: Text -> Text -> Text
+concernDropFlag cid reason = "--decide " <> cid <> "=dropped:" <> reason
 
 requirementAddUsage :: Text
 requirementAddUsage =
@@ -892,8 +916,9 @@ recordables =
             ]
             $ \a -> case a.positional of
                 [] ->
-                    ( \decisions verdicts ->
-                        Triaging decisions verdicts (tookIn a.scope . TriageDone)
+                    ( \decided verdicts ->
+                        let (findings, concerns) = partitionEithers decided
+                         in Triaging findings concerns verdicts (tookIn a.scope . TriageDone)
                     )
                         <$> traverse decide (options "decide" a)
                         <*> traverse verdict (options "verdict" a)
@@ -913,12 +938,24 @@ recordables =
             , Just j <- Text.stripPrefix "=" judgement ->
                 (rid,) <$> known "verdict" (parseByName judgementText) j
         _ -> Left (raw <> " is not R<number>=<verdict>")
+    -- A finding's decision, or the reason a concern is dropped for: a concern is never kept.
     decide raw = case Text.breakOn "=" raw of
-        (finding, decision)
-            | Just fid <- parseFindingId finding
+        (undecided, decision)
+            | Just target <- parseUndecided undecided
             , Just call <- Text.stripPrefix "=" decision ->
-                (fid,) <$> decisionOf call
+                decisionOf call >>= \parsed -> case target of
+                    OnFinding fid -> Right (Left (fid, parsed))
+                    OnConcern cid -> case Finding.parseNewDecision parsed of
+                        Just (Finding.Reject reason) -> Right (Right (cid, reason))
+                        Just (Finding.KeepNew _) -> Left (concernOnly cid)
+                        Nothing -> Left (concernOnly cid)
         _ -> Left (raw <> " is not <finding-id>=<decision>")
+    concernOnly cid =
+        concernIdText cid
+            <> " is a concern: raise findings from it with state concern raise, or drop it with "
+            <> concernDropFlag
+                (concernIdText cid)
+                ("<" <> choices (dropReasonText . Finding.Rejected) <> ">")
     -- Any wrong decision is refused with every form, as the step's task text names none.
     decisionOf raw =
         let (name, value) = Text.breakOn ":" raw

@@ -168,8 +168,9 @@ eventType = \case
     ShardPlanned _ -> "shard"
     ShardDropped _ -> "shard_dropped"
     FileReviewed {} -> "file_reviewed"
-    FindingRaised _ _ -> "finding"
+    FindingRaised {} -> "finding"
     FindingTriaged _ _ -> "triaged"
+    ConcernDropped _ _ -> "concern_dropped"
     RequirementJudged {} -> "requirement_judged"
     Observed observation -> observationType observation
     SelfResumed step -> selfResumeType step

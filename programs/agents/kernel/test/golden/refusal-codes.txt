@@ -83,6 +83,8 @@ gather_incomplete
 not_this_round
 not_new
 findings_unsettled
+unknown_concern
+concern_settled
 requirement_unjudged
 grouped_not_live
 groups_overlap

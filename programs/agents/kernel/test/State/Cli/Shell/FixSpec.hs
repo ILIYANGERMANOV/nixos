@@ -572,6 +572,20 @@ goingOn =
                 ]
         )
     ,
+        ( "unknown_concern"
+        , \code world -> do
+            judging world
+            fixedAfterIn world code raisedBlock ["concern", "raise", "1.blockers.c1"]
+        )
+    ,
+        ( "concern_settled"
+        , \code world -> do
+            concerning world
+            _ <-
+                succeeded =<< stateIn world raisedBlock ["concern", "raise", "1.blockers.c1"]
+            fixedAfterIn world code raisedBlock ["concern", "raise", "1.blockers.c1"]
+        )
+    ,
         ( "not_at_fan"
         , \code world -> do
             _ <- startedRun world
@@ -874,7 +888,20 @@ judging world = judgingIn world ["R1,R2"]
 
 -- | 'judging' of these groups.
 judgingIn :: IORef World -> [Text] -> IO ()
-judgingIn world groups = do
+judgingIn world groups = handedBackIn world groups (const "")
+
+{- | 'judging', but blockers' hand-back ends on a line the kernel does not
+read: its concern @1.blockers.c1@.
+-}
+concerning :: IORef World -> IO ()
+concerning world =
+    handedBackIn world ["R1,R2"] $ \case
+        "blockers" -> "the check is gone\n"
+        _ -> ""
+
+-- | 'groupedIn', then each planted reviewer's clean hand-back, ending on its line here.
+handedBackIn :: IORef World -> [Text] -> (Text -> Text) -> IO ()
+handedBackIn world groups unread = do
     groupedIn world groups
     tasks <- succeeded =<< state world ["tasks"]
     for_ (plantedReviewers tasks) $ \reviewer -> do
@@ -882,8 +909,19 @@ judgingIn world groups = do
         succeeded
             =<< stateIn
                 world
-                (encodeUtf8 (cleanHandback tasks reviewer))
+                (encodeUtf8 (cleanHandback tasks reviewer <> unread reviewer))
                 ["handback", reviewerRole reviewer, "--reviewer", reviewer]
+
+-- | A finding block the lead raises from blockers' concern.
+raisedBlock :: ByteString
+raisedBlock =
+    encodeUtf8
+        ( Text.unlines
+            [ "F1 src/Lib.hs:1 Major the check is gone"
+            , "   a blank input reaches the write"
+            , "   Fix: check the input again"
+            ]
+        )
 
 -- | The call refused with this code, then its first fix line run as written.
 fixedAfter :: IORef World -> Text -> [Text] -> IO ()

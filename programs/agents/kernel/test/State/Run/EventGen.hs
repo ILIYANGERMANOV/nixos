@@ -155,6 +155,7 @@ import State.Requirement (Version (..))
 import State.Requirement qualified as Requirement
 import State.Review.FindingGen qualified as Review
 import State.Review.Fixtures qualified as ReviewFixture
+import State.Review.Handback (Concern (..))
 import State.Review.Log qualified as Log
 import State.Review.Render (Hunk (..))
 import State.Review.Reviewer (LockedReviewer (..), Reviewer (..), reviewerId)
@@ -366,9 +367,10 @@ genEvent =
         , ShardDropped <$> genShardId
         , FileReviewed <$> Review.genReviewerId <*> genShardRef <*> Review.genPath
         , FindingRaised
-            <$> genRaisedIn
+            <$> genRaise
             <*> Review.genFinding Review.genFindingId Review.genLocation
         , FindingTriaged <$> Review.genFindingId <*> Review.genDecision
+        , ConcernDropped <$> Review.genConcernId <*> Gen.enumBounded
         , RequirementJudged
             <$> genSlot
             <*> genRequirementId
@@ -596,7 +598,14 @@ genSpanEnding =
 
 -- | A hand-back as told: by any token, or rejected with a reason.
 genTold :: Gen Told
-genTold = Gen.choice [Told <$> Gen.enumBounded, Rejected <$> genNonBlank]
+genTold =
+    Gen.choice
+        [ Told <$> Gen.enumBounded
+        , Concerned
+            <$> Gen.enumBounded
+            <*> (Concern <$> Gen.nonEmpty (Range.linear 1 3) genText)
+        , Rejected <$> genNonBlank
+        ]
 
 -- | Token counts, each reported or not, independently.
 genUsage :: Gen Usage
@@ -748,6 +757,9 @@ genShardRef = Gen.choice [pure Log.WholeDiff, Log.Planned <$> genShardId]
 
 genRaisedIn :: Gen Log.RaisedIn
 genRaisedIn = Gen.choice [Log.ThisRound <$> genShardRef, Log.PostedIn <$> Review.genRound]
+
+genRaise :: Gen Log.Raise
+genRaise = Gen.choice [Log.At <$> genRaisedIn, Log.FromConcern <$> Review.genFindingNo]
 
 -- | How a review reads the diff: whole, or in the shards the lead plans.
 data Split = Whole | Sharded

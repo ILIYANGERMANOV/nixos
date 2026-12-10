@@ -41,3 +41,4 @@ filler = \case
     UrlSlot -> "https://github.com/o/r/issues/1"
     VerdictSlot -> "met"
     StateSlot -> "plan"
+    DropReasonSlot -> "out_of_scope"

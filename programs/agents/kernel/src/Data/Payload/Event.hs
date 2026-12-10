@@ -82,16 +82,19 @@ import State.Category.Step (eventText)
 import State.FlowName (ledOf)
 import State.Requirement qualified as Requirement
 import State.Review.Finding qualified as Review
+import State.Review.Handback (Concern (..), concernItems)
 import State.Review.Log (
     Change (..),
     ChangeCase (..),
     DiffFile (..),
+    Raise (..),
     RaisedIn (..),
     Shard (..),
     ShardRef (..),
     SourceKind (..),
     changeCase,
     changeCaseText,
+    raisedConcern,
     sourceKind,
     sourceKindText,
     sourceOriginText,
@@ -580,9 +583,9 @@ eventData = \case
     ShardDropped shard -> "shard" .= shardIdText shard
     FileReviewed reviewer shard path ->
         reviewerIdData reviewer <> shardRefData shard <> "path" .= Review.pathText path
-    FindingRaised raisedIn finding ->
+    FindingRaised raise finding ->
         findingIdData finding.id
-            <> raisedInData raisedIn
+            <> raiseData finding.id raise
             <> locationData finding.location
             <> "severity" .= Review.severityName finding.severity
             <> "title" .= Artifact.nonBlankText finding.title
@@ -594,6 +597,9 @@ eventData = \case
             <> case decision of
                 Review.Kept severity -> "severity" .= Review.severityName severity
                 Review.Dropped reason -> "reason" .= Review.dropReasonText reason
+    ConcernDropped cid reason ->
+        "concern" .= Review.concernIdText cid
+            <> "reason" .= Review.dropReasonText (Review.Rejected reason)
     RequirementJudged slot rid judgement reason ->
         slotData slot
             <> requirementIdData rid
@@ -819,16 +825,23 @@ eventOf kind obj = case kind of
             <$> reviewerIdAt obj
             <*> shardRefAt obj
             <*> (obj .: "path" >>= pathNamed)
-    "finding" ->
-        FindingRaised
-            <$> raisedInAt obj
-            <*> ( Review.Finding
-                    <$> findingIdAt obj
-                    <*> locationAt obj
-                    <*> findingSeverityAt obj
-                    <*> nonBlankAt "title"
-                    <*> nonBlankAt "why"
-                    <*> nonBlankAt "fix"
+    "finding" -> do
+        finding <-
+            Review.Finding
+                <$> findingIdAt obj
+                <*> locationAt obj
+                <*> findingSeverityAt obj
+                <*> nonBlankAt "title"
+                <*> nonBlankAt "why"
+                <*> nonBlankAt "fix"
+        FindingRaised <$> raiseAt finding.id obj <*> pure finding
+    "concern_dropped" ->
+        ConcernDropped
+            <$> (obj .: "concern" >>= concernIdNamed)
+            <*> ( obj .: "reason" >>= named "drop reason" Review.parseDropReason >>= \case
+                    Review.Rejected reason -> pure reason
+                    Review.Fixed -> fail "a concern is dropped as a new finding is, never fixed"
+                    Review.Refuted -> fail "a concern is dropped as a new finding is, never refuted"
                 )
     "triaged" ->
         FindingTriaged
@@ -1001,16 +1014,20 @@ locationAt obj = do
                     pure (Review.AtLines path (Review.spanning (Review.linesStart lines') end))
             _ -> fail "\"end_line\" is a line past the location's own"
 
-{- | A hand-back as its end event tells it: the token, beside it the finding
-bullets the kernel dropped as @handback_dropped@, not empty, and for a
+{- | A hand-back as its end event tells it: the token, beside it what the
+kernel did not read as @handback_concern@, or in an older log the finding
+bullets it dropped as @handback_dropped@, either not empty, and for a
 rejected one @failed@ with the reason as @handback_error@. An event logged
-before the kernel rejected or dropped any has neither key and reads as
-told. @handback_error@ is refused beside any token but @failed@, so a ready
-hand-back never carries an error, and beside @handback_dropped@.
+before the kernel rejected or dropped any has none of these and reads as
+told. At most one of the three keys: @handback_error@ is refused beside any
+token but @failed@, so a ready hand-back never carries an error.
 -}
 toldData :: Told -> Series
 toldData = \case
     Told word -> "handback_token" .= tokenWordName word
+    Concerned word concern ->
+        "handback_token" .= tokenWordName word
+            <> "handback_concern" .= concernItems concern
     Trimmed word dropped ->
         "handback_token" .= tokenWordName word <> "handback_dropped" .= dropped
     Rejected reason ->
@@ -1021,19 +1038,24 @@ toldOf :: Object -> Parser Told
 toldOf obj = do
     word <-
         obj .: "handback_token" >>= named "handback token" (parseByName tokenWordName)
+    concern <- obj .:? "handback_concern"
     dropped <- obj .:? "handback_dropped"
-    obj .:? "handback_error" >>= \case
-        Nothing -> pure (maybe (Told word) (Trimmed word) dropped)
-        Just _
-            | Just _ <- dropped ->
-                fail "\"handback_error\" has no place beside \"handback_dropped\""
-        Just reason -> case word of
-            FailedWord -> Rejected <$> named "handback error" Artifact.parseNonBlank reason
-            ReadyWord -> besideToken word
-            NeedsDecisionWord -> besideToken word
-            AwaitWord -> besideToken word
-            BlockedWord -> besideToken word
+    error' <- obj .:? "handback_error"
+    case (concern, dropped, error') of
+        (Nothing, Nothing, Nothing) -> pure (Told word)
+        (Just items, Nothing, Nothing) -> pure (Concerned word (Concern items))
+        (Nothing, Just bullets, Nothing) -> pure (Trimmed word bullets)
+        (Nothing, Nothing, Just reason) -> rejected word reason
+        _ ->
+            fail
+                "at most one of \"handback_concern\", \"handback_dropped\" and \"handback_error\""
   where
+    rejected word reason = case word of
+        FailedWord -> Rejected <$> named "handback error" Artifact.parseNonBlank reason
+        ReadyWord -> besideToken word
+        NeedsDecisionWord -> besideToken word
+        AwaitWord -> besideToken word
+        BlockedWord -> besideToken word
     besideToken word =
         fail
             ( "\"handback_error\" has no place beside the handback token "
@@ -1200,6 +1222,9 @@ findingIdAt obj =
     obj .: "finding"
         >>= named "finding id, <round>.<reviewer>.<n>" Review.parseFindingId
 
+concernIdNamed :: Text -> Parser Review.ConcernId
+concernIdNamed = named "concern id, <round>.<reviewer>.c<n>" Review.parseConcernId
+
 findingSeverityAt :: Object -> Parser Review.Severity
 findingSeverityAt obj = obj .: "severity" >>= named "severity" (parseByName Review.severityName)
 
@@ -1220,6 +1245,32 @@ raisedInData :: RaisedIn -> Series
 raisedInData = \case
     ThisRound shard -> shardRefData shard
     PostedIn posted -> "posted" .= Review.roundNumber posted
+
+{- | A finding the lead raised from a concern names the concern as
+@from_concern@, its place the concern's slot; any other as 'raisedInData'.
+-}
+raiseData :: Review.FindingId -> Raise -> Series
+raiseData fid = \case
+    At raisedIn -> raisedInData raisedIn
+    FromConcern n -> "from_concern" .= Review.concernIdText (raisedConcern fid n)
+
+{- | A @from_concern@ is refused unless of the finding's own round and
+reviewer, or beside a @posted@ round. A @shard@ beside it, as the kernel that
+first wrote the key logged its concern's, is not read: the concern's slot
+places the finding.
+-}
+raiseAt :: Review.FindingId -> Object -> Parser Raise
+raiseAt fid obj =
+    obj .:? "from_concern" >>= \case
+        Nothing -> At <$> raisedInAt obj
+        Just raw -> concernIdNamed raw >>= fromConcern
+  where
+    fromConcern cid
+        | KeyMap.member "posted" obj =
+            fail "a finding raised from a concern names no posted round"
+        | raisedConcern fid cid.n /= cid =
+            fail "a finding raised from a concern is of the concern's round and reviewer"
+        | otherwise = pure (FromConcern cid.n)
 
 raisedInAt :: Object -> Parser RaisedIn
 raisedInAt obj =

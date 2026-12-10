@@ -179,7 +179,12 @@ not_this_round
 not_new
   fix: state override triage "<why>" && state record triage.done --decide 1.blockers.1="<decision>"  # each kept with a severity or dropped with a reason, as the triage step's task says; with the --verdict flags it had
 findings_unsettled
-  fix: state override triage "<why>" && state record triage.done --decide 1.blockers.1="<decision>" --decide 1.G1.2="<decision>"  # each kept with a severity or dropped with a reason, as the triage step's task says; with the --verdict flags it had
+  fix: state concern raise 1.blockers.c1 < "<path>"  # when its text holds findings: the file holds them as a reviewer's ## Findings does
+  fix: state override triage "<why>" && state record triage.done --decide 1.blockers.1="<decision>" --decide 1.G1.2="<decision>" --decide 1.blockers.c1=dropped:"<drop-reason>"  # each kept with a severity or dropped with a reason, as the triage step's task says, each concern not raised dropped; with the --verdict flags it had
+unknown_concern
+  fix: state next
+concern_settled
+  fix: state next
 requirement_unjudged
   fix: state record pick.final --verdict R1="<verdict>"  # with the other flags it had
 grouped_not_live

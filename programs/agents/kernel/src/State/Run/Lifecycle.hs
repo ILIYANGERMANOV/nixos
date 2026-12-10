@@ -130,8 +130,9 @@ effectOf = \case
     ShardPlanned _ -> Works
     ShardDropped _ -> Works
     FileReviewed {} -> Works
-    FindingRaised _ _ -> Works
+    FindingRaised {} -> Works
     FindingTriaged _ _ -> Works
+    ConcernDropped _ _ -> Works
     RequirementJudged {} -> Works
 
 -- | The standing an effect leaves, or why the run takes it no more.

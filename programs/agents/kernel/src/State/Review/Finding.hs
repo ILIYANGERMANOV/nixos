@@ -1,7 +1,7 @@
 {-# LANGUAGE DerivingVia #-}
 
 {- | A review's findings: where each sits, how bad it is, what the lead
-decided, and the merge verdict the kept ones give. Also the marker a posted
+decided, and the merge verdict the kept ones give, or why the review gives none. Also the marker a posted
 comment carries, so a later round reads its own threads back.
 -}
 module State.Review.Finding (
@@ -19,6 +19,7 @@ module State.Review.Finding (
     FindingNo,
     findingNoFrom,
     findingNosPast,
+    findingNoPast,
     findingNoText,
     parseFindingNo,
     Line,
@@ -45,6 +46,12 @@ module State.Review.Finding (
     FindingId (..),
     findingIdText,
     parseFindingId,
+    ConcernId (..),
+    concernIdText,
+    parseConcernId,
+    Undecided (..),
+    undecidedText,
+    parseUndecided,
     Origin (..),
     origin,
     Finding (..),
@@ -64,6 +71,12 @@ module State.Review.Finding (
     MergeVerdict (..),
     severityVerdict,
     mergeVerdict,
+    Verdict (..),
+    verdictFrom,
+    Shortfall (..),
+    Coverage (..),
+    enoughCoverage,
+    coveragePercent,
     Marker (..),
     markerRound,
     renderMarker,
@@ -73,7 +86,9 @@ module State.Review.Finding (
     fingerprint,
 ) where
 
+import Control.Applicative ((<|>))
 import Data.Char (isSpace)
+import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Semigroup qualified as Semigroup
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -147,7 +162,13 @@ parseFindingNo = fmap FindingNo . parsePositive
 
 -- | The numbers past all these, ascending from one past the highest: from 1 when none is.
 findingNosPast :: [FindingNo] -> [FindingNo]
-findingNosPast taken = map FindingNo [1 + maximum (0 : [n | FindingNo n <- taken]) ..]
+findingNosPast taken = map FindingNo [highest ..]
+  where
+    FindingNo highest = findingNoPast taken
+
+-- | One past the highest of these numbers: 1 when none is.
+findingNoPast :: [FindingNo] -> FindingNo
+findingNoPast taken = FindingNo (1 + maximum (0 : [n | FindingNo n <- taken]))
 
 {- | A line of a file on the diff's new (right) side, from 1, as a unified
 diff's @+start@ counts it.
@@ -297,6 +318,42 @@ parseFindingId raw = case Text.splitOn "." raw of
     [r, slot, k] -> FindingId <$> parseRound r <*> parseReviewerId slot <*> parseFindingNo k
     _ -> Nothing
 
+{- | A concern's id across the whole review: the round its hand-back came
+in, its reviewer, and its number among that reviewer's concerns there.
+Spelled @<round>.<reviewer>.c<k>@, @1.blockers.c1@: the @c@ keeps it apart
+from a 'FindingId'.
+-}
+data ConcernId = ConcernId {round :: Round, reviewer :: ReviewerId, n :: FindingNo}
+    deriving stock (Eq, Ord, Show)
+
+concernIdText :: ConcernId -> Text
+concernIdText cid =
+    Text.intercalate
+        "."
+        [roundText cid.round, reviewerIdText cid.reviewer, "c" <> findingNoText cid.n]
+
+parseConcernId :: Text -> Maybe ConcernId
+parseConcernId raw = case Text.splitOn "." raw of
+    [r, slot, k] ->
+        ConcernId
+            <$> parseRound r
+            <*> parseReviewerId slot
+            <*> (Text.stripPrefix "c" k >>= parseFindingNo)
+    _ -> Nothing
+
+-- | What the lead decides before a review settles: a finding, or a reviewer's concern.
+data Undecided = OnFinding FindingId | OnConcern ConcernId
+    deriving stock (Eq, Show)
+
+undecidedText :: Undecided -> Text
+undecidedText = \case
+    OnFinding fid -> findingIdText fid
+    OnConcern cid -> concernIdText cid
+
+parseUndecided :: Text -> Maybe Undecided
+parseUndecided raw =
+    OnFinding <$> parseFindingId raw <|> OnConcern <$> parseConcernId raw
+
 -- | Whether a finding was raised in the round under review or an earlier one.
 data Origin = ThisRound | Earlier Round
     deriving stock (Eq, Show)
@@ -418,6 +475,47 @@ judgementVerdict = \case
 mergeVerdict ::
     (Foldable t, Foldable u) => t Severity -> u Judgement -> MergeVerdict
 mergeVerdict kept judged = foldMap severityVerdict kept <> foldMap judgementVerdict judged
+
+{- | What the review says about merging: a verdict its data supports, or
+none, with each way the review fell short of the data one needs. No data
+never reads as clean.
+-}
+data Verdict = Judged MergeVerdict | Incomplete (NonEmpty Shortfall)
+    deriving stock (Eq, Show)
+
+-- | Judged from the kept severities and the requirement verdicts while the review falls short in no way.
+verdictFrom :: [Shortfall] -> MergeVerdict -> Verdict
+verdictFrom shortfalls judged = maybe (Judged judged) Incomplete (nonEmpty shortfalls)
+
+-- | A way a review falls short of the data a verdict needs.
+data Shortfall
+    = -- | No plan step ran: an override went past it.
+      NoPlan
+    | -- | A reviewer's slot whose retries or successors are spent: its files stay unread.
+      SlotFailed ReviewerId
+    | -- | A reviewer's slot no worker settled.
+      SlotUnsettled ReviewerId
+    | -- | No diff was gathered: an override went past gather, so no file counts.
+      NoDiff
+    | -- | The reviewers read too few of the files to review.
+      LowCoverage Coverage
+    deriving stock (Eq, Ord, Show)
+
+{- | How many of the diff's files to review the reviewers read: neither
+generated nor deleted, which no reviewer reads.
+-}
+data Coverage = Coverage {read :: Natural, total :: Natural}
+    deriving stock (Eq, Ord, Show)
+
+{- | The reviewers read at least 'coveragePercent' of the files to review.
+A diff with none to review is read whole.
+-}
+enoughCoverage :: Coverage -> Bool
+enoughCoverage coverage = 100 * coverage.read >= coveragePercent * coverage.total
+
+-- | The share of the files to review, in percent, a verdict needs read.
+coveragePercent :: Natural
+coveragePercent = 90
 
 {- | The tag that closes what a round posted, so a later round reads it back:
 a finding, by its id, or the round's summary. Each names the round that

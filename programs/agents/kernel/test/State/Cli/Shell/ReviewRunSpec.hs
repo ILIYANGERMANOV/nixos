@@ -22,7 +22,6 @@ import State.Review.Finding (
     atLine,
  )
 import State.Review.Fixtures qualified as Review
-import State.Review.Handback (BlockError (..), Section (..), renderBlockError)
 import State.Review.Log qualified as Log
 import State.Review.Render (Hunk (..))
 import State.Run.Event (
@@ -342,7 +341,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     succeeded =<< state world (["record", "triage.done"] <> decisions <> verdicts)
                 editLog
                     world
-                    (appendEvent (FindingRaised (Log.ThisRound Log.WholeDiff) raisedLate))
+                    (appendEvent (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff)) raisedLate))
                 refused <- state world ["record", "handback.done"]
 
                 (refused.code, take 1 refused.err) `shouldBe` (2, [unsettledLine "2.G1.1"])
@@ -641,7 +640,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     `shouldBe` (2, [unsettledLine "1.blockers.1"])
 
         it
-            "fails a READY with no block, saying why on its end, and its retry's brief says it too"
+            "takes a READY with no block, its end keeping what did not read as its concern"
             $ \world -> do
                 grouped world
                 spawnReviewer world "a1" "blockers"
@@ -649,13 +648,161 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     succeeded
                         =<< hook world "handback" (handedBackBy "blockers-reviewer" "a1" "READY\nOk.\n")
                 rows <- logRows world
+
+                map
+                    (\row -> (payloadAt "handback_token" row, payloadAt "handback_concern" row))
+                    (ofType "span_ended" rows)
+                    `shouldBe` [
+                                   ( Just (Aeson.String "ready")
+                                   , Just
+                                        ( Aeson.toJSON
+                                            [ "Unread above every section: Ok." :: Text
+                                            , "No `## Coverage` section."
+                                            , "No `## Findings` section."
+                                            ]
+                                        )
+                                   )
+                               ]
+
+        it "refuses the triage while a reviewer's concern has no decision, naming it" $ \world -> do
+            atConcern world
+            undecided <- state world (["record", "triage.done"] <> verdicts)
+
+            (undecided.code, take 1 undecided.err)
+                `shouldBe` (2, [unsettledLine "1.blockers.c1"])
+
+        it "lists each open concern at the triage, with what its hand-back said" $ \world -> do
+            atConcern world
+            next <- succeeded =<< state world ["next"]
+
+            filter
+                (\l -> "1.blockers.c1" `Text.isInfixOf` l || "Unread" `Text.isInfixOf` l)
+                next
+                `shouldBe` [ "  1.blockers.c1 from blockers:"
+                           , "    Unread under `## Findings`: the limiter resets on restart"
+                           ]
+
+        it
+            "settles a concern by the findings raised from it, each naming it, then their triage"
+            $ \world -> do
+                atConcern world
+                raised <- stateIn world raisedBlock ["concern", "raise", "1.blockers.c1"]
+                undecided <- state world (["record", "triage.done"] <> verdicts)
+                _ <-
+                    succeeded
+                        =<< state
+                            world
+                            (["record", "triage.done", "--decide", "1.blockers.1=kept:major"] <> verdicts)
+                rows <- logRows world
+
+                raised.code `shouldBe` 0
+                (undecided.code, take 1 undecided.err)
+                    `shouldBe` (2, [unsettledLine "1.blockers.1"])
+                map
+                    (\row -> (payloadAt "finding" row, payloadAt "from_concern" row))
+                    (ofType "finding" rows)
+                    `shouldBe` [(Just (Aeson.String "1.blockers.1"), Just (Aeson.String "1.blockers.c1"))]
+
+        it "settles a concern the triage drops, for its reason" $ \world -> do
+            atConcern world
+            _ <-
+                succeeded
+                    =<< state
+                        world
+                        ( ["record", "triage.done", "--decide", "1.blockers.c1=dropped:out_of_scope"]
+                            <> verdicts
+                        )
+            rows <- logRows world
+
+            map
+                (\row -> (payloadAt "concern" row, payloadAt "reason" row))
+                (ofType "concern_dropped" rows)
+                `shouldBe` [(Just (Aeson.String "1.blockers.c1"), Just (Aeson.String "out_of_scope"))]
+
+        it "refuses a second raise from a settled concern, logging only its refusal" $ \world -> do
+            atConcern world
+            _ <-
+                succeeded =<< stateIn world raisedBlock ["concern", "raise", "1.blockers.c1"]
+            before' <- logRows world
+            again <- stateIn world raisedBlock ["concern", "raise", "1.blockers.c1"]
+            after' <- logRows world
+
+            again.code `shouldBe` 2
+            map (.eventType) (drop (length before') after') `shouldBe` ["refused"]
+
+        it "refuses a raise with no finding block, or from a concern no hand-back left" $ \world -> do
+            atConcern world
+            empty' <- stateIn world "" ["concern", "raise", "1.blockers.c1"]
+            unknown <- stateIn world raisedBlock ["concern", "raise", "1.blockers.c9"]
+            rows <- logRows world
+
+            map (.code) [empty', unknown] `shouldBe` [2, 2]
+            ofType "finding" rows `shouldBe` []
+
+        -- No verdict without a decision on each: an override never ends the run.
+        it
+            "refuses the hand-back past an override of the triage while a concern is open, the report never final"
+            $ \world -> do
+                atConcern world
+                _ <-
+                    succeeded
+                        =<< state world ["override", "handback", "the", "triage", "is", "skipped"]
+                ended <- state world ["record", "handback.done", "--assessment", "Ship it."]
+                report <- state world ["report", "review", "--pr", prUrl]
+                run <- runOf world
+
+                (ended.code, take 1 ended.err)
+                    `shouldBe` (2, [unsettledLine "1.blockers.c1"])
+                (report.code, report.err)
+                    `shouldBe` ( 3
+                               ,
+                                   [ "state report review: run "
+                                        <> run
+                                        <> " is active - its review is final once the run finishes"
+                                   ]
+                               )
+
+        it
+            "refuses a void that reopens a settled concern once the review is handed back"
+            $ \world -> do
+                atConcern world
+                _ <-
+                    succeeded
+                        =<< state
+                            world
+                            ( ["record", "triage.done", "--decide", "1.blockers.c1=dropped:out_of_scope"]
+                                <> verdicts
+                            )
+                _ <-
+                    succeeded
+                        =<< state world ["record", "handback.done", "--assessment", "Ship it."]
+                dropped <- ofType "concern_dropped" <$> logRows world
+                voids <-
+                    traverse
+                        (\row -> state world ["void", Text.pack (show row.seq), "dropped", "in", "error"])
+                        dropped
+                report <- state world ["report", "review", "--pr", prUrl]
+
+                map (.code) voids `shouldBe` [2]
+                report.code `shouldBe` 0
+
+        it
+            "fails a block the run refuses, saying why on its end, and its retry's brief says it too"
+            $ \world -> do
+                grouped world
+                spawnReviewer world "a1" "blockers"
+                editLog world (appendEvent (ShardPlanned (plannedShard (shardId "api"))))
+                _ <-
+                    succeeded
+                        =<< hook world "handback" (handedBackBy "blockers-reviewer" "a1" withFinding)
+                rows <- logRows world
                 brief <-
                     succeeded =<< state world ["brief", "reviewer", "--reviewer", "blockers"]
                 advised <- spawnsAdvised world
 
                 map (payloadAt "handback_error") (ofType "span_ended" rows)
-                    `shouldBe` [Just (Aeson.String noCoverage)]
-                brief `shouldContain` ["The last hand-back was rejected: " <> noCoverage]
+                    `shouldBe` [Just (Aeson.String wholeAndShards)]
+                brief `shouldContain` ["The last hand-back was rejected: " <> wholeAndShards]
                 advised
                     `shouldContain` ["SPAWN blockers-reviewer --reviewer blockers background: no"]
 
@@ -678,18 +825,20 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             map (payloadAt "text") (ofType "gap" rows)
                 `shouldBe` replicate 2 (Just (Aeson.String "the diff tool truncates"))
 
-        it "ends a reviewer's span, failed, when its trailers do not parse" $ \world -> do
-            grouped world
-            spawnReviewer world "a1" "blockers"
-            _ <-
-                hook
-                    world
-                    "handback"
-                    (handedBackBy "blockers-reviewer" "a1" (cleanReview "blockers" <> "Run: a:b\n"))
-            rows <- logRows world
+        it
+            "takes a reviewer's hand-back whose trailers do not parse, the trailer its concern"
+            $ \world -> do
+                grouped world
+                spawnReviewer world "a1" "blockers"
+                _ <-
+                    hook
+                        world
+                        "handback"
+                        (handedBackBy "blockers-reviewer" "a1" (cleanReview "blockers" <> "Run: a:b\n"))
+                rows <- logRows world
 
-            map (payloadAt "handback_error") (ofType "span_ended" rows)
-                `shouldBe` [Just (Aeson.String "Run: a:b is no run id")]
+                map (payloadAt "handback_concern") (ofType "span_ended" rows)
+                    `shouldBe` [Just (Aeson.toJSON ["Run: a:b is no run id" :: Text])]
 
         it
             "fails a block whose events the run refuses, saying why, and logs none of them"
@@ -704,11 +853,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 map (payloadAt "handback_token") (ofType "span_ended" rows)
                     `shouldBe` [Just (Aeson.String "failed")]
                 map (payloadAt "handback_error") (ofType "span_ended" rows)
-                    `shouldBe` [ Just
-                                    ( Aeson.String
-                                        "the whole diff - the review reads the diff whole or in planned shards, never both"
-                                    )
-                               ]
+                    `shouldBe` [Just (Aeson.String wholeAndShards)]
                 ofType "finding" rows `shouldBe` []
 
         it
@@ -754,7 +899,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 running <- reviewerLines world
                 _ <- leadHandsBack world "house-rules" (cleanReview "house-rules")
                 _ <- leadHandsBack world "blockers" (cleanReview "blockers")
-                -- A reviewer's block with no token reads as READY.
+                -- A reviewer's block with no token above it reads as READY, whole: no concern.
                 _ <-
                     leadHandsBack world "G1" (Text.unlines (drop 1 (Text.lines (cleanReview "G1"))))
                 done <- reviewerLines world
@@ -842,13 +987,15 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
         it "point a repeated rejected hand-back at the retry state next names" $ \world -> do
             grouped world
             spawnReviewer world "a1" "blockers"
+            editLog world (appendEvent (ShardPlanned (plannedShard (shardId "api"))))
             _ <-
                 succeeded
-                    =<< hook world "handback" (handedBackBy "blockers-reviewer" "a1" "READY no block")
-            again <- leadHandsBack world "blockers" "READY no block"
+                    =<< hook world "handback" (handedBackBy "blockers-reviewer" "a1" withFinding)
+            again <- leadHandsBack world "blockers" withFinding
 
             again
-                `shouldBe` [ "reviewer blockers has no worker running, its last hand-back rejected: The block has no `## Coverage` line. Under `## Coverage`, write each file you read as its repo path, one per line, with no bullet or backticks."
+                `shouldBe` [ "reviewer blockers has no worker running, its last hand-back rejected: "
+                                <> wholeAndShards
                            , "spawn the retry state next names, never pipe it again: nothing written"
                            , "next: state next"
                            ]
@@ -867,7 +1014,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 ran <-
                     stateIn
                         world
-                        "READY no block"
+                        "BLOCKED no shell"
                         ["handback", reviewerRole "blockers", "--reviewer", "blockers"]
 
                 (ran.code, ran.err)
@@ -980,7 +1127,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             Aeson.decodeStrict @Aeson.Value ran.stdout
                 `shouldBe` Just
                     ( Aeson.object
-                        [ "version" Aeson..= (1 :: Int)
+                        [ "version" Aeson..= (2 :: Int)
                         , "run"
                             Aeson..= Aeson.object ["id" Aeson..= run, "status" Aeson..= ("active" :: Text)]
                         , "pr" Aeson..= prUrl
@@ -1111,8 +1258,32 @@ atTriage world = do
     for_ groupedReviewers (uncurry (handsBackReady world))
     editLog
         world
-        (appendEvent (FindingRaised (Log.PostedIn (Review.round' 1)) earlier))
-    editLog world (appendEvent (FindingRaised (Log.ThisRound Log.WholeDiff) found))
+        (appendEvent (FindingRaised (Log.At (Log.PostedIn (Review.round' 1))) earlier))
+    editLog
+        world
+        (appendEvent (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff)) found))
+
+{- | At @triage@: 'grouped', every reviewer sent and handed back clean but
+blockers, whose hand-back holds a line the kernel does not read: its
+concern @1.blockers.c1@.
+-}
+atConcern :: IORef World -> IO ()
+atConcern world = do
+    grouped world
+    handsBackReady world "a0" "house-rules"
+    handsBackReady world "a2" "G1"
+    spawnReviewer world "a1" "blockers"
+    _ <-
+        succeeded
+            =<< hook
+                world
+                "handback"
+                ( handedBackBy
+                    "blockers-reviewer"
+                    "a1"
+                    (cleanReview "blockers" <> "the limiter resets on restart\n")
+                )
+    pure ()
 
 {- | At @triage@ of round 2: 'grouped', every reviewer sent and handed
 back, the diff gathered at 'headSha' with one hunk, and a finding for each
@@ -1121,14 +1292,14 @@ way the report states one ('reportedDecisions'), logged by hand.
 atReportedTriage :: IORef World -> IO ()
 atReportedTriage world = do
     grouped world
-    -- They read no file, so the report's coverage stays empty.
+    -- Each reads the diff's one file, so the review is judged.
     for_ groupedReviewers $ \(agent, reviewer) -> do
         spawnReviewer world agent reviewer
         succeeded
             =<< hook
                 world
                 "handback"
-                (handedBackBy (reviewerRole reviewer) agent (reviewOf [] reviewer))
+                (handedBackBy (reviewerRole reviewer) agent (reviewOf ["src/Api.hs"] reviewer))
     editLog
         world
         ( appendEvent
@@ -1155,9 +1326,11 @@ atReportedTriage world = do
             world
             ( appendEvent
                 ( FindingRaised
-                    ( if finding.id.round == Review.round' 2
-                        then Log.ThisRound Log.WholeDiff
-                        else Log.PostedIn finding.id.round
+                    ( Log.At
+                        ( if finding.id.round == Review.round' 2
+                            then Log.ThisRound Log.WholeDiff
+                            else Log.PostedIn finding.id.round
+                        )
                     )
                     finding
                 )
@@ -1208,10 +1381,10 @@ decisions =
     ["--decide", "1.tests.1=dropped:fixed", "--decide", "2.blockers.1=kept:minor"]
 verdicts = ["--verdict", "R1=met", "--verdict", "R2=not-met"]
 
--- | The refusal's line naming the findings with no decision.
+-- | The refusal's line naming the findings and concerns with no decision.
 unsettledLine :: Text -> Text
 unsettledLine ids =
-    "state record: the findings decided - the review decides every finding, and these have no decision: "
+    "state record: the findings decided - the review decides every finding and concern, and these have no decision: "
         <> ids
 
 -- | The advice's first line at @triage@.
@@ -1253,6 +1426,17 @@ payloadAt key row = Aeson.decodeStrictText @Aeson.Object row.payload >>= KeyMap.
 ofType :: Text -> [EventRow] -> [EventRow]
 ofType kind = filter ((== kind) . (.eventType))
 
+-- | A finding block the lead raises from blockers' concern, as a reviewer writes it under @## Findings@.
+raisedBlock :: BS.ByteString
+raisedBlock =
+    encodeUtf8
+        ( Text.unlines
+            [ "F1 src/Api.hs:3 Major the limiter resets on restart"
+            , "   its count lives in memory"
+            , "   Fix: keep the count in the store"
+            ]
+        )
+
 -- | Blockers' review of src/Api.hs with one finding, F1.
 withFinding :: Text
 withFinding =
@@ -1266,9 +1450,12 @@ withFinding =
         , "   Fix: keep the count in the store"
         ]
 
--- | Why a hand-back with no block is rejected.
-noCoverage :: Text
-noCoverage = renderBlockError (MissingSection Coverage)
+{- | Why a hand-back with no block is rejected.
+| Why the run refuses a whole-diff block once a shard is planned.
+-}
+wholeAndShards :: Text
+wholeAndShards =
+    "the whole diff - the review reads the diff whole or in planned shards, never both"
 
 -- | How many lines of this event type the run's log holds.
 count :: Text -> IORef World -> IO Int

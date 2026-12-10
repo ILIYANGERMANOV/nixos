@@ -75,6 +75,7 @@ import State.Review.Finding (
  )
 import State.Review.Finding qualified as Review
 import State.Review.Fixtures qualified as Review
+import State.Review.Handback (Concern (..))
 import State.Review.Log (changeCaseText, sourceKindText, sourceOriginText)
 import State.Review.Log qualified as Log
 import State.Review.Render (Hunk (..))
@@ -492,6 +493,30 @@ spec = describe "Data.Payload.Event" $ do
                         , Left _
                         ] -> True
                     _ -> False
+        it
+            "reads handback_concern as what the kernel did not read, never empty or beside another"
+            $ map
+                endedAs
+                [ "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"blocked\",\"handback_concern\":[\"No `## Coverage` section.\"],\"handback\":\"BLOCKED\"}"
+                , "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"ready\",\"handback_concern\":[],\"handback\":\"READY\"}"
+                , "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"ready\",\"handback_concern\":[\"x\"],\"handback_dropped\":[\"F2 :3\"],\"handback\":\"READY\"}"
+                , "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"failed\",\"handback_concern\":[\"x\"],\"handback_error\":\"x\",\"handback\":\"READY\"}"
+                ]
+                `shouldSatisfy` \case
+                    [ Right
+                            ( SpanEnded
+                                    _
+                                    ( WithHandback
+                                            (Concerned BlockedWord (Concern ("No `## Coverage` section." :| [])))
+                                            "BLOCKED"
+                                        )
+                                    _
+                                )
+                        , Left _
+                        , Left _
+                        , Left _
+                        ] -> True
+                    _ -> False
 
         it "a_count_not_reported_is_left_out_never_0" . hedgehog $ do
             usage <- forAll genUsage
@@ -520,16 +545,35 @@ spec = describe "Data.Payload.Event" $ do
                     (atLine (Review.path "src/Main.hs") (Review.line 42))
                     Review.Blocker
             range = Review.spanning (Review.line 42) (Review.line 44)
-            row = eventRow (line 2 (FindingRaised (Log.ThisRound Log.WholeDiff) raised))
+            row =
+                eventRow (line 2 (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff)) raised))
             decoded payload = (.event) <$> known (decodeRow shipped row {Row.payload = payload})
             fields =
                 "\"finding\":\"1.blockers.1\",\"location\":\"src/Main.hs:42\",\"severity\":\"blocker\",\"title\":\"the limiter resets on restart\",\"why\":\"its count lives in memory\",\"fix\":\"keep the count in the store\""
-        it "reads a finding logged before the posted key as raised this round" $
-            decoded ("{" <> fields <> "}")
-                `shouldBe` Right (FindingRaised (Log.ThisRound Log.WholeDiff) raised)
+        it
+            "reads a finding logged before the posted and from_concern keys as raised this round by a reviewer"
+            $ decoded ("{" <> fields <> "}")
+                `shouldBe` Right (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff)) raised)
+        it
+            "reads the concern a finding was raised from, a shard beside it as the first kernel to write it logged"
+            $ map
+                decoded
+                [ "{" <> fields <> ",\"from_concern\":\"1.blockers.c2\"}"
+                , "{" <> fields <> ",\"shard\":\"api\",\"from_concern\":\"1.blockers.c2\"}"
+                ]
+                `shouldBe` replicate 2 (Right (FindingRaised (Log.FromConcern (Review.no 2)) raised))
+        it
+            "refuses a concern of another round or reviewer than the finding's, or beside a posted round"
+            $ map
+                (isRight . decoded)
+                [ "{" <> fields <> ",\"from_concern\":\"2.blockers.c2\"}"
+                , "{" <> fields <> ",\"from_concern\":\"1.tests.c2\"}"
+                , "{" <> fields <> ",\"posted\":3,\"from_concern\":\"1.blockers.c2\"}"
+                ]
+                `shouldBe` [False, False, False]
         it "reads a posted finding's round" $
             decoded ("{" <> fields <> ",\"posted\":3}")
-                `shouldBe` Right (FindingRaised (Log.PostedIn (Review.round' 3)) raised)
+                `shouldBe` Right (FindingRaised (Log.At (Log.PostedIn (Review.round' 3))) raised)
         it "refuses a posted finding that names a shard, or round 0" $
             map
                 (either (const False) (const True) . decoded)
@@ -543,7 +587,7 @@ spec = describe "Data.Payload.Event" $ do
                     ( line
                         2
                         ( FindingRaised
-                            (Log.ThisRound Log.WholeDiff)
+                            (Log.At (Log.ThisRound Log.WholeDiff))
                             raised {Review.location = AtLines (Review.path "src/Main.hs") range}
                         )
                     )
@@ -553,7 +597,7 @@ spec = describe "Data.Payload.Event" $ do
             decoded ("{" <> fields <> ",\"end_line\":44}")
                 `shouldBe` Right
                     ( FindingRaised
-                        (Log.ThisRound Log.WholeDiff)
+                        (Log.At (Log.ThisRound Log.WholeDiff))
                         raised {Review.location = AtLines (Review.path "src/Main.hs") range}
                     )
         it "refuses an end_line not past the start, or on a whole file" $
@@ -1402,6 +1446,16 @@ eventGoldens =
                     "READY\n## Coverage\nsrc/Main.hs\n## Findings\nF2 :3 Major no path\n   Why.\n   Fix: Fix."
                 )
                 unreported
+           , SpanEnded
+                (SpanId 10)
+                ( WithHandback
+                    ( Concerned
+                        BlockedWord
+                        (Concern ("Unread above every section: No shell." :| ["No verdict on R1."]))
+                    )
+                    "BLOCKED no access\nNo shell."
+                )
+                unreported
            , SpanEnded (SpanId 6) NoHandback unreported
            , SpanEnded
                 (SpanId 7)
@@ -1545,10 +1599,10 @@ eventGoldens =
                 (Review.path "src/Api.hs")
            ]
     , FindingRaised
-        (Log.ThisRound Log.WholeDiff)
+        (Log.At (Log.ThisRound Log.WholeDiff))
         (raisedAt "1.blockers.1" (atLine (Review.path "src/Main.hs") (Review.line 42)))
         :| [ FindingRaised
-                (Log.ThisRound Log.WholeDiff)
+                (Log.At (Log.ThisRound Log.WholeDiff))
                 ( raisedAt
                     "1.blockers.2"
                     ( AtLines
@@ -1557,15 +1611,22 @@ eventGoldens =
                     )
                 )
            , FindingRaised
-                (Log.ThisRound (Log.Planned (shardId "api")))
+                (Log.At (Log.ThisRound (Log.Planned (shardId "api"))))
                 (raisedAt "2.G1.3" (InFile (Review.path "src/Api.hs")))
            , FindingRaised
-                (Log.PostedIn (Review.round' 2))
+                (Log.At (Log.PostedIn (Review.round' 2)))
                 (raisedAt "1.tests.1" (InFile (Review.path "src/Api.hs")))
+           , FindingRaised
+                (Log.FromConcern (Review.no 1))
+                (raisedAt "1.blockers.3" (InFile (Review.path "src/Main.hs")))
            ]
     , FindingTriaged (Review.findingId "1.blockers.1") (Review.Kept Review.Major)
         :| [ FindingTriaged (Review.findingId "1.blockers.1") (Review.Dropped reason)
            | reason <- dropReasons
+           ]
+    , ConcernDropped (Review.concernId "1.blockers.c1") minBound
+        :| [ ConcernDropped (Review.concernId "1.blockers.c1") reason
+           | reason <- drop 1 [minBound ..]
            ]
     , RequirementJudged
         (Slot (GroupId 1) (Log.Planned (shardId "api")))

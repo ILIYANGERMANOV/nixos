@@ -270,7 +270,7 @@ spec = describe "State.Run.Fold" $ do
             fid = Review.findingId "1.blockers.1"
             raisedAt location =
                 FindingRaised
-                    (Log.ThisRound Log.WholeDiff)
+                    (Log.At (Log.ThisRound Log.WholeDiff))
                     (Review.findingAt "1.blockers.1" location Review.Major)
             raised = raisedAt (Review.InFile (Review.path "src/Main.hs"))
         it "refuses a decision on a finding the review never raised" $
@@ -303,7 +303,7 @@ spec = describe "State.Run.Fold" $ do
         let readIn shard = FileReviewed (GroupId 1) shard (Review.path "src/Api.hs")
             raisedIn shard =
                 FindingRaised
-                    (Log.ThisRound shard)
+                    (Log.At (Log.ThisRound shard))
                     ( Review.findingAt
                         "1.blockers.1"
                         (Review.InFile (Review.path "src/Api.hs"))
@@ -337,7 +337,7 @@ spec = describe "State.Run.Fold" $ do
                 -- Raised in the round past the earlier one's.
                 raisedIn' shard =
                     FindingRaised
-                        (Log.ThisRound shard)
+                        (Log.At (Log.ThisRound shard))
                         ( Review.findingAt
                             "2.blockers.1"
                             (Review.InFile (Review.path "src/Api.hs"))
@@ -345,7 +345,7 @@ spec = describe "State.Run.Fold" $ do
                         )
                 earlier =
                     FindingRaised
-                        (Log.PostedIn (Review.round' 1))
+                        (Log.At (Log.PostedIn (Review.round' 1)))
                         ( Review.findingAt
                             "1.tests.1"
                             (Review.InFile (Review.path "src/Api.hs"))
@@ -389,7 +389,10 @@ spec = describe "State.Run.Fold" $ do
                     <$> Gen.list (Range.linear 0 5) (genFinding genFindingId genLocation)
             settledBy findings decisions =
                 either (error . show) id $
-                    foldM (flip (Log.raised (Log.PostedIn (Review.round' 1)))) Log.empty findings
+                    foldM
+                        (flip (Log.raised (Log.PostedIn (Review.round' 1))))
+                        Log.empty
+                        findings
                         >>= \log' ->
                             foldM (\l (fid, d) -> Log.triaged fid d l) log' decisions
                                 >>= Log.settled

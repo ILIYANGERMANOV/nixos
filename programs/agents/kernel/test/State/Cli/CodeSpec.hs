@@ -31,6 +31,7 @@ import State.Golden (golden)
 import State.Protocol.Record (slotName)
 import State.Protocol.SlotFill (fill)
 import State.Requirement qualified as Requirement
+import State.Review.Finding (ConcernId, Undecided (OnConcern, OnFinding))
 import State.Review.Fixtures qualified as Review
 import State.Review.Log qualified as Log
 import State.Review.Reviewer (Lane (BlockersLane), ReviewerId (LaneId))
@@ -194,7 +195,7 @@ linesProblems steps refusal fixes =
                 /= length (filter isCd found) + length (stateCommands steps Nothing line)
             ]
                 <> ["it runs no command" | null found, code `notElem` exceptions]
-                <> ["a placeholder is left" | "<" `Text.isInfixOf` line]
+                <> ["a placeholder is left" | any (placeholder . snd) (Text.breakOnAll "<" line)]
                 <> ["a $ outside \"$PWD\"" | "$" `Text.isInfixOf` Text.replace "\"$PWD\"" "" line]
                 <> ["a bare view" | [only] <- [found], isView only, code `notElem` exceptions]
                 <> [ "state next off the list"
@@ -202,6 +203,8 @@ linesProblems steps refusal fixes =
                    , code `notElem` continues
                    ]
     isCd segment = take 1 segment.tokens == ["cd"]
+    -- A slot's @<name>@, not a redirection's @<@.
+    placeholder = maybe False (isAsciiLower . fst) . Text.uncons . Text.drop 1
     isView segment = case segment.tokens of
         "state" : sub : _ -> sub `elem` ["show", "pending", "resume", "dump", "requirements", "sql"]
         _ -> False
@@ -210,7 +213,8 @@ linesProblems steps refusal fixes =
 is @state next@ (D3), and only these codes' may be. A wrong child's or
 reviewer's id gets it too: the refusal holds only the id given, and @next@
 names the run's own. So does a review event's that no command writes yet:
-a shard, a read or a finding; a triage's decisions are refused with
+a shard, a read or a finding, and a concern's raise or drop, which a
+concern no hand-back left or one settled refuses; a triage's decisions are refused with
 their own fix. A gap or need to close gets it only when the run has
 none open; an event refused, only at a state that records none; a void,
 only of the run's started line.
@@ -247,6 +251,8 @@ continues =
     , "reviewer_exists"
     , "reviewer_dropped"
     , "unknown_finding"
+    , "unknown_concern"
+    , "concern_settled"
     , "finding_id_taken"
     , "shard_id_taken"
     , "unknown_shard"
@@ -505,7 +511,13 @@ constructorSamples given =
         , ReviewRefused (Log.NotThisRound (Review.findingId "2.blockers.1"))
         , ReviewRefused (Log.NotNew (Review.findingId "1.blockers.1"))
         , ReviewRefused
-            (Log.Unsettled (Review.findingId "1.blockers.1" :| [Review.findingId "1.G1.2"]))
+            ( Log.Unsettled
+                ( OnFinding (Review.findingId "1.blockers.1")
+                    :| [OnFinding (Review.findingId "1.G1.2"), OnConcern concern]
+                )
+            )
+        , ReviewRefused (Log.UnknownConcern concern)
+        , ReviewRefused (Log.ConcernSettled concern)
         , Unjudged
             (EventName (StateName "pick") (OutcomeName "final"))
             (requirement :| [])
@@ -566,6 +578,9 @@ noneOpen given =
 
 requirement :: Requirement.RequirementId
 requirement = requirementId 1
+
+concern :: ConcernId
+concern = Review.concernId "1.blockers.c1"
 
 epic :: EpicName
 epic = epicNamed "auth"

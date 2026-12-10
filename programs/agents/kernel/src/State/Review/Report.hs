@@ -2,7 +2,7 @@
 commit and round it reviewed, and once the run finished, its review. Each
 finding is stated in SARIF 2.1.0's terms: how it stands against the earlier
 rounds, how bad it is, and where the posted review shows it, or that the
-lead suppressed it. The JSON is @review-report.v1.schema.json@'s.
+lead suppressed it. The JSON is 'schemaName''s.
 -}
 module State.Review.Report (
     ReviewReport (..),
@@ -18,6 +18,7 @@ module State.Review.Report (
     Shown (..),
     Reported (..),
     reported,
+    schemaName,
 ) where
 
 import Data.Aeson (Value, object, (.=))
@@ -30,6 +31,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import State.Requirement.Id (RequirementId, requirementIdText)
 import State.Review.Finding (
+    Coverage (..),
     Decision (..),
     DropReason (..),
     Finding (..),
@@ -40,6 +42,8 @@ import State.Review.Finding (
     Path,
     Round,
     Severity (..),
+    Shortfall (..),
+    Verdict (..),
     dropReasonText,
     findingIdText,
     fingerprint,
@@ -67,7 +71,7 @@ import State.Review.Render (
     render,
     verdictOf,
  )
-import State.Review.Reviewer (ReviewerId, aspectText, ruleText)
+import State.Review.Reviewer (ReviewerId, aspectText, reviewerIdText, ruleText)
 import State.Run.Fold (RunState (..), Standing (..), fuelOf, standingOf)
 import State.Run.Id (RunId, runIdText)
 import State.Run.Lifecycle (StatusCase (..), statusName)
@@ -107,8 +111,9 @@ data Unfinished = Going | Stopped
     deriving stock (Eq, Show)
 
 {- | The report of the run, on this PR. Refused, as 'Log.reviewView' is,
-when a finished run holds an untriaged finding, which its hand-back rules
-out.
+when a finished run holds a finding or concern with no decision, which its
+hand-back rules out: only @handback.done@ finishes a review, an override
+never does, and a void that reopens one breaks the replay.
 -}
 reviewReport :: Url -> RunState -> Either Log.Refusal ReviewReport
 reviewReport pr state =
@@ -127,9 +132,20 @@ reviewReport pr state =
                         (runIdText state.run)
                         state.assessment
                         verdicts
-                        (Reviewer.liveSlots state.reviewers)
+                        Log.Staffing
+                            { tiered = state.tiered
+                            , live =
+                                [ (slot, standing slot)
+                                | slot <- Reviewer.liveSlots state.reviewers
+                                ]
+                            }
                         state.review
   where
+    standing slot
+        | slot `elem` Reviewer.failed (fuelOf state) state.reviewers = Log.LiveFailed
+        | slot `elem` Reviewer.unsettled (fuelOf state) state.reviewers =
+            Log.LiveUnsettled
+        | otherwise = Log.LiveSettled
     verdicts =
         Map.fromList
             [ (rid, judgement)
@@ -180,14 +196,22 @@ plainText report =
                         <> " dropped"
                     ]
 
-{- | The report as @review-report.v1.schema.json@ states it. A finished run
-adds its review: the verdict, the lead's assessment, the requirements, the
-files left unread, what the review posts and each finding.
+-- | The JSON's version: a change of a field's meaning makes the next, in a new schema file.
+reportVersion :: Int
+reportVersion = 2
+
+-- | The schema the JSON follows, in @programs/agents/kernel/schema/@.
+schemaName :: Text
+schemaName = "review-report.v" <> tshow reportVersion <> ".schema.json"
+
+{- | The report as 'schemaName' states it. A finished run adds its review:
+the verdict, or why it has none, the lead's assessment, the requirements,
+the files read and left unread, what the review posts and each finding.
 -}
 json :: ReviewReport -> Value
 json report =
     object $
-        [ "version" .= (1 :: Int)
+        [ "version" .= reportVersion
         , "run"
             .= object
                 [ "id" .= runIdText report.run
@@ -204,6 +228,9 @@ json report =
 reviewJson :: Hunks -> ReviewView -> [(Aeson.Key, Value)]
 reviewJson hunks view =
     [ "verdict" .= verdictName (verdictOf view)
+    , "shortfalls" .= map shortfallJson view.shortfalls
+    , "coverage"
+        .= object ["read" .= view.filesRead.read, "total" .= view.filesRead.total]
     , "assessment" .= fmap nonBlankText view.assessment
     , "requirements" .= map requirementJson (Map.toList view.requirements)
     , "uncovered" .= uncoveredJson view.uncovered
@@ -313,11 +340,24 @@ placementName = \case
     Posted Summary -> "summary"
     Suppressed _ -> "unposted"
 
-verdictName :: MergeVerdict -> Text
+verdictName :: Verdict -> Text
 verdictName = \case
-    Mergeable -> "mergeable"
-    ChangesNeeded -> "changes_needed"
-    DontMerge -> "dont_merge"
+    Judged Mergeable -> "mergeable"
+    Judged ChangesNeeded -> "changes_needed"
+    Judged DontMerge -> "dont_merge"
+    Incomplete _ -> "incomplete"
+
+-- | A shortfall by its @kind@, with the id of the reviewer whose slot it names.
+shortfallJson :: Shortfall -> Value
+shortfallJson = \case
+    NoPlan -> object ["kind" .= ("no_plan" :: Text)]
+    SlotFailed reviewer -> slotJson "slot_failed" reviewer
+    SlotUnsettled reviewer -> slotJson "slot_unsettled" reviewer
+    NoDiff -> object ["kind" .= ("no_diff" :: Text)]
+    LowCoverage _ -> object ["kind" .= ("low_coverage" :: Text)]
+  where
+    slotJson kind reviewer =
+        object ["kind" .= (kind :: Text), "reviewer" .= reviewerIdText reviewer]
 
 baselineName :: BaselineState -> Text
 baselineName = \case

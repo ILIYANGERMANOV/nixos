@@ -19,6 +19,7 @@ import State.Review.Log (
     Change (..),
     Diff (..),
     DiffFile (..),
+    Raise (..),
     RaisedIn (..),
     Refusal (UnknownShard),
     ReviewLog (..),
@@ -143,10 +144,10 @@ sharded =
                     []
                 )
            , FindingRaised
-                (ThisRound (Planned api))
+                (At (ThisRound (Planned api)))
                 (findingAt "1.blockers.1" (atLine (path "src/Api.hs") (line 3)) Major)
            , FindingRaised
-                (ThisRound (Planned ui))
+                (At (ThisRound (Planned ui)))
                 (findingAt "1.tests.1" (InFile (path "src/Ui.hs")) Minor)
            ]
   where

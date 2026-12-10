@@ -14,6 +14,7 @@ import Numeric.Natural (Natural)
 import State.Category.Fuel (Fuel (..))
 import State.Golden (golden)
 import State.Review.Finding (
+    Coverage (..),
     Decision (..),
     DropReason (..),
     Finding (..),
@@ -24,6 +25,7 @@ import State.Review.Finding (
     Path,
     Round,
     Severity (..),
+    Shortfall (..),
     atLine,
     lineNumber,
     linesEnd,
@@ -170,6 +172,13 @@ spec = describe "State.Review.Render" $ do
             summaryOf (render Map.empty view)
                 `shouldSatisfy` Text.isPrefixOf "## ⚠️ Changes needed"
 
+        it "says a review that falls short is incomplete, never that it found nothing" $ do
+            let summary = summaryOf (render Map.empty (viewOf []) {shortfalls = [NoPlan]})
+            ( Text.isPrefixOf "## ❓ Review incomplete" summary
+                , Text.isInfixOf "found nothing" summary
+                )
+                `shouldBe` (True, False)
+
     describe "reviewer text" $ do
         it "cannot close a collapsed block nor open or close a comment" $ do
             let hostile = resets {title = text "Ends </DETAILS> <details> and <!-- hides -->"}
@@ -286,6 +295,8 @@ spec = describe "State.Review.Render" $ do
             goldenReview "review/changes-needed.md" limiterHunks changesNeededView
         it "renders a review whose verdict is Don't merge" $
             goldenReview "review/dont-merge.md" limiterHunks dontMergeView
+        it "renders a review that falls short of a verdict" $
+            goldenReview "review/incomplete.md" limiterHunks incompleteView
   where
     goldenReview file hunks view = golden file (asFile (render hunks view))
 
@@ -378,6 +389,8 @@ viewWith current findings =
                 ]
         , uncovered = Map.empty
         , skipped = []
+        , filesRead = Coverage {read = 2, total = 2}
+        , shortfalls = []
         }
 
 limiter, apiTest :: Path
@@ -487,6 +500,23 @@ changesNeededView =
             , Dropped Refuted
             )
         ]
+
+{- | Round 1: no plan, a failed lane, an unsettled group and too few files
+read, with a Major kept inline.
+-}
+incompleteView :: ReviewView
+incompleteView =
+    (viewWith (round' 1) [(resets {id = findingId "1.regressions.1"}, Kept Major)])
+        { assessment =
+            Just (text "The limiter resets on restart; the review read too little.")
+        , filesRead = Coverage {read = 2, total = 5}
+        , shortfalls =
+            [ NoPlan
+            , SlotFailed (LaneId BlockersLane)
+            , SlotUnsettled (GroupId 1)
+            , LowCoverage (Coverage {read = 2, total = 5})
+            ]
+        }
 
 -- | Round 1: a Blocker inline, and seven findings off the hunks, two collapsed.
 dontMergeView :: ReviewView

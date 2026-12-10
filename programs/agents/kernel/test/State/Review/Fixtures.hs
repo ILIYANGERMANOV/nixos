@@ -5,17 +5,23 @@ module State.Review.Fixtures (
     no,
     round',
     findingId,
+    concernId,
     rid,
     text,
     findingAt,
     known,
+    reviewFacts,
 ) where
 
+import Data.Aeson (Value)
+import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Numeric.Natural (Natural)
 import State.Requirement.Id (RequirementId, parseRequirementId)
 import State.Review.Finding (
+    ConcernId,
     Finding (..),
     FindingId,
     FindingNo,
@@ -26,10 +32,12 @@ import State.Review.Finding (
     Severity,
     findingNoFrom,
     lineFrom,
+    parseConcernId,
     parseFindingId,
     parsePath,
     roundFrom,
  )
+import State.Review.Report (Format (Json), ReviewReport, printed)
 import State.Step.Artifact (NonBlank, knownNonBlank)
 
 path :: Text -> Path
@@ -46,6 +54,9 @@ round' = known . roundFrom
 
 findingId :: Text -> FindingId
 findingId = known . parseFindingId
+
+concernId :: Text -> ConcernId
+concernId = known . parseConcernId
 
 rid :: Text -> RequirementId
 rid = known . parseRequirementId
@@ -68,3 +79,15 @@ findingAt fid location severity =
 
 known :: Maybe a -> a
 known = fromMaybe (error "a test's literal parses")
+
+-- | The verdict, shortfalls and coverage the report's JSON states.
+reviewFacts :: ReviewReport -> Maybe Value
+reviewFacts report = do
+    Aeson.Object json <- Aeson.decodeStrictText (printed Json report)
+    pure
+        ( Aeson.Object
+            ( KeyMap.filterWithKey
+                (\key _ -> key `elem` ["verdict", "shortfalls", "coverage"])
+                json
+            )
+        )

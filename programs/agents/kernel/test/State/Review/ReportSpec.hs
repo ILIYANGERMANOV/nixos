@@ -1,21 +1,38 @@
 -- | How a report states each finding: its baseline state, severity and where it shows.
 module State.Review.ReportSpec (spec) where
 
+import Data.Aeson ((.=))
+import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Map.Strict qualified as Map
+import Data.Text (Text)
 import Data.Text qualified as Text
+import Hedgehog (annotateShow, cover, forAll, (===))
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
 import State.Category.Fuel (Fuel (..))
 import State.Review.Finding (
+    Coverage (..),
     Decision (..),
     DropReason (..),
     Finding (..),
     Location (..),
     NewReason (..),
     Severity (..),
+    Shortfall (..),
     atLine,
     oneLine,
     spanning,
  )
-import State.Review.Fixtures (findingAt, known, line, path, round')
+import State.Review.FindingGen (genSeverity, genShortfall)
+import State.Review.Fixtures (
+    findingAt,
+    known,
+    line,
+    path,
+    reviewFacts,
+    round',
+ )
 import State.Review.Render (Hunk (..), Placement (..), ReviewView (..))
 import State.Review.Report (
     BaselineState (..),
@@ -29,9 +46,11 @@ import State.Review.Report (
     printed,
     reported,
  )
+import State.Review.Reviewer (Lane (..), ReviewerId (..))
 import State.Run.Id (parseRunId)
 import State.Step.Artifact (Url (..))
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
+import Test.Hspec.Hedgehog (hedgehog)
 
 spec :: Spec
 spec = describe "State.Review.Report" $ do
@@ -112,7 +131,69 @@ spec = describe "State.Review.Report" $ do
             json
                 `shouldSatisfy` Text.isInfixOf "\"line\":4,\"path\":\"src/a.ts\",\"startLine\":3}"
             json `shouldSatisfy` Text.isInfixOf "\"line\":8,\"path\":\"src/a.ts\"}"
+
+    describe "the verdict" $ do
+        it
+            "states each shortfall by its kind, a slot's with its reviewer, and the coverage once"
+            $ viewFacts
+                ( (finished [])
+                    { filesRead = Coverage {read = 1, total = 4}
+                    , shortfalls =
+                        [ NoPlan
+                        , NoDiff
+                        , SlotFailed (LaneId BlockersLane)
+                        , SlotUnsettled (GroupId 2)
+                        , LowCoverage (Coverage {read = 1, total = 4})
+                        ]
+                    }
+                )
+                `shouldBe` Just
+                    ( Aeson.object
+                        [ "verdict" .= ("incomplete" :: Text)
+                        , "shortfalls"
+                            .= [ Aeson.object ["kind" .= ("no_plan" :: Text)]
+                               , Aeson.object ["kind" .= ("no_diff" :: Text)]
+                               , Aeson.object
+                                    ["kind" .= ("slot_failed" :: Text), "reviewer" .= ("blockers" :: Text)]
+                               , Aeson.object
+                                    ["kind" .= ("slot_unsettled" :: Text), "reviewer" .= ("G2" :: Text)]
+                               , Aeson.object ["kind" .= ("low_coverage" :: Text)]
+                               ]
+                        , "coverage" .= Aeson.object ["read" .= (1 :: Int), "total" .= (4 :: Int)]
+                        ]
+                    )
+
+        it "law: the verdict is incomplete exactly when a shortfall is stated"
+            . hedgehog
+            $ do
+                shortfalls' <- forAll (Gen.list (Range.linear 0 3) genShortfall)
+                kept <- forAll (Gen.list (Range.linear 0 3) genSeverity)
+                cover 10 "short" (not (null shortfalls'))
+                cover 10 "judged" (null shortfalls')
+                let facts =
+                        viewFacts
+                            (finished [findingAt "2.blockers.1" inHunk s | s <- kept])
+                                { shortfalls = shortfalls'
+                                }
+                annotateShow facts
+                ( do
+                        Aeson.Object o <- facts
+                        Aeson.String verdict <- KeyMap.lookup "verdict" o
+                        Aeson.Array stated <- KeyMap.lookup "shortfalls" o
+                        pure (verdict == "incomplete", length stated)
+                    )
+                    === Just (not (null shortfalls'), length shortfalls')
   where
+    -- The verdict, shortfalls and coverage the report's JSON states of this view.
+    viewFacts view =
+        reviewFacts
+            ReviewReport
+                { run = known (parseRunId "00010203")
+                , pr = Url "https://github.com/o/r/pull/1"
+                , headSha = Nothing
+                , round = round' 2
+                , outcome = Finished hunks view
+                }
     hunks = Map.fromList [(path "src/a.ts", [Hunk {start = 3, count = 2}])]
     wideHunks =
         Map.fromList
@@ -133,4 +214,6 @@ spec = describe "State.Review.Report" $ do
             , checked = Map.empty
             , uncovered = Map.empty
             , skipped = []
+            , filesRead = Coverage {read = 1, total = 1}
+            , shortfalls = []
             }

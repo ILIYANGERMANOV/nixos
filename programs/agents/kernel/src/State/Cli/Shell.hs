@@ -305,6 +305,7 @@ import State.Protocol.Record (
     Option (..),
     Recording (..),
     commented,
+    concernRaiseCommand,
     failedHandback,
     recordGone,
     reviewPlanDone,
@@ -313,8 +314,9 @@ import State.Protocol.Relay (ContextLimits)
 import State.Protocol.Relay qualified as Relay
 import State.Requirement (Requirements)
 import State.Requirement qualified as Requirement
+import State.Review.Finding (ConcernId, concernIdText)
 import State.Review.Gather qualified as Gather
-import State.Review.Handback (exampleBlock, renderBlock)
+import State.Review.Handback (exampleBlock, findingBlocks, renderBlock)
 import State.Review.Log qualified as ReviewLog
 import State.Review.Report qualified as Review
 import State.Review.Seed (Tiered (..), lockedNames, lockedReviewers)
@@ -994,9 +996,9 @@ reviewerHandback stamp run role reviewer message
     move = ReviewerHandedBack told' (Just message)
 
 {- | What a reviewer's hand-back tells, and the events it adds, which the run
-takes ('Attempt.settleAttempt'): its block's, less the finding bullets it
-could not read, which the told keeps; none when it is malformed or the run
-refuses its events, so rejected. Its @Gap:@ lines log however it settles,
+takes ('Attempt.settleAttempt'): its block's as far as it reads, the told
+keeping what did not read as its concern; none when the run refuses its
+events, so rejected. Its @Gap:@ lines log however it settles,
 met at the step the run is at. A slot the plan lacks is told by its token,
 as any hand-back is: the work graph refuses or ignores its end.
 -}
@@ -1006,8 +1008,8 @@ reviewerTold stamp run role reviewer message =
     case Attempt.attemptCtx run.state.review run.state.reviewers reviewer of
         Nothing -> ([], Event.Told (handbackWord (tokenOf message)))
         Just ctx -> case Attempt.settleAttempt ctx here role refusal message of
-            (gaps, Attempt.Accepted added word dropped) ->
-                (added <> gaps, maybe (Event.Told word) (Event.Trimmed word) (nonEmpty dropped))
+            (gaps, Attempt.Accepted added word concern) ->
+                (added <> gaps, maybe (Event.Told word) (Event.Concerned word) concern)
             (gaps, Attempt.Refused why) -> (gaps, Event.Rejected why)
   where
     here = Handback.stepArea (askedAt run.state)
@@ -2040,11 +2042,9 @@ execute steps = \case
                                         )
                         )
     HandbackOf role child worked -> saying $ do
-        input <- Console.readStdin
-        case decodeUtf8' input of
-            Left _ ->
-                pure
-                    (Left (Failure BadInput "the hand-back" "stdin is not UTF-8" (pure "state help")))
+        input <- stdinText "the hand-back"
+        case input of
+            Left failure -> pure (Left failure)
             Right message -> do
                 again <- rereadable
                 appendingOn
@@ -2078,6 +2078,10 @@ execute steps = \case
                         Ran (Left failure) -> pure (Left failure)
                         Ran (Right (out, ended)) ->
                             Right . (out.text <>) <$> maybe (pure "") ownWorktreeRemoved ended
+    ConcernRaise cid ->
+        saying $
+            stdinText "the findings"
+                >>= either (pure . Left) (onRunCommand . RaiseFrom cid)
     -- The child's reopened first, then the lead's records of it.
     OnRun command@(Retry task Reopen why) ->
         saying $
@@ -2166,8 +2170,17 @@ execute steps = \case
         StopRun _ -> Nothing
         Pending -> Nothing
         ListRequirements -> Nothing
+        RaiseFrom _ _ -> Nothing
         NoteOn {} -> Nothing
         MoveEpic _ _ -> Nothing
+
+-- | Stdin as text, or the refusal naming what it was to hold.
+stdinText :: (Console :> es) => Text -> Eff es (Either Failure Text)
+stdinText what =
+    Console.readStdin
+        <&> Bifunctor.first
+            (const (Failure BadInput what "stdin is not UTF-8" (pure "state help")))
+            . decodeUtf8'
 
 {- | Where the run here keeps the requirements its review is checked
 against ('Fold.requirementsAt'), a parent's read from the parent's log. Read
@@ -3471,6 +3484,29 @@ reviewerAlready rejected reviewer move = case (move, Map.lookup reviewer rejecte
   where
     named what = "reviewer " <> slotText reviewer <> " " <> what
 
+{- | The findings the lead raises from a concern, read strictly
+('findingBlocks'), each naming it, as 'ReviewLog.raiseFrom' places them.
+Refused, writing nothing, for blocks that do not all read, and as
+'ReviewLog.raiseFrom' refuses.
+-}
+raisedFrom :: ReviewLog.ReviewLog -> ConcernId -> Text -> Either Unplanned Plan
+raisedFrom review cid input = case findingBlocks diffPaths input of
+    Left why ->
+        Left
+            ( Told
+                ( Failure
+                    BadInput
+                    ("the findings of " <> concernIdText cid)
+                    why
+                    (pure (concernRaiseCommand (concernIdText cid)))
+                )
+            )
+    Right findings -> case ReviewLog.raiseFrom cid findings review of
+        Left refusal -> Left (Refusing (FoldRefused (Fold.ReviewRefused refusal)))
+        Right raises -> Right (Plan (map (uncurry FindingRaised) raises) (const recorded))
+  where
+    diffPaths = Set.fromList (map (.path) (ReviewLog.diffFiles review))
+
 {- | Why a @review_plan.done@ planting these reviewers is refused: its plan
 of shards breaks a law ('ReviewLog.planHolds'), or its plants leave more
 live reviewers than the cap at the run's Fuel.
@@ -3631,6 +3667,7 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
     MoveEpic epic move ->
         Right
             (Plan [EpicMoved epic move] (\after _ -> printed (epicMoved after epic move)))
+    RaiseFrom cid findings -> raisedFrom state.review cid findings
     Override target why -> Right (Plan [Overridden target why] (const recorded))
     Void n why -> Right (Plan [Voided n why] (const recorded))
     AskOwn kind how text labels -> do
@@ -3888,10 +3925,13 @@ fileRead recording file = case recording of
     Triaging {} -> ([], "")
     Picking {} -> ([], "")
 
--- | The decisions a triage logs before its outcome, each its own @triaged@, in the order given.
+{- | The decisions a triage logs before its outcome, each its own event, in
+the order given: the findings', then the concerns' drops.
+-}
 decisionsOf :: Recording -> [Event]
 decisionsOf = \case
-    Triaging decisions _ _ -> map (uncurry FindingTriaged) decisions
+    Triaging decisions drops _ _ ->
+        map (uncurry FindingTriaged) decisions <> map (uncurry ConcernDropped) drops
     Plain _ -> []
     AtHead _ -> []
     NamesFile {} -> []
@@ -4049,7 +4089,7 @@ namedEvent g state reviewed judged worktreeHead n = \case
     AddsRequirement requirement ->
         Right (RequirementAdded (Requirement.nextId state.requirements) requirement)
     Judging verdicts event -> event <$> keyed verdicts
-    Triaging _ verdicts event -> event <$> keyed verdicts
+    Triaging _ _ verdicts event -> event <$> keyed verdicts
     Picking rows verdicts event ->
         event <$> case childPick of
             Just picks -> childPicked picks rows verdicts
@@ -4391,6 +4431,7 @@ dueBefore command stamp run = case command of
     ListRequirements -> none
     NoteOn {} -> none
     MoveEpic _ _ -> none
+    RaiseFrom _ _ -> none
   where
     none = ([], run)
     settledEvents =
@@ -4599,6 +4640,7 @@ heldFor command stamp run = case command of
     ListRequirements -> Nothing
     NoteOn {} -> Nothing
     MoveEpic _ _ -> Nothing
+    RaiseFrom _ _ -> untaken stamp run
 
 {- | A session that never took the run over, after its lead handed it over
 ('Hook.awaitsTakeOver'), neither advances nor records it: its @state init
@@ -5983,7 +6025,11 @@ gathering = \case
                     =<< Gh.graphql (Gather.similarPrsQuery pr.repo (fmap (.sha) found))
         let fromPr = Gather.fromPr reply
         mechanical diff reply.headOid fromPr.lastPosted similar fromPr.sources
-            <&> (<> [FindingRaised (ReviewLog.PostedIn e.posted) e.finding | e <- fromPr.earlier])
+            <&> ( <>
+                    [ FindingRaised (ReviewLog.At (ReviewLog.PostedIn e.posted)) e.finding
+                    | e <- fromPr.earlier
+                    ]
+                )
     ReviewsFrom base -> do
         head' <-
             maybe (throwIO (GatherFailed "HEAD has no commit")) pure =<< Git.headSha

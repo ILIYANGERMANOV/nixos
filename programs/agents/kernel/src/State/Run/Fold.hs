@@ -186,6 +186,7 @@ import State.FlowName (FlowName (..), LedFlow (..))
 import State.Requirement (RequirementId, Requirements)
 import State.Requirement qualified as Requirement
 import State.Review.Finding qualified as Finding
+import State.Review.Handback (Concern)
 import State.Review.Log qualified as Log
 import State.Review.Reviewer (Lane, Reviewer (..), laneOf)
 import State.Review.Seed (
@@ -891,8 +892,9 @@ runStart = \case
     ShardPlanned _ -> Nothing
     ShardDropped _ -> Nothing
     FileReviewed {} -> Nothing
-    FindingRaised _ _ -> Nothing
+    FindingRaised {} -> Nothing
     FindingTriaged _ _ -> Nothing
+    ConcernDropped _ _ -> Nothing
     RequirementJudged {} -> Nothing
     Observed _ -> Nothing
     SelfResumed _ -> Nothing
@@ -962,8 +964,9 @@ outcomeOf = \case
     ShardPlanned _ -> Nothing
     ShardDropped _ -> Nothing
     FileReviewed {} -> Nothing
-    FindingRaised _ _ -> Nothing
+    FindingRaised {} -> Nothing
     FindingTriaged _ _ -> Nothing
+    ConcernDropped _ _ -> Nothing
     RequirementJudged {} -> Nothing
     Observed _ -> Nothing
     SelfResumed _ -> Nothing
@@ -1190,8 +1193,16 @@ applyArm g state n = \case
                     }
             )
                 <$> case worker.node of
+                    {- The lead's pipe may have logged this hand-back first, so
+                    its end moves no reviewer: it opens no concern again. -}
                     OnReviewer reviewer ->
-                        handedBack reviewer (endingRejection ending)
+                        ( \moved -> case ending of
+                            WithHandback told _
+                                | moved.reviewers /= state.reviewers -> handedBack reviewer told moved
+                                | otherwise -> endedWith reviewer (rejection told) moved
+                            NoHandback -> endedWith reviewer Nothing moved
+                            FinalMessage _ -> endedWith reviewer Nothing moved
+                        )
                             <$> inReviewers (Reviewer.ended reviewer ending)
                     OnSlice _ -> Right state
                     OnNoNode -> Right state
@@ -1209,7 +1220,7 @@ applyArm g state n = \case
                         OnReviewer reviewer ->
                             handedBack
                                 reviewer
-                                (rejection told)
+                                told
                                 unparked {reviewers = Reviewer.replaced reviewer told state.reviewers}
                         OnSlice _ -> unparked
                         OnNoNode -> unparked
@@ -1268,7 +1279,7 @@ applyArm g state n = \case
     ReviewerMoved reviewer move ->
         going
             ( ( case move of
-                    Event.ReviewerHandedBack told _ -> handedBack reviewer (rejection told)
+                    Event.ReviewerHandedBack told _ -> handedBack reviewer told
                     Event.ReviewerSent -> id
               )
                 <$> inReviewers (Reviewer.moved (fuelOf state) reviewer move)
@@ -1279,8 +1290,9 @@ applyArm g state n = \case
     ShardDropped shard ->
         going (inReview (Log.shardDropped (Reviewer.liveSlots state.reviewers) shard))
     FileReviewed reviewer shard path -> going (inReview (Log.reviewed reviewer shard path))
-    FindingRaised raisedIn finding -> going (inReview (Log.raised raisedIn finding))
+    FindingRaised raise finding -> going (inReview (Log.raisedBy raise finding))
     FindingTriaged fid decision -> going (inReview (Log.triaged fid decision))
+    ConcernDropped cid reason -> going (inReview (Log.concernDropped cid reason))
     RequirementJudged slot rid judgement reason ->
         going (inReview (Log.judged slot rid judgement reason))
     -- A replay drops every void, so only an 'append' that is no 'appendTo' meets one.
@@ -1299,7 +1311,13 @@ applyArm g state n = \case
     inReview change =
         (\review -> state {review})
             <$> Bifunctor.first ReviewRefused (change state.review)
-    handedBack reviewer told moved = moved {review = Log.handedBack reviewer told moved.review}
+    -- The slot's attempt ended on this hand-back: its rejection logged, its concern opened.
+    handedBack reviewer told moved =
+        ( \ended ->
+            ended {review = maybe id (Log.concerned reviewer) (concernOf told) ended.review}
+        )
+            (endedWith reviewer (rejection told) moved)
+    endedWith reviewer why moved = moved {review = Log.handedBack reviewer why moved.review}
     afterMove scoped fan task = \case
         Event.Round _ -> reopened g n scoped
         InCi _ -> Right
@@ -1325,19 +1343,23 @@ applyArm g state n = \case
         RunStopped _ -> moved
         RunFinished -> moved
 
--- | Why the kernel rejected the hand-back a span ended on, if it did.
-endingRejection :: SpanEnding -> Maybe NonBlank
-endingRejection = \case
-    WithHandback told _ -> rejection told
-    NoHandback -> Nothing
-    FinalMessage _ -> Nothing
-
 -- | Why the kernel rejected a hand-back, if it did.
 rejection :: Event.Told -> Maybe NonBlank
 rejection = \case
     Event.Rejected why -> Just why
     Event.Told _ -> Nothing
+    Event.Concerned _ _ -> Nothing
     Event.Trimmed _ _ -> Nothing
+
+{- | What of a taken hand-back the kernel did not read, if any. An older
+log's trimmed bullets open none: its triage was taken without them.
+-}
+concernOf :: Event.Told -> Maybe Concern
+concernOf = \case
+    Event.Concerned _ concern -> Just concern
+    Event.Told _ -> Nothing
+    Event.Trimmed _ _ -> Nothing
+    Event.Rejected _ -> Nothing
 
 -- | The run's open gaps, each as @run:seq@ names it.
 openGaps :: RunState -> [EventRef]

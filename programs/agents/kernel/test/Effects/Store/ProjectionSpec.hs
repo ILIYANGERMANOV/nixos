@@ -806,7 +806,10 @@ spec = describe "Effects.Store.Projection" $ do
                     5
                     "a file read twice"
                     (repeated [(r, s, p) | FileReviewed r s p <- events])
-                cover 5 "a finding raised twice" (repeated [f.id | FindingRaised _ f <- events])
+                cover
+                    5
+                    "a finding raised twice"
+                    (repeated [f.id | FindingRaised _ f <- events])
                 cover
                     5
                     "a finding triaged twice"
@@ -844,7 +847,7 @@ genReview = do
         Map.fromList
             <$> Gen.list
                 (Range.linear 1 4)
-                ( (\raisedIn finding -> (finding.id, FindingRaised raisedIn finding))
+                ( (\raisedIn finding -> (finding.id, FindingRaised (Log.At raisedIn) finding))
                     <$> Gen.choice
                         [Log.ThisRound <$> genSplitRef split, Log.PostedIn <$> FindingGen.genRound]
                     <*> FindingGen.genFinding FindingGen.genFindingId FindingGen.genLocation
@@ -961,7 +964,9 @@ reviewRun =
     blockers = LaneId BlockersLane
     libHs = Review.path "src/Lib.hs"
     raised shard fid location severity =
-        FindingRaised (Log.ThisRound shard) (Review.findingAt fid location severity)
+        FindingRaised
+            (Log.At (Log.ThisRound shard))
+            (Review.findingAt fid location severity)
 
 {- | Blockers' finding at the location, raised this round or posted by an
 earlier one, under each call the lead can make, and none.

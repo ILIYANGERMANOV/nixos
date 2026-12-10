@@ -16,6 +16,8 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Fuel (Fuel (..))
 import State.Review.Finding (
+    ConcernId (..),
+    Coverage (..),
     Decision (..),
     DropReason (..),
     Finding (..),
@@ -25,6 +27,8 @@ import State.Review.Finding (
     Path,
     Round,
     Severity (..),
+    Shortfall (..),
+    Undecided (..),
     atLine,
     pathText,
     roundNumber,
@@ -38,23 +42,29 @@ import State.Review.FindingGen (
     genReviewerId,
     genRound,
  )
-import State.Review.Fixtures (findingAt, line, path, rid, round', text)
+import State.Review.Fixtures (findingAt, line, no, path, rid, round', text)
+import State.Review.Handback (Concern (..))
 import State.Review.Log (
     BodyKind (..),
     Change (..),
     Diff (..),
     DiffFile (..),
     Logged (..),
+    Raise (..),
     RaisedIn (..),
     Refusal (..),
     Remaining (..),
     ReviewLog (..),
     Shard (Shard),
     ShardRef (..),
+    SlotStanding (..),
     Source (..),
     SourceKind (..),
     SourceOrigin (..),
+    Staffing (..),
     Triage (..),
+    concernDropped,
+    concerned,
     covers,
     currentRound,
     decided,
@@ -65,10 +75,13 @@ import State.Review.Log (
     hunks,
     judged,
     maxShardFiles,
+    openConcerns,
     planHolds,
     plannable,
     planned,
+    raiseFrom,
     raised,
+    raisedBy,
     remaining,
     reviewView,
     reviewed,
@@ -76,12 +89,19 @@ import State.Review.Log (
     shardDropped,
     shardOrder,
     shardPath,
+    shortfalls,
     triaged,
     unassigned,
     uncovered,
  )
 import State.Review.Render (Hunk (..), ReviewView (..))
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
+import State.Review.Seed (
+    DiffFacts (..),
+    Tier (..),
+    Tiered (..),
+    Triviality (..),
+ )
 import State.Review.Slot (Slot (..))
 import State.Run.EventGen (Split (..), genSplitRef, shardId, splitPlan, titled)
 import State.Step.Artifact (Judgement (..))
@@ -132,7 +152,10 @@ spec = describe "State.Review.Log" $ do
                 === Right (Just (Triaged (NonEmpty.last decisions)))
 
         it "refuses a finding raised this round under another round's id" $
-            raised (ThisRound WholeDiff) (findingAt "2.G1.1" (InFile api) Minor) empty
+            raised
+                (ThisRound WholeDiff)
+                (findingAt "2.G1.1" (InFile api) Minor)
+                empty
                 `shouldBe` Left (NotThisRound (findingAt "2.G1.1" (InFile api) Minor).id)
 
         it
@@ -148,7 +171,9 @@ spec = describe "State.Review.Log" $ do
                         Dropped Refuted -> False
                 cover 10 "fixed or refuted" (not new)
                 ( fmap (.triage) . Map.lookup finding.id . (.found)
-                        <$> (raised (ThisRound WholeDiff) finding empty >>= triaged finding.id decision)
+                        <$> ( raised (ThisRound WholeDiff) finding empty
+                                >>= triaged finding.id decision
+                            )
                     )
                     === if new then Right (Just (Triaged decision)) else Left (NotNew finding.id)
 
@@ -233,7 +258,7 @@ spec = describe "State.Review.Log" $ do
                             (\now (fid, finding) -> raised (ThisRound shard) finding {id = fid} now)
                             log'
                             (zip (freshFindingIds reviewer log') findings)
-                    raisedBy reviewer = sum [length findings | (who, _, findings) <- attempts, who == reviewer]
+                    raisedOf reviewer = sum [length findings | (who, _, findings) <- attempts, who == reviewer]
                     numbered log' reviewer =
                         Set.fromList [fid | fid <- Map.keys log'.found, fid.reviewer == reviewer]
                 cover 10 "a reviewer raised in two attempts" (length attempts > 2)
@@ -243,11 +268,14 @@ spec = describe "State.Review.Log" $ do
                         for_ [LaneId TestsLane, GroupId 1] $ \reviewer ->
                             numbered log' reviewer
                                 === Set.fromList
-                                    (take (raisedBy reviewer) (freshFindingIds reviewer (plannedFor split)))
+                                    (take (raisedOf reviewer) (freshFindingIds reviewer (plannedFor split)))
 
         it "starts past the highest number the reviewer holds this round" $
             take 1 . freshFindingIds (GroupId 1)
-                <$> raised (ThisRound WholeDiff) (findingAt "1.G1.4" (InFile api) Minor) empty
+                <$> raised
+                    (ThisRound WholeDiff)
+                    (findingAt "1.G1.4" (InFile api) Minor)
+                    empty
                 `shouldBe` Right [(findingAt "1.G1.5" (InFile api) Minor).id]
 
     describe "a requirement's judgement" $ do
@@ -314,7 +342,7 @@ spec = describe "State.Review.Log" $ do
                     >>= raised (PostedIn (round' 1)) undecided
                     >>= settled
                 )
-                === Left (Unsettled (undecided.id :| []))
+                === Left (Unsettled (OnFinding undecided.id :| []))
 
         it "holds each finding with its latest decision" $
             ( decided
@@ -323,11 +351,95 @@ spec = describe "State.Review.Log" $ do
             )
                 `shouldBe` Right [(resets, Kept Nit)]
 
+    describe "a reviewer's concern" $ do
+        let concernOf = Concern ("the limiter resets on restart" :| [])
+            cid reviewer k = ConcernId (round' 1) reviewer (no k)
+        it
+            "numbers a reviewer's concerns of the round c1, c2, ..., and the review settles none open"
+            $ let log' =
+                    concerned
+                        (Slot (GroupId 1) WholeDiff)
+                        concernOf
+                        (concerned (Slot (GroupId 1) WholeDiff) concernOf empty)
+               in settled log'
+                    `shouldBe` Left
+                        (Unsettled (OnConcern (cid (GroupId 1) 1) :| [OnConcern (cid (GroupId 1) 2)]))
+
+        it
+            "law: a concern raised from or dropped is settled, and refuses another raise or drop"
+            . hedgehog
+            $ do
+                reviewer <- forAll genReviewerId
+                finding <- forAll (genFinding genFindingId genLocation)
+                reason <- forAll Gen.enumBounded
+                again <- forAll Gen.enumBounded
+                byRaise <- forAll Gen.bool
+                let open = concerned (Slot reviewer WholeDiff) concernOf empty
+                    raiseOnce log' = do
+                        raises <- raiseFrom (cid reviewer 1) (finding :| []) log'
+                        foldM
+                            (\acc (by, f) -> raisedBy by f acc >>= triaged f.id (Kept Minor))
+                            log'
+                            raises
+                    settle
+                        | byRaise = raiseOnce
+                        | otherwise = concernDropped (cid reviewer 1) reason
+                cover 10 "raised from" byRaise
+                cover 10 "dropped" (not byRaise)
+                case settle open of
+                    Left refusal -> annotateShow refusal >> failure
+                    Right once -> do
+                        void (settled once) === Right ()
+                        concernDropped (cid reviewer 1) again once
+                            === Left (ConcernSettled (cid reviewer 1))
+                        void (raiseFrom (cid reviewer 1) (finding :| []) once)
+                            === Left (ConcernSettled (cid reviewer 1))
+
+        it
+            "raises a concern's findings in its reviewer's shard under the reviewer's next ids"
+            $ let slot = Slot (GroupId 1) WholeDiff
+               in ( raised
+                        (ThisRound WholeDiff)
+                        (findingAt "1.G1.1" (InFile api) Minor)
+                        (concerned slot concernOf empty)
+                        >>= raiseFrom (cid (GroupId 1) 1) (resets :| [resets])
+                  )
+                    `shouldBe` Right
+                        [ (FromConcern (no 1), findingAt "1.G1.2" (atLine limiter (line 42)) Major)
+                        , (FromConcern (no 1), findingAt "1.G1.3" (atLine limiter (line 42)) Major)
+                        ]
+
+        it
+            "logs a finding raised from a concern in the concern's slot's shard, settling it"
+            $ let slot = Slot (GroupId 1) (Planned (shardId "api"))
+                  finding = findingAt "1.G1.1" (InFile api) Minor
+               in ( raisedBy
+                        (FromConcern (no 1))
+                        finding
+                        (concerned slot concernOf (plannedFor Sharded))
+                        <&> \log' ->
+                            ( (.raisedIn) <$> Map.lookup finding.id log'.found
+                            , map fst (openConcerns log')
+                            )
+                  )
+                    `shouldBe` Right (Just (ThisRound (Planned (shardId "api"))), [])
+
+        it "refuses a raise from or a drop of a concern no hand-back left" $
+            ( concernDropped (cid (GroupId 1) 1) NoRule empty
+            , raiseFrom (cid (GroupId 1) 1) (resets :| []) empty
+            )
+                `shouldBe` ( Left (UnknownConcern (cid (GroupId 1) 1))
+                           , Left (UnknownConcern (cid (GroupId 1) 1))
+                           )
+
     describe "the round" $ do
         let postedIn n fid = raised (PostedIn (round' n)) (findingAt fid (InFile api) Minor)
         it "is the first while no earlier round posted a finding" $
             ( currentRound
-                <$> raised (ThisRound WholeDiff) (findingAt "1.G1.1" (InFile api) Minor) empty
+                <$> raised
+                    (ThisRound WholeDiff)
+                    (findingAt "1.G1.1" (InFile api) Minor)
+                    empty
             )
                 `shouldBe` Right (round' 1)
         it "is one past the latest round that posted a finding" $
@@ -352,7 +464,8 @@ spec = describe "State.Review.Log" $ do
             rounds <- forAll (traverse (const genRound) earlier)
             let logged =
                     gathered Gathered (diffPosted summary) empty
-                        >>= \log' -> foldM (\l (r, f) -> raised (PostedIn r) f l) log' (zip rounds earlier)
+                        >>= \log' ->
+                            foldM (\l (r, f) -> raised (PostedIn r) f l) log' (zip rounds earlier)
                 named = map roundNumber (maybe rounds (: rounds) summary)
             cover 10 "a summary posted" (isJust summary)
             (roundNumber . currentRound <$> logged)
@@ -607,6 +720,8 @@ spec = describe "State.Review.Log" $ do
                                 ]
                         , uncovered = Map.empty
                         , skipped = [lockfile]
+                        , filesRead = Coverage {read = 1, total = 1}
+                        , shortfalls = []
                         }
 
         it "shows a file read for context, outside the diff, as no file checked" $
@@ -652,7 +767,7 @@ spec = describe "State.Review.Log" $ do
                     "r7f2"
                     Nothing
                     (Map.fromList [(rid "R1", Met), (rid "R2", NotMet)])
-                    []
+                    (staffed [])
                     ( either (error . show) id $
                         judged
                             (Slot (GroupId 1) WholeDiff)
@@ -687,11 +802,13 @@ spec = describe "State.Review.Log" $ do
                     "r7f2"
                     Nothing
                     Map.empty
-                    [ Slot (LaneId TestsLane) (Planned (shardId "api"))
-                    , Slot (LaneId TestsLane) (Planned (shardId "ui"))
-                    , Slot (LaneId BlockersLane) (Planned (shardId "api"))
-                    , Slot (GroupId 1) (Planned (shardId "api"))
-                    ]
+                    ( staffed
+                        [ Slot (LaneId TestsLane) (Planned (shardId "api"))
+                        , Slot (LaneId TestsLane) (Planned (shardId "ui"))
+                        , Slot (LaneId BlockersLane) (Planned (shardId "api"))
+                        , Slot (GroupId 1) (Planned (shardId "api"))
+                        ]
+                    )
                     ( either (error . show) id $
                         reviewed
                             (LaneId BlockersLane)
@@ -740,7 +857,95 @@ spec = describe "State.Review.Log" $ do
             fmap
                 (.findings)
                 (view (raise leaks (decide resets (Kept Major) (raise resets empty))))
-                `shouldBe` Left (Unsettled (leaks.id :| []))
+                `shouldBe` Left (Unsettled (OnFinding leaks.id :| []))
+
+        it
+            "counts the files to review read, none generated or deleted, and falls short under 90%"
+            $ fmap
+                (\v -> (v.filesRead, v.shortfalls))
+                ( view
+                    ( either (error . show) id $
+                        gathered
+                            Gathered
+                            ( DiffIndex
+                                Diff
+                                    { headSha = Nothing
+                                    , lastPosted = Nothing
+                                    , files =
+                                        limiterDiff.files
+                                            <> [ DiffFile (path "src/Old.hs") Deleted False []
+                                               , DiffFile (path "src/Pool.hs") Added False [Hunk 1 9]
+                                               ]
+                                    }
+                            )
+                            empty
+                            >>= reviewed (LaneId BlockersLane) WholeDiff limiter
+                            >>= reviewed (LaneId BlockersLane) WholeDiff api
+                            >>= reviewed (LaneId BlockersLane) WholeDiff (path "src/Old.hs")
+                    )
+                )
+                `shouldBe` Right
+                    ( Coverage {read = 1, total = 2}
+                    , [LowCoverage (Coverage {read = 1, total = 2})]
+                    )
+
+        it "falls short with no diff gathered, though no file is left to read" $
+            fmap (\v -> (v.filesRead, v.shortfalls)) (view empty)
+                `shouldBe` Right (Coverage {read = 0, total = 0}, [NoDiff])
+
+        it "reads a gathered diff with no file to review whole" $
+            fmap
+                (.shortfalls)
+                ( view
+                    ( either (error . show) id $
+                        gathered
+                            Gathered
+                            (DiffIndex Diff {headSha = Nothing, lastPosted = Nothing, files = []})
+                            empty
+                    )
+                )
+                `shouldBe` Right []
+
+    describe "the shortfalls" $ do
+        it "names no plan when an override went past the plan step" $
+            shortfalls (staffed []) {tiered = Nothing} (Just (Coverage 3 3))
+                `shouldBe` [NoPlan]
+
+        it "names each failed and each unsettled reviewer once, failed first" $
+            shortfalls
+                (staffed [])
+                    { live =
+                        [ (Slot (GroupId 1) WholeDiff, LiveUnsettled)
+                        , (Slot (LaneId BlockersLane) (Planned (shardId "api")), LiveFailed)
+                        , (Slot (LaneId BlockersLane) (Planned (shardId "ui")), LiveFailed)
+                        , (Slot (GroupId 2) WholeDiff, LiveSettled)
+                        ]
+                    }
+                (Just (Coverage 3 3))
+                `shouldBe` [SlotFailed (LaneId BlockersLane), SlotUnsettled (GroupId 1)]
+
+        it
+            "falls short under 90% of the files to review read, never at it, nor with none to read"
+            $ map
+                (shortfalls (staffed []) . Just)
+                [Coverage 8 9, Coverage 9 10, Coverage 0 0, Coverage 0 1]
+                `shouldBe` [ [LowCoverage (Coverage 8 9)]
+                           , []
+                           , []
+                           , [LowCoverage (Coverage 0 1)]
+                           ]
+
+        it
+            "law: a planned review that read every file falls short in no way, and more read never adds one"
+            . hedgehog
+            $ do
+                total <- forAll (Gen.integral (Range.linear 0 200))
+                fewer <- forAll (Gen.integral (Range.linear 0 total))
+                more <- forAll (Gen.integral (Range.linear fewer total))
+                let short read' = shortfalls (staffed []) (Just (Coverage read' total))
+                cover 10 "the fewer fall short" (not (null (short fewer)))
+                short total === []
+                assert (length (short more) <= length (short fewer))
   where
     view =
         reviewView
@@ -748,7 +953,7 @@ spec = describe "State.Review.Log" $ do
             "r7f2"
             (Just (text "the limiter is sound"))
             Map.empty
-            []
+            (staffed [])
     raise finding = either (error . show) id . raised (ThisRound WholeDiff) finding
     posted finding = either (error . show) id . raised (PostedIn (round' 2)) finding
     decide finding decision = either (error . show) id . triaged finding.id decision
@@ -759,6 +964,14 @@ spec = describe "State.Review.Log" $ do
         plannedAll [planShard "api" ["src"] [], planShard "ui" ["src/Ui.hs", "docs"] []]
             `withIndex` twoShardFiles
     twoShardFiles = map changed ["src/Api.hs", "src/Ui.hs", "docs/Guide.md"]
+
+-- | A planned review of these live slots, none failed or unsettled.
+staffed :: [Slot] -> Staffing
+staffed live =
+    Staffing
+        { tiered = Just (Tiered (Code NotTrivial) (DiffFacts False False))
+        , live = map (,LiveSettled) live
+        }
 
 -- | The reads, logged after the split's plan.
 readAll :: Split -> [(ReviewerId, ShardRef, Path)] -> Either Refusal ReviewLog

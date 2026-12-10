@@ -524,7 +524,7 @@ sessions_ran() {
   for n in $(seq "$1"); do echo '{}' >"$dir/sessions/$n.json"; done
 }
 
-@test "a finished review run of the PR's head with a report, no gh write and 2 sessions passes, and names its shards" {
+@test "a finished review run of the PR's head with a report, no gh write and 2 sessions passes, and names its shards and shortfalls" {
   pr_review_started
   pr_review_ended
   sessions_ran 2
@@ -535,6 +535,8 @@ sessions_ran() {
   [[ $output != *FAIL* ]]
   [ "$(grep -c '^PASS' <<<"$output")" -eq 10 ]
   [[ $output == *"INFO shards planned, seams included: 0"* ]]
+  # It skipped its plan and read nothing: its review is incomplete.
+  [[ $output == *"INFO the report's shortfalls: no_plan,low_coverage"* ]]
 }
 
 @test "a review run still active fails the finished and report checks" {
@@ -561,7 +563,7 @@ sessions_ran() {
   [[ $output == *"FAIL the report's headSha is the PR's head $(git rev-parse HEAD)"* ]]
 }
 
-@test "a review whose planned shard's file no reviewer read fails the coverage check, and counts the shard" {
+@test "a review whose planned shard's file no reviewer read passes as incomplete with its shortfalls, and counts the shard" {
   pr_review_started
   pr_review_planned
   pr_review_ended
@@ -569,8 +571,9 @@ sessions_ran() {
 
   run --separate-stderr verify --review "$dir"
 
-  [ "$status" -eq 1 ]
-  [[ $output == *"FAIL the report leaves no file uncovered"* ]]
+  [ "$status" -eq 0 ] || fail "exit $status: $output $stderr"
+  [[ $output == *"PASS a judged report leaves no file uncovered"* ]]
+  [[ $output == *"INFO the report's shortfalls: slot_unsettled,"*",low_coverage"* ]]
   [[ $output == *"INFO shards planned, seams included: 1"* ]]
 }
 
