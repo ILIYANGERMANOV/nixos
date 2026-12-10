@@ -75,6 +75,7 @@ import State.Run.Work.Reviewer (
     ReviewerWork,
  )
 import State.Run.Work.Reviewer qualified as Reviewer
+import State.Show (tshow)
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
 
@@ -279,6 +280,55 @@ spec = describe "State.Run.Work.Reviewer" $ do
                 DocsOnly _ _ -> (carrying RegressionsSteps, carrying RedFirstTest) === ([], [])
                 Code _ -> atCode
                 Sensitive -> atCode
+
+    describe "the shards that fit the cap" $ do
+        it
+            "law: a fresh plan of as many shards as fit plants within the cap, and one more shard past it"
+            . hedgehog
+            $ do
+                fuel <- forAll Gen.enumBounded
+                locked <-
+                    forAll
+                        ( Gen.filter
+                            (not . null)
+                            ( Gen.subsequence
+                                [HouseRules, Blockers Standard, Regressions, DataModel, Tests, Scream]
+                            )
+                        )
+                groups <- forAll (Gen.integral (Range.linear 0 4))
+                let groups' = [r n :| [] | n <- [1 .. groups]]
+                    fit = Reviewer.shardsFit fuel locked groups'
+                    -- One shard alone, or named shards and seams after them all.
+                    plan count = case [Slot.Planned (shardId ("s" <> tshow n)) | n <- [1 .. count - 1]] of
+                        [] -> (Slot.Planned (shardId "seams"), []) :| []
+                        first : rest ->
+                            fmap (,[]) (first :| rest)
+                                <> ((Slot.Planned (shardId "seams"), first : rest) :| [])
+                    past count =
+                        isJust
+                            ( Reviewer.pastCap
+                                fuel
+                                (Reviewer.planting (plan count) locked groups' Work.empty)
+                                Work.empty
+                            )
+                cover 10 "several shards fit" (fit > 1)
+                assert (fit == 0 || not (past fit))
+                assert (past (fit + 1))
+
+        it
+            "counts 1 shard at Low for four lanes and a group, as 2 shards and seams plant 13"
+            $ Reviewer.shardsFit
+                Low
+                [HouseRules, Blockers Standard, DataModel, Tests]
+                [r 1 :| []]
+                `shouldBe` 1
+
+        it "counts none when one shard's lanes and groups are past the cap" $
+            Reviewer.shardsFit
+                Low
+                [HouseRules, Blockers Standard, DataModel, Tests]
+                [r n :| [] | n <- [1 .. 5]]
+                `shouldBe` 0
 
     describe "the slots the await waits on" $ do
         let alone = planting [Placed (Locked Tests) api []]

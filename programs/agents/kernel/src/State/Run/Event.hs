@@ -431,6 +431,10 @@ data Event
       (@state shard drop@): dropping one the plan lacks is a no-op.
       -}
       ShardDropped ShardId
+    | {- | The lead leaves the diff's files under this path out of the plan,
+      for this reason (@state shard defer@): they stay in the coverage count.
+      -}
+      FileDeferred Review.Path NonBlank
     | -- | A reviewer read a file of the diff, in its shard.
       FileReviewed ReviewerId Log.ShardRef Review.Path
     | {- | A finding raised by a reviewer in its shard, posted by an earlier
@@ -866,6 +870,7 @@ labelsOf = \case
     ReviewGathered {} -> mempty
     ShardPlanned {} -> mempty
     ShardDropped {} -> mempty
+    FileDeferred {} -> mempty
     FileReviewed {} -> mempty
     FindingRaised {} -> mempty
     FindingTriaged {} -> mempty
@@ -939,6 +944,7 @@ isObservation = \case
     ReviewGathered {} -> False
     ShardPlanned {} -> False
     ShardDropped {} -> False
+    FileDeferred {} -> False
     FileReviewed {} -> False
     FindingRaised {} -> False
     FindingTriaged {} -> False

@@ -38,7 +38,7 @@
       "items": { "$ref": "#/$defs/shortfall" }
     },
     "coverage": {
-      "description": "How many of the diff's files to review, none generated or deleted, the reviewers read. A diff with none to review is read whole.",
+      "description": "How many of the diff's files to review, none filtered (generated, vendored, noise) or deleted, the reviewers read; a deferred file counts. A diff with none to review is read whole.",
       "type": "object",
       "required": ["read", "total"],
       "properties": {

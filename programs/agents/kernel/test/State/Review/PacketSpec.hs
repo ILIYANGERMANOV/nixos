@@ -34,6 +34,7 @@ import State.Review.Packet (fenced, packet)
 import State.Review.Packet qualified as Packet
 import State.Review.Render (Hunk (..))
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
+import State.Review.Skip (Filter (..))
 import State.Review.Slot (Slot (..))
 import State.Run.Event (Event (..))
 import State.Run.EventGen (logOf, shardId, started, titled)
@@ -222,9 +223,9 @@ gathers =
                 , headSha = Nothing
                 , lastPosted = Nothing
                 , files =
-                    [ DiffFile (path "src/Api.hs") Modified False [Hunk 3 5, Hunk 20 1]
-                    , DiffFile (path "src/Ui.hs") (Renamed (path "src/View.hs")) False [Hunk 1 4]
-                    , DiffFile (path "src/Ui/Store.hs") Added True [Hunk 1 40]
+                    [ DiffFile (path "src/Api.hs") Modified Nothing [Hunk 3 5, Hunk 20 1]
+                    , DiffFile (path "src/Ui.hs") (Renamed (path "src/View.hs")) Nothing [Hunk 1 4]
+                    , DiffFile (path "src/Ui/Store.hs") Added (Just Generated) [Hunk 1 40]
                     ]
                 }
         , Body

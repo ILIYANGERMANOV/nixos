@@ -192,7 +192,6 @@ import Doubles.Git (
     runGitMissing,
     runGitScripted,
  )
-import Effects.Git (Since (..))
 import Doubles.Log (
     Access (..),
     Runs,
@@ -207,6 +206,7 @@ import Effectful (Eff, runPureEff)
 import Effectful.Error.Static (runErrorNoCallStack)
 import Effectful.State.Static.Local (runState)
 import Effects.Ctx (CtxDiff (..))
+import Effects.Git (Since (..))
 import Effects.Store.Connection (OpenRefusal)
 import Numeric.Natural (Natural)
 import State.Category.Flow (roleText)
@@ -406,7 +406,9 @@ worktreeOf w =
         , head = Just (headOf w.commits)
         , branch = w.branch
         , numstats =
-            [ (since, if w.commits == 0 then "" else Text.pack (show w.commits) <> "\t0\tchange.txt\n")
+            [ ( since
+              , if w.commits == 0 then "" else Text.pack (show w.commits) <> "\t0\tchange.txt\n"
+              )
             | since <- [OriginBranch (Branch "main"), BaseCommit (headOf 0)]
             ]
         , origin = w.origin
@@ -884,7 +886,8 @@ draftPr = prOn "main"
 -- | What @gh pr view@ prints for the branch's PR into this base, at @main@'s first commit.
 prOn :: Text -> Readiness -> PrView
 prOn base =
-    printedPr . PullRequest (DraftPr (Url prUrl) (Branch base) (Branch "feat")) (headOf 0)
+    printedPr
+        . PullRequest (DraftPr (Url prUrl) (Branch base) (Branch "feat")) (headOf 0)
 
 -- | GitHub holding the PR at 'prUrl', origin both its commits, and ctx their diff, 'prDiff'.
 onGitHub :: World -> World
@@ -901,7 +904,7 @@ onGitHub w =
 
 -- | ctx's folder for a diff of no file, under one rule file, with no earlier commit.
 prDiff :: CtxDiff
-prDiff = CtxDiff (DiffFolder "" "" "" "") "CLAUDE.md\n" ""
+prDiff = CtxDiff (DiffFolder "" "" "" Map.empty) "CLAUDE.md\n" ""
 
 -- | GitHub's Gather reply for the PR at 'prUrl': its title, body and refs, these reviews, no issue or thread.
 prReplyWith :: [Value] -> Value

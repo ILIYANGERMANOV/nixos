@@ -682,7 +682,11 @@ baseReview world parent = do
     modifyIORef' world $ \w ->
         w
             { ctxDiffs =
-                [((Branch "main", headOf w.commits), CtxDiff (DiffFolder "" "" "" "") "" "")]
+                [
+                    ( (Branch "main", headOf w.commits)
+                    , CtxDiff (DiffFolder "" "" "" Map.empty) "" ""
+                    )
+                ]
             }
     _ <- succeeded =<< state world ["record", "fuel.set", "balanced"]
     pure ()

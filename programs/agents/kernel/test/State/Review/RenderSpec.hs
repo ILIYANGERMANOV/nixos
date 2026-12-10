@@ -68,6 +68,7 @@ import State.Review.Render (
  )
 import State.Review.Render qualified as Posted (PostedBullet (..))
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
+import State.Review.Skip (Filter (..), Skip (..))
 import State.Step.Artifact (Judgement (..))
 import Test.Hspec (
     Spec,
@@ -522,7 +523,10 @@ changesNeededView =
                 ( text
                     "This PR adds rate limiting to the API. One problem: the limit resets when the server restarts."
                 )
-        , skipped = [path "package-lock.json"]
+        , skipped =
+            [ (path "package-lock.json", Filtered Generated)
+            , (path "docs/guide.md", Deferred (text "prose only <!-- no code"))
+            ]
         , requirements =
             Map.fromList
                 [ (rid "R1", (Met, Just (text "Each client gets its own limit.")))

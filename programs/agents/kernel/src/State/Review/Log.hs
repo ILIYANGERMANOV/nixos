@@ -20,6 +20,13 @@ module State.Review.Log (
     maxShardFiles,
     waitsOn,
     shardDropped,
+    deferred,
+    deferrable,
+    skip,
+    toPlan,
+    toCover,
+    shardFiles,
+    slotShards,
     planHolds,
     unassigned,
     covers,
@@ -61,6 +68,7 @@ module State.Review.Log (
     ShardRef (..),
     shardRefText,
     Shard (..),
+    ReadOf (..),
     SourceOrigin (..),
     sourceOriginText,
     Source (..),
@@ -78,12 +86,13 @@ module State.Review.Log (
 ) where
 
 import Data.Either (partitionEithers)
-import Data.Foldable (toList, traverse_)
+import Data.Foldable (maximumBy, toList, traverse_)
 import Data.Graph (flattenSCC, stronglyConnComp)
 import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
+import Data.Ord (comparing)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -124,6 +133,7 @@ import State.Review.Handback (Concern)
 import State.Review.Render (Hunk, Hunks, ReviewView (..))
 import State.Review.Reviewer (ReviewerId (..))
 import State.Review.Seed (Tiered)
+import State.Review.Skip (Filter, Skip (..))
 import State.Review.Slot (ShardRef (..), Slot (..), shardRefText)
 import State.Run.Id (ShardId, seamsShard)
 import State.Step.Artifact (Branch, Judgement, NonBlank, Sha)
@@ -134,6 +144,8 @@ data ReviewLog = ReviewLog
     -- ^ Each kind gathered once a round: only 'gathered' writes it, so a key matches its source's kind.
     , plan :: Map ShardId Shard
     -- ^ The shards the lead split the diff into: none when it reviews the diff whole.
+    , deferred :: Map Path NonBlank
+    -- ^ The paths whose files of the diff the lead left out of the plan, and why ('skip').
     , coverage :: Map Slot (Set Path)
     -- ^ The files each reviewer read in each shard it reviewed.
     , rejected :: Map Slot NonBlank
@@ -151,6 +163,7 @@ empty =
     ReviewLog
         { sources = Map.empty
         , plan = Map.empty
+        , deferred = Map.empty
         , coverage = Map.empty
         , rejected = Map.empty
         , found = Map.empty
@@ -211,7 +224,7 @@ data Refusal
       locked one is never dropped, so it stays.
       -}
       ShardReviewed ShardId (NonEmpty Slot)
-    | -- | A plan that leaves these files of the diff, none generated, in no shard.
+    | -- | A plan that leaves these files of the diff to plan ('toPlan') in no shard.
       Unassigned (NonEmpty Path)
     | -- | A plan assigning these paths, which cover no file of the diff.
       Unmatched (NonEmpty Path)
@@ -223,10 +236,15 @@ data Refusal
       SeamsAfter Shard
     | -- | A shard planned after 'seamsShard', which reviews alongside every shard: none waits on it.
       AfterSeams Shard
-    | {- | A shard covering these files of the diff, none generated, more
-      than 'maxShardFiles': its reviewers could not read them all.
+    | {- | A read of these files of the diff to plan ('toPlan'), more than
+      'maxShardFiles': a shard's, or the whole diff's while no shard is
+      planned. Its reviewers could not read them all.
       -}
-      ShardTooLarge Shard (NonEmpty Path)
+      ShardTooLarge ReadOf (NonEmpty Path)
+    | -- | A deferral of a path that covers no file of the diff a reviewer would read ('toCover').
+      NothingToDefer Path
+    | -- | A deferral of a path deferred already for another reason: a path is deferred once.
+      DeferredTwice Path
     | {- | A review that reads the diff whole and in planned shards: a
       whole-diff read or finding once a shard is planned, or a shard planned
       after one.
@@ -288,7 +306,7 @@ planned shard log'
 
 {- | Refused for a shard @state shard add@ must not plan: a 'seamsShard'
 after named shards, a shard after 'seamsShard', or one covering more than
-'maxShardFiles' files of the gathered diff. Checked as the shard is added,
+'maxShardFiles' files of the diff to plan ('shardFiles'). Checked as the shard is added,
 never in the fold, so an older log, whose seams named its @--after@ and
 whose shards held any number of files, replays.
 -}
@@ -296,16 +314,19 @@ plannable :: Shard -> ReviewLog -> Either Refusal ()
 plannable shard log'
     | shard.id == seamsShard, not (null shard.after) = Left (SeamsAfter shard)
     | seamsShard `elem` shard.after = Left (AfterSeams shard)
-    | otherwise = case nonEmpty covered of
-        Just files | length files > maxShardFiles -> Left (ShardTooLarge shard files)
-        _ -> Right ()
-  where
-    covered =
-        [ file.path
-        | file <- diffFiles log'
-        , not file.generated
-        , any (`covers` file.path) shard.assigned
-        ]
+    | otherwise = readable (ReadShard shard) (shardFiles log' shard)
+
+{- | Refused when a read holds more than 'maxShardFiles' files. A deferral
+only shrinks a read, as none is undone, so a read that fits stays so.
+-}
+readable :: ReadOf -> [Path] -> Either Refusal ()
+readable read' files = case nonEmpty files of
+    Just some | length some > maxShardFiles -> Left (ShardTooLarge read' some)
+    _ -> Right ()
+
+-- | What one reviewer reads whole: the diff while no shard is planned, or a shard.
+data ReadOf = ReadWhole | ReadShard Shard
+    deriving stock (Eq, Show)
 
 {- | The most files of the diff a shard covers: a reviewer reads its whole
 shard within its tool-call budget and still follows related code.
@@ -339,37 +360,102 @@ shardDropped live shard log' =
         (Nothing, Just sitting) -> Left (ShardReviewed shard sitting)
         (Nothing, Nothing) -> Right log' {plan = Map.delete shard log'.plan}
 
+{- | The diff's files under the path leave the plan for this reason
+('skip'). The same deferral again is a no-op; another reason for the path
+is refused, so any order of the deferrals gives the same log.
+-}
+deferred :: Path -> NonBlank -> ReviewLog -> Either Refusal ReviewLog
+deferred path reason log' =
+    (\deferred' -> log' {deferred = deferred'})
+        <$> loggedOnce (DeferredTwice path) id path reason log'.deferred
+
+{- | Refused for a deferral @state shard defer@ must not log: of a path that
+covers no file a reviewer would read ('toCover'). Checked as it is recorded,
+never in the fold, so every log replays.
+-}
+deferrable :: Path -> ReviewLog -> Either Refusal ()
+deferrable path log'
+    | any (covers path) (toCover log') = Right ()
+    | otherwise = Left (NothingToDefer path)
+
+{- | Why the file is out of the plan, if it is: a filter's mark first, else
+the reason of the longest deferred path covering it ('covers'). Paths that
+cover one file differ in length, so the order of the deferrals never
+matters.
+-}
+skip :: Map Path NonBlank -> DiffFile -> Maybe Skip
+skip deferrals file = case file.filtered of
+    Just kind -> Just (Filtered kind)
+    Nothing ->
+        Deferred . snd . maximumBy (comparing (Text.length . pathText . fst))
+            <$> nonEmpty
+                [entry | entry@(path, _) <- Map.toList deferrals, covers path file.path]
+
+{- | The diff's files the lead plans shards over: none out of the plan
+('skip'), nor deleted, which holds no line to read.
+-}
+toPlan :: ReviewLog -> [Path]
+toPlan log' =
+    [ file.path
+    | file <- diffFiles log'
+    , file.change /= Deleted
+    , Nothing <- [skip log'.deferred file]
+    ]
+
+{- | The diff's files a review's coverage counts: none a filter marked, nor
+deleted. A deferred file counts, so deferring never raises coverage.
+-}
+toCover :: ReviewLog -> [Path]
+toCover log' =
+    [ file.path
+    | file <- diffFiles log'
+    , file.change /= Deleted
+    , Nothing <- [file.filtered]
+    ]
+
+-- | The files to plan ('toPlan') the shard's assigned paths cover.
+shardFiles :: ReviewLog -> Shard -> [Path]
+shardFiles log' shard = filter (\path -> any (`covers` path) shard.assigned) (toPlan log')
+
+{- | The planned shards a slot reads, its own first: none for the whole diff
+or a shard the plan lacks.
+-}
+slotShards :: ReviewLog -> Slot -> Maybe (NonEmpty Shard)
+slotShards log' slot = case slot.shard of
+    Planned shard -> (:| []) <$> Map.lookup shard log'.plan
+    WholeDiff -> Nothing
+
 {- | The laws a plan of shards keeps as its reviewers are planted: every
 file of the diff in some shard, every path assigned covering a file of it,
 and a plan of two or more holding 'seamsShard'. A plan of no shard
-reviews the whole diff, and a review that gathered no diff index has no
-file to cover: each holds. Checked as @review_plan.done@ is recorded, never
-in the fold, so every log replays.
+reviews the whole diff, so it holds while one reviewer reads it whole
+('maxShardFiles'); a review that gathered no diff index has no file to
+cover. Checked as @review_plan.done@ is recorded, never in the fold, so
+every log replays.
 -}
 planHolds :: ReviewLog -> Either Refusal ()
 planHolds log' = case Map.elems log'.plan of
-    [] -> Right ()
+    [] -> readable ReadWhole (toPlan log')
     shards@(first : rest) -> diffCovered shards *> seamsPlanned (first :| rest)
   where
     diffCovered shards = case diffOf log' of
         Just diff ->
             refusedFor Unmatched (unmatched diff.files shards)
-                *> refusedFor Unassigned (unassigned diff.files shards)
+                *> refusedFor Unassigned (unassigned (toPlan log') shards)
         Nothing -> Right ()
     seamsPlanned shards = case shards of
         _ :| _ : _ | seamsShard `notElem` fmap (.id) shards -> Left (SeamsMissing shards)
         _ -> Right ()
     refusedFor refusal = maybe (Right ()) (Left . refusal) . nonEmpty
 
-{- | The files of the diff, none generated, that no shard's assigned path
+{- | The files of the diff to plan ('toPlan') that no shard's assigned path
 covers ('covers'). Shards may overlap.
 -}
-unassigned :: [DiffFile] -> [Shard] -> [Path]
+unassigned :: [Path] -> [Shard] -> [Path]
 unassigned files shards =
-    [ file.path
-    | file <- files
-    , not file.generated
-    , not (any (any (`covers` file.path) . (.assigned)) shards)
+    [ path
+    | path <- files
+    , not (any (any (`covers` path) . (.assigned)) shards)
     ]
 
 -- | The paths assigned that cover no file of the diff, generated or not.
@@ -470,21 +556,18 @@ data Remaining = NeverHandsOver | Remaining (Set Path)
     deriving stock (Eq, Show)
 
 {- | The files the slot's attempts have left to read, if it hands over
-('Remaining'): each file of the diff its shard assigns ('covers'), none
-generated nor deleted, less every file an attempt of the slot read. A slot
-on a shard the plan lacks never hands over.
+('Remaining'): each file to plan of its shards ('shardFiles'), less every
+file an attempt of the slot read. A slot on a shard the plan lacks never
+hands over.
 -}
 remaining :: Slot -> ReviewLog -> Remaining
-remaining slot log' = case (slot.reviewer, slot.shard) of
-    (LaneId _, Planned shard) -> case Map.lookup shard log'.plan of
-        Just planned' ->
-            Remaining
-                ( Set.fromList
-                    [path | path <- toReview log', any (`covers` path) planned'.assigned]
-                    `Set.difference` Map.findWithDefault Set.empty slot log'.coverage
-                )
-        Nothing -> NeverHandsOver
-    (LaneId _, WholeDiff) -> NeverHandsOver
+remaining slot log' = case (slot.reviewer, slotShards log' slot) of
+    (LaneId _, Just shards) ->
+        Remaining
+            ( Set.fromList (foldMap (shardFiles log') shards)
+                `Set.difference` Map.findWithDefault Set.empty slot log'.coverage
+            )
+    (LaneId _, Nothing) -> NeverHandsOver
     (GroupId _, _) -> NeverHandsOver
 
 {- | The ids this round's findings of the reviewer take next, ascending from
@@ -852,10 +935,10 @@ reviewView fuel run assessment verdicts staffing log' =
             , checked
             , uncovered = uncovered (map fst staffing.live) log'
             , skipped =
-                [ file.path
+                [ (file.path, why)
                 | file <- diffFiles log'
-                , file.generated
                 , not (any (Set.member file.path) checked)
+                , Just why <- [skip log'.deferred file]
                 ]
             , filesRead
             , shortfalls = shortfalls staffing (filesRead <$ diffOf log')
@@ -891,24 +974,15 @@ shortfalls staffing diffRead =
                 [slot.reviewer | (slot, stands) <- staffing.live, stands == standing]
             )
 
-{- | How many of the diff's files to review, neither generated nor deleted,
-are among those read.
--}
+-- | How many of the diff's files to cover ('toCover') are among those read.
 coverageOf :: Set Path -> ReviewLog -> Coverage
 coverageOf read' log' =
     Coverage
-        { read = fromIntegral (Set.size (Set.intersection read' toReview'))
-        , total = fromIntegral (Set.size toReview')
+        { read = fromIntegral (Set.size (Set.intersection read' toCover'))
+        , total = fromIntegral (Set.size toCover')
         }
   where
-    toReview' = Set.fromList (toReview log')
-
-{- | The diff's files to review: none generated, which no reviewer reads,
-nor deleted, which holds no line to read.
--}
-toReview :: ReviewLog -> [Path]
-toReview log' =
-    [file.path | file <- diffFiles log', not file.generated, file.change /= Deleted]
+    toCover' = Set.fromList (toCover log')
 
 {- | The files each aspect's slots, of those given, leave unread
 ('remaining'), the packet's rule too: no aspect with none left.
@@ -1005,8 +1079,11 @@ sourceKindText = \case
     DiffIndexKind -> "diff_index"
     BodyOf kind -> bodyKindText kind
 
--- | A file of the diff: how it changed, whether a tool generated it, and its hunks.
-data DiffFile = DiffFile {path :: Path, change :: Change, generated :: Bool, hunks :: [Hunk]}
+{- | A file of the diff: how it changed, the filter that marked it, if one
+did, and its hunks.
+-}
+data DiffFile = DiffFile
+    {path :: Path, change :: Change, filtered :: Maybe Filter, hunks :: [Hunk]}
     deriving stock (Eq, Show)
 
 -- | A file's change as @git diff --name-status@ tells it: a rename or copy from its source path.

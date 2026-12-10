@@ -104,8 +104,10 @@ RUN state record review_plan.done <docs-only|code|sensitive> [R<number>,... ...]
   it reviews the diff from main to HEAD
   the tier and facts you record seed the locked reviewers, never dropped: state reviewers with the same --tier and switches names them first
   shard the diff by context: state shard add <id> --title "<title>" --why "<why>" --assign <path>... [--context <path>]... [--after <id>,...]
-  no shard reviews it whole; every picked lane reviews every shard; every changed file but a generated one is in a shard
+  with no shard one reviewer reads the diff whole, 12 files at most; every picked lane reviews every shard
+  every changed file but a filtered, deferred or deleted one is in a shard
   two or more shards hold shard seams, with no --after: it waits on no shard; at most 12 files of the diff a shard; state shard drop <id> takes one back
+  state shard defer <path> --why "<why>" leaves files no reviewer needs out of the plan; they still count as unread
   options:
     state record review_plan.done <docs-only|code|sensitive> [R<number>,... ...] [--changes-model] [--changes-tests] [--sweep-hit] [--trivial] - on to review_agents
   fuel: balanced

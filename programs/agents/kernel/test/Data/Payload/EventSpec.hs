@@ -82,6 +82,7 @@ import State.Review.Log qualified as Log
 import State.Review.Render (Hunk (..))
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
 import State.Review.Seed (Tier (..), Tiered (..), Triviality (..), noFacts)
+import State.Review.Skip (Filter (..))
 import State.Review.Slot (Slot (..))
 import State.Run.Ask (
     Above (..),
@@ -718,6 +719,29 @@ spec = describe "Data.Payload.Event" $ do
                         Unknown _ -> True
                         Known _ -> False
                         Retired _ -> False
+
+    it
+        "reads a version 1 diff index's generated flags as the generated filter, or none (FilesFiltered)"
+        $ let gatheredDiff files =
+                reviewRows
+                    { event =
+                        ReviewGathered Log.Gathered (Log.DiffIndex (Log.Diff Nothing Nothing files))
+                    }
+              file raw filtered = Log.DiffFile (Review.path raw) Log.Modified filtered []
+           in (.event)
+                <$> known
+                    ( decodeRow
+                        shipped
+                        (eventRow (gatheredDiff []))
+                            { Row.schemaVersion = 1
+                            , Row.payload =
+                                "{\"source\":\"diff_index\",\"origin\":\"gathered\",\"files\":["
+                                    <> "{\"path\":\"a.lock\",\"status\":\"modified\",\"generated\":true,\"hunks\":[]},"
+                                    <> "{\"path\":\"src/A.hs\",\"status\":\"modified\",\"generated\":false,\"hunks\":[]}]}"
+                            }
+                    )
+                `shouldBe` Right
+                    (gatheredDiff [file "a.lock" (Just Generated), file "src/A.hs" Nothing]).event
 
     it
         "reads a review plan's sweep hit off docs-only, as a tier before its refusal held it, as dropped"
@@ -1628,31 +1652,41 @@ eventGoldens =
                 (Just (Branch "origin/main"))
                 (Just (Sha "0123456789abcdef0123456789abcdef01234567"))
                 (Just (Review.round' 2))
-                [Log.DiffFile (Review.path "src/new.hs") Log.Added False [Hunk 1 12]]
+                [Log.DiffFile (Review.path "src/new.hs") Log.Added Nothing [Hunk 1 12]]
             )
         )
         :| ReviewGathered
             Log.Gathered
             ( Log.DiffIndex . Log.Diff Nothing Nothing Nothing $
-                [ Log.DiffFile (Review.path "src/new.hs") Log.Added False [Hunk 1 12]
+                [ Log.DiffFile (Review.path "src/new.hs") Log.Added Nothing [Hunk 1 12]
                 , Log.DiffFile
                     (Review.path "src/Main.hs")
                     Log.Modified
-                    False
+                    Nothing
                     [Hunk 3 2, Hunk 40 0]
-                , Log.DiffFile (Review.path "src/old.hs") Log.Deleted False []
+                , Log.DiffFile (Review.path "src/old.hs") Log.Deleted Nothing []
                 , Log.DiffFile
                     (Review.path "src/To.hs")
                     (Log.Renamed (Review.path "src/From.hs"))
-                    False
+                    Nothing
                     [Hunk 7 1]
                 , Log.DiffFile
                     (Review.path "src/Copy.hs")
                     (Log.Copied (Review.path "src/Main.hs"))
-                    False
+                    Nothing
                     []
-                , Log.DiffFile (Review.path "bin/run") Log.TypeChanged False []
-                , Log.DiffFile (Review.path "package-lock.json") Log.Modified True [Hunk 1 300]
+                , Log.DiffFile (Review.path "bin/run") Log.TypeChanged Nothing []
+                , Log.DiffFile
+                    (Review.path "package-lock.json")
+                    Log.Modified
+                    (Just Generated)
+                    [Hunk 1 300]
+                , Log.DiffFile (Review.path "vendor/lib.js") Log.Added (Just Vendored) [Hunk 1 80]
+                , Log.DiffFile
+                    (Review.path "fixtures/big.json")
+                    Log.Added
+                    (Just Noise)
+                    [Hunk 1 900]
                 ]
             )
         : [ ReviewGathered origin (Log.Body kind body)
@@ -1671,6 +1705,10 @@ eventGoldens =
         )
         :| []
     , ShardDropped (shardId "api") :| []
+    , FileDeferred
+        (Review.path "vendor")
+        (titled "third-party code, reviewed where it comes from")
+        :| []
     , FileReviewed (LaneId BlockersLane) Log.WholeDiff (Review.path "src/Main.hs")
         :| [ FileReviewed
                 (GroupId 2)

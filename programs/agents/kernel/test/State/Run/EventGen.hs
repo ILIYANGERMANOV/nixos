@@ -367,6 +367,7 @@ genEvent =
         , ReviewGathered <$> Gen.enumBounded <*> genSource
         , ShardPlanned <$> genShard
         , ShardDropped <$> genShardId
+        , FileDeferred <$> Review.genPath <*> genNonBlank
         , FileReviewed <$> Review.genReviewerId <*> genShardRef <*> Review.genPath
         , FindingRaised
             <$> genRaise
@@ -819,7 +820,7 @@ genDiffFile =
             , Log.Copied <$> Review.genPath
             , pure Log.TypeChanged
             ]
-        <*> Gen.bool
+        <*> Gen.maybe Gen.enumBounded
         <*> Gen.list (Range.linear 0 3) (Hunk <$> genIJsonNatural <*> genIJsonNatural)
 
 -- | The slice of this id waiting on these, briefed to build it.

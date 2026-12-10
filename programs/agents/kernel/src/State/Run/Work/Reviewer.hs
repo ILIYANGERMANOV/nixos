@@ -25,6 +25,7 @@ module State.Run.Work.Reviewer (
     planted,
     PastCap (..),
     pastCap,
+    shardsFit,
     unplanned,
     dropped,
     planting,
@@ -52,7 +53,7 @@ import Data.Bifunctor (first)
 import Data.Either (fromRight)
 import Data.Foldable (find, toList)
 import Data.List (genericLength, sortOn)
-import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (isNothing)
 import Data.Set qualified as Set
@@ -92,7 +93,7 @@ import State.Run.Event (
     Told,
     toldWord,
  )
-import State.Run.Id (seamsShard)
+import State.Run.Id (newShardId, seamsShard)
 import State.Run.Work (
     AsSpan (..),
     Closed (..),
@@ -107,6 +108,7 @@ import State.Run.Work (
     Work (breakdown),
  )
 import State.Run.Work qualified as Work
+import State.Show (tshow)
 import State.Step.Fan qualified as Fan
 
 -- | No status is recorded of a slot: its lifecycle is its workers'.
@@ -181,6 +183,25 @@ pastCap fuel events work = case compare slots (toInteger cap) of
         genericLength (Work.nodesOf kind work)
             + genericLength [() | ReviewerPlanted _ <- events]
             - genericLength [() | ReviewerDropped _ <- events]
+
+{- | The most shards a fresh plan of these locked lanes and groups may have
+within the cap at this Fuel, as 'planting' plants it: one shard alone, or
+named shards and 'seamsShard' after them all. None when even one shard is
+past the cap.
+-}
+shardsFit :: Fuel -> [LockedReviewer] -> [NonEmpty RequirementId] -> Natural
+shardsFit fuel locked groups =
+    genericLength (takeWhile fits [1 .. atFuel fuel kind.runsAs.perPlan])
+  where
+    fits count =
+        isNothing
+            (pastCap fuel (planting (freshPlan count) locked groups Work.empty) Work.empty)
+    freshPlan count = case [Slot.Planned shard | Right shard <- map named [1 .. count - 1]] of
+        [] -> (Slot.Planned seamsShard, []) :| []
+        first' : rest ->
+            fmap (,[]) (first' :| rest) <> ((Slot.Planned seamsShard, first' : rest) :| [])
+    -- "s1", "s2": one word each, so every one is a shard id.
+    named n = newShardId ("s" <> tshow (n :: Natural))
 
 {- | A worker's record naming this slot, refused when the plan holds
 reviewers but not this slot: checked as it is recorded, since the fold

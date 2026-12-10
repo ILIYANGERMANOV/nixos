@@ -43,6 +43,11 @@ import State.Protocol.Hook (Begin (..), flowSkill, leadSkillName)
 import State.Protocol.Printed (printed)
 import State.Protocol.Record (commandOption)
 import State.Protocol.Relay (Crossing (..), crossingText)
+import State.Review.Log (
+    BodyKind (PrBody, RepoRules),
+    Source (Body),
+    SourceOrigin (Gathered),
+ )
 import State.Review.Reviewer (Depth (..), LockedReviewer (..), Reviewer (..))
 import State.Review.Seed (
     DiffFacts (..),

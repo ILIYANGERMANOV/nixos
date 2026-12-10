@@ -11,7 +11,7 @@ module State.Review.Packet (
 
 import Data.Bifunctor (first)
 import Data.Char (isSpace)
-import Data.List.NonEmpty (toList)
+import Data.Foldable (toList)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -38,6 +38,7 @@ import State.Review.Log (
     waitsOn,
  )
 import State.Review.Render (Hunk (..))
+import State.Review.Skip (filterName)
 import State.Review.Slot (Slot (..))
 import State.Run.Id (ShardId, shardIdText)
 import State.Show (tshow)
@@ -196,14 +197,14 @@ sourceText = \case
     DiffIndex diff -> Text.unlines (map diffLine diff.files)
     Body _ text -> text
 
--- | A file's path, its change, whether a tool generated it and its hunks' new sides.
+-- | A file's path, its change, the filter that marked it if one did, and its hunks' new sides.
 diffLine :: DiffFile -> Text
 diffLine file =
     Text.unwords
         ( pathText file.path
             : changeCaseText (changeCase file.change)
             : from
-                <> ["generated" | file.generated]
+                <> map filterName (toList file.filtered)
                 <> map hunkText file.hunks
         )
   where

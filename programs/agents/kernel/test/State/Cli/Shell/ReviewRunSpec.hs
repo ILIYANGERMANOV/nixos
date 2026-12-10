@@ -13,6 +13,7 @@ import Data.ByteString.Lazy qualified as LBS
 import Data.Entity.Event (EventRow (..))
 import Data.Foldable (for_, toList)
 import Data.IORef (IORef, modifyIORef')
+import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -165,15 +166,19 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 (partial.code, any ("R2" `Text.isInfixOf`) partial.err) `shouldBe` (2, True)
                 take 1 ended `shouldBe` ["DONE R1=met R2=not-met findings: 1.blockers.1"]
 
-        it "with no requirement group, plants the regressions reviewer too" $ \world -> do
+        it "refuses a plan with no live requirement in a review with no parent" $ \world -> do
             _ <- atPlan world ["--pr", prUrl]
-            _ <- succeeded =<< state world ["record", "review_plan.done", "code"]
-            listed <- reviewerLines world
-            listed
-                `shouldBe` [ "reviewer house-rules (locked): planned"
-                           , "reviewer blockers (locked, standard): planned"
-                           , "reviewer regressions (locked): planned"
-                           ]
+            refused <- state world ["record", "review_plan.done", "code"]
+            events <- loggedEvents world
+
+            (refused.code, refused.err)
+                `shouldBe` ( 2
+                           ,
+                               [ "state record: review_plan.done - no requirement is live, and a review with no parent run judges the diff against its own"
+                               , "fix: state requirement add --source plan \"<text>\"  # one per thing the change must do, from the PR's text and linked issue"
+                               ]
+                           )
+            filter (== "reviewer_planted") events `shouldBe` []
 
         it "refuses groups that leave a live requirement out, or overlap" $ \world -> do
             atPlanWithRequirements world
@@ -606,7 +611,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
 
             refusedPlan
                 world
-                "state record: review_plan.done - every file of the diff but a generated one is in some shard, and these are in none: src/Ui.hs"
+                "state record: review_plan.done - every file of the diff but a filtered, deferred or deleted one is in some shard, and these are in none: src/Ui.hs"
 
         it "refuses a plan assigning a path no file of the diff lies under" $ \world -> do
             atShards world
@@ -642,11 +647,12 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 (refused.code, refused.err)
                     `shouldBe` ( 2
                                ,
-                                   [ "state shard: core - it covers 13 files of the diff, past the 12 a reviewer reads whole: "
+                                   [ "state shard: core - it covers 13 files to plan, past the 12 a reviewer reads whole: "
                                         <> Text.unwords files
                                    , "fix: state shard add core --title 'the core' --why 'it changes' "
                                         <> Text.unwords (map (\file -> "--assign '" <> file <> "'") (take 12 files))
                                         <> "  # its first 12; then another shard for the rest, 12 files at most each"
+                                   , "fix: state shard defer 'src/F13.hs' --why \"<why>\"  # this or another file or directory no reviewer needs to read, so it leaves the plan"
                                    ]
                                )
 
@@ -675,13 +681,50 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                    )
                                ]
 
+        it
+            "refuses no shard over more files than a reviewer reads, and takes it once a deferral leaves the rest"
+            $ \world -> do
+                let files = ["src/F" <> Text.pack (show n) <> ".hs" | n <- [1 .. 13 :: Int]]
+                atPlanWithDiff "balanced" world files
+                refused <- state world ["record", "review_plan.done", "code", "R1,R2"]
+                outside <- state world ["shard", "defer", "docs", "--why", "no such files"]
+                _ <-
+                    succeeded
+                        =<< state
+                            world
+                            ["shard", "defer", "src/F13.hs", "--why", "a fixture, read by the test"]
+                _ <- succeeded =<< state world ["record", "review_plan.done", "code", "R1,R2"]
+                late <- state world ["shard", "defer", "src/F12.hs", "--why", "too late"]
+
+                map (\ran -> (ran.code, take 1 ran.err)) [refused, outside, late]
+                    `shouldBe` [
+                                   ( 2
+                                   ,
+                                       [ "state record: review_plan.done - no shard is planned, and the diff has 13 files to plan, past the 12 a reviewer reads whole: "
+                                            <> Text.unwords files
+                                       ]
+                                   )
+                               ,
+                                   ( 2
+                                   ,
+                                       [ "state shard: docs - it covers no file of the diff a reviewer would read: none, or only filtered or deleted ones"
+                                       ]
+                                   )
+                               ,
+                                   ( 2
+                                   ,
+                                       [ "state shard: a shard or deferral - a review adds, drops and defers at review_plan, before review_plan.done plants its reviewers"
+                                       ]
+                                   )
+                               ]
+
         it "refuses a plan past the reviewer cap at its Fuel" $ \world -> do
             atShardsAt "low" world
 
             refusedPlanOf
                 world
                 ["--changes-model", "--changes-tests"]
-                "state record: review_plan.done - its plants leave 16 live reviewers, past the cap of 8 at the run's Fuel"
+                "state record: review_plan.done - its plants leave 16 live reviewers, past the cap of 8 at the run's Fuel: 12 files fit, in 1 shard of 12"
 
         it
             "refuses to drop a shard another waits on, and drops one seams alone waits on"
@@ -2266,7 +2309,7 @@ changed files =
         { index = Text.unlines (zipWith row [1 :: Int, 3 ..] paths)
         , status = Text.unlines (map ("M\t" <>) paths)
         , diff = Text.unlines (concatMap fileLines files)
-        , generated = ""
+        , filtered = Map.empty
         }
   where
     paths = map (pathText . fst) files

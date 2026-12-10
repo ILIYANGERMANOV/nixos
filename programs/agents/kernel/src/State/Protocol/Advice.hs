@@ -163,6 +163,7 @@ import State.Protocol.Record (
     recordCommand,
     recordOption,
     shardAddUsage,
+    shardDeferUsage,
     shardDropUsage,
     sliceAddUsage,
     slotName,
@@ -172,7 +173,10 @@ import State.Protocol.Record (
 import State.Protocol.Relay (childLeadRoom)
 import State.Protocol.Relay qualified as Relay
 import State.Requirement.Id (requirementIdText)
-import State.Review.BodyKind (BodyKind (LinkedIssue, PrBody, RepoRules), bodyKindText)
+import State.Review.BodyKind (
+    BodyKind (LinkedIssue, PrBody, RepoRules),
+    bodyKindText,
+ )
 import State.Review.Finding (concernIdText, findingIdText)
 import State.Review.Handback (concernItems, renderFinding)
 import State.Review.Log (ReviewLog)
@@ -526,7 +530,8 @@ pullRequestOf = \case
                     <*> (Branch <$> o .: "baseRefName")
                     <*> (Branch <$> o .: "headRefName")
             rawOid <- o .: "baseRefOid"
-            baseOid <- maybe (fail ("not a commit sha: " <> Text.unpack rawOid)) pure (parseSha rawOid)
+            baseOid <-
+                maybe (fail ("not a commit sha: " <> Text.unpack rawOid)) pure (parseSha rawOid)
             isDraft <- o .: "isDraft"
             prState <- o .: "state"
             PullRequest draft baseOid <$> case (prState :: Text, isDraft) of
@@ -2686,7 +2691,10 @@ keeps ("State.Review.Log.planHolds").
 shardsLines :: [Text]
 shardsLines =
     [ "shard the diff by context: " <> shardAddUsage
-    , "no shard reviews it whole; every picked lane reviews every shard; every changed file but a generated one is in a shard"
+    , "with no shard one reviewer reads the diff whole, "
+        <> tshow Log.maxShardFiles
+        <> " files at most; every picked lane reviews every shard"
+    , "every changed file but a filtered, deferred or deleted one is in a shard"
     , "two or more shards hold shard "
         <> shardIdText seamsShard
         <> ", with no --after: it waits on no shard; at most "
@@ -2694,6 +2702,8 @@ shardsLines =
         <> " files of the diff a shard; "
         <> shardDropUsage
         <> " takes one back"
+    , shardDeferUsage
+        <> " leaves files no reviewer needs out of the plan; they still count as unread"
     ]
 
 {- | At @review_plan@, the sources the lead writes requirements and shards

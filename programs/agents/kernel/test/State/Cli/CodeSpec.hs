@@ -209,6 +209,7 @@ reachableWhenStrict = \case
     SqlRefused {} -> True
     ReReviewLeft {} -> True
     ReviewersPastCap {} -> True
+    NoRequirement -> True
     ShardOutsidePlan -> True
     StrictHatch {} -> True
     UnreadyResearch {} -> True
@@ -354,6 +355,8 @@ continues =
     , "mixed_shards"
     , "shard_reviewed"
     , "shard_outside_plan"
+    , "nothing_to_defer"
+    , "deferred_twice"
     , "gathered_twice"
     , "gather_incomplete"
     , "not_this_round"
@@ -507,7 +510,8 @@ constructorSamples given =
            , SqlRefused SqlNotOneStatement
            , SqlRefused (SqlError "no such table: nope")
            , ReReviewLeft (requirementId 2 :| [])
-           , ReviewersPastCap (Reviewer.PastCap 9 8)
+           , NoRequirement
+           , ReviewersPastCap (Reviewer.PastCap 9 8) 1
            , ShardOutsidePlan
            , StrictHatch Override
            , UnreadyResearch (Name "context")
@@ -630,11 +634,13 @@ constructorSamples given =
         , ReviewRefused (Log.AfterSeams (shardOf "ui" ["src/Ui.hs"] ["api", "seams"]))
         , ReviewRefused
             ( Log.ShardTooLarge
-                (shardOf "api" ["src"] [])
+                (Log.ReadShard (shardOf "api" ["src"] []))
                 ( Review.path "src/F1.hs"
                     :| [Review.path ("src/F" <> Text.pack (show n) <> ".hs") | n <- [2 .. 13 :: Int]]
                 )
             )
+        , ReviewRefused (Log.NothingToDefer (Review.path "gen"))
+        , ReviewRefused (Log.DeferredTwice (Review.path "src"))
         , ReviewRefused (Log.GatheredTwice (Log.BodyOf Log.Risk))
         , ReviewRefused (Log.GatherIncomplete (Log.DiffIndexKind :| []))
         , ReviewRefused (Log.NotThisRound (Review.findingId "2.blockers.1"))

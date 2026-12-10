@@ -112,6 +112,7 @@ import State.Review.Reviewer (
     reviewerId,
     reviewerIdText,
  )
+import State.Review.Skip (filterName)
 import State.Review.Slot (Placed (..), Slot (..), parseSlot, slotText)
 import State.Role (FlowName, drawnDecoders, flowText)
 import State.Run.Ask (
@@ -583,6 +584,8 @@ eventData = \case
             <> "context" .= map Review.pathText shard.context
             <> "after" .= map shardIdText shard.after
     ShardDropped shard -> "shard" .= shardIdText shard
+    FileDeferred path reason ->
+        "path" .= Review.pathText path <> "reason" .= Artifact.nonBlankText reason
     FileReviewed reviewer shard path ->
         reviewerIdData reviewer <> shardRefData shard <> "path" .= Review.pathText path
     FindingRaised raise finding ->
@@ -824,6 +827,7 @@ eventOf kind obj = case kind of
                     <*> (obj .: "after" >>= traverse shardIdNamed)
                 )
     "shard_dropped" -> ShardDropped <$> (obj .: "shard" >>= shardIdNamed)
+    "file_deferred" -> FileDeferred <$> (obj .: "path" >>= pathNamed) <*> nonBlankAt "reason"
     "file_reviewed" ->
         FileReviewed
             <$> reviewerIdAt obj
@@ -1400,7 +1404,7 @@ diffFileEncoding file =
                 Modified -> mempty
                 Deleted -> mempty
                 TypeChanged -> mempty
-            <> "generated" .= file.generated
+            <> foldMap (("filtered" .=) . filterName) file.filtered
             <> pair "hunks" (list hunkEncoding file.hunks)
 
 diffFileOf :: Value -> Parser DiffFile
@@ -1415,7 +1419,7 @@ diffFileOf = withObject "diff file" $ \obj ->
                 CopiedCase -> Copied <$> (obj .: "from" >>= pathNamed)
                 TypeChangedCase -> pure TypeChanged
             )
-        <*> obj .: "generated"
+        <*> (obj .:? "filtered" >>= traverse (named "filter" (parseByName filterName)))
         <*> (obj .: "hunks" >>= traverse hunkOf)
 
 hunkEncoding :: Hunk -> Encoding

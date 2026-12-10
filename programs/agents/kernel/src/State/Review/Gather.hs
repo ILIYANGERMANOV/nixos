@@ -52,9 +52,10 @@ import Data.ByteString qualified as ByteString
 import Data.Char (isOctDigit, ord)
 import Data.Containers.ListUtils (nubOrdOn)
 import Data.Either (partitionEithers)
-import Data.List (isPrefixOf, sortOn)
+import Data.List (find, isPrefixOf, sortOn)
 import Data.List.NonEmpty (NonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
+import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (catMaybes, fromMaybe, isNothing, listToMaybe, mapMaybe)
 import Data.Set qualified as Set
@@ -90,6 +91,7 @@ import State.Review.Render (
     parseBullets,
     parseInline,
  )
+import State.Review.Skip (Filter)
 import State.Show (tshow)
 import State.Step.Artifact (
     PrAddress (..),
@@ -843,8 +845,15 @@ commitLine c = "- `" <> Text.take 7 (shaText c.sha) <> "` " <> c.subject
 
 -- * The diff index
 
--- | The files of a @ctx diff@ folder the diff index reads.
-data DiffFolder = DiffFolder {index :: Text, status :: Text, diff :: Text, generated :: Text}
+{- | The files of a @ctx diff@ folder the diff index reads: each filter's
+paths, one per line, under its 'filterName'.
+-}
+data DiffFolder = DiffFolder
+    { index :: Text
+    , status :: Text
+    , diff :: Text
+    , filtered :: Map Filter Text
+    }
     deriving stock (Eq, Show)
 
 {- | The diff's files: paths from @index@ (from @--name-only -z@, so never
@@ -874,12 +883,14 @@ diffIndex folder = do
             ( DiffFile
                 <$> parsePath raw
                 <*> change
-                <*> pure (Set.member raw generated)
+                <*> pure (find (Set.member raw . marked) [minBound .. maxBound])
                 <*> pure hunks
             )
     diffLines = Text.lines folder.diff
     slice first final = take (final - first + 1) (drop (first - 1) diffLines)
-    generated = Set.fromList (Text.lines folder.generated)
+    -- The first filter in order wins: ctx lists a file under each it matches.
+    marked kind = Map.findWithDefault Set.empty kind byFilter
+    byFilter = Set.fromList . Text.lines <$> folder.filtered
 
 -- | @<path> <first> <last>@, read from the right: the path may hold spaces.
 indexRow :: Text -> Either String (Text, Int, Int)

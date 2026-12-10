@@ -8,6 +8,7 @@ import Data.Aeson.Types (Pair)
 import Data.Either (isLeft)
 import Data.List (isPrefixOf, sort, sortOn)
 import Data.List.NonEmpty (NonEmpty (..))
+import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -55,6 +56,7 @@ import State.Review.Gather (
  )
 import State.Review.Log (BodyKind (..), Change (..), DiffFile (..), Source (..))
 import State.Review.Render (Hunk (..))
+import State.Review.Skip (Filter (..))
 import State.Show (tshow)
 import State.Step.Artifact (
     PrAddress (..),
@@ -271,7 +273,10 @@ spec = describe "State.Review.Gather" $ do
                             []
                     left = length [() | (_, _, False) <- written]
                 Hedgehog.annotate (Text.unpack body)
-                [(b, isTrusted) | (_, b, isTrusted) <- written, Text.isInfixOf b body /= isTrusted]
+                [ (b, isTrusted)
+                  | (_, b, isTrusted) <- written
+                  , Text.isInfixOf b body /= isTrusted
+                  ]
                     === []
                 Text.isInfixOf
                     (tshow left <> " comment" <> (if left == 1 then "" else "s") <> " not by us")
@@ -564,12 +569,13 @@ spec = describe "State.Review.Gather" $ do
                 body `isTimelineOf` (given.comments <> concat given.threads)
 
     describe "the diff index" $ do
-        it "reads each file's change, generated mark and hunks" $
-            diffIndex folder
+        it
+            "reads each file's change, filter and hunks: the first filter in order of those marking it"
+            $ diffIndex folder
                 `shouldBe` Right
-                    [ DiffFile (path "src/limiter.ts") Modified False [Hunk 1 2, Hunk 40 0]
-                    , DiffFile (path "src/new.ts") (Renamed (path "src/ölder.ts")) False []
-                    , DiffFile (path "gen/api.ts") Added True [Hunk 1 1]
+                    [ DiffFile (path "src/limiter.ts") Modified Nothing [Hunk 1 2, Hunk 40 0]
+                    , DiffFile (path "src/new.ts") (Renamed (path "src/ölder.ts")) (Just Noise) []
+                    , DiffFile (path "gen/api.ts") Added (Just Generated) [Hunk 1 1]
                     ]
 
         it "leaves out a path a finding cannot name" $
@@ -578,7 +584,7 @@ spec = describe "State.Review.Gather" $ do
                     "a b.txt 1 3\n"
                     "A\ta b.txt\n"
                     "diff --git a/a b.txt b/a b.txt\n+++ b/a b.txt\n@@ -0,0 +1 @@\n"
-                    ""
+                    Map.empty
                 )
                 `shouldBe` Right []
 
@@ -595,8 +601,8 @@ spec = describe "State.Review.Gather" $ do
                     )
             let (index, diff) = diffOf files
                 status = Text.concat ["M\t" <> pathText p <> "\n" | (p, _) <- files]
-            diffIndex (DiffFolder index status diff "")
-                === Right [DiffFile p Modified False hunks | (p, hunks) <- files]
+            diffIndex (DiffFolder index status diff Map.empty)
+                === Right [DiffFile p Modified Nothing hunks | (p, hunks) <- files]
   where
     earlierOf reviews threads = map (.finding) <$> postedOf reviews threads
     postedOf reviews threads = (.earlier) . fromPr <$> parseGather (reply reviews threads)
@@ -901,7 +907,12 @@ folder =
                 , "+++ b/gen/api.ts"
                 , "@@ -0,0 +1 @@"
                 ]
-        , generated = "gen/api.ts\n"
+        , filtered =
+            Map.fromList
+                [ (Generated, "gen/api.ts\n")
+                , (Vendored, "")
+                , (Noise, "gen/api.ts\nsrc/new.ts\n")
+                ]
         }
 
 -- | A diff of the files given, each with its hunks' headers, and its index.

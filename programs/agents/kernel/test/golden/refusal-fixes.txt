@@ -173,6 +173,11 @@ after_seams
   fix: state shard add ui --title 'the ui' --why 'its files change together' --assign 'src/Ui.hs' --after api  # without seams in --after
 shard_too_large
   fix: state shard add api --title 'the api' --why 'its files change together' --assign 'src/F1.hs' --assign 'src/F2.hs' --assign 'src/F3.hs' --assign 'src/F4.hs' --assign 'src/F5.hs' --assign 'src/F6.hs' --assign 'src/F7.hs' --assign 'src/F8.hs' --assign 'src/F9.hs' --assign 'src/F10.hs' --assign 'src/F11.hs' --assign 'src/F12.hs'  # its first 12; then another shard for the rest, 12 files at most each
+  fix: state shard defer 'src/F13.hs' --why "<why>"  # this or another file or directory no reviewer needs to read, so it leaves the plan
+nothing_to_defer
+  fix: state next  # then defer a path the diff index lists, not filtered nor deleted
+deferred_twice
+  fix: state next  # keep its first reason
 gathered_twice
   fix: state next
 gather_incomplete
@@ -244,11 +249,13 @@ sql_error
   fix: state sql "SELECT sql FROM sqlite_schema"  # it prints every table and view
 re_review_left
   fix: state record pick.loop --verdict R2=not-met  # with the same --row flags: a fixer fixes them, then a re_review checks the fix
+no_requirement
+  fix: state requirement add --source plan "<text>"  # one per thing the change must do, from the PR's text and linked issue
 reviewers_past_cap
   fix: state record review_plan.done "<tier>"  # with fewer requirement groups after it, and the switches it had
   fix: state shard drop "<id>"  # fewer shards, as each takes every lane; then record review_plan.done again
 shard_outside_plan
-  fix: state next  # a shard planned later gets no reviewer
+  fix: state next  # a plan changed later gets no reviewer
 strict_hatch
   fix: state next  # it names the edge the run takes from where it is
 unready_research

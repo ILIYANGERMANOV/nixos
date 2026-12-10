@@ -3672,15 +3672,21 @@ raisedFrom review cid input = case findingBlocks diffPaths input of
     diffPaths = Set.fromList (map (.path) (ReviewLog.diffFiles review))
 
 {- | Why a @review_plan.done@ planting these reviewers is refused: its plan
-of shards breaks a law ('ReviewLog.planHolds'), or its plants leave more
-live reviewers than the cap at the run's Fuel.
+of shards breaks a law ('ReviewLog.planHolds'), a review with no parent
+has no live requirement to judge, or its plants leave more live reviewers
+than the cap at the run's Fuel.
 -}
-planRefusal :: RunState -> [Event] -> Maybe CommandRefusal
-planRefusal state planted = case ReviewLog.planHolds state.review of
+planRefusal ::
+    RequirementsAt a -> RunState -> Fold.Plants -> Maybe CommandRefusal
+planRefusal reviewing state plants = case ReviewLog.planHolds state.review of
     Left broken -> Just (FoldRefused (Fold.ReviewRefused broken))
-    Right () ->
-        ReviewersPastCap
-            <$> Reviewer.pastCap (Fold.fuelOf state) planted state.reviewers
+    Right ()
+        | OwnLog <- reviewing
+        , null (Requirement.live state.requirements) ->
+            Just NoRequirement
+        | otherwise ->
+            (`ReviewersPastCap` plants.shardsFit)
+                <$> Reviewer.pastCap (Fold.fuelOf state) plants.events state.reviewers
 
 -- | A slice's move as @state slice@ spells it, its version after a spawn.
 sliceMoveText :: SliceMove -> Text
@@ -3745,6 +3751,11 @@ planOf steps worktreeHead file atHead unstoredEvidence reviewing judged g state 
     Record (Plain (ShardDropped shard))
         | Map.notMember shard state.review.plan ->
             Right (heldAlready ("shard " <> shardIdText shard <> " dropped"))
+    Record (Plain (FileDeferred _ _))
+        | not (atStepOf reviewPlanDone state.at) -> Left (Refusing ShardOutsidePlan)
+    Record (Plain (FileDeferred path _))
+        | Left refusal <- ReviewLog.deferrable path state.review ->
+            Left (Refusing (FoldRefused (Fold.ReviewRefused refusal)))
     -- The same merge again: its goal holds, so nothing is logged and voiding the merge undoes it.
     Record (MovesTask task moved)
         | Fold.holdsAlready state task moved ->
@@ -3820,9 +3831,9 @@ planOf steps worktreeHead file atHead unstoredEvidence reviewing judged g state 
             (Right (), []) -> Right ()
             (Left _, _) -> Right ()
         let plants = Fold.plantedBy g state n event
-            planted = fromMaybe [] plants
+            planted = maybe [] (.events) plants
         -- The plan's laws and cap are the command's: the fold takes any plan, so every log replays.
-        maybe (Right ()) (Left . Refusing) (planRefusal state =<< plants)
+        maybe (Right ()) (Left . Refusing) (planRefusal reviewing state =<< plants)
         {- The file registered first, then the reviewers the outcome plants,
         then the outcome that names the file: the reviewers' await it leads
         to finds them, or it would pass at once. Only @review_plan.done@
