@@ -18,6 +18,14 @@ on:
         description: The review job's timeout.
         type: number
         default: 120
+      fuel:
+        description: The review's spend level. It caps the reviewers, never skips a stage.
+        type: choice
+        options:
+          - low
+          - balanced
+          - max
+        default: max
   # Temporary: GitHub only dispatches a workflow on the default branch or one
   # that already ran, so this trigger registers the file while it is on the
   # epic branch. Its job never runs on it. Remove it before epic -> main.
@@ -43,6 +51,8 @@ jobs:
       # typed.
       debug: ${{ inputs.debug }}
       budget-minutes: ${{ fromJSON(inputs.budget-minutes) }}
+      # A choice arrives as a string, which the callee's string input takes.
+      fuel: ${{ inputs.fuel }}
     # Only the one key, never `secrets: inherit`.
     secrets:
       api-key: ${{ secrets.DEEPSEEK_API_KEY }}
