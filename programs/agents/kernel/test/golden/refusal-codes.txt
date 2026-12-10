@@ -118,3 +118,7 @@ shard_outside_plan
 strict_hatch
 unready_research
 research_spent
+no_live_requirement
+duplicate_not_kept
+no_file_at_head
+past_file_end

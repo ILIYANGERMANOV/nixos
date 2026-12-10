@@ -41,6 +41,12 @@ module State.Review.Log (
     concernDropped,
     openConcerns,
     triaged,
+    TriageRefusal (..),
+    LineAtHead (..),
+    discards,
+    falsePositives,
+    triageRefusal,
+    reviewedHead,
     Settled,
     decided,
     settled,
@@ -77,7 +83,7 @@ import Data.Graph (flattenSCC, stronglyConnComp)
 import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -86,13 +92,19 @@ import State.Category.Fuel (Fuel)
 import State.Requirement.Id (RequirementId)
 import State.Review.BodyKind (BodyKind (..), bodyKindText)
 import State.Review.Finding (
+    Category (Requirement),
     ConcernId (..),
     Coverage (..),
     Decision (..),
+    Discard (..),
+    DiscardReason (..),
+    DropReason (..),
+    FileAt (..),
     Finding (..),
     FindingId (..),
     FindingNo,
-    NewReason,
+    Line,
+    LineCount,
     Path,
     Round,
     Shortfall (..),
@@ -105,6 +117,7 @@ import State.Review.Finding (
     nextRound,
     parseNewDecision,
     parsePath,
+    pastEnd,
     pathText,
  )
 import State.Review.Handback (Concern)
@@ -150,10 +163,9 @@ data LoggedConcern = LoggedConcern {slot :: Slot, concern :: Concern, settling :
     deriving stock (Eq, Show)
 
 {- | Where the lead stands on a concern: not settled yet, settled by the
-findings it raised from it, or dropped for a reason, as a new finding is
-rejected.
+findings it raised from it, or discarded for a reason, as a new finding is.
 -}
-data ConcernState = Open | RaisedAs (NonEmpty FindingId) | DroppedFor NewReason
+data ConcernState = Open | RaisedAs (NonEmpty FindingId) | DroppedFor Discard
     deriving stock (Eq, Show)
 
 -- | A finding as raised, where it was raised, and the lead's call on it.
@@ -613,7 +625,7 @@ concerned slot concern log' =
 
 -- | The lead drops the open concern for a reason. Refused for a concern no hand-back left, or one settled.
 concernDropped ::
-    ConcernId -> NewReason -> ReviewLog -> Either Refusal ReviewLog
+    ConcernId -> Discard -> ReviewLog -> Either Refusal ReviewLog
 concernDropped cid reason = settlingConcern cid $ \case
     Open -> Right (DroppedFor reason)
     RaisedAs _ -> Left (ConcernSettled cid)
@@ -654,6 +666,84 @@ triaged fid decision log' = case Map.lookup fid log'.found of
             <$> case logged.raisedIn of
                 ThisRound _ -> maybe (Left (NotNew fid)) (Right . newDecision) (parseNewDecision decision)
                 PostedIn _ -> Right decision
+
+{- | Why a triage's decisions do not hold, checked by the command before it
+logs them: the fold takes any, so every log replays.
+-}
+data TriageRefusal
+    = -- | A finding kept as showing this requirement not met, which is no live requirement the review checks.
+      NoLiveRequirement Undecided RequirementId
+    | -- | A duplicate of this finding, which neither this triage nor an earlier one keeps.
+      DuplicateNotKept Undecided FindingId
+    | -- | A false positive whose path holds no file at the reviewed head.
+      NoFileAtHead Undecided Path
+    | -- | A false positive whose line is past the end of its file, this long at the reviewed head.
+      PastFileEnd Undecided Path Line LineCount
+    deriving stock (Eq, Show)
+
+-- | A false positive's evidence, beside its file at the reviewed head as git reads it.
+data LineAtHead = LineAtHead {target :: Undecided, path :: Path, line :: Line, file :: FileAt}
+    deriving stock (Eq, Show)
+
+-- | Each discard of a triage's decisions on findings and its drops of concerns, in order.
+discards ::
+    [(FindingId, Decision)] -> [(ConcernId, Discard)] -> [(Undecided, Discard)]
+discards findings concerns =
+    [(OnFinding fid, discard) | (fid, Dropped (Discarded discard)) <- findings]
+        <> [(OnConcern cid, discard) | (cid, discard) <- concerns]
+
+-- | Each false positive's evidence the discards name, which the command reads at the reviewed head.
+falsePositives :: [(Undecided, Discard)] -> [(Undecided, Path, Line)]
+falsePositives given =
+    [(target, path, line) | (target, Discard (FalsePositive path line) _) <- given]
+
+{- | The first decision of a triage that does not hold, if any: a keep
+whose requirement is not one of the live ones the review checks, as a
+verdict's must be; a duplicate whose finding the triage's own decisions,
+the last on it winning, or else the log, do not keep; or a false positive
+whose line is not at the reviewed head. As a kept finding is never a
+duplicate, no chain of duplicates cycles.
+-}
+triageRefusal ::
+    -- | The live requirements the review checks, by id.
+    [RequirementId] ->
+    ReviewLog ->
+    [(FindingId, Decision)] ->
+    [(ConcernId, Discard)] ->
+    [LineAtHead] ->
+    Maybe TriageRefusal
+triageRefusal live log' findings concerns atHead =
+    listToMaybe
+        ( [ NoLiveRequirement (OnFinding fid) rid
+          | (fid, Kept _ (Requirement rid)) <- findings
+          , rid `notElem` live
+          ]
+            <> [ DuplicateNotKept target original
+               | (target, Discard (Duplicate original) _) <- discards findings concerns
+               , not (kept original)
+               ]
+            <> mapMaybe missing atHead
+        )
+  where
+    kept fid = case lookup fid (reverse findings) of
+        Just decision -> keeps decision
+        Nothing -> case (.triage) <$> Map.lookup fid log'.found of
+            Just (Triaged decision) -> keeps decision
+            Just Untriaged -> False
+            Nothing -> False
+    keeps = \case
+        Kept _ _ -> True
+        Dropped _ -> False
+    missing checked = case checked.file of
+        Absent -> Just (NoFileAtHead checked.target checked.path)
+        Present count
+            | pastEnd count checked.line ->
+                Just (PastFileEnd checked.target checked.path checked.line count)
+            | otherwise -> Nothing
+
+-- | The commit the review's diff ends at, as gather read it: none before gather, or in a log an older kernel wrote.
+reviewedHead :: ReviewLog -> Maybe Sha
+reviewedHead log' = diffOf log' >>= (.headSha)
 
 {- | A review with a decision on every finding: built by 'settled' alone,
 so the findings it holds are each decided.

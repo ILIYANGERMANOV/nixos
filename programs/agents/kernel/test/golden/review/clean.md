@@ -25,7 +25,7 @@ Read 2 changed files for 6 aspects.
 
 <details><summary>Dropped: 1 finding</summary>
 
-- Not reproduced: 1
+- Disputed: 1
 
 </details>
 

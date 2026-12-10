@@ -31,7 +31,7 @@ Read 1 changed file for 3 aspects.
 
 <details><summary>Dropped: 1 finding</summary>
 
-- Duplicate: 1
+- Outside the diff: 1
 
 </details>
 

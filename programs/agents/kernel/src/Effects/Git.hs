@@ -15,9 +15,14 @@ module Effects.Git (
     Fetch (..),
     fetchCommit,
     fetchRef,
+    fileAt,
+    lineCount,
     runGitIO,
 ) where
 
+import Control.Exception (throwIO)
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
 import Data.Either (isRight)
 import Data.Field qualified as Field
 import Data.Functor (void)
@@ -34,11 +39,20 @@ import Effectful (
  )
 import Effectful.Dispatch.Dynamic (interpret, send)
 import Numeric.Natural (Natural)
+import State.Review.Finding (FileAt (..), LineCount (..), Path, pathText)
 import State.Run.Event (Branch (..), Sha (..))
 import State.Show (firstLine, tshow)
 import State.Step.Artifact (shaText)
 import System.Exit (ExitCode (..))
-import System.Process (readProcessWithExitCode)
+import System.IO (hSetBinaryMode)
+import System.Process (
+    CreateProcess (std_out),
+    StdStream (CreatePipe),
+    proc,
+    readProcessWithExitCode,
+    waitForProcess,
+    withCreateProcess,
+ )
 
 data Git :: Effect where
     Toplevel :: Git m (Either Text FilePath)
@@ -50,6 +64,7 @@ data Git :: Effect where
     WorktreeRemove :: FilePath -> Git m (Either Text ())
     WorktreePrune :: Git m (Either Text ())
     FetchCommit :: Sha -> Fetch -> Git m (Either Text ())
+    FileAtCommit :: Sha -> Path -> Git m FileAt
 
 type instance DispatchOf Git = Dynamic
 
@@ -106,6 +121,25 @@ not, as for a ref origin lacks or one that no longer reaches the commit.
 fetchCommit :: (Git :> es) => Sha -> Fetch -> Eff es (Either Text ())
 fetchCommit sha = send . FetchCommit sha
 
+{- | The path at the commit, from the repo's top: a file and its lines, or
+'Absent' where no file is, a directory included. A commit the repo lacks,
+or any other failure of git, throws.
+-}
+fileAt :: (Git :> es) => Sha -> Path -> Eff es FileAt
+fileAt sha = send . FileAtCommit sha
+
+{- | The lines of a file's bytes, as an editor numbers them: a last line with
+no newline counts.
+-}
+lineCount :: ByteString -> LineCount
+lineCount bytes =
+    LineCount
+        ( fromIntegral (ByteString.count newline bytes)
+            + if ByteString.null bytes || ByteString.last bytes == newline then 0 else 1
+        )
+  where
+    newline = 10
+
 runGitIO :: (IOE :> es) => Eff (Git : es) a -> Eff es a
 runGitIO = interpret $ \_ -> \case
     Toplevel -> fmap (Text.unpack . Text.strip) <$> git ["rev-parse", "--show-toplevel"]
@@ -133,6 +167,45 @@ runGitIO = interpret $ \_ -> \case
                             False -> pure (Left (shaText sha <> " is not on origin's " <> ref))
       where
         ref = fetchRef sha from
+    -- The entry named exactly so: a pathspec with a trailing slash lists a directory's entries instead.
+    FileAtCommit sha path ->
+        git listing >>= \case
+            Left why -> liftIO (throwIO (userError (Text.unpack why)))
+            Right out -> case Text.splitOn "\t" (Text.dropWhileEnd (== '\NUL') out) of
+                [entry, name]
+                    | name == pathText path
+                    , [_, "blob", object] <- Text.words entry ->
+                        Present . lineCount <$> liftIO (blob (BlobId object))
+                _ -> pure Absent
+      where
+        listing =
+            [ "--literal-pathspecs"
+            , "ls-tree"
+            , "-z"
+            , "--full-tree"
+            , shaText sha
+            , "--"
+            , pathText path
+            ]
+
+-- | A blob's object name, as @git ls-tree@ prints it.
+newtype BlobId = BlobId Text
+
+-- | A blob's bytes, as they are: git's own output is text, a file's need not be.
+blob :: BlobId -> IO ByteString
+blob (BlobId object) =
+    withCreateProcess
+        (proc "git" ["cat-file", "blob", Text.unpack object]) {std_out = CreatePipe}
+        $ \_ out _ process -> case out of
+            Nothing -> throwIO (userError "git cat-file blob: no stdout")
+            Just handle -> do
+                hSetBinaryMode handle True
+                bytes <- ByteString.hGetContents handle
+                waitForProcess process >>= \case
+                    ExitSuccess -> pure bytes
+                    ExitFailure code ->
+                        throwIO
+                            (userError ("git cat-file blob " <> Text.unpack object <> ": exit " <> show code))
 
 -- | The ref @git fetch origin@ asks for to get the commit.
 fetchRef :: Sha -> Fetch -> Text

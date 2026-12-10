@@ -2064,7 +2064,7 @@ picksFrom verdicts review =
         { rows =
             Set.fromList
                 [ Event.Label (Finding.findingIdText finding.id)
-                | (finding, Finding.Kept _) <- Log.decided review
+                | (finding, Finding.Kept _ _) <- Log.decided review
                 ]
         , verdicts
         }

@@ -526,7 +526,7 @@ exampleBlock =
                 , title = text "A blank name no longer falls back to the default"
                 , why =
                     text
-                        "The new arm matches only a missing name, so a blank one reaches the last arm and throws."
+                        "Confirmed: the new arm matches only a missing name, so a blank one reaches the last arm and throws."
                 , fix = text "Match a blank name in the fallback arm again."
                 }
             ]

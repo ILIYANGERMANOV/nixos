@@ -604,6 +604,14 @@ spec = describe "Effects.Store.Projection" $ do
                                , ("1.tests.1", "tests", "nit", Nothing)
                                ]
 
+        it "v_findings: a kept finding's category, none for a dropped or untriaged one" $
+            viewed
+                "SELECT finding_id, category FROM v_findings WHERE run_id = ? ORDER BY finding_id"
+                `shouldReturn` [ ("1.G1.1" :: Text, Nothing :: Maybe Text)
+                               , ("1.blockers.1", Just "bug")
+                               , ("1.tests.1", Nothing)
+                               ]
+
         it
             "v_findings: a dropped finding's reason, an untriaged one's none, and where each sits"
             $ viewed
@@ -613,7 +621,7 @@ spec = describe "Effects.Store.Projection" $ do
                                    , "src/Main.hs" :: Text
                                    , Nothing :: Maybe Int
                                    , Just ("dropped" :: Text)
-                                   , Just ("out_of_scope" :: Text)
+                                   , Just ("outside_diff" :: Text)
                                    )
                                , ("1.blockers.1", "src/Main.hs", Just 3, Just "kept", Nothing)
                                , ("1.tests.1", "src/Lib.hs", Nothing, Nothing, Nothing)
@@ -946,8 +954,12 @@ reviewRun =
                     "1.blockers.1"
                     (Review.atLine mainHs (Review.line 3))
                     Review.Major
-               , FindingTriaged (Review.findingId "1.blockers.1") (Review.Kept Review.Minor)
-               , FindingTriaged (Review.findingId "1.blockers.1") (Review.Kept Review.Blocker)
+               , FindingTriaged
+                    (Review.findingId "1.blockers.1")
+                    (Review.Kept Review.Minor Review.Other)
+               , FindingTriaged
+                    (Review.findingId "1.blockers.1")
+                    (Review.Kept Review.Blocker (Review.Bug Review.Confirmed))
                , raised
                     (Log.Planned (shardId "api"))
                     "1.G1.1"
@@ -955,7 +967,7 @@ reviewRun =
                     Review.Minor
                , FindingTriaged
                     (Review.findingId "1.G1.1")
-                    (Review.Dropped (Review.Rejected Review.OutOfScope))
+                    (Review.Dropped (Review.Discarded (Review.Discard Review.OutsideDiff Nothing)))
                , raised ui "1.tests.1" (Review.InFile libHs) Review.Nit
                ]
         )
@@ -978,8 +990,9 @@ loggedFindings =
     , raisedIn <- [Log.ThisRound Log.WholeDiff, Log.PostedIn (Review.round' 2)]
     , triage <-
         [ Log.Untriaged
-        , Log.Triaged (Review.Kept Review.Minor)
-        , Log.Triaged (Review.Dropped (Review.Rejected Review.OutOfScope))
+        , Log.Triaged (Review.Kept Review.Minor Review.Other)
+        , Log.Triaged
+            (Review.Dropped (Review.Discarded (Review.Discard Review.OutsideDiff Nothing)))
         ]
     ]
 
@@ -1264,7 +1277,7 @@ refusals =
             . Log.Logged
                 (aFinding (Review.atLine mainHs (Review.line 3)))
                 (Log.ThisRound Log.WholeDiff)
-    kept = Log.Triaged (Review.Kept Review.Minor)
+    kept = Log.Triaged (Review.Kept Review.Minor Review.Other)
     dropped = Log.Triaged (Review.Dropped Review.Fixed)
     openGap = GapRow run 1 (Tracked (bareGap "a gap") Gap.Open)
     evidenceOf piece =

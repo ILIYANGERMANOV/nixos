@@ -121,3 +121,66 @@ def test_a_finished_report_without_its_coverage_is_invalid() -> None:
     del report["coverage"]
 
     assert not valid(report)
+
+
+ENUMS = GOLDEN.with_name("sarif-enums.json")
+
+
+def finding_properties() -> dict[str, Json]:
+    """The finding properties' schema, where the closed lists sit."""
+    schema = cast("dict[str, Json]", json.loads(SCHEMA.read_text()))
+    defs = cast("dict[str, Json]", schema["$defs"])
+    finding = cast("dict[str, Json]", defs["finding"])
+    properties = cast("dict[str, Json]", finding["properties"])
+    return cast(
+        "dict[str, Json]",
+        cast("dict[str, Json]", properties["properties"])["properties"],
+    )
+
+
+def test_the_closed_lists_are_the_kernels_wire_names() -> None:
+    enums = cast("dict[str, Json]", json.loads(ENUMS.read_text()))
+    properties = finding_properties()
+
+    assert {
+        key: cast("dict[str, Json]", properties[key])["enum"] for key in enums
+    } == enums
+
+
+def test_a_kept_finding_without_its_category_is_invalid() -> None:
+    report = golden()
+    kept = next(
+        f
+        for f in cast("list[dict[str, Json]]", report["findings"])
+        if not f["suppressions"]
+    )
+    del cast("dict[str, Json]", kept["properties"])["category"]
+
+    assert not valid(report)
+
+
+def test_a_dropped_finding_without_its_discard_reason_is_invalid() -> None:
+    report = golden()
+    dropped = next(
+        f
+        for f in cast("list[dict[str, Json]]", report["findings"])
+        if f["suppressions"]
+    )
+    del cast("dict[str, Json]", dropped["properties"])["discardReason"]
+
+    assert not valid(report)
+
+
+def test_a_security_finding_with_its_cwe_as_a_taxon_validates() -> None:
+    report = golden()
+    kept = next(
+        f
+        for f in cast("list[dict[str, Json]]", report["findings"])
+        if not f["suppressions"]
+    )
+    cast("dict[str, Json]", kept["properties"]).update(
+        {"category": "security", "confidence": "potential"}
+    )
+    kept["taxa"] = [{"id": "79", "toolComponent": {"name": "CWE"}}]
+
+    assert valid(report)

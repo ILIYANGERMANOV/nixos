@@ -163,8 +163,9 @@ agentSupplied =
         , "finding-id"
         , "concern-id"
         , "decision"
-        , -- A decision's parts, as `kept:<severity>` and `dropped:<reason>`.
+        , -- A decision's parts, as `kept:<severity>:<category>` and `dropped:<reason>`.
           "severity"
+        , "category"
         , "reason"
         , "Design|Scope"
         ]

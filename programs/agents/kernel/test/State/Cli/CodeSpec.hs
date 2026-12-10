@@ -34,7 +34,11 @@ import State.Golden (golden)
 import State.Protocol.Record (slotName)
 import State.Protocol.SlotFill (fill)
 import State.Requirement qualified as Requirement
-import State.Review.Finding (ConcernId, Undecided (OnConcern, OnFinding))
+import State.Review.Finding (
+    ConcernId,
+    LineCount (..),
+    Undecided (OnConcern, OnFinding),
+ )
 import State.Review.Fixtures qualified as Review
 import State.Review.Log qualified as Log
 import State.Review.Reviewer (Lane (BlockersLane), ReviewerId (LaneId))
@@ -209,6 +213,7 @@ reachableWhenStrict = \case
     StrictHatch {} -> True
     UnreadyResearch {} -> True
     ResearchSpent {} -> True
+    TriageRefused {} -> True
 
 -- | 'reachableWhenStrict' of the fold's refusal.
 foldReachableWhenStrict :: Refusal -> Bool
@@ -507,6 +512,28 @@ constructorSamples given =
            , StrictHatch Override
            , UnreadyResearch (Name "context")
            , ResearchSpent 4
+           , TriageRefused
+                ( Log.NoLiveRequirement
+                    (OnFinding (Review.findingId "1.blockers.2"))
+                    (requirementId 9)
+                )
+           , TriageRefused
+                ( Log.DuplicateNotKept
+                    (OnFinding (Review.findingId "1.blockers.2"))
+                    (Review.findingId "1.blockers.1")
+                )
+           , TriageRefused
+                ( Log.NoFileAtHead
+                    (OnConcern (Review.concernId "1.blockers.c1"))
+                    (Review.path "src/Gone.hs")
+                )
+           , TriageRefused
+                ( Log.PastFileEnd
+                    (OnFinding (Review.findingId "1.blockers.2"))
+                    (Review.path "src/Api.hs")
+                    (Review.line 40)
+                    (LineCount 12)
+                )
            ]
   where
     task = given.task

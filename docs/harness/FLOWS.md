@@ -342,8 +342,9 @@ One review of a PR, or of the diff from a base, led by the review-lead:
    findings and verdicts. Their await goes on by itself once every slot
    is done.
 5. **Triage** at `triage`: `state record triage.done` with one
-   `--decide <finding>=kept:<severity>` or `dropped:<reason>` per logged
-   finding, and one `--verdict` per live requirement. A reviewer's text
+   `--decide <finding>=kept:<severity>:<category>` or `dropped:<reason>`
+   per logged finding, an optional `--note <finding>=<text>` per discard,
+   and one `--verdict` per live requirement. A reviewer's text
    the kernel did not read is a concern, `<round>.<reviewer>.c<k>`: the
    lead raises the findings it holds with `state concern raise`, or drops
    it with `--decide <concern>=dropped:<reason>`. The kernel refuses the

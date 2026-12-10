@@ -123,7 +123,7 @@ spec = describe "State.Cli.Shell gather" $ do
                     [ "record"
                     , "triage.done"
                     , "--decide"
-                    , "1.tests.1=kept:minor"
+                    , "1.tests.1=kept:minor:other"
                     , "--verdict"
                     , "R1=met"
                     , "--verdict"

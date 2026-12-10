@@ -47,6 +47,7 @@ findings =
         , "  severity,                             -- how bad the reviewer said it is"
         , "  decision,                             -- kept or dropped. NULL: untriaged"
         , "  triage_severity,                      -- how bad the lead says it is. Set only when kept"
+        , "  category,                             -- the kind of problem the lead says it is. Set only when kept"
         , "  drop_reason,                          -- why the lead dropped it. Set only when dropped"
         , "  title                                 -- what is wrong, in a line"
         , "FROM findings"

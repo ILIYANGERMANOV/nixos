@@ -40,6 +40,13 @@ data Upcaster
       @legacy@ one, its @requirement@ key its @text@.
       -}
       PickVerdictsByText
+    | {- | @triaged@ v1 to v2: a kept finding is of category @other@; a
+      dropped one's old word reads as the closed reason nearest it:
+      @out_of_scope@ as @outside_diff@, and @no_rule@, @not_reproduced@ and
+      @duplicate@, which name no target or evidence, as @disputed@ with
+      the word as the dispute. @fixed@ and @refuted@ stay.
+      -}
+      TriagedWithCategory
     deriving stock (Eq, Show)
 
 {- | What this kernel ships: @context_warned@ read as @hard_stop_crossed@,
@@ -48,7 +55,7 @@ retired, as the reviewers' await now goes on by itself and its row carried
 nothing; @focused@, @suspended@ and @target@ retired with the chief flow, the
 only one that wrote them; @tier.done@, @group.done@ and @judge.done@ retired
 with the review run's steps that wrote them, which @review_plan@ and
-@triage@ replace; the picks' upcaster.
+@triage@ replace; the picks' and @triaged@'s upcasters.
 -}
 shipped :: Upcasts
 shipped =
@@ -68,6 +75,7 @@ shipped =
             Map.fromList
                 [ ("pick.final", [PickVerdictsByText])
                 , ("pick.loop", [PickVerdictsByText])
+                , ("triaged", [TriagedWithCategory])
                 ]
         }
 
@@ -107,6 +115,18 @@ upcast = \case
     PickVerdictsByText -> \payload -> case KeyMap.lookup "verdicts" payload of
         Just verdicts -> KeyMap.insert "verdicts" (overArray legacyVerdict verdicts) payload
         Nothing -> payload
+    TriagedWithCategory -> \payload -> case (KeyMap.lookup "decision" payload, KeyMap.lookup "reason" payload) of
+        (Just (String "kept"), _) -> KeyMap.insert "category" (String "other") payload
+        (Just (String "dropped"), Just (String word)) -> case word of
+            "out_of_scope" -> KeyMap.insert "reason" (String "outside_diff") payload
+            _
+                | word `elem` ["no_rule", "not_reproduced", "duplicate"] ->
+                    KeyMap.insert
+                        "dispute"
+                        (String word)
+                        (KeyMap.insert "reason" (String "disputed") payload)
+                | otherwise -> payload
+        _ -> payload
   where
     overArray f = \case
         Array verdicts -> Array (fmap (overObject f) verdicts)

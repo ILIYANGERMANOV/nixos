@@ -580,7 +580,7 @@ goingOn =
                 [ "record"
                 , "triage.done"
                 , "--decide"
-                , "1.blockers.1=kept:minor"
+                , "1.blockers.1=kept:minor:other"
                 , "--verdict"
                 , "R1=met"
                 , "--verdict"

@@ -42,7 +42,9 @@ import State.Golden (golden)
 import State.Protocol.Advice (advise, nothingRead)
 import State.Protocol.AdviceLint (lint)
 import State.Protocol.Printed (printed)
-import State.Review.Fixtures (reviewFacts)
+import State.Review.Finding qualified as Finding
+import State.Review.Fixtures (findingId, reviewFacts, text)
+import State.Review.Log qualified as Log
 import State.Review.Report qualified as Report
 import State.Run.Codec qualified as Codec
 import State.Run.Event (
@@ -196,6 +198,27 @@ spec = describe "an in-flight log, as stored" $ do
           )
             <$> replay reviewGraph (logOf fiveSent)
             `shouldBe` Right [(4, Reviewer.Failed)]
+    {- Run C with five findings and their triage written by hand at
+    version 1, the shape before #805's categories and closed discard
+    reasons: one kept, one dropped for each reason a new finding had.
+    -}
+    oldTriage <- runIO (stored "review-old-triage")
+    it "replays a review's version 1 triage as the decisions it upcasts to" $
+        let dropped reason =
+                Log.Triaged
+                    (Finding.Dropped (Finding.Discarded (Finding.Discard reason Nothing)))
+         in [ (fid, logged.triage)
+            | (fid, logged) <- Map.toList (snd (replayed reviewGraph oldTriage)).review.found
+            ]
+                `shouldBe` [
+                               ( findingId "1.blockers.1"
+                               , Log.Triaged (Finding.Kept Finding.Major Finding.Other)
+                               )
+                           , (findingId "1.blockers.2", dropped Finding.OutsideDiff)
+                           , (findingId "1.blockers.3", dropped (Finding.Disputed (text "no_rule")))
+                           , (findingId "1.blockers.4", dropped (Finding.Disputed (text "not_reproduced")))
+                           , (findingId "1.blockers.5", dropped (Finding.Disputed (text "duplicate")))
+                           ]
     it "prints for each pinned run an advice no lint rule flags" $
         [ violation
         | (graph, rows) <-

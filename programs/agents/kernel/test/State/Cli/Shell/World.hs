@@ -72,6 +72,7 @@ module State.Cli.Shell.World (
     appendSpan,
     appendEvent,
     appendEventAfter,
+    forgetReviewedHead,
     lessUnread,
     unknownType,
     newerStart,
@@ -254,6 +255,8 @@ data World = World
     -- ^ The commits origin serves by sha that the repo lacks.
     , originPulls :: [(Natural, Sha)]
     -- ^ Origin's @pull/<n>/head@ refs, each at its PR's head.
+    , committed :: [((Sha, Text), Text)]
+    -- ^ Each file's text at a commit the repo has, by its path from the top.
     , ctxDiffs :: [((Branch, Sha), CtxDiff)]
     -- ^ What @ctx diff <base> <head>@ writes for each pair; any other fails.
     , clock :: UTCTime
@@ -289,6 +292,7 @@ newWorld = do
             , graphql = []
             , originShas = []
             , originPulls = []
+            , committed = []
             , ctxDiffs = []
             , clock = UTCTime (fromGregorian 2026 11 13) 0
             , entropy = cycle [0 .. 255]
@@ -399,6 +403,7 @@ worktreeOf w =
         , history = map headOf [0 .. w.commits - 1]
         , onOrigin = w.originShas
         , pullHeads = w.originPulls
+        , committed = w.committed
         }
 
 -- | HEAD after this many commits on @feat@; 0 is @main@'s.
@@ -641,7 +646,7 @@ childFindings kept = ["1.blockers." <> Text.pack (show k) | k <- [1 .. kept]]
 
 -- | The @triage.done@ arguments keeping each of 'childFindings'.
 keeping :: Int -> [Text]
-keeping = concatMap (\fid -> ["--decide", fid <> "=kept:major"]) . childFindings
+keeping = concatMap (\fid -> ["--decide", fid <> "=kept:major:other"]) . childFindings
 
 -- | The ids of @state tasks@' @reviewer <id> (...): planned@ lines.
 plantedReviewers :: [Text] -> [Text]
@@ -977,6 +982,15 @@ appendEventAfter after event rows =
            | lastRow <- take 1 (reverse rows)
            , Known e <- [decodeRow shipped lastRow]
            ]
+
+-- | The rows, each gathered diff with no head commit: as a kernel before the head was logged wrote them.
+forgetReviewedHead :: [EventRow] -> [EventRow]
+forgetReviewedHead = map $ \row -> case decodeRow shipped row of
+    Known e
+        | ReviewGathered origin (Log.DiffIndex diff) <- e.event ->
+            eventRow
+                e {event = ReviewGathered origin (Log.DiffIndex diff {Log.headSha = Nothing})}
+    _ -> row
 
 -- | The rows less those 'appendUnread' added.
 lessUnread :: [EventRow] -> [EventRow]

@@ -37,6 +37,8 @@ import Numeric.Natural (Natural)
 import State.Category.Fuel (Fuel, fuelLabel)
 import State.Requirement.Id (RequirementId, requirementIdText)
 import State.Review.Finding (
+    Category,
+    CategoryCase,
     Coverage (..),
     Decision (..),
     DropReason (..),
@@ -46,14 +48,16 @@ import State.Review.Finding (
     Location (..),
     Marker (..),
     MergeVerdict (..),
-    NewReason (..),
     Origin (..),
     Path,
     Round,
     Severity,
     Shortfall (..),
     Verdict (..),
+    categoryCase,
     coveragePercent,
+    dropReasonCase,
+    dropReasonCaseLabel,
     lane,
     lineNumber,
     linesEnd,
@@ -140,8 +144,9 @@ newtype Markdown = Markdown Text
 markdownText :: Markdown -> Text
 markdownText (Markdown text) = text
 
--- | A kept finding with the severity the lead kept it at.
-type Kept = (Finding FindingId, Severity)
+-- | A kept finding with the severity and category the lead kept it at.
+data Kept = KeptFinding
+    {finding :: Finding FindingId, severity :: Severity, category :: Category}
 
 {- | The summary and the inline comments, each kept finding where
 'placement' puts it. The summary ends with the round's marker, so a later
@@ -167,8 +172,8 @@ render hunks view =
                 Inline path lines' -> Left (path, lines', kept)
                 InlineEnd path lines' -> Left (path, oneLine (linesEnd lines'), kept)
                 Summary -> Right kept
-            | (finding, Kept severity) <- view.findings
-            , let kept = (finding, severity)
+            | (finding, Kept severity category) <- view.findings
+            , let kept = KeptFinding finding severity category
             ]
 
 {- | Where the posted review shows a kept finding: over its lines, on its
@@ -232,7 +237,7 @@ summaryOf view comments listed =
                 Earlier _ -> Right decision
             | (finding, decision) <- view.findings
             ]
-    bullets = map (bullet view.round) (sortOn (Down . snd) listed)
+    bullets = map (bullet view.round) (sortOn keptOrder listed)
     (shown, more) = splitAt visibleBullets bullets
     findingsPart = case (kept, comments) of
         ([], _) -> [nothingKept verdict]
@@ -256,7 +261,11 @@ verdictOf view =
         (mergeVerdict (keptSeverities view) (fst <$> view.requirements))
 
 keptSeverities :: ReviewView -> [Severity]
-keptSeverities view = [severity | (_, Kept severity) <- view.findings]
+keptSeverities view = [severity | (_, Kept severity _) <- view.findings]
+
+-- | Worst first, and within one severity bugs before style ('CategoryCase''s order).
+keptOrder :: Kept -> (Down Severity, CategoryCase)
+keptOrder kept = (Down kept.severity, categoryCase kept.category)
 
 -- | The heading, and under an incomplete review each way it fell short.
 verdictPart :: Verdict -> [Text]
@@ -300,7 +309,7 @@ nothingKept = \case
 the list item, so a reader finds each marker on a line of its own.
 -}
 bullet :: Round -> Kept -> Text
-bullet posted (finding, severity) =
+bullet posted KeptFinding {finding, severity} =
     "- **"
         <> severityText severity
         <> "** - "
@@ -316,7 +325,7 @@ bullet posted (finding, severity) =
         Earlier _ -> "Raised again: "
 
 inlineBody :: Round -> Kept -> Text
-inlineBody posted (finding, severity) =
+inlineBody posted KeptFinding {finding, severity} =
     Text.intercalate
         "\n\n"
         [ "**"
@@ -464,10 +473,10 @@ data Fate = RaisedAgain | FixedSince | Withdrawn
 
 fateOf :: Decision -> Fate
 fateOf = \case
-    Kept _ -> RaisedAgain
+    Kept _ _ -> RaisedAgain
     Dropped Fixed -> FixedSince
     Dropped Refuted -> Withdrawn
-    Dropped (Rejected _) -> Withdrawn
+    Dropped (Discarded _) -> Withdrawn
 
 fateText :: Fate -> Text
 fateText = \case
@@ -482,21 +491,12 @@ dropped decisions = case reasons of
     _ ->
         [ collapsed
             ("Dropped: " <> counted (length reasons) "finding" "findings")
-            [ "- " <> dropReasonText reason <> ": " <> tshow n
+            [ "- " <> dropReasonCaseLabel reason <> ": " <> tshow n
             | (reason, n) <- tally reasons
             ]
         ]
   where
-    reasons = [reason | Dropped reason <- decisions]
-
-dropReasonText :: DropReason -> Text
-dropReasonText = \case
-    Rejected NotReproduced -> "Not reproduced"
-    Rejected Duplicate -> "Duplicate"
-    Rejected OutOfScope -> "Out of scope"
-    Rejected NoRule -> "No rule behind it"
-    Fixed -> "Fixed"
-    Refuted -> "Refuted"
+    reasons = [dropReasonCase reason | Dropped reason <- decisions]
 
 requirementsBlock :: Map RequirementId (Judgement, Maybe NonBlank) -> [Text]
 requirementsBlock requirements

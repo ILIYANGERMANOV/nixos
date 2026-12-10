@@ -153,6 +153,7 @@ import State.Protocol.Advice qualified as Advice
 import State.Protocol.Record (Option, commandOption)
 import State.Requirement (Version (..))
 import State.Requirement qualified as Requirement
+import State.Review.FindingGen (requirementId)
 import State.Review.FindingGen qualified as Review
 import State.Review.Fixtures qualified as ReviewFixture
 import State.Review.Handback (Concern (..))
@@ -370,7 +371,7 @@ genEvent =
             <$> genRaise
             <*> Review.genFinding Review.genFindingId Review.genLocation
         , FindingTriaged <$> Review.genFindingId <*> Review.genDecision
-        , ConcernDropped <$> Review.genConcernId <*> Gen.enumBounded
+        , ConcernDropped <$> Review.genConcernId <*> Review.genDiscard
         , RequirementJudged
             <$> genSlot
             <*> genRequirementId
@@ -860,13 +861,6 @@ genPlaced =
 -- | A requirement from any source, its text one line.
 genRequirement :: Gen Requirement.Requirement
 genRequirement = Requirement.Requirement <$> Gen.enumBounded <*> genNonBlank
-
--- | @R<n>@, n from 1.
-requirementId :: Natural -> Requirement.RequirementId
-requirementId n =
-    fromMaybe
-        (error "R<n> from 1 is an id")
-        (Requirement.parseRequirementId ("R" <> Text.pack (show n)))
 
 genTaskRef :: Gen TaskRef
 genTaskRef = TaskRef <$> genTaskId <*> genSeq
