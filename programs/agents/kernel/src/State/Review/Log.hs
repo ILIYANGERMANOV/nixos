@@ -8,6 +8,8 @@ module State.Review.Log (
     empty,
     Logged (..),
     RaisedIn (..),
+    Raise (..),
+    raisedConcern,
     currentRound,
     Triage (..),
     Refusal (..),
@@ -31,6 +33,7 @@ module State.Review.Log (
     shardOrder,
     reviewed,
     raised,
+    raisedBy,
     raiseFrom,
     LoggedConcern (..),
     ConcernState (..),
@@ -88,6 +91,7 @@ import State.Review.Finding (
     Decision (..),
     Finding (..),
     FindingId (..),
+    FindingNo,
     NewReason,
     Path,
     Round,
@@ -161,6 +165,18 @@ round, the latest that posted it, as gather reads it back from the PR.
 -}
 data RaisedIn = ThisRound ShardRef | PostedIn Round
     deriving stock (Eq, Show)
+
+{- | Who raised a finding: a reviewer or an earlier round, where it says
+('RaisedIn'); or the lead, from the concern of this number that the
+finding's own reviewer left in its round. That concern's slot is its place,
+so no raise can name a place or a concern that contradicts the other.
+-}
+data Raise = At RaisedIn | FromConcern FindingNo
+    deriving stock (Eq, Show)
+
+-- | The concern a raise 'FromConcern' this number names, of the finding's round and reviewer.
+raisedConcern :: FindingId -> FindingNo -> ConcernId
+raisedConcern fid = ConcernId fid.round fid.reviewer
 
 -- | The lead's latest call on a finding: a re-triage replaces it.
 data Triage = Untriaged | Triaged Decision
@@ -507,13 +523,8 @@ posted by an earlier round, which no shard of this one holds. The same
 finding again, as a retried write logs it, is a no-op: it keeps its
 decision.
 -}
-raised ::
-    RaisedIn ->
-    Finding FindingId ->
-    Maybe ConcernId ->
-    ReviewLog ->
-    Either Refusal ReviewLog
-raised raisedIn finding from log' =
+raised :: RaisedIn -> Finding FindingId -> ReviewLog -> Either Refusal ReviewLog
+raised raisedIn finding log' =
     inThisRound
         *> ( (\found -> log' {found})
                 <$> loggedOnce
@@ -523,7 +534,6 @@ raised raisedIn finding from log' =
                     (Logged finding raisedIn Untriaged)
                     log'.found
            )
-        >>= maybe Right (`raisedFrom` finding.id) from
   where
     inThisRound = case raisedIn of
         ThisRound shard
@@ -531,24 +541,39 @@ raised raisedIn finding from log' =
             | otherwise -> inPlan shard log'.plan
         PostedIn _ -> Right ()
 
-{- | The findings the lead raises from an open concern, as 'raised' logs
-each: in its reviewer's shard this round, under the reviewer's next ids.
-Refused for a concern no hand-back left, and for one settled already: a
-concern settles once, so a second raise or a retried one changes nothing.
+{- | The finding joins the log as the raise says: as 'raised' logs it, or
+from a concern in its slot's shard, which settles the concern
+('raisedFrom'). Refused for a concern no hand-back left.
+-}
+raisedBy :: Raise -> Finding FindingId -> ReviewLog -> Either Refusal ReviewLog
+raisedBy raise finding log' = case raise of
+    At raisedIn -> raised raisedIn finding log'
+    FromConcern n -> case Map.lookup cid log'.concerns of
+        Nothing -> Left (UnknownConcern cid)
+        Just logged ->
+            raised (ThisRound logged.slot.shard) finding log' >>= raisedFrom cid finding.id
+      where
+        cid = raisedConcern finding.id n
+
+{- | The findings the lead raises from an open concern, as 'raisedBy' logs
+each: under its reviewer's next ids this round. Refused for a concern no
+hand-back left, and for one settled already: a concern settles once, so a
+second raise or a retried one changes nothing.
 -}
 raiseFrom ::
     ConcernId ->
     NonEmpty (Finding a) ->
     ReviewLog ->
-    Either Refusal (RaisedIn, [Finding FindingId])
+    Either Refusal [(Raise, Finding FindingId)]
 raiseFrom cid findings log' = case Map.lookup cid log'.concerns of
     Nothing -> Left (UnknownConcern cid)
     Just logged -> case logged.settling of
         Open ->
             Right
-                ( ThisRound logged.slot.shard
-                , zipWith (<$) (freshFindingIds logged.slot.reviewer log') (toList findings)
-                )
+                [ (FromConcern cid.n, finding)
+                | finding <-
+                    zipWith (<$) (freshFindingIds logged.slot.reviewer log') (toList findings)
+                ]
         RaisedAs _ -> Left (ConcernSettled cid)
         DroppedFor _ -> Left (ConcernSettled cid)
 
@@ -775,7 +800,9 @@ shortfalls staffing diffRead =
   where
     reviewersOf standing =
         Set.toAscList
-            (Set.fromList [slot.reviewer | (slot, stands) <- staffing.live, stands == standing])
+            ( Set.fromList
+                [slot.reviewer | (slot, stands) <- staffing.live, stands == standing]
+            )
 
 {- | How many of the diff's files to review, neither generated nor deleted,
 are among those read.

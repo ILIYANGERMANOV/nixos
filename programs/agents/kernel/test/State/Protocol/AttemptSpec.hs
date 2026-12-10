@@ -23,7 +23,7 @@ import State.Review.Handback (
     Section (..),
     renderBlockError,
  )
-import State.Review.Log (RaisedIn (..), Remaining (..))
+import State.Review.Log (Raise (..), RaisedIn (..), Remaining (..))
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
 import State.Review.Slot (ShardRef (..), Slot (..))
 import State.Run.Ask (flattened)
@@ -72,14 +72,13 @@ spec = describe "State.Protocol.Attempt" $ do
             `shouldBe` Accepted
                 [ FileReviewed blockers (Planned api) (path "src/Api.hs")
                 , FindingRaised
-                    (ThisRound (Planned api))
+                    (At (ThisRound (Planned api)))
                     ( raised
                         "1.blockers.4"
                         (AtLines (path "src/Api.hs") (spanning (line 64) (line 72)))
                         Major
                         "the first"
                     )
-                    Nothing
                 ]
                 ReadyWord
                 Nothing
@@ -306,13 +305,11 @@ twoRaised =
     [ FileReviewed blockers (Planned api) (path "src/Api.hs")
     , FileReviewed blockers (Planned api) (path "src/Types.hs")
     , FindingRaised
-        (ThisRound (Planned api))
+        (At (ThisRound (Planned api)))
         (raised "1.blockers.4" (atLine (path "src/Api.hs") (line 3)) Major "the first")
-        Nothing
     , FindingRaised
-        (ThisRound (Planned api))
+        (At (ThisRound (Planned api)))
         (raised "1.blockers.5" (InFile (path "src/Types.hs")) Minor "the second")
-        Nothing
     ]
 
 raised :: Text -> Location -> Severity -> Text -> Finding FindingId

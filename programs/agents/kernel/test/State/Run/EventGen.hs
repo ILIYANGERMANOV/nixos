@@ -367,9 +367,8 @@ genEvent =
         , ShardDropped <$> genShardId
         , FileReviewed <$> Review.genReviewerId <*> genShardRef <*> Review.genPath
         , FindingRaised
-            <$> genRaisedIn
+            <$> genRaise
             <*> Review.genFinding Review.genFindingId Review.genLocation
-            <*> Gen.maybe Review.genConcernId
         , FindingTriaged <$> Review.genFindingId <*> Review.genDecision
         , ConcernDropped <$> Review.genConcernId <*> Gen.enumBounded
         , RequirementJudged
@@ -758,6 +757,9 @@ genShardRef = Gen.choice [pure Log.WholeDiff, Log.Planned <$> genShardId]
 
 genRaisedIn :: Gen Log.RaisedIn
 genRaisedIn = Gen.choice [Log.ThisRound <$> genShardRef, Log.PostedIn <$> Review.genRound]
+
+genRaise :: Gen Log.Raise
+genRaise = Gen.choice [Log.At <$> genRaisedIn, Log.FromConcern <$> Review.genFindingNo]
 
 -- | How a review reads the diff: whole, or in the shards the lead plans.
 data Split = Whole | Sharded

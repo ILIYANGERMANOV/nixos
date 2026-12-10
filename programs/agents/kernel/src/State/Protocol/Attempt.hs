@@ -35,7 +35,7 @@ import State.Review.Handback (
     parseBlock,
     renderBlockError,
  )
-import State.Review.Log (DiffFile (..), RaisedIn (..), ReviewLog)
+import State.Review.Log (DiffFile (..), Raise (..), RaisedIn (..), ReviewLog)
 import State.Review.Log qualified as Log
 import State.Review.Reviewer (Reviewer (..))
 import State.Review.Slot (Placed (..), Slot (..))
@@ -136,8 +136,7 @@ blockEvents ctx block =
     | path <- Set.toList (Set.fromList block.coverage)
     ]
         <> zipWith
-            ( \fid finding -> FindingRaised (ThisRound ctx.slot.shard) finding {id = fid} Nothing
-            )
+            (\fid finding -> FindingRaised (At (ThisRound ctx.slot.shard)) finding {id = fid})
             ctx.freshIds
             (sortOn (.id) block.findings)
         <> [ RequirementJudged ctx.slot rid judgement why

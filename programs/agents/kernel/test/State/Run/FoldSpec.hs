@@ -270,9 +270,8 @@ spec = describe "State.Run.Fold" $ do
             fid = Review.findingId "1.blockers.1"
             raisedAt location =
                 FindingRaised
-                    (Log.ThisRound Log.WholeDiff)
+                    (Log.At (Log.ThisRound Log.WholeDiff))
                     (Review.findingAt "1.blockers.1" location Review.Major)
-                    Nothing
             raised = raisedAt (Review.InFile (Review.path "src/Main.hs"))
         it "refuses a decision on a finding the review never raised" $
             reviewed [FindingTriaged fid (Review.Kept Review.Minor)]
@@ -304,13 +303,12 @@ spec = describe "State.Run.Fold" $ do
         let readIn shard = FileReviewed (GroupId 1) shard (Review.path "src/Api.hs")
             raisedIn shard =
                 FindingRaised
-                    (Log.ThisRound shard)
+                    (Log.At (Log.ThisRound shard))
                     ( Review.findingAt
                         "1.blockers.1"
                         (Review.InFile (Review.path "src/Api.hs"))
                         Review.Major
                     )
-                    Nothing
         it "refuses a file read in a shard the lead never planned" $
             reviewed [readIn (Log.Planned api)]
                 `shouldBe` Left (ReviewRefused (Log.UnknownShard api))
@@ -339,22 +337,20 @@ spec = describe "State.Run.Fold" $ do
                 -- Raised in the round past the earlier one's.
                 raisedIn' shard =
                     FindingRaised
-                        (Log.ThisRound shard)
+                        (Log.At (Log.ThisRound shard))
                         ( Review.findingAt
                             "2.blockers.1"
                             (Review.InFile (Review.path "src/Api.hs"))
                             Review.Major
                         )
-                        Nothing
                 earlier =
                     FindingRaised
-                        (Log.PostedIn (Review.round' 1))
+                        (Log.At (Log.PostedIn (Review.round' 1)))
                         ( Review.findingAt
                             "1.tests.1"
                             (Review.InFile (Review.path "src/Api.hs"))
                             Review.Minor
                         )
-                        Nothing
             Map.keys . (.found)
                 <$> reviewed [earlier, plannedFor "src/Api.hs", raisedIn' (Log.Planned api)]
                 `shouldBe` Right [Review.findingId "1.tests.1", Review.findingId "2.blockers.1"]
@@ -394,7 +390,7 @@ spec = describe "State.Run.Fold" $ do
             settledBy findings decisions =
                 either (error . show) id $
                     foldM
-                        (\l f -> Log.raised (Log.PostedIn (Review.round' 1)) f Nothing l)
+                        (flip (Log.raised (Log.PostedIn (Review.round' 1))))
                         Log.empty
                         findings
                         >>= \log' ->

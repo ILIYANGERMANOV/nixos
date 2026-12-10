@@ -341,7 +341,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     succeeded =<< state world (["record", "triage.done"] <> decisions <> verdicts)
                 editLog
                     world
-                    (appendEvent (FindingRaised (Log.ThisRound Log.WholeDiff) raisedLate Nothing))
+                    (appendEvent (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff)) raisedLate))
                 refused <- state world ["record", "handback.done"]
 
                 (refused.code, take 1 refused.err) `shouldBe` (2, [unsettledLine "2.G1.1"])
@@ -1258,10 +1258,10 @@ atTriage world = do
     for_ groupedReviewers (uncurry (handsBackReady world))
     editLog
         world
-        (appendEvent (FindingRaised (Log.PostedIn (Review.round' 1)) earlier Nothing))
+        (appendEvent (FindingRaised (Log.At (Log.PostedIn (Review.round' 1))) earlier))
     editLog
         world
-        (appendEvent (FindingRaised (Log.ThisRound Log.WholeDiff) found Nothing))
+        (appendEvent (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff)) found))
 
 {- | At @triage@: 'grouped', every reviewer sent and handed back clean but
 blockers, whose hand-back holds a line the kernel does not read: its
@@ -1326,12 +1326,13 @@ atReportedTriage world = do
             world
             ( appendEvent
                 ( FindingRaised
-                    ( if finding.id.round == Review.round' 2
-                        then Log.ThisRound Log.WholeDiff
-                        else Log.PostedIn finding.id.round
+                    ( Log.At
+                        ( if finding.id.round == Review.round' 2
+                            then Log.ThisRound Log.WholeDiff
+                            else Log.PostedIn finding.id.round
+                        )
                     )
                     finding
-                    Nothing
                 )
             )
   where

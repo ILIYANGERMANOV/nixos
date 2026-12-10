@@ -87,12 +87,14 @@ import State.Review.Log (
     Change (..),
     ChangeCase (..),
     DiffFile (..),
+    Raise (..),
     RaisedIn (..),
     Shard (..),
     ShardRef (..),
     SourceKind (..),
     changeCase,
     changeCaseText,
+    raisedConcern,
     sourceKind,
     sourceKindText,
     sourceOriginText,
@@ -581,15 +583,14 @@ eventData = \case
     ShardDropped shard -> "shard" .= shardIdText shard
     FileReviewed reviewer shard path ->
         reviewerIdData reviewer <> shardRefData shard <> "path" .= Review.pathText path
-    FindingRaised raisedIn finding from ->
+    FindingRaised raise finding ->
         findingIdData finding.id
-            <> raisedInData raisedIn
+            <> raiseData finding.id raise
             <> locationData finding.location
             <> "severity" .= Review.severityName finding.severity
             <> "title" .= Artifact.nonBlankText finding.title
             <> "why" .= Artifact.nonBlankText finding.why
             <> "fix" .= Artifact.nonBlankText finding.fix
-            <> foldMap (("from_concern" .=) . Review.concernIdText) from
     FindingTriaged fid decision ->
         findingIdData fid
             <> "decision" .= Review.decisionCaseText (Review.decisionCase decision)
@@ -824,18 +825,16 @@ eventOf kind obj = case kind of
             <$> reviewerIdAt obj
             <*> shardRefAt obj
             <*> (obj .: "path" >>= pathNamed)
-    "finding" ->
-        FindingRaised
-            <$> raisedInAt obj
-            <*> ( Review.Finding
-                    <$> findingIdAt obj
-                    <*> locationAt obj
-                    <*> findingSeverityAt obj
-                    <*> nonBlankAt "title"
-                    <*> nonBlankAt "why"
-                    <*> nonBlankAt "fix"
-                )
-            <*> (obj .:? "from_concern" >>= traverse concernIdNamed)
+    "finding" -> do
+        finding <-
+            Review.Finding
+                <$> findingIdAt obj
+                <*> locationAt obj
+                <*> findingSeverityAt obj
+                <*> nonBlankAt "title"
+                <*> nonBlankAt "why"
+                <*> nonBlankAt "fix"
+        FindingRaised <$> raiseAt finding.id obj <*> pure finding
     "concern_dropped" ->
         ConcernDropped
             <$> (obj .: "concern" >>= concernIdNamed)
@@ -1246,6 +1245,32 @@ raisedInData :: RaisedIn -> Series
 raisedInData = \case
     ThisRound shard -> shardRefData shard
     PostedIn posted -> "posted" .= Review.roundNumber posted
+
+{- | A finding the lead raised from a concern names the concern as
+@from_concern@, its place the concern's slot; any other as 'raisedInData'.
+-}
+raiseData :: Review.FindingId -> Raise -> Series
+raiseData fid = \case
+    At raisedIn -> raisedInData raisedIn
+    FromConcern n -> "from_concern" .= Review.concernIdText (raisedConcern fid n)
+
+{- | A @from_concern@ is refused unless of the finding's own round and
+reviewer, or beside a @posted@ round. A @shard@ beside it, as the kernel that
+first wrote the key logged its concern's, is not read: the concern's slot
+places the finding.
+-}
+raiseAt :: Review.FindingId -> Object -> Parser Raise
+raiseAt fid obj =
+    obj .:? "from_concern" >>= \case
+        Nothing -> At <$> raisedInAt obj
+        Just raw -> concernIdNamed raw >>= fromConcern
+  where
+    fromConcern cid
+        | KeyMap.member "posted" obj =
+            fail "a finding raised from a concern names no posted round"
+        | raisedConcern fid cid.n /= cid =
+            fail "a finding raised from a concern is of the concern's round and reviewer"
+        | otherwise = pure (FromConcern cid.n)
 
 raisedInAt :: Object -> Parser RaisedIn
 raisedInAt obj =

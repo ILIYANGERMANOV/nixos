@@ -2041,9 +2041,9 @@ execute steps = \case
                                         , Right (printed (recordedLines written) <> out)
                                         )
                         )
-    HandbackOf role child worked ->
-        saying $
-            stdinText "the hand-back" >>= \case
+    HandbackOf role child worked -> saying $ do
+        input <- stdinText "the hand-back"
+        case input of
             Left failure -> pure (Left failure)
             Right message -> do
                 again <- rereadable
@@ -3503,12 +3503,7 @@ raisedFrom review cid input = case findingBlocks diffPaths input of
             )
     Right findings -> case ReviewLog.raiseFrom cid findings review of
         Left refusal -> Left (Refusing (FoldRefused (Fold.ReviewRefused refusal)))
-        Right (raisedIn, raises) ->
-            Right
-                ( Plan
-                    (map (\finding -> FindingRaised raisedIn finding (Just cid)) raises)
-                    (const recorded)
-                )
+        Right raises -> Right (Plan (map (uncurry FindingRaised) raises) (const recorded))
   where
     diffPaths = Set.fromList (map (.path) (ReviewLog.diffFiles review))
 
@@ -6031,7 +6026,7 @@ gathering = \case
         let fromPr = Gather.fromPr reply
         mechanical diff reply.headOid fromPr.lastPosted similar fromPr.sources
             <&> ( <>
-                    [ FindingRaised (ReviewLog.PostedIn e.posted) e.finding Nothing
+                    [ FindingRaised (ReviewLog.At (ReviewLog.PostedIn e.posted)) e.finding
                     | e <- fromPr.earlier
                     ]
                 )

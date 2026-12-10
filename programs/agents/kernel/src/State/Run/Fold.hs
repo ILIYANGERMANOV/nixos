@@ -1290,7 +1290,7 @@ applyArm g state n = \case
     ShardDropped shard ->
         going (inReview (Log.shardDropped (Reviewer.liveSlots state.reviewers) shard))
     FileReviewed reviewer shard path -> going (inReview (Log.reviewed reviewer shard path))
-    FindingRaised raisedIn finding from -> going (inReview (Log.raised raisedIn finding from))
+    FindingRaised raise finding -> going (inReview (Log.raisedBy raise finding))
     FindingTriaged fid decision -> going (inReview (Log.triaged fid decision))
     ConcernDropped cid reason -> going (inReview (Log.concernDropped cid reason))
     RequirementJudged slot rid judgement reason ->

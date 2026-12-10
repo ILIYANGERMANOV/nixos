@@ -429,15 +429,12 @@ data Event
       ShardDropped ShardId
     | -- | A reviewer read a file of the diff, in its shard.
       FileReviewed ReviewerId Log.ShardRef Review.Path
-    | {- | A finding raised by a reviewer in its shard, or posted by an
-      earlier round: the same again is a no-op, another under its id is
-      refused. A finding the lead raised from a reviewer's concern names it
-      (@state concern raise@), which settles the concern.
+    | {- | A finding raised by a reviewer in its shard, posted by an earlier
+      round, or raised by the lead from a reviewer's concern (@state concern
+      raise@), which settles the concern: the same again is a no-op, another
+      under its id is refused.
       -}
-      FindingRaised
-        Log.RaisedIn
-        (Review.Finding Review.FindingId)
-        (Maybe Review.ConcernId)
+      FindingRaised Log.Raise (Review.Finding Review.FindingId)
     | -- | The lead's call on a raised finding from here on: the latest wins.
       FindingTriaged Review.FindingId Review.Decision
     | -- | The lead dropped an open concern at the triage, for this reason, which settles it.

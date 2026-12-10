@@ -143,7 +143,8 @@ reviewReport pr state =
   where
     standing slot
         | slot `elem` Reviewer.failed (fuelOf state) state.reviewers = Log.LiveFailed
-        | slot `elem` Reviewer.unsettled (fuelOf state) state.reviewers = Log.LiveUnsettled
+        | slot `elem` Reviewer.unsettled (fuelOf state) state.reviewers =
+            Log.LiveUnsettled
         | otherwise = Log.LiveSettled
     verdicts =
         Map.fromList
