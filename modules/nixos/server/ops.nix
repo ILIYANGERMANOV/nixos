@@ -78,7 +78,7 @@ in
   config = {
     # A fine-grained token of the repository owner: this repository only,
     # Deployments read and write, nothing else. Root-only, unlike the bot's.
-    myConfig.secrets.factory-deploy-token = { };
+    myConfig.secrets.factory-deploy-token.owner = "root";
 
     systemd.services = {
       factory-deploy = oneshot "Deploy the pending GitHub deployment of main" (lib.getExe deploy);

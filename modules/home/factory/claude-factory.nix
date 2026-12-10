@@ -87,6 +87,9 @@ let
       "ANTHROPIC_AUTH_TOKEN"
       "ANTHROPIC_BASE_URL"
     ];
+    # Defence in depth, not a boundary: a process started through
+    # `systemd-run --user` runs outside this unit and outside the flag.
+    NoNewPrivileges = true;
   };
 
   # A deploy must not end the sessions it is running under, the admin

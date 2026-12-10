@@ -93,7 +93,7 @@ trust_worktree() {
   local -a write
   # shellcheck disable=SC2310 # predicates
   if trusted "$dir"; then
-    write=(remote_dialog_seen)
+    write=(dialogs_seen)
   elif trusted "$main" || [ "${dir%/*}" -ef "$HOME/.10x" ]; then
     write=(trust "$dir")
   else

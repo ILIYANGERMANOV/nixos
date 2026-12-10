@@ -1,27 +1,36 @@
 # shellcheck shell=bash
-# Claude Code's records of two answers nobody is at a terminal to give, in
+# Claude Code's records of three answers nobody is at a terminal to give, in
 # its .claude.json (CLAUDE_CONFIG_DIR's, else $HOME's):
 #   projects.<dir>.hasTrustDialogAccepted  the folder trust dialog
 #   remoteDialogSeen                       Remote Control's first-run
 #                                          "Enable Remote Control? (y/n)"
+#   hasSeenAutoModeOutsideReadPrompt       auto mode's first read outside the
+#                                          working directory
 # Keyed: only these keys are set, everything else in the file is the user's
 # and Claude Code's. Without them a session started under systemd or tmux
 # waits on a dialog forever. Shared by the factory's servers (serve.sh) and
 # claude-relay, which starts a successor session in a worktree.
+#
+# hasSeenAutoModeOutsideReadPrompt is undocumented: read off Claude Code
+# 2.1.332, where answering the prompt "yes" sets it and nothing resets it, and
+# confirmed by a probe session. Recheck it on a Claude Code upgrade.
+
+# The answers that hold for every folder, set and checked through this one
+# filter.
+global_answers='.remoteDialogSeen = true | .hasSeenAutoModeOutsideReadPrompt = true'
 
 claude_json() {
   printf '%s\n' "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"
 }
 
-# trust <dir>: records both answers for <dir>.
+# trust <dir>: records every answer for <dir>.
 trust() {
-  # shellcheck disable=SC2016 # a jq filter
-  write_claude_json --arg dir "$1" '.projects[$dir].hasTrustDialogAccepted = true | .remoteDialogSeen = true'
+  write_claude_json --arg dir "$1" ".projects[\$dir].hasTrustDialogAccepted = true | $global_answers"
 }
 
-# remote_dialog_seen: records Remote Control's answer alone.
-remote_dialog_seen() {
-  write_claude_json '.remoteDialogSeen = true'
+# dialogs_seen: records the answers that hold for every folder.
+dialogs_seen() {
+  write_claude_json "$global_answers"
 }
 
 # write_claude_json <jq args>: the file through jq, written beside it and
@@ -64,5 +73,5 @@ asks_nothing() {
   local config
   config=$(claude_json)
   # shellcheck disable=SC2310 # a predicate
-  trusted "$1" && jq -e '.remoteDialogSeen == true' "$config" >/dev/null
+  trusted "$1" && jq -e "($global_answers) == ." "$config" >/dev/null
 }
