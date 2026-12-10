@@ -424,7 +424,7 @@ def parse_report(text: str) -> Report:
 def marked(field: str, text: str) -> str:
     """`text` when its last line is the summary marker, which `posted` finds
     our review by: a body without it would post twice."""
-    if not text.rstrip().rsplit("\n", 1)[-1].startswith(SUMMARY_MARKER):
+    if not text.rstrip().rpartition("\n")[2].startswith(SUMMARY_MARKER):
         raise UsageError(
             f"malformed report: the last line of rendered.{field} is not {SUMMARY_MARKER} ..."
         )

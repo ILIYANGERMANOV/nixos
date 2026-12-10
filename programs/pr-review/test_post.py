@@ -263,6 +263,17 @@ def test_a_malformed_report_exits_2_before_any_gh_call(
     assert main(["post", "--pr", "1", "--report", str(path)]) == 2
 
 
+@pytest.mark.parametrize(
+    ("summary", "fallback", "field"),
+    [("no marker", MARKER, "summary"), (MARKER, "no marker", "fallback")],
+)
+def test_a_body_without_its_marker_is_named_in_the_error(
+    summary: str, fallback: str, field: str
+) -> None:
+    with pytest.raises(UsageError, match=rf"rendered\.{field} "):
+        _ = parse_report(report_json(summary, [], fallback))
+
+
 @pytest.mark.parametrize("sha", ["abc", HEAD.upper(), HEAD + "0", ""])
 def test_posted_with_a_bad_sha_exits_2_before_any_gh_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sha: str
