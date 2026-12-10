@@ -258,7 +258,7 @@ withEarlier w =
             , "authorAssociation" .= ("NONE" :: Text)
             , "createdAt" .= ("2026-01-02T03:04:05Z" :: Text)
             , "body"
-                .= ( "## Changes needed\n\n- **Minor** - No test covers the 429 reply. `src/api.test.ts`\n  <!-- review:F1.tests.1 round:1 -->\n" ::
+                .= ( "## 🟠 Changes needed\n\n- 🟡 Minor · 🧪 Tests\n  [No test covers the 429 reply.](https://github.com/o/r/pull/1/files#diff-0a1b) · New\n  <!-- review-location: src/api.test.ts -->\n  <!-- review:F1.tests.1 round:1 -->\n" ::
                         Text
                    )
             ]
