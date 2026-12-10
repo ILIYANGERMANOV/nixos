@@ -3177,36 +3177,38 @@ explain g strict fuel at = \case
                     `commented` ("without " <> shardIdText seamsShard <> " in --after")
                 )
         Log.ShardTooLarge read' files ->
-            choose
-                ( case read' of
-                    Log.ReadWhole -> "review_plan.done"
-                    Log.ReadShard shard -> shardIdText shard.id
-                )
-                ( ( case read' of
-                        Log.ReadWhole -> "no shard is planned, and the diff has "
-                        Log.ReadShard _ -> "it covers "
-                  )
-                    <> tshow (length files)
-                    <> " files to plan, past the "
-                    <> tshow Log.maxShardFiles
-                    <> " a reviewer reads whole: "
-                    <> pathList files
-                )
-                ( ( ( case read' of
-                        Log.ReadWhole -> shardAdd (firstFiles files)
-                        Log.ReadShard shard -> shardAddOf shard {Log.assigned = firstFiles files}
+            let (subject, holding, split) = case read' of
+                    Log.ReadWhole ->
+                        ( "review_plan.done"
+                        , "no shard is planned, and the diff has "
+                        , shardAdd (firstFiles files)
+                        )
+                    Log.ReadShard shard ->
+                        ( shardIdText shard.id
+                        , "it covers "
+                        , shardAddOf shard {Log.assigned = firstFiles files}
+                        )
+             in choose
+                    subject
+                    ( holding
+                        <> tshow (length files)
+                        <> " files to plan, past the "
+                        <> tshow Log.maxShardFiles
+                        <> " a reviewer reads whole: "
+                        <> pathList files
                     )
-                        `commented` ( "its first "
-                                        <> tshow Log.maxShardFiles
-                                        <> "; then another shard for the rest, "
-                                        <> tshow Log.maxShardFiles
-                                        <> " files at most each"
-                                    )
-                  )
-                    :| [ shardDeferCommand (Artifact.shellWord (pathText (NonEmpty.last files)))
-                            `commented` "this or another file or directory no reviewer needs to read, so it leaves the plan"
-                       ]
-                )
+                    ( ( split
+                            `commented` ( "its first "
+                                            <> tshow Log.maxShardFiles
+                                            <> "; then another shard for the rest, "
+                                            <> tshow Log.maxShardFiles
+                                            <> " files at most each"
+                                        )
+                      )
+                        :| [ shardDeferCommand (Artifact.shellWord (pathText (NonEmpty.last files)))
+                                `commented` "this or another file or directory no reviewer needs to read, so it leaves the plan"
+                           ]
+                    )
         Log.PortsMissing shard missing ->
             refused
                 (shardIdText shard.id)

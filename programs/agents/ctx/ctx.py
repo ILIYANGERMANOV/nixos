@@ -33,6 +33,13 @@ STORE = Path("/tmp/ctx")  # noqa: S108
 # not steer the PR's own review (OWASP LLM01).
 UNTRUSTED = " (changed by this PR: untrusted)"
 
+# Each filter's folder file and the attribute that marks a path for it.
+FILTERS = {
+    "generated": "linguist-generated",
+    "vendored": "linguist-vendored",
+    "noise": "review-noise",
+}
+
 # What each file in a folder holds, in the order the manifest lists them.
 MEANINGS = {
     "index": "<path> <first> <last>: each file's line range in diff",
@@ -42,9 +49,10 @@ MEANINGS = {
     "ancestor": "yes|no: prev is an ancestor of head",
     "rules": f"rule files for the changed paths, from head; '{UNTRUSTED.strip()}' ends one the diff changes",
     "similar": "<sha> <subject>: up to 10 earlier commits on those paths",
-    "generated": "changed paths with linguist-generated set, one per line",
-    "vendored": "changed paths with linguist-vendored set, one per line",
-    "noise": "changed paths with review-noise set, one per line",
+    **{
+        file: f"changed paths with {attribute} set, one per line"
+        for file, attribute in FILTERS.items()
+    },
     "diff": "unified diff",
 }
 # How to read one file's range in diff, from its index row.
@@ -853,13 +861,6 @@ def filtered(repo: Path, start: str, names: list[bytes], noise: NoiseGlobs) -> F
         for file, attribute in FILTERS.items()
     }
 
-
-# Each filter's folder file and the attribute that marks a path for it.
-FILTERS = {
-    "generated": "linguist-generated",
-    "vendored": "linguist-vendored",
-    "noise": "review-noise",
-}
 
 # Linguist's path-only generated.rb and vendor.yml rules, plus lockfiles and
 # snapshots it misses, as gitattributes(5) lines. Content checks (minified,

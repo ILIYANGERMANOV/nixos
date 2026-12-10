@@ -264,11 +264,9 @@ def test_an_empty_diff_has_empty_files_and_zero_counts(
     folder = folder_of(out)
     assert code == 0
     assert out.splitlines()[2] == "0 files, +0 -0, cached: no"
-    assert {
-        name: (folder / name).read_text()
-        for name in ("diff", "rules", "similar", "generated", "vendored", "noise")
-    } == dict.fromkeys(
-        ("diff", "rules", "similar", "generated", "vendored", "noise"), ""
+    names = ("diff", "rules", "similar", "generated", "vendored", "noise")
+    assert {name: (folder / name).read_text() for name in names} == dict.fromkeys(
+        names, ""
     )
 
 

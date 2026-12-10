@@ -6175,12 +6175,16 @@ worktreeHere =
         )
         <$> Git.toplevel
 
-{- | The PR the worktree's run reads, by its start ('prRef'): a round or a
-review of a PR reads it by URL. No run, or a log that does not replay, reads
-the branch's PR, as before rounds.
--}
+-- | The PR the worktree's run reads ('prRefHere').
 runPrRef :: (Shell es) => Eff es PrRef
-runPrRef = maybe BranchPr (uncurry prRef) <$> runFlowHere
+runPrRef = prRefHere <$> runFlowHere
+
+{- | The PR a run reads, by its start ('prRef'): a round or a review of a PR
+reads it by URL. No run, or a log that does not replay, reads the branch's
+PR, as before rounds.
+-}
+prRefHere :: Maybe (RunFlow, Shape) -> PrRef
+prRefHere = maybe BranchPr (uncurry prRef)
 
 -- | The worktree's run's flow and shape: 'Nothing' with no run, or a log that does not replay.
 runFlowHere :: (Shell es) => Eff es (Maybe (RunFlow, Shape))
@@ -6197,7 +6201,7 @@ it cannot be read, with a line saying why, and its running children's logs.
 readFacts :: (Shell es) => Eff es (Facts, [Text])
 readFacts = do
     here <- runFlowHere
-    reply <- Gh.prView (maybe BranchPr (uncurry prRef) here)
+    reply <- Gh.prView (prRefHere here)
     (ended, lastLogged) <- partitionEithers <$> childLogs
     launcher <- relayLauncher
     let facts changed pr = Facts changed pr ended lastLogged launcher

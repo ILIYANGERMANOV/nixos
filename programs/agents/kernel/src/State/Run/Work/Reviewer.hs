@@ -12,11 +12,11 @@ completed it, it is then settled. Failed once it took its cap of workers in
 all, none running and none completed: it settles as dropped ('unsettled').
 
 The kernel's rule plants the locked reviewers, one per lane on each shard,
+or on each pair of shards for a paired lane ("State.Review.Seed.Reach"),
 and the lead's requirement groups one reviewer each, on seams or the only
-shard, or on each pair of shards for a paired lane
-("State.Review.Seed.Reach"). A locked reviewer is never dropped. A regroup
-drops the live group reviewers and plants one per new group, numbered past
-every group the plan ever had, so no id comes back.
+shard. A locked reviewer is never dropped. A regroup drops the live group
+reviewers and plants one per new group, numbered past every group the plan
+ever had, so no id comes back.
 -}
 module State.Run.Work.Reviewer (
     ReviewerWork,

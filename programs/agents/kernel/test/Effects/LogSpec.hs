@@ -51,6 +51,7 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Artifact (Blob (..), blobKey, sha256Of, sha256Text)
 import State.Run.Ask (ChildTask (..), Link (..), Parent (..), Principal (..))
+import State.Run.Codec (eventType)
 import State.Run.Event (
     Digest (..),
     Envelope (..),
@@ -69,7 +70,6 @@ import State.Run.Event (
     runIdText,
  )
 import State.Run.EventGen (absolutePath, genEnvelope, genStart, genTime, runId)
-import State.Run.Codec (eventType)
 import State.Run.Fold (Append (..), append, replay)
 import State.Run.Fold qualified as Fold
 import State.Run.RunGen (g)
