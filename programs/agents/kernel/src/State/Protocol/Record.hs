@@ -33,6 +33,7 @@ module State.Protocol.Record (
     shardAddUsage,
     shardDropUsage,
     concernRaiseCommand,
+    concernDropFlag,
     shardDropCommand,
     requirementAddUsage,
     gapSourceUsage,
@@ -505,6 +506,12 @@ writes under @## Findings@.
 concernRaiseCommand :: Text -> Text
 concernRaiseCommand cid = "state concern raise " <> cid <> " < " <> slot PathSlot
 
+{- | The @--decide@ flag of @triage.done@ that drops one concern, its id and
+reason already shell words or slots: a concern is never kept, only raised.
+-}
+concernDropFlag :: Text -> Text -> Text
+concernDropFlag cid reason = "--decide " <> cid <> "=dropped:" <> reason
+
 requirementAddUsage :: Text
 requirementAddUsage =
     "state requirement add --source "
@@ -945,9 +952,10 @@ recordables =
         _ -> Left (raw <> " is not <finding-id>=<decision>")
     concernOnly cid =
         concernIdText cid
-            <> " is a concern: raise findings from it with state concern raise, or decide dropped:<"
-            <> choices (dropReasonText . Finding.Rejected)
-            <> ">"
+            <> " is a concern: raise findings from it with state concern raise, or drop it with "
+            <> concernDropFlag
+                (concernIdText cid)
+                ("<" <> choices (dropReasonText . Finding.Rejected) <> ">")
     -- Any wrong decision is refused with every form, as the step's task text names none.
     decisionOf raw =
         let (name, value) = Text.breakOn ":" raw

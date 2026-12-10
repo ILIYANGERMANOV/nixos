@@ -145,6 +145,7 @@ import State.Protocol.Record (
     Slot (..),
     capFixes,
     commented,
+    concernDropFlag,
     concernRaiseCommand,
     depsOf,
     extend,
@@ -3187,7 +3188,7 @@ explain g fuel at = \case
         concerns = [cid | OnConcern cid <- toList undecided]
     decideFlag = \case
         OnFinding fid -> "--decide " <> findingIdText fid <> "=" <> slot DecisionSlot
-        OnConcern cid -> "--decide " <> concernIdText cid <> "=dropped:" <> slot DropReasonSlot
+        OnConcern cid -> concernDropFlag (concernIdText cid) (slot DropReasonSlot)
     reviewers = ("reviewers " <>) . Text.unwords . map slotText . toList
     -- A reviewer's plan is the kernel's: its fix waits on the review, but a group's reviewer is dropped.
     reviewerRefused = \case

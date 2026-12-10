@@ -2041,12 +2041,10 @@ execute steps = \case
                                         , Right (printed (recordedLines written) <> out)
                                         )
                         )
-    HandbackOf role child worked -> saying $ do
-        input <- Console.readStdin
-        case decodeUtf8' input of
-            Left _ ->
-                pure
-                    (Left (Failure BadInput "the hand-back" "stdin is not UTF-8" (pure "state help")))
+    HandbackOf role child worked ->
+        saying $
+            stdinText "the hand-back" >>= \case
+            Left failure -> pure (Left failure)
             Right message -> do
                 again <- rereadable
                 appendingOn
@@ -2080,13 +2078,10 @@ execute steps = \case
                         Ran (Left failure) -> pure (Left failure)
                         Ran (Right (out, ended)) ->
                             Right . (out.text <>) <$> maybe (pure "") ownWorktreeRemoved ended
-    ConcernRaise cid -> saying $ do
-        input <- Console.readStdin
-        case decodeUtf8' input of
-            Left _ ->
-                pure
-                    (Left (Failure BadInput "the findings" "stdin is not UTF-8" (pure "state help")))
-            Right findings -> onRunCommand (RaiseFrom cid findings)
+    ConcernRaise cid ->
+        saying $
+            stdinText "the findings"
+                >>= either (pure . Left) (onRunCommand . RaiseFrom cid)
     -- The child's reopened first, then the lead's records of it.
     OnRun command@(Retry task Reopen why) ->
         saying $
@@ -2178,6 +2173,14 @@ execute steps = \case
         RaiseFrom _ _ -> Nothing
         NoteOn {} -> Nothing
         MoveEpic _ _ -> Nothing
+
+-- | Stdin as text, or the refusal naming what it was to hold.
+stdinText :: (Console :> es) => Text -> Eff es (Either Failure Text)
+stdinText what =
+    Console.readStdin
+        <&> Bifunctor.first
+            (const (Failure BadInput what "stdin is not UTF-8" (pure "state help")))
+            . decodeUtf8'
 
 {- | Where the run here keeps the requirements its review is checked
 against ('Fold.requirementsAt'), a parent's read from the parent's log. Read

@@ -140,6 +140,7 @@ import State.Protocol.Record (
     Starts (..),
     capRecords,
     commandOption,
+    concernDropFlag,
     concernRaiseCommand,
     extendOption,
     failedCommand,
@@ -2512,7 +2513,9 @@ triageLines review =
         concerns ->
             ( "settle each concern below: "
                 <> concernRaiseCommand (slotName IdSlot)
-                <> " raises the findings its text holds, or --decide <id>=dropped:<reason> drops it"
+                <> " raises the findings its text holds, or "
+                <> concernDropFlag (slotName IdSlot) (slotName DropReasonSlot)
+                <> " drops it"
             )
                 : concatMap concernLines concerns
   where
