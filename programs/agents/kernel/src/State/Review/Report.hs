@@ -110,8 +110,10 @@ import State.Step.Artifact (
     Sha,
     Url,
     VerdictKey (..),
+    breaksLine,
     judgementName,
     nonBlankText,
+    parseNonBlank,
     shaText,
     urlText,
  )
@@ -192,7 +194,7 @@ runFacts events =
         { reviewers =
             Map.fromListWith
                 Set.union
-                [ (slot.reviewer, foldMap (Set.singleton . (.name)) start.model)
+                [ (slot.reviewer, foldMap Set.singleton (modelName =<< start.model))
                 | (_, start, slot) <- spans
                 ]
         , wallTime = diffUTCTime (maximum stamps) (minimum stamps)
@@ -212,6 +214,9 @@ runFacts events =
             [(ended, usage) | SpanEnded ended _ usage <- map (.event) (toList events)]
     tokensOf usage = Tokens <$> usage.inputTokens <*> usage.outputTokens
     stamps = fmap (.ts) events
+    -- Free text a spawn named: its line breaks as spaces, and a blank one names none.
+    modelName model =
+        parseNonBlank (Text.map (\c -> if breaksLine c then ' ' else c) model.name)
 
 -- | The run's status, as the store's @run_states.status@ spells it.
 statusOf :: Outcome -> StatusCase

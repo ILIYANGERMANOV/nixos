@@ -55,6 +55,9 @@ SQLITE_HEADER = b"SQLite format 3\x00"
 # A commit's full id, as `sha` parses it: 40 lowercase hex digits.
 Sha = NewType("Sha", str)
 
+# A review body whose last line is the summary marker, as `marked` parses it.
+MarkedBody = NewType("MarkedBody", str)
+
 
 class UsageError(Exception):
     """A wrong argument or a malformed input: exit 2."""
@@ -111,8 +114,8 @@ class Report:
     an inline one with its why and fix."""
 
     head_sha: Sha
-    summary: str
-    fallback: str
+    summary: MarkedBody
+    fallback: MarkedBody
     inline: tuple[Comment, ...]
 
 
@@ -422,14 +425,14 @@ def parse_report(text: str) -> Report:
             )
 
 
-def marked(field: str, text: str) -> str:
+def marked(field: str, text: str) -> MarkedBody:
     """`text` when its last line is the summary marker, which `posted` finds
     our review by: a body without it would post twice."""
     if not text.rstrip().rpartition("\n")[2].startswith(SUMMARY_MARKER):
         raise UsageError(
             f"malformed report: the last line of rendered.{field} is not {SUMMARY_MARKER} ..."
         )
-    return text
+    return MarkedBody(text)
 
 
 def parse_comment(item: Json) -> Comment:

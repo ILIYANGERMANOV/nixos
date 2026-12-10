@@ -35,7 +35,7 @@ module State.Review.Render (
 import Control.Monad (guard)
 import Data.Bifunctor (first)
 import Data.ByteString qualified as ByteString
-import Data.Char (isAscii, isPunctuation, isSpace, isSymbol, toLower)
+import Data.Char (isSpace, toLower)
 import Data.Foldable (toList)
 import Data.List (find, partition, sortOn)
 import Data.List.NonEmpty qualified as NonEmpty
@@ -150,6 +150,8 @@ data ReviewView = ReviewView
     -- ^ The diff's files each aspect's reviewers read: none read for context alone.
     , uncovered :: Map ReviewerId (Set Path)
     -- ^ The files each aspect's reviewers were assigned and left unread: no aspect with none.
+    , toCover :: Set Path
+    -- ^ The diff's files the review's coverage counts, as 'filesRead' does.
     , skipped :: [(Path, Skip)]
     -- ^ The files out of the plan no reviewer read, and why each is.
     , filesRead :: Coverage
@@ -160,13 +162,13 @@ data ReviewView = ReviewView
     deriving stock (Eq, Show)
 
 {- | How the run went, from its log: each reviewer the lead spawned with the
-names of the models its spawns asked for, none when they named none; the
-time from its first event to its last; and the reviewers' tokens, none
-unless every reviewer span reported both counts. The lead's own tokens are
-never logged.
+names of the models its spawns asked for, none when they named none (each
+name free text a model wrote, so posted escaped); the time from its first
+event to its last; and the reviewers' tokens, none unless every reviewer
+span reported both counts. The lead's own tokens are never logged.
 -}
 data RunFacts = RunFacts
-    { reviewers :: Map ReviewerId (Set Text)
+    { reviewers :: Map ReviewerId (Set NonBlank)
     , wallTime :: NominalDiffTime
     , reviewerTokens :: Maybe Tokens
     }
@@ -292,17 +294,28 @@ bullet ends with its finding's detail, if it has one.
 -}
 summaryParts :: (Kept -> Maybe Text) -> ReviewView -> [Part]
 summaryParts detailOf view =
-    [Stays (verdictHeading verdict), Stays (impactOf verdict view)]
+    [ Stays (verdictHeading verdict)
+    , Stays
+        ( impactOf
+            verdict
+            (keptSeverities view.findings)
+            (map fst (Map.elems view.requirements))
+        )
+    ]
         <> [Stays (shortfallList missed) | Incomplete missed <- [verdict]]
         <> [ Stays (countsLine (length findings') (length nits) view.filesRead)
            , section Open shown
            , section (Collapsed (counted (length more) "more finding" "more findings")) more
-           , section (Collapsed "What this PR does") (whatItDoes view)
+           , section
+                (Collapsed "What this PR does")
+                (whatItDoes view.assessment view.requirements)
            , section (Collapsed "Why this verdict") legend
            , section (Collapsed (titled "Files not read" unread)) unread
            , section (Collapsed (titled "Outside the diff · Discarded" discards)) discards
            , section (Collapsed (titled "Nits" nits)) nits
-           , section (Collapsed "Since last review") (sinceLastReview view)
+           , section
+                (Collapsed "Since last review")
+                (sinceLastReview view.round view.findings)
            , section
                 (Collapsed "How this review ran")
                 (howItRan view.round view.fuel view.ran)
@@ -323,8 +336,8 @@ summaryParts detailOf view =
             . map (\l -> if Text.null l then l else "  " <> l)
             . Text.lines
     (shown, more) = splitAt visibleBullets findings'
-    unread = unreadFiles view
-    discards = discarded view
+    unread = unreadFiles view.toCover view.checked view.skipped
+    discards = discarded view.round view.findings view.discardedConcerns
     titled title items = title <> " (" <> tshow (length items) <> ")"
 
 {- | What the kept findings and the requirement verdicts say about merging,
@@ -334,10 +347,10 @@ verdictOf :: ReviewView -> Verdict
 verdictOf view =
     verdictFrom
         view.shortfalls
-        (mergeVerdict (keptSeverities view) (fst <$> view.requirements))
+        (mergeVerdict (keptSeverities view.findings) (fst <$> view.requirements))
 
-keptSeverities :: ReviewView -> [Severity]
-keptSeverities view = [severity | (_, Kept severity _) <- view.findings]
+keptSeverities :: [(Finding FindingId, Decision)] -> [Severity]
+keptSeverities findings = [severity | (_, Kept severity _) <- findings]
 
 -- | Worst first, and within one severity bugs before style ('CategoryCase''s order).
 keptOrder :: Kept -> (Down Severity, CategoryCase)
@@ -360,9 +373,11 @@ verdictTitle = \case
     ChangesNeeded -> "Changes needed"
     Mergeable -> "Mergeable"
 
--- | One sentence on what the verdict asks of the author, from its counts.
-impactOf :: Verdict -> ReviewView -> Text
-impactOf verdict view = case verdict of
+{- | One sentence on what the verdict asks of the author, from its counts:
+the kept findings' severities and the requirements' verdicts.
+-}
+impactOf :: Verdict -> [Severity] -> [Judgement] -> Text
+impactOf verdict severities judgements = case verdict of
     Judged DontMerge ->
         counted (ofSeverity Blocker) "blocker" "blockers"
             <> " must be fixed before merge."
@@ -386,8 +401,8 @@ impactOf verdict view = case verdict of
                 <> " optional."
     Incomplete _ -> "This review gives no verdict: it lacks the data one needs."
   where
-    ofSeverity severity = length (filter (== severity) (keptSeverities view))
-    notMet = length [() | (NotMet, _) <- Map.elems view.requirements]
+    ofSeverity severity = length (filter (== severity) severities)
+    notMet = length (filter (== NotMet) judgements)
 
 {- | Each way the review fell short, in plain words: reviewers counted, never
 named, since a lane id means nothing to the PR's author.
@@ -491,15 +506,16 @@ diffAnchor pr location =
                     <> lineText (linesStart lines')
                     <> foldMap (("-R" <>) . lineText) (rangeEnd lines')
 
-whatItDoes :: ReviewView -> [Text]
-whatItDoes view =
-    map reviewerText (toList view.assessment)
+whatItDoes ::
+    Maybe NonBlank -> Map RequirementId (Judgement, Maybe NonBlank) -> [Text]
+whatItDoes assessment requirements =
+    map reviewerText (toList assessment)
         <> [ "- "
                 <> requirementIdText rid
                 <> " "
                 <> judgementLabel judgement
                 <> foldMap ((": " <>) . reviewerText) why
-           | (rid, (judgement, why)) <- Map.toList view.requirements
+           | (rid, (judgement, why)) <- Map.toList requirements
            ]
 
 -- | What each severity and a requirement not met say about merging, worst first.
@@ -523,25 +539,25 @@ legend =
                 <> "% of its files."
            ]
 
-{- | The files to review no reviewer read: those left unread, then those out
-of the plan, each with why.
+{- | The files to review no reviewer read: those the counts line leaves
+unread ('toCover' less those read), then those out of the plan, each with
+why. A lane given no shard of a plan is assigned no file, so the files read
+alone tell what is left.
 -}
-unreadFiles :: ReviewView -> [Text]
-unreadFiles view =
+unreadFiles :: Set Path -> Map ReviewerId (Set Path) -> [(Path, Skip)] -> [Text]
+unreadFiles toCover checked skipped =
     [ "- " <> codeSpan (pathText file)
-    | file <- Set.toAscList (Set.difference assigned read')
-    , file `notElem` map fst view.skipped
+    | file <- Set.toAscList (Set.difference toCover (Set.unions (Map.elems checked)))
+    , file `notElem` map fst skipped
     ]
         <> [ "- " <> codeSpan (pathText file) <> " (" <> skipShown why <> ")"
-           | (file, why) <- view.skipped
+           | (file, why) <- skipped
            ]
-  where
-    assigned = Set.unions (Map.elems view.uncovered)
-    read' = Set.unions (Map.elems view.checked)
 
 -- | This round's findings and the concerns the lead discarded, each with why.
-discarded :: ReviewView -> [Text]
-discarded view =
+discarded ::
+    Round -> [(Finding FindingId, Decision)] -> [(Concern, Discard)] -> [Text]
+discarded current findings concerns =
     [ "- **"
         <> discardLabel discard
         <> "**: "
@@ -549,15 +565,15 @@ discarded view =
         <> " "
         <> codeSpan (locationText finding.location)
         <> discardDetail discard
-    | (finding, Dropped (Discarded discard)) <- view.findings
-    , origin view.round finding.id == ThisRound
+    | (finding, Dropped (Discarded discard)) <- findings
+    , origin current finding.id == ThisRound
     ]
         <> [ "- **"
                 <> discardLabel discard
                 <> "**: a reviewer's note the review could not read"
                 <> discardDetail discard
-                <> foldMap (("\n" <>) . fenced "  ") (concernItems concern)
-           | (concern, discard) <- view.discardedConcerns
+                <> foldMap (("\n" <>) . fenced "  " . pingless) (concernItems concern)
+           | (concern, discard) <- concerns
            ]
 
 discardLabel :: Discard -> Text
@@ -589,16 +605,16 @@ fenced indent body =
         maximum (0 : map Text.length (filter ("`" `Text.isPrefixOf`) (Text.group body)))
 
 -- | The fate of each finding since the last round: new, still open, fixed or refuted.
-sinceLastReview :: ReviewView -> [Text]
-sinceLastReview view
-    | view.round == firstRound = []
+sinceLastReview :: Round -> [(Finding FindingId, Decision)] -> [Text]
+sinceLastReview current findings
+    | current == firstRound = []
     | otherwise =
         [ "- " <> fateText fate <> ": " <> tshow n
         | (fate, n) <-
             tally
                 [ fate
-                | (finding, decision) <- view.findings
-                , Just fate <- [fateOf (origin view.round finding.id) decision]
+                | (finding, decision) <- findings
+                , Just fate <- [fateOf (origin current finding.id) decision]
                 ]
         ]
 
@@ -643,7 +659,7 @@ howItRan round' fuel ran =
                 ": "
                     <> Text.intercalate
                         " · "
-                        [tshow n <> " on " <> model | (model, n) <- onModels]
+                        [tshow n <> " on " <> reviewerText model | (model, n) <- onModels]
     ]
         <> [ "Reviewer tokens: "
                 <> tshow tokens.input
@@ -655,7 +671,7 @@ howItRan round' fuel ran =
   where
     -- A spawn that named no model ran on its harness's default.
     modelsOf models = case Set.toAscList models of
-        [] -> ["the default model"]
+        [] -> [knownNonBlank "the default model"]
         named -> named
 
 -- | Whole seconds, as @1h 2m 3s@: the hours and minutes from the first not zero.
@@ -1013,39 +1029,42 @@ skipShown = \case
     Filtered kind -> filterName kind
     Deferred why -> "deferred: " <> reviewerText why
 
-{- | A path in a code span, as written: none holds a backtick to end the
-span early, as 'parsePath' refuses one.
+{- | A path in a code span, safe to post ('pingless'): none holds a backtick
+to end the span early, as 'parsePath' refuses one.
 -}
 codeSpan :: Text -> Text
-codeSpan text = "`" <> text <> "`"
+codeSpan text = "`" <> pingless text <> "`"
 
-{- | Reviewer or lead text, made safe to post: it can neither open a comment
-nor close one, so it cannot forge or hide a marker, nor open or close a
-collapsed block, a line it starts can open no code fence or HTML block that
-would swallow the rest (CommonMark 0.31.2 §4.5, §4.6), and it pings no one
-('mentions'). The text is one line, as 'NonBlank' holds it. Trap: an escaped
-@<!--@ inside a code span shows as @&lt;!--@.
+{- | Reviewer or lead text, made safe to post: it pings no one ('pingless'),
+it can neither open a comment nor close one, so it cannot forge or hide a
+marker, nor open or close a collapsed block, and a line it starts can open no
+code fence or HTML block that would swallow the rest (CommonMark 0.31.2 §4.5,
+§4.6). The text is one line, as 'NonBlank' holds it. Trap: an escaped @<!--@
+inside a code span shows as @&lt;!--@.
 -}
 reviewerText :: NonBlank -> Text
-reviewerText = mentions . leading . html . Text.stripStart . nonBlankText
+reviewerText = leading . html . pingless . Text.stripStart . nonBlankText
   where
-    -- Before 'mentions', which then reads the escape as Markdown does.
     leading text
-        | startsBlock text = "\\" <> text
+        | startsBlockEscaped text = "\\" <> text
         | otherwise = text
 
-{- | 'reviewerText' undone, each step in reverse order. Not quite its inverse:
-text that held an escape's result as written (@&lt;details@, @--&gt;@,
-@\@&#8203;@ or a leading @\\<@) or leading spaces reads back changed.
-Reviewers write neither in practice, so the cost of a lossless escape is not
-worth it.
+{- | 'reviewerText' undone, each step in reverse order: its inverse but for
+leading spaces, which it strips.
 -}
 unescapeReviewerText :: Text -> Maybe NonBlank
-unescapeReviewerText = parseNonBlank . unhtml . leading . unmentions
+unescapeReviewerText = parseNonBlank . unpingless . unhtml . leading
   where
     leading text = case Text.stripPrefix "\\" text of
-        Just rest | startsBlock rest -> rest
+        Just rest | startsBlockEscaped rest -> rest
         _ -> text
+
+{- | Whether a line starting with the text, its leading backslashes dropped,
+opens a block: 'reviewerText' escapes it with one more backslash, so a text
+that already starts with one reads back whole.
+-}
+startsBlockEscaped :: Text -> Bool
+startsBlockEscaped = startsBlock . Text.dropWhile (== '\\')
 
 {- | Reviewer text as a link's text: 'reviewerText''s escapes, with every
 backslash, backtick and bracket backslash-escaped, so it neither ends the
@@ -1053,16 +1072,15 @@ link text nor opens a code span that would hide its end (CommonMark 0.31.2
 §2.4, §6.3).
 -}
 linkText :: NonBlank -> Text
-linkText = everyMention . brackets . html . Text.stripStart . nonBlankText
+linkText = brackets . html . pingless . Text.stripStart . nonBlankText
   where
-    -- Link text holds no code span: its backticks are escaped.
     brackets =
         Text.concatMap
             (\c -> if c `elem` linkSpecial then Text.pack ['\\', c] else Text.singleton c)
 
 -- | 'linkText' undone, as near its inverse as 'unescapeReviewerText' is.
 unescapeLinkText :: Text -> Maybe NonBlank
-unescapeLinkText = parseNonBlank . unhtml . Text.pack . unbracket . Text.unpack . unmentions
+unescapeLinkText = parseNonBlank . unpingless . unhtml . Text.pack . unbracket . Text.unpack
   where
     unbracket = \case
         '\\' : c : rest | c `elem` linkSpecial -> c : unbracket rest
@@ -1072,49 +1090,38 @@ unescapeLinkText = parseNonBlank . unhtml . Text.pack . unbracket . Text.unpack 
 linkSpecial :: [Char]
 linkSpecial = ['\\', '`', '[', ']']
 
-{- | Every @\@@ outside a code span, followed by a zero-width space, so the
-text pings no one, as Renovate's @sanitizeMarkdown@ does: GitHub links no
-mention in code. A URL gets no exception, as GitHub pings a mention in one
-it does not link (@http://\@user@); the cost is a URL with an @\@@ that no
-longer links. A backslash escape is skipped whole, so an escaped backtick
-opens no code span (CommonMark 0.31.2 §2.4, §6.1). From the first @<@ on,
-every @\@@ is escaped, code span or not: a backtick inside an autolink or an
-HTML tag opens none (§6.1), and telling those apart is not worth it.
+{- | Model-written text that pings no one, wherever it lands: code span,
+fence, URL, HTML tag or plain text. A zero-width space follows every at sign,
+the fullwidth and small ones too, and every @&@, so no character reference
+(@&#64;@, @&commat;@) can spell one (CommonMark 0.31.2 §2.5). GitHub links a
+mention only when a name follows its at sign directly. The space is a raw
+character, not Renovate's @&#8203;@: an entity shows as written in code, so
+it would have to tell code apart, and a backslash before the @\@@ or a
+backtick in an autolink or tag would fool it. The cost: a URL or an email
+address with an at sign or @&@ no longer links, and a copied name holds the
+space.
 -}
-mentions :: Text -> Text
-mentions = Text.pack . outside . Text.unpack
+pingless :: Text -> Text
+pingless =
+    Text.concatMap
+        ( \c -> if c `elem` spaced then Text.pack [c, zeroWidthSpace] else Text.singleton c
+        )
+
+-- | 'pingless' undone: the space after each character it spaced, and only that.
+unpingless :: Text -> Text
+unpingless = Text.pack . go . Text.unpack
   where
-    outside :: String -> String
-    outside = \case
+    go = \case
+        c : space : rest | c `elem` spaced, space == zeroWidthSpace -> c : go rest
+        c : rest -> c : go rest
         [] -> []
-        '\\' : c : rest | isAscii c && (isPunctuation c || isSymbol c) -> '\\' : c : outside rest
-        text@('`' : _) ->
-            let (ticks, rest) = span (== '`') text
-             in case codeEnd (length ticks) rest of
-                    Just (code, after) -> ticks <> code <> outside after
-                    Nothing -> ticks <> outside rest
-        '<' : rest -> '<' : Text.unpack (everyMention (Text.pack rest))
-        '@' : rest -> "@&#8203;" <> outside rest
-        c : rest -> c : outside rest
 
--- | Every @\@@, code or not, followed by a zero-width space ('mentions').
-everyMention :: Text -> Text
-everyMention = Text.replace "@" "@&#8203;"
+-- | The at signs, and @&@, which starts a character reference.
+spaced :: [Char]
+spaced = ['@', '＠', '﹫', '&']
 
-{- | A code span's content and closing run, up to the next run of exactly
-as many backticks, and the text after it; none when no run closes it.
--}
-codeEnd :: Int -> String -> Maybe (String, String)
-codeEnd n text = case break (== '`') text of
-    (_, []) -> Nothing
-    (before, rest) ->
-        let (ticks, after) = span (== '`') rest
-         in if length ticks == n
-                then Just (before <> ticks, after)
-                else first ((before <> ticks) <>) <$> codeEnd n after
-
-unmentions :: Text -> Text
-unmentions = Text.replace "@&#8203;" "@"
+zeroWidthSpace :: Char
+zeroWidthSpace = '\x200B'
 
 -- | No @<!--@, @-->@, @<details@ nor @</details@ left in the text.
 html :: Text -> Text

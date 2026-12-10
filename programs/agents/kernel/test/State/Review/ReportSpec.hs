@@ -273,8 +273,8 @@ spec = describe "State.Review.Report" $ do
                 `shouldBe` RunFacts
                     { reviewers =
                         Map.fromList
-                            [ (GroupId 1, Set.singleton "claude-opus-4-5")
-                            , (LaneId TestsLane, Set.singleton "claude-sonnet-4-5")
+                            [ (GroupId 1, Set.singleton (text "claude-opus-4-5"))
+                            , (LaneId TestsLane, Set.singleton (text "claude-sonnet-4-5"))
                             ]
                     , wallTime = 7
                     , reviewerTokens = Just Tokens {input = 2000, output = 100}
@@ -499,6 +499,7 @@ spec = describe "State.Review.Report" $ do
             , requirements = Map.empty
             , checked = Map.empty
             , uncovered = Map.empty
+            , toCover = Set.empty
             , skipped = []
             , filesRead = Coverage {read = 1, total = 1}
             , shortfalls = []

@@ -922,6 +922,7 @@ spec = describe "State.Review.Log" $ do
                                 , (GroupId 1, Set.singleton limiter)
                                 ]
                         , uncovered = Map.empty
+                        , toCover = Set.singleton limiter
                         , skipped = [(lockfile, Filtered Generated)]
                         , filesRead = Coverage {read = 1, total = 1}
                         , shortfalls = []

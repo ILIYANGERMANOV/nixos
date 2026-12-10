@@ -39,7 +39,12 @@ import State.Review.Handback (
     renderBlockError,
  )
 import State.Run.EventGen (genRequirementId)
-import State.Step.Artifact (Judgement (..), NonBlank)
+import State.Step.Artifact (
+    Judgement (..),
+    NonBlank,
+    knownNonBlank,
+    nonBlankText,
+ )
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
 
@@ -766,9 +771,11 @@ genBlock = do
     requirements <-
         Gen.map
             (Range.linear 0 4)
-            ((,) <$> genRequirementId <*> ((,) <$> Gen.enumBounded <*> genReviewText))
+            ((,) <$> genRequirementId <*> ((,) <$> Gen.enumBounded <*> genReason))
     pure ReviewBlock {coverage = covered, findings, requirements}
   where
+    -- A word first: the lenient parser drops a separator leading the reason (@Met - why@).
+    genReason = knownNonBlank . ("why " <>) . nonBlankText <$> genReviewText
     placeIn covered =
         Gen.choice
             [InFile <$> Gen.element covered, AtLines <$> Gen.element covered <*> genLines]

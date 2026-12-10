@@ -955,6 +955,7 @@ reviewView pr fuel ran assessment verdicts staffing log' =
                 Map.mapWithKey (\rid j -> (j, snd <$> Map.lookup rid log'.judged)) verdicts
             , checked
             , uncovered = uncovered (map fst staffing.live) log'
+            , toCover = Set.fromList (toCover log')
             , skipped =
                 [ (file.path, why)
                 | file <- diffFiles log'

@@ -1,11 +1,13 @@
 -- | The posted review: where each finding goes, what reviewer text cannot do, how a body fits, and the shapes.
 module State.Review.RenderSpec (spec) where
 
+import Data.Char (isAlpha, isAlphaNum, isAscii, isDigit, isHexDigit)
 import Data.Foldable (for_)
 import Data.List (isPrefixOf, sort)
+import Data.List qualified as List
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, mapMaybe)
+import Data.Maybe (mapMaybe)
 import Data.Ord (Down (..))
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -13,6 +15,7 @@ import Data.Text qualified as Text
 import Hedgehog (Gen, annotate, assert, cover, failure, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Numeric (readDec, readHex)
 import Numeric.Natural (Natural)
 import State.Category.Fuel (Fuel (..))
 import State.Golden (golden)
@@ -52,6 +55,7 @@ import State.Review.FindingGen (
     genDiscard,
     genFinding,
     genFindingUpTo,
+    genReviewText,
     genReviewTextUpTo,
     genReviewerId,
     genRound,
@@ -94,7 +98,7 @@ import State.Review.Render (
 import State.Review.Render qualified as Posted (PostedBullet (..))
 import State.Review.Reviewer (Lane (..), ReviewerId (..), reviewerIdText)
 import State.Review.Skip (Filter (..), Skip (..))
-import State.Step.Artifact (Judgement (..))
+import State.Step.Artifact (Judgement (..), nonBlankText)
 import Test.Hspec (
     Spec,
     describe,
@@ -243,12 +247,24 @@ spec = describe "State.Review.Render" $ do
             let view =
                     (viewOf [])
                         { uncovered = Map.singleton (LaneId BlockersLane) (Set.fromList [limiter, docs])
+                        , toCover = Set.fromList [limiter, docs]
                         , checked = Map.singleton (LaneId TestsLane) (Set.singleton limiter)
                         , skipped = [(path "package-lock.json", Filtered Generated)]
                         }
             summaryOf (render Map.empty view)
                 `shouldSatisfy` Text.isInfixOf
                     "<details><summary>Files not read (2)</summary>\n\n- `docs/guide.md`\n\n- `package-lock.json` (generated)\n\n</details>"
+
+        it "lists each file the counts leave unread, though no reviewer was assigned it" $ do
+            let view =
+                    (viewOf [])
+                        { filesRead = Coverage {read = 2, total = 4}
+                        , toCover = Set.fromList [limiter, apiTest, docs, path "src/store.ts"]
+                        , uncovered = Map.empty
+                        }
+            summaryOf (render Map.empty view)
+                `shouldSatisfy` Text.isInfixOf
+                    "<details><summary>Files not read (2)</summary>\n\n- `docs/guide.md`\n\n- `src/store.ts`\n\n</details>"
 
     describe "summary" $ do
         it "opens with the verdict, one impact sentence and the counts" $
@@ -288,6 +304,7 @@ spec = describe "State.Review.Render" $ do
                         { filesRead = Coverage {read = 47, total = 50}
                         , uncovered =
                             Map.singleton (LaneId TestsLane) (Set.fromList [docs, apiTest, limiter])
+                        , toCover = Set.fromList [docs, apiTest, limiter]
                         , checked = Map.empty
                         }
                 summary = summaryOf (render Map.empty view)
@@ -406,20 +423,45 @@ spec = describe "State.Review.Render" $ do
                 bodies = markdownText review.summary : map (markdownText . (.body)) review.inline
             filter (\body -> any (`Text.isInfixOf` body) ["@alice", "@bob"]) bodies
                 `shouldBe` []
-            filter (Text.isInfixOf "@&#8203;alice") bodies `shouldSatisfy` ((== 2) . length)
+            filter (Text.isInfixOf "@\x200B\&alice") bodies
+                `shouldSatisfy` ((== 2) . length)
 
-        it "leaves a mention in a code span as written" $
-            inlineWhy "Call `@alice` now." `shouldSatisfy` elem "Call `@alice` now."
+        it "pings no one after a backslash, as a character reference or fullwidth" $
+            inlineWhy "Ask \\@alice, &#64;bob, &commat;carol and ＠dave."
+                `shouldSatisfy` elem
+                    "Ask \\@\x200B\&alice, &\x200B\&#64;bob, &\x200B\&commat;carol and ＠\x200B\&dave."
+
+        it "pings no one a model's name holds, nor opens a comment" $ do
+            let summary =
+                    summaryOf
+                        ( render
+                            Map.empty
+                            ( ranWith $ \ran ->
+                                ran
+                                    { reviewers =
+                                        Map.singleton (LaneId BlockersLane) (Set.singleton (text "@alice <!-- x"))
+                                    }
+                            )
+                        )
+            summary `shouldSatisfy` Text.isInfixOf "1 on @\x200B\&alice &lt;!-- x"
+
+        it
+            "reads back text that starts with an escaped block opener, or holds an escape's result"
+            $ do
+                let escaped =
+                        resets
+                            { title = text "&lt;details> --&gt; @\x200B\&u &amp;"
+                            , why = text "\\<div> opens. \\```ts too."
+                            , fix = text "\\\\~~~ and &#64;u."
+                            }
+                fmap fst (parseInline (inlineBodyOf escaped)) `shouldBe` Just escaped
+
+        it "spaces a mention in a code span too, where the space shows not" $
+            inlineWhy "Call `@alice` now." `shouldSatisfy` elem "Call `@\x200B\&alice` now."
 
         it "pings no one in a URL, which GitHub may not link" $
             inlineWhy "See http://@octocat and https://x.io/@bob now."
-                `shouldSatisfy` elem "See http://@&#8203;octocat and https://x.io/@&#8203;bob now."
-
-        it
-            "pings no one after a backtick inside an autolink or an HTML tag, which no code span opens"
-            $ inlineWhy "See <https://x.io/`>@org/team` and <b title=\"`\">@victim` now."
-                `shouldSatisfy` elem
-                    "See <https://x.io/`>@&#8203;org/team` and <b title=\"`\">@&#8203;victim` now."
+                `shouldSatisfy` elem "See http://@\x200B\&octocat and https://x.io/@\x200B\&bob now."
 
         it "keeps a bracket in a title inside its link, and reads it back" $ do
             let bracketed = resets {id = findingId "1.regressions.1", title = text "Index a[0] first."}
@@ -442,12 +484,13 @@ spec = describe "State.Review.Render" $ do
             map (fmap (.location)) (parseBullets (markdownText review.summary))
                 `shouldBe` [Right (atLine arrow (line 3))]
 
-        it "law: no rendered body holds a live mention" $ hedgehog $ do
-            (current, hunks, findings) <- forAll genReview
-            let review = render hunks (viewWith current findings)
-            for_ (review.summary : review.fallback : map (.body) review.inline) $ \body -> do
-                annotate (Text.unpack (markdownText body))
-                liveMentions (markdownText body) === []
+        it "law: no rendered body holds a live mention, whatever a model wrote where" $
+            hedgehog $ do
+                (hunks, view) <- forAll genHostileView
+                let review = render hunks view
+                for_ (review.summary : review.fallback : map (.body) review.inline) $ \body -> do
+                    annotate (Text.unpack (markdownText body))
+                    liveMentions (markdownText body) === []
 
     describe "fitting" $ do
         it "fits an oversized review within the limit, dropping whole bullets" $ do
@@ -659,9 +702,13 @@ shown :: Round -> Finding FindingId -> PostedBullet
 shown posted f = PostedBullet f.id posted f.severity f.title f.location
 
 inlineWhy :: Text -> [Text]
-inlineWhy why = case (render limiterHunks (viewOf [(resets {why = text why}, Kept Major Other)])).inline of
-    [comment] -> Text.lines (markdownText comment.body)
-    _ -> []
+inlineWhy why = Text.lines (inlineBodyOf resets {why = text why})
+
+-- | The inline comment's body a Major on the limiter's hunk posts, or none.
+inlineBodyOf :: Finding FindingId -> Text
+inlineBodyOf finding = case (render limiterHunks (viewOf [(finding, Kept Major Other)])).inline of
+    [comment] -> markdownText comment.body
+    _ -> ""
 
 -- * Markdown, as GitHub reads it
 
@@ -690,22 +737,11 @@ outsideFences = go Nothing . Text.lines
 
 -- | A line without its code spans and backslash escapes (CommonMark 0.31.2 §2.4, §6.1).
 withoutCode :: Text -> Text
-withoutCode = codeFree False
-
-{- | A line without the code spans GitHub surely reads as code: none from
-its first @<@ on, which may open an HTML tag or an autolink, inside which a
-backtick opens no span (CommonMark 0.31.2 §6.1).
--}
-withoutSureCode :: Text -> Text
-withoutSureCode = codeFree True
-
-codeFree :: Bool -> Text -> Text
-codeFree stopsAtTag = Text.pack . go . Text.unpack
+withoutCode = Text.pack . go . Text.unpack
   where
     go = \case
         [] -> []
         '\\' : c : rest | c `elem` ("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~" :: String) -> ' ' : go rest
-        chars@('<' : _) | stopsAtTag -> chars
         chars@('`' : _) ->
             let (ticks, rest) = span (== '`') chars
              in maybe (ticks <> go rest) go (closing (length ticks) rest)
@@ -716,17 +752,52 @@ codeFree stopsAtTag = Text.pack . go . Text.unpack
             let (ticks, after) = span (== '`') rest
              in if length ticks == n then Just after else closing n after
 
-{- | Each @\@@ GitHub may link as a mention: outside code, a URL's too, as
-GitHub pings one in a URL it does not link, and no zero-width space after it.
+{- | Each at sign GitHub may link as a mention, with what follows it. It knows
+nothing of how the render escapes, and errs towards live: it exempts no code
+span, fence nor URL; it decodes every character reference once, as Markdown
+does (CommonMark 0.31.2 §2.5); and it skips, after the at sign, whatever may
+vanish as GitHub renders: a backslash, emphasis, a bracket or a whole tag. A
+name character then makes the mention live.
 -}
 liveMentions :: Text -> [Text]
 liveMentions body =
-    [ word
-    | l <- fromMaybe [] (outsideFences (visibleText body))
-    , word <- Text.words (withoutSureCode l)
-    , (_, at) <- Text.breakOnAll "@" word
-    , not ("@&#8203;" `Text.isPrefixOf` at)
+    [ Text.pack (take 12 at)
+    | at@(sign : after) <- List.tails (references (Text.unpack (visibleText body)))
+    , sign `elem` ['@', '＠', '﹫']
+    , namedAfter after
     ]
+  where
+    namedAfter = \case
+        c : _ | isAscii c && isAlphaNum c -> True
+        '<' : rest -> namedAfter rest || namedAfter (drop 1 (dropWhile (/= '>') rest))
+        c : rest | c `elem` ("\\*_~`[]()>!/" :: String) -> namedAfter rest
+        _ -> False
+
+-- | Each character reference decoded, numeric or named, its @;@ optional.
+references :: String -> String
+references = \case
+    [] -> []
+    '&' : '#' : x : rest
+        | x `elem` ['x', 'X']
+        , (digits@(_ : _), after) <- span isHexDigit rest
+        , [(n, "")] <- readHex digits ->
+            codePoint n : references (semi after)
+    '&' : '#' : rest
+        | (digits@(_ : _), after) <- span isDigit rest
+        , [(n, "")] <- readDec digits ->
+            codePoint n : references (semi after)
+    '&' : rest
+        | (name@(_ : _), after) <- span isAlpha rest
+        , Just c <- lookup name named ->
+            c : references (semi after)
+    c : rest -> c : references rest
+  where
+    semi = \case
+        ';' : after -> after
+        after -> after
+    named = [("commat", '@'), ("amp", '&'), ("lt", '<'), ("gt", '>'), ("quot", '"')]
+    codePoint :: Integer -> Char
+    codePoint n = toEnum (fromInteger (min 0x10FFFF n))
 
 -- | Every fence closed, and every collapsed block and comment outside code closed in order.
 balanced :: Text -> Bool
@@ -784,6 +855,40 @@ genReview = do
         raised <- round' <$> Gen.integral (Range.linear 1 (roundNumber current))
         reviewer <- genReviewerId
         pure (finding {id = FindingId raised reviewer (no k)}, decision)
+
+{- | 'genReview' as a view, with hostile model-written text in every other
+place a body shows it: the assessment, a requirement's why, a discard's note
+and reason, a concern, a deferral's why and a model's name.
+-}
+genHostileView :: Gen (Hunks, ReviewView)
+genHostileView = do
+    (current, hunks, findings) <- genReview
+    assessment <- Gen.maybe genReviewText
+    why <- Gen.maybe genReviewText
+    concerns <- Gen.list (Range.linear 0 3) ((,) <$> genConcern <*> genDiscard)
+    deferral <- genReviewText
+    models <- Gen.set (Range.linear 0 3) genReviewText
+    let base = viewWith current findings
+    pure
+        ( hunks
+        , base
+            { assessment
+            , requirements = Map.singleton (rid "R1") (NotMet, why)
+            , discardedConcerns = concerns
+            , skipped = [(docs, Deferred deferral)]
+            , ran = base.ran {reviewers = Map.singleton (LaneId BlockersLane) models}
+            }
+        )
+  where
+    genConcern =
+        Concern
+            <$> ( (:|)
+                    <$> item
+                    <*> Gen.list (Range.linear 0 2) item
+                )
+    item =
+        Text.intercalate "\n" . map nonBlankText
+            <$> Gen.list (Range.linear 1 3) genReviewText
 
 -- | A path a reviewer may cite: some parts end a comment, encode a byte or look like an anchor.
 genHostilePath :: Gen Path
@@ -878,9 +983,9 @@ viewWith current findings =
             RunFacts
                 { reviewers =
                     Map.fromList
-                        [ (LaneId BlockersLane, Set.singleton "claude-opus-4-5")
-                        , (LaneId TestsLane, Set.singleton "claude-sonnet-4-5")
-                        , (GroupId 1, Set.singleton "claude-opus-4-5")
+                        [ (LaneId BlockersLane, Set.singleton (text "claude-opus-4-5"))
+                        , (LaneId TestsLane, Set.singleton (text "claude-sonnet-4-5"))
+                        , (GroupId 1, Set.singleton (text "claude-opus-4-5"))
                         , (GroupId 2, Set.empty)
                         ]
                 , wallTime = 754
@@ -896,6 +1001,7 @@ viewWith current findings =
                 | lane' <- [minBound .. maxBound]
                 ]
         , uncovered = Map.empty
+        , toCover = Set.fromList [limiter, apiTest]
         , skipped = []
         , filesRead = Coverage {read = 2, total = 2}
         , shortfalls = []
@@ -1049,6 +1155,8 @@ incompleteView =
             Map.singleton
                 (LaneId BlockersLane)
                 (Set.fromList [docs, path "src/store.ts", path "src/server.ts"])
+        , toCover =
+            Set.fromList [limiter, apiTest, docs, path "src/store.ts", path "src/server.ts"]
         , shortfalls =
             [ NoPlan
             , SlotFailed (LaneId BlockersLane)

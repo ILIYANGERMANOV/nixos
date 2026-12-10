@@ -29,6 +29,7 @@ from post import (
     SUMMARY_MARKER,
     Comment,
     GhError,
+    MarkedBody,
     Report,
     Sha,
     UsageError,
@@ -88,7 +89,7 @@ def marker(round_: int) -> str:
     return f"<!-- review:summary round:{round_} -->"
 
 
-MARKER = marker(1)
+MARKER = MarkedBody(marker(1))
 
 
 # The kernel's format
@@ -576,9 +577,9 @@ comments = st.integers(min_value=1, max_value=10**6).flatmap(
 )
 
 
-def body(text: str, marker: str, end: str) -> str:
+def body(text: str, marker: str, end: str) -> MarkedBody:
     """A body as the kernel lays it out: any text, then the marker line last."""
-    return f"{text}\n{marker}{end}"
+    return MarkedBody(f"{text}\n{marker}{end}")
 
 
 markers = st.integers(min_value=1, max_value=999).map(marker)
