@@ -80,7 +80,7 @@ args=$(<"$started/args")
 grep -qx 'CLAUDE_CODE_RETRY_WATCHDOG=1' "$started/env" || fail "the watchdog did not carry over"
 grep -qx 'CLAUDE_RELAY_PERMISSION_MODE=plan' "$started/env" || fail "the next relay would lose the permission mode"
 grep -qx 'CLAUDE_CODE_DISABLE_NOTIFICATION_PRESENCE_CHECK=1' "$started/env" || fail "pushes stay held"
-jq -e --arg main "$main" '.projects[$main].hasTrustDialogAccepted and .remoteDialogSeen' \
+jq -e --arg main "$main" '.projects[$main].hasTrustDialogAccepted and .remoteDialogSeen and .hasSeenAutoModeOutsideReadPrompt' \
   "$CLAUDE_CONFIG_DIR/.claude.json" >/dev/null || fail "the repository is not trusted"
 
 # And: the same restart again is refused, and nothing more starts.
