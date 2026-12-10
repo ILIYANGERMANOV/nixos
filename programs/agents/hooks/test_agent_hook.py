@@ -34,6 +34,7 @@ from agent_hook import (
     ModelId,
     Note,
     Observed,
+    Origin,
     PromptExpansion,
     ProviderName,
     Role,
@@ -194,6 +195,7 @@ events: st.SearchStrategy[Event] = st.one_of(
             launch_dir=st.none() | abs_paths,
             call=calls,
             usage=usages,
+            origin=st.sampled_from(Origin),
         ),
         st.none() | models,
     ),
@@ -522,6 +524,8 @@ def without(wire: dict[str, Json], key: str) -> Json:
             BEFORE_SHELL | {"provider_name": "deepseek"},
             id="a tool call provider with no model",
         ),
+        pytest.param(BEFORE_SHELL | {"origin": "plugin"}, id="an unknown origin"),
+        pytest.param(BEFORE_SHELL | {"origin": 7}, id="origin not a string"),
     ],
 )
 def test_an_event_outside_the_contract_is_an_error(wire: Json) -> None:
@@ -663,6 +667,20 @@ def test_a_spawn_reads_the_provider_of_its_agents_model() -> None:
 
     assert parse_event(json.dumps(wire)) == replace(
         SPAWN, input={"prompt": "brief", "model": "glm-5"}, provider=ProviderName("zai")
+    )
+
+
+@pytest.mark.parametrize(
+    ("origin", "read"),
+    [("spawner", Origin.SPAWNER), ("agent", Origin.AGENT), (None, Origin.AGENT)],
+)
+def test_a_tool_call_reads_who_made_it_its_agent_when_unnamed(
+    origin: str | None, read: Origin
+) -> None:
+    wire = BEFORE_SHELL | {"origin": origin}
+
+    assert parse_event(json.dumps(wire)) == replace(
+        cast("BeforeTool", parse_event(json.dumps(BEFORE_SHELL))), origin=read
     )
 
 

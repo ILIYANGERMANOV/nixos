@@ -1103,6 +1103,7 @@ spec = describe "Data.Payload.Event" $ do
                         , interface = Set.empty
                         , worktree = absolutePath "/work"
                         , repo = Nothing
+                        , deadline = Nothing
                         }
             }
 
@@ -1239,6 +1240,7 @@ eventGoldens =
             (Set.fromList [minBound ..])
             (absolutePath "/work/r7f2")
             (Just (Repo "o" "r"))
+            (Just (UTCTime (fromGregorian 2026 12 10) 43200))
         )
         :| [ Started
                 ( Start
@@ -1247,6 +1249,7 @@ eventGoldens =
                     (ByCaller (RoundOn pr))
                     Set.empty
                     (absolutePath "/w")
+                    Nothing
                     Nothing
                 )
            , Started
@@ -1257,6 +1260,7 @@ eventGoldens =
                     (Set.singleton Await)
                     (absolutePath "/w")
                     Nothing
+                    Nothing
                 )
            , Started
                 ( Start
@@ -1265,6 +1269,7 @@ eventGoldens =
                     (ByRole (Parent parent (InFan Untasked)) (RoundOn pr) ParentDecided)
                     Set.empty
                     (absolutePath "/w")
+                    Nothing
                     Nothing
                 )
            , Started
@@ -1275,6 +1280,7 @@ eventGoldens =
                     Set.empty
                     (absolutePath "/w")
                     Nothing
+                    Nothing
                 )
            , Started
                 ( Start
@@ -1284,6 +1290,7 @@ eventGoldens =
                     Set.empty
                     (absolutePath "/w")
                     (Just (Repo "o" "r"))
+                    Nothing
                 )
            , Started
                 ( Start
@@ -1292,6 +1299,7 @@ eventGoldens =
                     (ByRole (Parent parent Direct) OwnPr ChildConfirms)
                     Set.empty
                     (absolutePath "/w")
+                    Nothing
                     Nothing
                 )
            ]
@@ -1597,7 +1605,10 @@ eventGoldens =
     , SelfResumed (HardStopCrossed (Tokens 300000)) :| []
     , SelfResumed (DrainStarted (Tokens 400123)) :| []
     , SelfResumed (SpawnRefused (Just (AgentRole "engineer")) Draining)
-        :| [SelfResumed (SpawnRefused Nothing AtCap)]
+        :| [ SelfResumed (SpawnRefused Nothing AtCap)
+           , SelfResumed (SpawnRefused (Just (AgentRole "reviewer")) SpawnerOnly)
+           , SelfResumed (SpawnRefused (Just (AgentRole "researcher")) NotReady)
+           ]
     , SelfResumed DrainFinished :| []
     , SelfResumed
         ( SuccessorLaunched
@@ -1614,6 +1625,7 @@ eventGoldens =
         Log.Gathered
         ( Log.DiffIndex
             ( Log.Diff
+                (Just (Branch "origin/main"))
                 (Just (Sha "0123456789abcdef0123456789abcdef01234567"))
                 (Just (Review.round' 2))
                 [Log.DiffFile (Review.path "src/new.hs") Log.Added False [Hunk 1 12]]
@@ -1621,7 +1633,7 @@ eventGoldens =
         )
         :| ReviewGathered
             Log.Gathered
-            ( Log.DiffIndex . Log.Diff Nothing Nothing $
+            ( Log.DiffIndex . Log.Diff Nothing Nothing Nothing $
                 [ Log.DiffFile (Review.path "src/new.hs") Log.Added False [Hunk 1 12]
                 , Log.DiffFile
                     (Review.path "src/Main.hs")
@@ -1886,6 +1898,7 @@ parentRun =
                     )
                     mempty
                     (absolutePath "/work")
+                    Nothing
                     Nothing
                 )
         }

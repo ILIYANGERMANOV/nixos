@@ -113,6 +113,9 @@ module State.Run.Fold (
     researchRespawnCap,
     researchSpentText,
     spentResearch,
+    respawnsLeft,
+    researcherRoles,
+    loopOf,
     picksFrom,
 ) where
 
@@ -1943,7 +1946,7 @@ outcome's scope.
 effects :: Natural -> ScopePath -> AnyOutcome -> Effect
 effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
     GatherLayer ->
-        let loop = listToMaybe (reverse (scopeNames scope))
+        let loop = loopOf scope
          in none {spawnsIn = loop <* spawnOf o, notesOf = loop <* notesDone o}
     PlanLayer -> none {corrected = correctedBy o, staged = stagedBy o}
     BuildLayer -> none {draft = built o, slicing = slicingOf o}
@@ -2363,8 +2366,7 @@ review's gather may not make. A loop's first researchers are no respawn.
 spentResearch :: [Envelope] -> Event -> Maybe Natural
 spentResearch logged event = do
     loop <- researchTaking (OutcomeName "research") event
-    _ <- find missed (researchersIn logged loop)
-    mfilter (>= researchRespawnCap) (Just (respawns logged))
+    respawns logged <$ mfilter (== 0) (respawnsLeft logged loop)
 
 -- | The research loop of a review's gather whose outcome of this name the event takes.
 researchTaking :: OutcomeName -> Event -> Maybe Name
@@ -2406,6 +2408,24 @@ respawns logged =
     missedBefore at other = case other.ended of
         Just (endedAt, ending) -> endedAt < at && not (qualifies ending)
         Nothing -> False
+
+{- | The respawns a review's gather may still make when its research loop of
+this name spawns again: none charged while none of the loop's researchers
+ended with no facts, as its first wave is never charged ('respawns').
+-}
+respawnsLeft :: [Envelope] -> Name -> Maybe Natural
+respawnsLeft logged loop
+    | loop `elem` researchLoops && any missed (researchersIn logged loop) =
+        Just (researchRespawnCap - min researchRespawnCap (respawns logged))
+    | otherwise = Nothing
+
+-- | The research loop a gather step stands in: its scope's innermost name.
+loopOf :: ScopePath -> Maybe Name
+loopOf scope = listToMaybe (reverse (scopeNames scope))
+
+-- | The role of each researcher of a research loop, in the order they were spawned.
+researcherRoles :: [Envelope] -> Name -> [AgentRole]
+researcherRoles logged = map (.role) . researchersIn logged
 
 -- | The researcher ended with no facts to plan on.
 missed :: Researcher -> Bool

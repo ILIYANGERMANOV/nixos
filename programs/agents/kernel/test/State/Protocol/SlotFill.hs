@@ -28,6 +28,7 @@ filler = \case
     PrSlot -> "https://github.com/o/r/pull/1"
     SeqSlot -> "3"
     NotesSlot -> "/tmp/notes-x/"
+    RequirementsSlot -> "/tmp/notes-x/requirements.md"
     RunSlot -> "0a1b2c3d"
     OwnerSlot -> "o"
     RepoSlot -> "r"

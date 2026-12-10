@@ -103,7 +103,7 @@ echo '{"model": "deepseek/deepseek-flash"}' >"$own_model/opencode.json"
 run_tool() {
   "$kategory" debug agent "$1" --tool "$2" --params "$3" 2>&1 || true
 }
-for tool in bash edit write task; do
+for tool in bash edit write task spawn_agents; do
   [[ "$(run_tool read-only "$tool" '{}')" == *"Tool $tool is disabled"* ]] ||
     fail "the read-only role may use $tool"
 done
@@ -220,6 +220,8 @@ chmod +x "$stub"
 sed "s|^const adapter = .*|const adapter = \"$stub\";|" "$plugin" >stub-plugin.mjs
 grep -q "\"$stub\"" stub-plugin.mjs || fail "the stub did not replace the plugin's adapter"
 cat >memory.mjs <<'EOF'
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 const [plugin, directory] = process.argv.slice(2);
 const { Kategory } = await import(plugin);
 const hooks = await Kategory({ directory });
@@ -266,12 +268,16 @@ const ended = await sent({});
 const args = { filePath: "a", limit: 10 };
 await hooks["tool.execute.before"]({ tool: "read", sessionID: lead, callID: "read" }, { args });
 // The child's idle queued its context for its next system prompt, once.
-const transform = async () => {
+const system = async (sessionID) => {
   const output = { system: [] };
-  await hooks["experimental.chat.system.transform"]({ sessionID: child }, output);
-  return output.system.map((note) => JSON.parse(note).hook);
+  await hooks["experimental.chat.system.transform"]({ sessionID }, output);
+  return output.system;
 };
+const transform = async () => (await system(child)).map((note) => JSON.parse(note).hook);
 const prompts = [await transform(), await transform()];
+// The lead's instructions reach the root's system prompt alone.
+const leadProse = readFileSync(join(process.env.OPENCODE_CONFIG_DIR, "lead.md"), "utf8");
+const leadSystem = await system(lead);
 console.log(
   JSON.stringify({
     started: started.running,
@@ -281,6 +287,9 @@ console.log(
     call: ended.callID,
     spent: ended.spent,
     session: shell.env.STATE_SESSION,
+    spawner: shell.env.STATE_SPAWNER,
+    leadProse: leadSystem.length === 1 && leadSystem[0] === leadProse && leadProse.length > 0,
+    childProse: (await system(child)).includes(leadProse),
   }),
 );
 EOF
@@ -289,14 +298,249 @@ BUN_BE_BUN=1 "$kategory" memory.mjs "$PWD/stub-plugin.mjs" "$project" >memory.ou
 # A background child runs until it goes idle, a rewrite replaces the args, and
 # a session's queued context reaches its next system prompt only. A task's
 # envelope names its call and what the child spent, its grandchild aside, and
-# a shell of any session names the root.
+# a shell of any session names the root and the spawner tool. The lead's
+# instructions reach the root's system prompt, never a child's.
 jq -e '. == {
   started: ["ses_child"], ended: [], args: {filePath: "b"}, prompts: [["idle"], []],
   call: "call",
   spent: {ses_child: {input: 15, output: 2, reasoning: 4, cache: {read: 6, write: 8}}},
-  session: "ses_lead"
+  session: "ses_lead", spawner: "spawn_agents", leadProse: true, childProse: false
 }' memory.out >/dev/null ||
-  fail "the plugin forgot a running child, kept args the hooks dropped, lost queued context, a call or the tokens spent, or named no root session: $(cat memory.out)"
+  fail "the plugin forgot a running child, kept args the hooks dropped, lost queued context, a call or the tokens spent, named no root session or spawner, or put the lead's prose in the wrong session: $(cat memory.out)"
+
+# The spawner tool, run against a fake OpenCode client and a fake kernel: a
+# `state` that prints the ready list the test keeps in $READY_FILE, or fails
+# where it holds `fail`, and an adapter that logs each envelope to $SPAWN_LOG,
+# denies the slot `denied` and fails on the end of the slot `ok`. The fake
+# client logs to the same file. The slot `nostart` never gets a session: the
+# fake `state` lists it while fewer than its two attempts' ends were told, as
+# the kernel counts them from the envelopes alone.
+spawn_state=$PWD/spawn-state
+{
+  echo "#!$BASH"
+  cat <<'EOF'
+ready=$(<"$READY_FILE")
+[ "$ready" != fail ] || { echo "no run here" >&2 && exit 1; }
+jq -c --slurpfile log "$SPAWN_LOG" '
+  [$log[] | select(.hook == "after" and (.args.prompt | startswith("Reviewer: nostart")))] as $told
+  | .spawns |= map(select(.assignment.id != "nostart" or ($told | length) < 2))' <<<"$ready"
+EOF
+} >"$spawn_state"
+spawn_adapter=$PWD/spawn-adapter
+{
+  echo "#!$BASH"
+  cat <<'EOF'
+envelope=$(cat)
+printf '%s\n' "$envelope" >>"$SPAWN_LOG"
+case $(jq -r '[.hook, (.args.prompt // "" | split("\n")[0])] | join(" ")' <<<"$envelope") in
+  "before Reviewer: denied") echo '{"deny": "not on the ready list"}' ;;
+  "after Reviewer: ok") echo boom >&2 && exit 1 ;;
+  *) echo '{}' ;;
+esac
+EOF
+} >"$spawn_adapter"
+chmod +x "$spawn_state" "$spawn_adapter"
+sed -e "s|^const adapter = .*|const adapter = \"$spawn_adapter\";|" \
+  -e "s|^const stateCommand = .*|const stateCommand = \"$spawn_state\";|" "$plugin" >spawn-plugin.mjs
+[ "$(grep -cF -e "\"$spawn_adapter\"" -e "\"$spawn_state\"" spawn-plugin.mjs)" = 2 ] ||
+  fail "the fakes did not replace the plugin's adapter and state"
+cat >spawner.mjs <<'EOF'
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+const [plugin, directory] = process.argv.slice(2);
+const { SPAWN_LOG: log, READY_FILE: readyFile } = process.env;
+const record = (entry) => appendFileSync(log, `${JSON.stringify(entry)}\n`);
+
+// The fake kernel: what each slot's attempts ended as, and the ready list it
+// makes of them. A slot is listed until an attempt completes or it has used
+// its attempts; `denied` never starts, so it stays listed. The fake `state`
+// counts `nostart`'s.
+const attempts = { ok: 1, fail: 2, hang: 1, denied: 1, stuck: 1 };
+const ends = new Map();
+const researchers = { started: 0 };
+let scene;
+const reviewer = (slot) => ({
+  role: "reviewer",
+  assignment: { kind: "reviewer", id: slot },
+  brief: `Reviewer: ${slot}\nthe kernel's brief`,
+});
+const listed = (slot) =>
+  !(ends.get(slot) ?? []).includes("completed") && (ends.get(slot) ?? []).length < attempts[slot];
+const publish = () => {
+  const ready = {
+    review: () => ({
+      spawning: "spawner",
+      deadline: scene.deadline,
+      spawns: [...["ok", "fail", "hang", "denied"].filter(listed), "nostart"].map(reviewer),
+    }),
+    gather: () => ({
+      spawning: "spawner",
+      deadline: null,
+      spawns: [{ role: "researcher", assignment: null, allowed: 1 - researchers.started, brief: "## research ..." }],
+    }),
+    aborted: () => ({ spawning: "spawner", deadline: null, spawns: ["stuck"].filter(listed).map(reviewer) }),
+    lead: () => ({ spawning: "lead", deadline: null, spawns: [reviewer("ok")] }),
+    unready: () => null,
+  }[scene.name]();
+  writeFileSync(readyFile, ready === null ? "fail" : JSON.stringify({ version: 1, strict: true, ...ready }));
+};
+
+// The fake client: a reviewer's slot, from its brief, picks how its prompt
+// ends. `fail` fails its first attempt, `hang` and `stuck` end only when
+// aborted, `stuck` aborting the lead's call as it starts.
+let ids = 0;
+const hung = new Map();
+const aborted = { data: { info: { error: { name: "MessageAbortedError", data: { message: "aborted" } } }, parts: [] } };
+const done = (text) => ({
+  data: {
+    info: {},
+    parts: [
+      { type: "tool", state: { status: "completed" } },
+      { type: "text", text },
+    ],
+  },
+});
+const client = {
+  session: {
+    create: async ({ body }) => {
+      if (body.title.startsWith("reviewer nostart ")) {
+        return { error: { message: "no session for nostart" } };
+      }
+      const id = `ses_${++ids}`;
+      record({ event: "create", id, agent: body.agent, parentID: body.parentID });
+      researchers.started += body.agent === "researcher" ? 1 : 0;
+      publish();
+      return { data: { id } };
+    },
+    prompt: ({ path: { id }, body }) => {
+      record({ event: "prompt", id, agent: body.agent, text: body.parts[0].text });
+      const slot = body.parts[0].text.match(/^Reviewer: (\w+)/)?.[1];
+      const ended = (reply, state) => {
+        ends.set(slot, [...(ends.get(slot) ?? []), state]);
+        publish();
+        return reply;
+      };
+      switch (slot) {
+        case "fail":
+          return Promise.resolve(
+            (ends.get(slot) ?? []).length === 0
+              ? ended({ data: { info: { error: { name: "APIError", data: { message: "the model said no" } } }, parts: [] } }, "error")
+              : ended(done("fail's hand-back"), "completed"),
+          );
+        case "hang":
+        case "stuck":
+          return new Promise((resolve) => {
+            hung.set(id, () => resolve(ended(aborted, "error")));
+            if (slot === "stuck") scene.abort();
+          });
+        default:
+          return Promise.resolve(slot === undefined ? done("research notes") : ended(done(`${slot}'s hand-back`), "completed"));
+      }
+    },
+    abort: async ({ path: { id } }) => {
+      record({ event: "abort", id });
+      hung.get(id)?.();
+      hung.delete(id);
+      return { data: true };
+    },
+  },
+};
+
+const { Kategory } = await import(plugin);
+const hooks = await Kategory({ directory, client });
+const lead = "ses_lead";
+await hooks.event({ event: { type: "session.created", properties: { info: { id: lead } } } });
+const call = async (name, agents, extra = {}) => {
+  const controller = new AbortController();
+  scene = { name, abort: () => controller.abort(), ...extra };
+  writeFileSync(log, "");
+  publish();
+  const started = Date.now();
+  let result;
+  try {
+    result = await hooks.tool.spawn_agents.execute(agents === undefined ? {} : { agents }, { sessionID: lead, callID: "call", abort: controller.signal });
+  } catch (error) {
+    result = `threw: ${error.message}`;
+  }
+  // Each child's steps in order, from the fake client and the envelopes.
+  const steps = {};
+  for (const entry of readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line))) {
+    const id = entry.id ?? entry.callID;
+    const step =
+      entry.event === "create"
+        ? `create ${entry.agent} under ${entry.parentID}`
+        : entry.event === "prompt"
+          ? `prompt ${entry.agent}: ${entry.text}`
+          : entry.event === "abort"
+            ? "abort"
+            : entry.hook === "before"
+              ? `before ${entry.tool} by ${entry.origin}`
+              : `after ${entry.output.output.match(/state="(\w+)"/)[1]} of ${entry.output.metadata.sessionId}`;
+    steps[id] = [...(steps[id] ?? []), step];
+  }
+  return { result, steps, seconds: Math.round((Date.now() - started) / 1000) };
+};
+
+const review = await call("review", undefined, { deadline: new Date(Date.now() + 1500).toISOString() });
+const gather = await call("gather", [
+  { role: "researcher", prompt: "topic A" },
+  { role: "researcher", prompt: "topic B" },
+  { role: "reviewer", prompt: "not now" },
+]);
+const abortedCall = await call("aborted", []);
+const leadSpawns = await call("lead", []);
+const unready = await call("unready", [{ role: "researcher", prompt: "topic A" }]);
+console.log(JSON.stringify({ review, gather, aborted: abortedCall, lead: leadSpawns, unready }));
+EOF
+SPAWN_LOG=$PWD/spawn.log READY_FILE=$PWD/ready.json BUN_BE_BUN=1 "$kategory" spawner.mjs "$PWD/spawn-plugin.mjs" "$project" \
+  >spawner.out 2>&1 || fail "the spawner test did not run: $(cat spawner.out)"
+spawned() {
+  jq -e "$1" spawner.out >/dev/null || fail "$2: $(jq -c "$3" spawner.out)"
+}
+# At review every listed slot starts at once, each child as: created under
+# the lead, its start told the hooks as a task by the spawner, keyed on its
+# own session, then prompted with the kernel's brief, then its end told them.
+# A failed attempt is respawned as a new session; a hung one is aborted at the
+# deadline; a denied one never runs nor starts again.
+ok_steps='["create reviewer under ses_lead", "before task by spawner",
+  "prompt reviewer: Reviewer: ok\nthe kernel'"'"'s brief", "after completed of ses_1"]'
+spawned ".review.steps.ses_1 == $ok_steps" "the ok slot did not run in order" .review.steps
+spawned '.review.steps.ses_2[-1] == "after error of ses_2" and .review.steps.ses_5[-1] == "after completed of ses_5"' \
+  "a failed attempt was not respawned as a new session" .review.steps
+spawned '.review.steps.ses_3[-2:] == ["abort", "after error of ses_3"]' "the hung child was not aborted" .review.steps
+spawned '.review.steps.ses_4 == ["create reviewer under ses_lead", "before task by spawner"]' \
+  "the denied child ran" .review.steps
+spawned '.review.steps | keys | map(select(startswith("ses_"))) == ["ses_1", "ses_2", "ses_3", "ses_4", "ses_5"]' \
+  "a child started twice" .review.steps
+# A child whose session is never created still has its start and failed end
+# told, each attempt under its own id, until the kernel lists it no more.
+spawned '[.review.steps | to_entries[] | select(.key | startswith("unstarted_"))
+  | .value == ["before task by spawner", "after error of " + .key]] == [true, true]' \
+  "a child that never started was not told as a failed attempt, twice" .review.steps
+# Its result holds each end as a task's, the denial, and the adapter's
+# failure on one end: never dropped.
+for part in '<task id=\"ses_5\" state=\"completed\">\n<task_result>\nfail'"'"'s hand-back' \
+  'Denied: reviewer denied: not on the ready list' \
+  'agent-hook-opencode failed, so no hook judged this: boom' \
+  '<task_error>\nsession.create failed: {\"message\":\"no session for nostart\"}' \
+  '<task id=\"ses_3\" state=\"error\">\n<task_error>\naborted'; do
+  spawned ".review.result | contains(\"$part\")" "the review's result lacks $part" .review.result
+done
+# At a research step, the lead's agents of the step's role start, as many as
+# it allows, each with the step's brief and its topic; the rest are reported.
+spawned '.gather.steps | [.[] | .[2]] == ["prompt researcher: ## research ...\n\ntopic A"]' \
+  "the research step did not start one researcher on its brief and topic" .gather
+for part in 'researcher, agent 2: the ready list allowed no more' 'reviewer, agent 3: the ready list allowed no more'; do
+  spawned ".gather.result | contains(\"$part\")" "the research result lacks $part" .gather.result
+done
+# The lead's call aborted: its child is aborted and its end told, at once.
+spawned '.aborted.steps.ses_7[-2:] == ["abort", "after error of ses_7"] and .aborted.seconds < 1' \
+  "an aborted call left its child running" .aborted
+# A ready list that fails: the call says so, and only that.
+spawned '.unready.steps == {} and .unready.result == "threw: state next --json failed: no run here"' \
+  "a failed ready list was not reported alone" .unready
+# A run whose lead spawns: nothing starts, and the call says so.
+spawned '.lead.steps == {} and (.lead.result | contains("use the task tool"))' \
+  "the spawner started agents in a run whose lead spawns" .lead
 
 # An adapter that fails lets the call go on, with a note saying so.
 broken=$PWD/broken-adapter

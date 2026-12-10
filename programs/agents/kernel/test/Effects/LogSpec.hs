@@ -489,6 +489,7 @@ started run =
                 , interface = Set.empty
                 , worktree = absolutePath "/work"
                 , repo = Nothing
+                , deadline = Nothing
                 }
         )
 
@@ -506,6 +507,7 @@ reviewing run url =
                 , interface = Set.empty
                 , worktree = absolutePath "/work"
                 , repo = Nothing
+                , deadline = Nothing
                 }
         )
 
@@ -527,6 +529,7 @@ childOf parent run =
                 , interface = Set.empty
                 , worktree = absolutePath "/work"
                 , repo = Nothing
+                , deadline = Nothing
                 }
         )
 

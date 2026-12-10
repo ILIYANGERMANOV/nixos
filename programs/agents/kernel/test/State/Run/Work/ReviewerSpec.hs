@@ -6,6 +6,7 @@ module State.Run.Work.ReviewerSpec (spec) where
 
 import Control.Monad (foldM)
 import Data.Either (fromRight, isRight)
+import Data.Foldable (toList)
 import Data.Function ((&))
 import Data.List (sortOn)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -25,10 +26,12 @@ import State.Review.Reviewer (
     LockedReviewer (..),
     Reviewer (..),
     ReviewerId (..),
+    laneOf,
     parseReviewerId,
     reviewerId,
     reviewerIdText,
  )
+import State.Review.Seed (GroupCount (..), Tier (..), lockedReviewers)
 import State.Review.Slot (
     Placed (..),
     ShardRef (WholeDiff),
@@ -46,8 +49,10 @@ import State.Run.Event (
     Told (..),
  )
 import State.Run.EventGen (
+    genFacts,
     genReviewer,
     genShardRef,
+    genTier,
     logOf,
     requirementId,
     shardId,
@@ -63,6 +68,7 @@ import State.Run.Work (
  )
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer (
+    Duty (..),
     Lifecycle (Done, Planned, Running),
     PastCap (..),
     Refusal (..),
@@ -173,7 +179,7 @@ spec = describe "State.Run.Work.Reviewer" $ do
                 `shouldBe` Right [Slot tests api, Slot tests ui]
 
         it
-            "plants every lane on every shard, groups on the last, each after its shard's after shards' slots"
+            "plants every lane on every shard, groups on seams, each after its shard's after shards' slots"
             $ let shards = (api, []) :| [(ui, []), (seams, [api, ui])]
                   lanes = [Slot tests api, Slot tests ui]
                in Reviewer.planting shards [Tests] [r 1 :| []] Work.empty
@@ -183,7 +189,15 @@ spec = describe "State.Run.Work.Reviewer" $ do
                                , ReviewerPlanted (Placed (group 1 [1]) seams lanes)
                                ]
 
-        it "regroups on the last shard, after the slots planted before" $
+        it "plants groups on seams alone, a shard planned after another too" $
+            let shards = (seams, []) :| [(api, []), (ui, [api])]
+             in [ placed.shard
+                | ReviewerPlanted placed@Placed {reviewer = Grouped _ _} <-
+                    Reviewer.planting shards [Tests] [r 1 :| [], r 2 :| []] Work.empty
+                ]
+                    `shouldBe` [seams, seams]
+
+        it "regroups on seams, after the slots planted before" $
             let shards = (api, []) :| [(seams, [api])]
                 held =
                     planting
@@ -232,6 +246,39 @@ spec = describe "State.Run.Work.Reviewer" $ do
                 cover 5 "past every cap" (and past)
                 cover 5 "past some cap only" (or past && not (and past))
                 past === sortOn Down past
+
+    describe "duties"
+        $ it
+            "law: at code and sensitive the Regressions steps run once wherever a regressions reviewer or a group is, by the lowest group without one; the one running them asks for the red-first test without a tests reviewer"
+            . hedgehog
+        $ do
+            fuel <- forAll Gen.enumBounded
+            tier <- forAll genTier
+            facts <- forAll genFacts
+            count <- forAll (Gen.integral (Range.linear 0 5))
+            firstGroup <- forAll (Gen.integral (Range.linear 1 5))
+            live <-
+                forAll
+                    ( Gen.shuffle
+                        ( [ whole (laneOf lane)
+                          | lane <- toList (lockedReviewers fuel tier facts (GroupCount count))
+                          ]
+                            <> [Slot (GroupId n) WholeDiff | n <- take (fromIntegral count) [firstGroup ..]]
+                        )
+                    )
+            let carrying duty = [slot | slot <- live, duty `elem` Reviewer.duties tier live slot]
+                onLane lane = [slot | slot <- live, slot.reviewer == LaneId lane]
+                running = onLane RegressionsLane <> carrying RegressionsSteps
+                atCode = do
+                    length running
+                        === (if null (onLane RegressionsLane) && count == 0 then 0 else 1)
+                    map (.reviewer) (carrying RegressionsSteps)
+                        === [GroupId firstGroup | null (onLane RegressionsLane), count > 0]
+                    carrying RedFirstTest === (if null (onLane TestsLane) then running else [])
+            case tier of
+                DocsOnly _ _ -> (carrying RegressionsSteps, carrying RedFirstTest) === ([], [])
+                Code _ -> atCode
+                Sensitive -> atCode
 
     describe "the slots the await waits on" $ do
         let alone = planting [Placed (Locked Tests) api []]
@@ -314,6 +361,20 @@ spec = describe "State.Run.Work.Reviewer" $ do
                 inFlight = length (Reviewer.sendable fuel work) + length (Work.busy Reviewer.kind work)
             cover 10 "past 24 slots" (count > 24)
             assert (inFlight <= max 24 (length sentTo))
+
+        it "law: a slot sent a worker is sendable no more while it runs" . hedgehog $ do
+            fuel <- forAll Gen.enumBounded
+            count <- forAll (Gen.integral (Range.constant 1 40))
+            let work = planted (groupsTo count)
+                listed = map placedSlot (Reviewer.sendable fuel work)
+                started =
+                    foldl
+                        (\now slot -> fromRight now (Work.sent Reviewer.kind fuel slot (Revision 1) now))
+                        work
+                        listed
+            assert (not (null listed))
+            assert
+                (all ((`notElem` listed) . placedSlot) (Reviewer.sendable fuel started))
 
         it "seeds only the lanes the plan lacks" $
             Reviewer.planting

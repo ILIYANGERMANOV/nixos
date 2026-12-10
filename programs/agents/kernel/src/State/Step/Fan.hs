@@ -23,6 +23,7 @@ module State.Step.Fan (
     reviewer,
     reviewLead,
     researcher,
+    skeptic,
     awaitedNamed,
 ) where
 
@@ -175,6 +176,12 @@ reviewLead = AgentRole "review-lead"
 -- | The role of each of a research loop's researchers ("State.Flow.Block").
 researcher :: AgentRole
 researcher = AgentRole "researcher"
+
+{- | The researcher a pre-mortem spawns first ("State.Flow.Block"'s
+'State.Flow.Block.risk'): of the researchers' family (@flows/steps.nix@).
+-}
+skeptic :: AgentRole
+skeptic = AgentRole "skeptic"
 
 -- | The work the 'State.Category.Flow.Await' state, named by its group, waits on: none for another group.
 awaitedNamed :: StateName -> Maybe Awaited

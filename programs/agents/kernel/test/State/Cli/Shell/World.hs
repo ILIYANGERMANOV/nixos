@@ -94,12 +94,14 @@ module State.Cli.Shell.World (
     sessionStart,
     sessionStartIn,
     asSession,
+    editedEvent,
     contextOf,
     denialOf,
     transcriptFile,
     handedBack,
     handedBackBy,
     spawnedWith,
+    bySpawner,
     spawned,
     spawnedAs,
     spawnedSlice,
@@ -147,7 +149,15 @@ module State.Cli.Shell.World (
 ) where
 
 import Control.Monad (void, (<=<), (>=>))
-import Data.Aeson (Value (..), decode, decodeStrictText, encode, object, (.=))
+import Data.Aeson (
+    Object,
+    Value (..),
+    decode,
+    decodeStrictText,
+    encode,
+    object,
+    (.=),
+ )
 import Data.Aeson.Key (fromText)
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Pair)
@@ -721,7 +731,7 @@ reviewerHandsBack world agent reviewer report = do
 -- | A researcher of this role and agent id spawned and handing back this report, each by its hook.
 researched :: IORef World -> Text -> Text -> Text -> IO ()
 researched world role agent report = do
-    _ <- succeeded =<< hook world "spawn" (spawnedAs role agent)
+    _ <- succeeded =<< harnessSpawn world (spawnedAs role agent)
     _ <- succeeded =<< hook world "bind" (spawnResultOf role agent)
     _ <- succeeded =<< hook world "handback" (handedBackBy role agent report)
     pure ()
@@ -1072,8 +1082,12 @@ replyField key said = case decodeStrictText (Text.concat said.out) of
 
 -- | A hook event as another session of the harness, by its id, sends it.
 asSession :: Text -> LBS.ByteString -> LBS.ByteString
-asSession session event = case decode event of
-    Just (Object fields) -> encode (Object (KeyMap.insert "session" (String session) fields))
+asSession session = editedEvent (KeyMap.insert "session" (String session))
+
+-- | A hook event with its top-level fields edited.
+editedEvent :: (Object -> Object) -> LBS.ByteString -> LBS.ByteString
+editedEvent edit event = case decode event of
+    Just (Object fields) -> encode (Object (edit fields))
     Just other -> error ("a test's hook event is no object: " <> show other)
     Nothing -> error "a test's hook event is no JSON"
 
@@ -1213,6 +1227,19 @@ spawnedWith role agent prompt =
         , "history" .= ([] :: [Text])
         , "usage" .= Null
         ]
+
+{- | The lead's spawn as its harness starts it: by the harness's spawner
+tool where it names one (@STATE_SPAWNER@), which starts every spawn of a
+strict run then, else by the lead's own call.
+-}
+harnessSpawn :: IORef World -> LBS.ByteString -> IO Ran
+harnessSpawn world event = do
+    named <- Map.member "STATE_SPAWNER" . (.env) <$> readIORef world
+    hook world "spawn" (if named then bySpawner event else event)
+
+-- | A spawn as the harness's spawner tool sends it: the event names the spawner its origin.
+bySpawner :: LBS.ByteString -> LBS.ByteString
+bySpawner = editedEvent (KeyMap.insert "origin" (String "spawner"))
 
 {- | The tool call that spawns this agent: its spawn and its result share it.
 Named by the agent, which the harness tells only in the result, so a test

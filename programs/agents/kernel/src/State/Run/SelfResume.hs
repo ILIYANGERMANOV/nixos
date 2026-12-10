@@ -55,14 +55,20 @@ text costs to load ("State.Cli.Packet").
 newtype Tokens = Tokens {tokenCount :: Natural}
     deriving stock (Eq, Ord, Show)
 
--- | Why a spawn is denied: the lead drains, or ten leads of child runs are at work.
-data SpawnRefusal = Draining | AtCap
+{- | Why a spawn is denied: the lead drains, ten leads of child runs are at
+work, or, in a run whose spawner starts its spawns
+('State.Run.Strictness.SpawnerSpawns'), the lead's own spawn call made it,
+or the ready list ("State.Protocol.Ready") holds no such spawn now.
+-}
+data SpawnRefusal = Draining | AtCap | SpawnerOnly | NotReady
     deriving stock (Eq, Show, Enum, Bounded)
 
 spawnRefusalText :: SpawnRefusal -> Text
 spawnRefusalText = \case
     Draining -> "draining"
     AtCap -> "at_cap"
+    SpawnerOnly -> "spawner_only"
+    NotReady -> "not_ready"
 
 {- | Why no successor may start: the run stopped or finished, an agent is
 still at work, or the run restarted as often as it may.

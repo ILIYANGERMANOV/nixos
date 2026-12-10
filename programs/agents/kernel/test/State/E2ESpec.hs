@@ -368,6 +368,59 @@ spec = describe "the state binary" $ do
                                ]
                            )
 
+        it "starts a review with the deadline and the spawner its harness names" $ \repo -> do
+            let harnessed =
+                    exporting
+                        "STATE_SPAWNER"
+                        "spawn_agents"
+                        (exporting "REVIEW_DEADLINE" "1796904000" repo)
+            _ <-
+                startedIn
+                    bin
+                    harnessed
+                    ["--notes", repo.notes, "--flow", "review", "--base", "main"]
+            started <-
+                succeeded
+                    =<< state
+                        bin
+                        repo
+                        [ "sql"
+                        , "SELECT data ->> '$.deadline', data ->> '$.interface' FROM events WHERE type = 'started'"
+                        ]
+            drop 1 started
+                `shouldBe` [ "2026-12-10T12:00:00.000Z\t[\"ask_user\",\"await\",\"notify\",\"hooks\",\"background\",\"spawner\"]"
+                           ]
+
+        it "starts a run with no deadline and no spawner when its harness names neither" $ \repo -> do
+            _ <-
+                startedIn bin repo ["--notes", repo.notes, "--flow", "review", "--base", "main"]
+            started <-
+                succeeded
+                    =<< state
+                        bin
+                        repo
+                        [ "sql"
+                        , "SELECT data ->> '$.deadline', data ->> '$.interface' FROM events WHERE type = 'started'"
+                        ]
+            drop 1 started
+                `shouldBe` ["\\N\t[\"ask_user\",\"await\",\"notify\",\"hooks\",\"background\"]"]
+
+        it "refuses init under a REVIEW_DEADLINE that is no time, and starts no run" $ \repo -> do
+            refused <-
+                state
+                    bin
+                    (exporting "REVIEW_DEADLINE" "tomorrow" repo)
+                    ["init", "--notes", repo.notes, "--flow", "review", "--base", "main"]
+            shown <- state bin repo ["show"]
+            (refused.code, refused.err, shown.code == 0)
+                `shouldBe` ( 2
+                           ,
+                               [ "state init: REVIEW_DEADLINE tomorrow - it is no whole number of seconds since the Unix epoch"
+                               , "fix: unset REVIEW_DEADLINE  # a run with no deadline; else export it as epoch seconds"
+                               ]
+                           , False
+                           )
+
         it "exits a clean review on to describe, and runs on to its end" $ \repo -> do
             transcript <- drive bin repo cleanPath
             transcript `shouldBe` cleanTranscript

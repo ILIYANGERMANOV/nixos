@@ -213,8 +213,7 @@ change is for, in two or three sentences of your own.
    keeps a small one, within your Files per shard row. Lanes times shards
    counts against your Reviewers per plan row: draw few, and fit them to
    it. With two or more, add shard `seams` for the files where they meet,
-   with no `--after`: it waits on every other shard, planned before or
-   after it.
+   with no `--after`: it starts with the first reviewers.
 
 The kernel seeds the locked reviewers from the tier and facts, house-rules
 always: never drop one.

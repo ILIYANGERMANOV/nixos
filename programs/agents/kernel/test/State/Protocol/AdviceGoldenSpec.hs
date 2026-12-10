@@ -51,7 +51,7 @@ import State.Review.Seed (
     Triviality (..),
  )
 import State.Review.Slot (wholeDiff)
-import State.Run.Ask (Kind (..), QId (..), Question (..))
+import State.Run.Ask (Kind (..), Op (Spawner), QId (..), Question (..))
 import State.Run.Event (
     AgentRole (..),
     Event (..),
@@ -157,7 +157,7 @@ spec = describe "the advice at every state" $ do
         $ [ (action, problem)
           | action <- arms
           , from <- [userLead, childLead]
-          , problem <- firstLineProblems from action (deliver from action)
+          , problem <- firstLineProblems from action (deliver Nothing from action)
           ]
             `shouldBe` []
     it
@@ -211,6 +211,7 @@ spec = describe "the advice at every state" $ do
                             Set.empty
                             (absolutePath "/work")
                             Nothing
+                            Nothing
                         )
                         :| [ fuelSet Balanced
                            , Overridden (StateName "review_plan") "the sources are gathered"
@@ -240,6 +241,7 @@ spec = describe "the advice at every state" $ do
                             (ByUser OwnPr)
                             Set.empty
                             (absolutePath "/work")
+                            Nothing
                             Nothing
                         )
                         :| [fuelSet fuel]
@@ -378,7 +380,7 @@ armLines steps action =
         ( ("== " <> name <> ", " <> lead <> " lead, " <> whoName who)
             : flowLines who
                 <> ["at: " <> stateNameText state | Just state <- [seedAt]]
-                <> (deliver from action : expectLines (toList (expected steps from action)))
+                <> (deliver Nothing from action : expectLines (toList (expected steps from action)))
         )
     | (lead, from) <- [("user", userLead), ("child", childLead)]
     ]
@@ -386,9 +388,9 @@ armLines steps action =
     (name, flow, seedAt) = armOf action
     who = Skill flow
 
--- | A user's lead, whose interface can do anything.
+-- | A user's lead, whose interface can do anything but hand its spawns to a spawner.
 userLead :: Start
-userLead = start {interface = Set.fromList [minBound .. maxBound]}
+userLead = start {interface = Set.delete Spawner (Set.fromList [minBound .. maxBound])}
 
 -- | One action per arm of 'deliver', 'Run' with one option and with several.
 arms :: [Action]
@@ -481,7 +483,7 @@ probeLines steps (name, notice, action) =
         "\n"
         ( ("== " <> name <> ", user lead, " <> whoName who)
             : flowLines who
-                <> ( Text.stripEnd notice <> " " <> deliver userLead action
+                <> ( Text.stripEnd notice <> " " <> deliver Nothing userLead action
                         : expectLines (toList (expected steps userLead action))
                    )
         )

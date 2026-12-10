@@ -115,6 +115,7 @@ spec = describe "State.Protocol.Advice" $ do
                 (advise steps (flowGraph (runFlowName state.start.flow)) facts state).action
         explainedAt state =
             explained
+                Nothing
                 state.start
                 (advise steps (flowGraph (runFlowName state.start.flow)) noFacts state)
 
@@ -208,15 +209,31 @@ spec = describe "State.Protocol.Advice" $ do
             "says the research pick spawns a researcher in the background where the interface can"
             $ last
                 ( explained
+                    Nothing
                     start {interface = Set.insert Background start.interface}
                     (advise steps g noFacts (runAt (knobs Balanced)))
                 )
                 `shouldBe` "  state record gather.research - on to gather/research, which spawns a researcher in the background"
 
         it
+            "says the research pick spawns a researcher by the spawner tool in a run whose spawner spawns"
+            $ last
+                ( explained
+                    (Just (SpawnerTool "spawn_agents"))
+                    start
+                        { flow = Reviews (ReviewsFrom (Branch "main"))
+                        , principal = ByUser OwnPr
+                        , interface = Set.fromList [Background, Spawner]
+                        }
+                    (advise steps g noFacts (runAt (knobs Balanced)))
+                )
+                `shouldBe` "  state record gather.research - on to gather/research, which spawns a researcher by spawn_agents"
+
+        it
             "advises a researcher's spawn at the research state, the hook recording it, as its SPAWN says"
             $ do
                 explained
+                    Nothing
                     child
                     (advise steps g noFacts (runAt (knobs Balanced <> [pickResearch])))
                     `shouldBe` [ "at gather/research: a step a researcher subagent runs"
@@ -225,7 +242,7 @@ spec = describe "State.Protocol.Advice" $ do
                                , "outcomes:"
                                , "  spawned - back to gather, the gather loop's next round"
                                ]
-                deliver child (Spawn (AgentRole "researcher") Nothing)
+                deliver Nothing child (Spawn (AgentRole "researcher") Nothing)
                     `shouldBe` "SPAWN researcher background: no"
 
         it
@@ -1252,14 +1269,16 @@ spec = describe "State.Protocol.Advice" $ do
                 from <- forAll genStart
                 action <- forAll genAction
                 let calls = expected steps from action
-                cover 10 "hands back" (handsBack (deliver from action))
+                cover 10 "hands back" (handsBack (deliver Nothing from action))
                 (all handingBack calls, any handingBack calls)
-                    === (handsBack (deliver from action), handsBack (deliver from action))
+                    === ( handsBack (deliver Nothing from action)
+                        , handsBack (deliver Nothing from action)
+                        )
 
         it "expects only calls of the kind deliver's line 1 names" . hedgehog $ do
             from <- forAll genStart
             action <- forAll genAction
-            let line = Text.words (deliver from action)
+            let line = Text.words (deliver Nothing from action)
             cover 5 "a spawn" (take 1 line == ["SPAWN"])
             cover 5 "a run" (take 1 line == ["RUN"])
             cover 5 "an ask" (take 1 line == ["ASK"])
@@ -1271,15 +1290,42 @@ spec = describe "State.Protocol.Advice" $ do
             map
                 ( \ops ->
                     deliver
+                        Nothing
                         start {interface = Set.fromList ops}
                         (Spawn (AgentRole "implementer") Nothing)
                 )
                 [[], [Background]]
                 `shouldBe` ["SPAWN implementer background: no", "SPAWN implementer background: yes"]
 
+        it
+            "names the spawner tool the harness names in a strict run that has one, and only there"
+            $ let review principal ops =
+                    start
+                        { flow = Reviews (ReviewsFrom (Branch "main"))
+                        , principal
+                        , interface = Set.fromList ops
+                        }
+               in [ deliver tool (review principal ops) (Spawn (AgentRole "researcher") Nothing)
+                  | (tool, principal, ops) <-
+                        [ (Just (SpawnerTool "spawn_agents"), ByUser OwnPr, [Background, Spawner])
+                        , (Nothing, ByUser OwnPr, [Spawner])
+                        , (Just (SpawnerTool "spawn_agents"), ByUser OwnPr, [Background])
+                        , (Just (SpawnerTool "spawn_agents"), ByCaller OwnPr, [Background, Spawner])
+                        ]
+                  ]
+                    `shouldBe` [ "SPAWN researcher by spawn_agents"
+                               , "SPAWN researcher by your spawner tool"
+                               , "SPAWN researcher background: yes"
+                               , "SPAWN researcher background: yes"
+                               ]
+
         it "names a basis in the triage line of a Security question only" $
             map
-                ( \kind -> deliver start (Triage (Question which.qid kind which.text) RulesOrForwards)
+                ( \kind ->
+                    deliver
+                        Nothing
+                        start
+                        (Triage (Question which.qid kind which.text) RulesOrForwards)
                 )
                 [Design, Security]
                 `shouldBe` [ "RUN state rule r7f2:1 --answer <answer> --why <why> --cost <cost> | state forward r7f2:1 - Design r7f2:1: which store?"
@@ -1287,20 +1333,21 @@ spec = describe "State.Protocol.Advice" $ do
                            ]
 
         it "asks the user a forwarded question, or hands it back to a parent run" $
-            map (`deliver` AwaitAnswer which) [start, child]
+            [deliver Nothing from (AwaitAnswer which) | from <- [start, child]]
                 `shouldBe` [ "ASK Design r7f2:1: which store? - " <> asText
                            , "HANDBACK NEEDS_DECISION Design r7f2:1: which store?"
                            ]
 
         it "names the task an engineer is spawned for" $
             deliver
+                Nothing
                 start {interface = Set.fromList [Background]}
                 (Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t1"))))
                 `shouldBe` "SPAWN engineer --task t1 background: yes"
 
         it "resumes a child, or waits on the children" $
             map
-                (deliver start {interface = Set.singleton Await})
+                (deliver Nothing start {interface = Set.singleton Await})
                 [ Resume (runId "c1") "with the answer to c1:1: postgres"
                 , AwaitChildren (TaskId "t1" :| [TaskId "t2"])
                 , AwaitMerge ((TaskId "t1", Just prUrl) :| [])
@@ -1313,13 +1360,14 @@ spec = describe "State.Protocol.Advice" $ do
         it
             "hands the merges it awaits up by their PRs where the interface cannot wait, a task with none by its id"
             $ deliver
+                Nothing
                 child
                 (AwaitMerge ((TaskId "t1", Just prUrl) :| [(TaskId "t2", Nothing)]))
                 `shouldBe` "HANDBACK AWAIT merge https://pr/1 t2"
 
         it
             "puts a child's stop to triage as a retry of its task while one is left, else as a question from the child"
-            $ [ deliver start (TriageStop (runId "c1") task (Stop Blocked "no access"))
+            $ [ deliver Nothing start (TriageStop (runId "c1") task (Stop Blocked "no access"))
               | task <- [Just (TaskId "t1"), Nothing]
               ]
                 `shouldBe` [ "RUN state retry t1 --why <why> | state retry t1 --reopen --why <why> | state ask --kind <kind> --from c1 <question> - triage: BLOCKED no access"
@@ -1327,7 +1375,7 @@ spec = describe "State.Protocol.Advice" $ do
                            ]
 
         it "waits on CI or a merge itself only where the interface can" $
-            [ deliver from (AwaitOn awaited)
+            [ deliver Nothing from (AwaitOn awaited)
             | awaited <- [CiOn (PrsKnown (prUrl :| [])), MergeOf "u"]
             , from <- [start {interface = Set.singleton Await}, start]
             ]
@@ -1339,12 +1387,13 @@ spec = describe "State.Protocol.Advice" $ do
 
         it "names one CI wait per PR it waits on" $
             deliver
+                Nothing
                 start {interface = Set.singleton Await}
                 (AwaitOn (CiOn (PrsKnown (prUrl :| [Url "https://pr/2"]))))
                 `shouldBe` "AWAIT ci https://pr/1 https://pr/2 - run `pr-ci-wait https://pr/1`, `pr-ci-wait https://pr/2` as background shell tasks, one each; each last line names its PR's outcome"
 
         it "names no CI wait command while the PR is unknown" $
-            [ deliver from (AwaitOn (CiOn PrUnknown))
+            [ deliver Nothing from (AwaitOn (CiOn PrUnknown))
             | from <- [start {interface = Set.singleton Await}, start]
             ]
                 `shouldBe` [ "AWAIT ci the PR - wait for CI as your instructions say, then record its result"
@@ -1368,7 +1417,7 @@ spec = describe "State.Protocol.Advice" $ do
                         []
                         ""
                         False
-            [ deliverMore from (beside first)
+            [ deliverMore Nothing from (beside first)
               | (from, first) <-
                     [ (start, AwaitAnswer which)
                     , (child, AwaitAnswer which)
@@ -1387,11 +1436,15 @@ spec = describe "State.Protocol.Advice" $ do
                 map (`deliverPrompt` ready) [start {interface = Set.singleton Notify}, child]
                     `shouldBe` [ready.prompt <> " Then notify.", ready.prompt]
         it "ends as DONE for the user, READY for a parent run" $
-            map (`deliver` Done (OutputEnd (Just (Url "https://pr/1")))) [start, child]
+            [ deliver Nothing from (Done (OutputEnd (Just (Url "https://pr/1"))))
+            | from <- [start, child]
+            ]
                 `shouldBe` ["DONE https://pr/1", "HANDBACK READY https://pr/1"]
 
         it "stops for the user, or hands the stop back to a parent run" $
-            map (`deliver` Stopped (Stop OutOfRounds "review")) [start, child]
+            [ deliver Nothing from (Stopped (Stop OutOfRounds "review"))
+            | from <- [start, child]
+            ]
                 `shouldBe` [ "STOP rounds review - the run is over: say why in one line"
                            , "HANDBACK BLOCKED out of rounds: review"
                            ]
@@ -1429,6 +1482,7 @@ spec = describe "State.Protocol.Advice" $ do
                 `shouldBe` [finished, finished, finished {action = Spawn (AgentRole "fixer") Nothing}]
         it "awaits the worker by its role and the event that spawned it" $
             deliver
+                Nothing
                 child
                 (AwaitWorker (Worker (AgentRole "fixer") (AgentRole "fixer") 7 OnNoNode))
                 `shouldBe` "AWAIT worker fixer (spawned at event 7) - end your turn; its hand-back wakes you"

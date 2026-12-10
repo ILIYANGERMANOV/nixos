@@ -12,10 +12,10 @@ completed it, it is then settled. Failed once it took its cap of workers in
 all, none running and none completed: it settles as dropped ('unsettled').
 
 The kernel's rule plants the locked reviewers, one per lane on each shard,
-and the lead's requirement groups one reviewer each, on the last shard. A
-locked reviewer is never dropped. A regroup drops the live group reviewers
-and plants one per new group, numbered past every group the plan ever had,
-so no id comes back.
+and the lead's requirement groups one reviewer each, on seams or the only
+shard. A locked reviewer is never dropped. A regroup drops the live group
+reviewers and plants one per new group, numbered past every group the plan
+ever had, so no id comes back.
 -}
 module State.Run.Work.Reviewer (
     ReviewerWork,
@@ -29,6 +29,8 @@ module State.Run.Work.Reviewer (
     dropped,
     planting,
     liveSlots,
+    Duty (..),
+    duties,
     briefPrefix,
     briefSlot,
     sent,
@@ -48,9 +50,10 @@ module State.Run.Work.Reviewer (
 
 import Data.Bifunctor (first)
 import Data.Either (fromRight)
-import Data.Foldable (toList)
-import Data.List (genericLength)
+import Data.Foldable (find, toList)
+import Data.List (genericLength, sortOn)
 import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (isNothing)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -60,6 +63,7 @@ import State.Category.Flow (AgentRole)
 import State.Category.Fuel (Fuel, PerFuel (..), atFuel)
 import State.Requirement.Id (RequirementId)
 import State.Review.Reviewer (
+    Lane (..),
     LockedReviewer,
     Reviewer (..),
     ReviewerId (..),
@@ -69,6 +73,7 @@ import State.Review.Reviewer (
     originText,
     reviewerId,
  )
+import State.Review.Seed (Tier (..))
 import State.Review.Slot (
     Placed (..),
     ShardRef,
@@ -77,6 +82,7 @@ import State.Review.Slot (
     placedSlot,
     slotText,
  )
+import State.Review.Slot qualified as Slot
 import State.Run.Event (
     ChildTask (..),
     Event (ReviewerDropped, ReviewerPlanted),
@@ -86,6 +92,7 @@ import State.Run.Event (
     Told,
     toldWord,
  )
+import State.Run.Id (seamsShard)
 import State.Run.Work (
     AsSpan (..),
     Closed (..),
@@ -198,10 +205,10 @@ dropped slot work = case slot.reviewer of
 {- | The events that plant a review's plan, its shards in dependency order
 each with those it waits on ("State.Review.Log.shardOrder"): each live
 group reviewer dropped, then on each shard in order a reviewer for each
-locked lane it lacks there, and, on each shard no other waits on, one per
-group, numbered past every group the plan ever had, so no id comes back.
-Each slot waits on every slot of its shard's @after@ shards. The locked
-slots planted stay.
+locked lane it lacks there, and, on 'seamsShard', else on the only shard,
+one per group, numbered past every group the plan ever had, so no id comes
+back. Each slot waits on every slot of its shard's @after@ shards. The
+locked slots planted stay.
 -}
 planting ::
     NonEmpty (ShardRef, [ShardRef]) ->
@@ -224,9 +231,13 @@ planting shards locked groups work =
         , Slot (LaneId (laneOf reviewer)) shard `notElem` kept
         ]
             <> [ Grouped n group
-               | shard `notElem` concatMap snd shards
+               | shard == groupsOn
                , (n, group) <- zip [next ..] groups
                ]
+    -- A plan of two or more shards holds seams ("State.Review.Log.planHolds").
+    groupsOn = case find (== Slot.Planned seamsShard) (fmap fst shards) of
+        Just seams -> seams
+        Nothing -> fst (NonEmpty.head shards)
     slotsOn shard =
         [slot | slot <- kept, slot.shard == shard]
             <> map (\reviewer -> Slot (reviewerId reviewer) shard) (newOn shard)
@@ -238,6 +249,35 @@ planting shards locked groups work =
 -- | The plan's slots no drop took, in its order, done ones too.
 liveSlots :: ReviewerWork -> [Slot]
 liveSlots = map placedSlot . Work.nodesOf kind
+
+{- | A duty a reviewer carries for a lane the seed rule
+("State.Review.Seed.lockedReviewers") left out of a code or sensitive
+review: the Regressions steps, or asking for a test red before each bug fix.
+-}
+data Duty = RegressionsSteps | RedFirstTest
+    deriving stock (Eq, Show)
+
+{- | The duties this slot's reviewer carries, by the plan's live slots, at
+code and sensitive alone. With no regressions reviewer, the lowest live
+group's reviewer runs the Regressions steps: a regroup numbers groups anew.
+With no tests reviewer, whoever runs those steps asks for the red-first
+test.
+-}
+duties :: Tier -> [Slot] -> Slot -> [Duty]
+duties tier live slot = case tier of
+    DocsOnly _ _ -> []
+    Code _ -> carried
+    Sensitive -> carried
+  where
+    carried =
+        [RegressionsSteps | slot `elem` firstGroup, not (onPlan RegressionsLane)]
+            <> [RedFirstTest | slot `elem` stepsRunners, not (onPlan TestsLane)]
+    stepsRunners = case onLane RegressionsLane of
+        [] -> firstGroup
+        lanes -> lanes
+    firstGroup = take 1 (sortOn (.reviewer) [s | s@Slot {reviewer = GroupId _} <- live])
+    onPlan = not . null . onLane
+    onLane lane = [s | s <- live, s.reviewer == LaneId lane]
 
 -- | The line in a reviewer's brief, @Reviewer: <slot>@, names the slot it works.
 briefPrefix :: Text

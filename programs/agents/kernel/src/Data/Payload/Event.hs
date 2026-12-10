@@ -419,6 +419,7 @@ eventData = \case
             <> "notes_dir" .= start.notes
             <> "worktree" .= absPathText start.worktree
             <> repoData start.repo
+            <> foldMap (("deadline" .=) . Field.encode Field.time) start.deadline
             <> reviewsData start.flow
             <> pair "principal" (principalEncoding start.principal)
             <> "interface" .= map opText (Set.toList start.interface)
@@ -569,7 +570,8 @@ eventData = \case
             <> "origin" .= sourceOriginText origin
             <> case source of
                 Log.DiffIndex diff ->
-                    foldMap (("head_sha" .=) . Field.encode Field.sha) diff.headSha
+                    foldMap (\(Branch base) -> "base" .= base) diff.base
+                        <> foldMap (("head_sha" .=) . Field.encode Field.sha) diff.headSha
                         <> foldMap (("posted" .=) . Review.roundNumber) diff.lastPosted
                         <> pair "files" (list diffFileEncoding diff.files)
                 Log.Body _ body -> "body" .= body
@@ -803,8 +805,9 @@ eventOf kind obj = case kind of
             <*> ( obj .: "source" >>= named "source" (parseByName sourceKindText) >>= \case
                     DiffIndexKind ->
                         Log.DiffIndex
-                            <$> ( Log.Diff
-                                    <$> (obj .:? "head_sha" >>= traverse (named "head sha" (Field.decode Field.sha)))
+                            <$> ( Log.Diff . fmap Branch
+                                    <$> obj .:? "base"
+                                    <*> (obj .:? "head_sha" >>= traverse (named "head sha" (Field.decode Field.sha)))
                                     <*> (obj .:? "posted" >>= traverse roundOf)
                                     <*> (obj .: "files" >>= traverse diffFileOf)
                                 )
@@ -1556,6 +1559,7 @@ startOf obj = do
             )
         <*> (obj .: "worktree" >>= pathOf)
         <*> repoOf obj
+        <*> (obj .:? "deadline" >>= traverse (named "time" (Field.decode Field.time)))
 
 {- | What a review run reviews: its PR's url, or the base its diff is from.
 Flat keys beside @flow@ admit exactly the valid runs, so the wire needs no
@@ -1827,3 +1831,4 @@ opText = \case
     Notify -> "notify"
     Hooks -> "hooks"
     Background -> "background"
+    Spawner -> "spawner"

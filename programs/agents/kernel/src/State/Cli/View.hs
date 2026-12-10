@@ -72,6 +72,7 @@ import State.Protocol.Advice (
     missedShown,
     missedStepHook,
     nothingRead,
+    requirementsPath,
     taskLine,
  )
 import State.Protocol.Handback qualified as Handback
@@ -81,8 +82,10 @@ import State.Protocol.Hook (
     hookName,
     opensChild,
  )
+import State.Review.Log qualified as Log
 import State.Review.Packet (packet)
-import State.Review.Reviewer (originText)
+import State.Review.Reviewer (ReviewerId (..), originText)
+import State.Review.Seed (Tiered (..))
 import State.Review.Slot (Placed (..), Slot (..), slotText)
 import State.Role (leads, ledBy, runnerRole)
 import State.Run.Ask (
@@ -174,6 +177,7 @@ import State.Step.Artifact (
     baseText,
     epicNameText,
     nonBlankText,
+    shaText,
     shellPathText,
     slugChar,
  )
@@ -520,8 +524,10 @@ sliceBrief steps g state agent slice =
     version = Slice.liveVersion state.slices slice
 
 {- | A reviewer's brief for a reviewer of the plan: the @Reviewer:@ line its
-spawn and hand-back hooks read, what it reviews, its slot's packet, then the
-step's where the run is. Refused for a reviewer the plan lacks.
+spawn and hand-back hooks read, what it reviews, where it reads the diff,
+a group's requirements file, the duties it carries for lanes the plan left
+out ('Reviewer.duties'), its slot's packet, then the step's where the run is.
+Whole without the lead's prompt. Refused for a reviewer the plan lacks.
 -}
 reviewerBrief ::
     Steps ->
@@ -539,13 +545,40 @@ reviewerBrief steps g state agent slot = do
         Bifunctor.first (NoNode . Fold.ReviewRefused) (packet state.review slot)
     pure
         ( Text.unlines
-            [ Reviewer.briefPrefix <> " " <> slotText slot
-            , "Reviews: " <> originText found.reviewer
-            , ""
-            ]
+            ( [ Reviewer.briefPrefix <> " " <> slotText slot
+              , "Reviews: " <> originText found.reviewer
+              ]
+                <> diffLine (Log.diffOf state.review)
+                <> requirementsLine slot.reviewer
+                <> map
+                    dutyLine
+                    (foldMap (\tiered -> Reviewer.duties tiered.tier live slot) state.tiered)
+                <> [""]
+            )
             <> packed
             <> fold (stepBrief steps g state agent)
         )
+  where
+    live = Reviewer.liveSlots state.reviewers
+    diffLine = \case
+        Just Log.Diff {base = Just base, headSha = Just head'} ->
+            [ "The review directory `$D`: line 1 of what `ctx diff "
+                <> branchText base
+                <> " "
+                <> shaText head'
+                <> "` prints."
+            ]
+        _ -> []
+    requirementsLine = \case
+        GroupId _ ->
+            [ "The requirements file: " <> Text.pack (requirementsPath state.start.notes)
+            ]
+        LaneId _ -> []
+    dutyLine = \case
+        Reviewer.RegressionsSteps ->
+            "No regressions reviewer runs: also follow the Regressions steps in your instructions, those findings under `regressions`."
+        Reviewer.RedFirstTest ->
+            "No tests reviewer runs: also ask whether each bug fix comes with a test that was red before it."
 
 {- | A brief for a child that takes no task, to fill in: the fields a task
 would give it, the request in the user's words, the plan it carries out and

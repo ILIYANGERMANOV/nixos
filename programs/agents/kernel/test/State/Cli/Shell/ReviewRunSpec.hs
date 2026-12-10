@@ -4,16 +4,19 @@ tier to the locked reviewers it seeds.
 -}
 module State.Cli.Shell.ReviewRunSpec (spec) where
 
-import Control.Monad ((<=<))
+import Control.Monad (void, (<=<))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
+import Data.Aeson.Types (parseMaybe, withObject, (.:))
 import Data.ByteString qualified as BS
+import Data.ByteString.Lazy qualified as LBS
 import Data.Entity.Event (EventRow (..))
-import Data.Foldable (for_)
+import Data.Foldable (for_, toList)
 import Data.IORef (IORef, modifyIORef')
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Text.Encoding (encodeUtf8)
+import Data.Text.Encoding (decodeUtf8, encodeUtf8)
 import Effects.Ctx (CtxDiff (..))
 import State.Cli.Shell.World
 import State.Review.Finding (
@@ -575,41 +578,27 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 listed
                     `shouldBe` [ "reviewer house-rules@ui (locked): planned"
                                , "reviewer blockers@ui (locked, standard): planned"
-                               , "reviewer house-rules@api (locked): planned"
-                               , "reviewer blockers@api (locked, standard): planned"
                                , "reviewer house-rules@seams (locked): planned"
                                , "reviewer blockers@seams (locked, standard): planned"
                                , "reviewer G1@seams (group of R1 R2): planned"
+                               , "reviewer house-rules@api (locked): planned"
+                               , "reviewer blockers@api (locked, standard): planned"
                                ]
 
-        it "advises the seams slots only once every other shard's slot is done" $ \world -> do
+        it "advises the seams slots with the first reviewers" $ \world -> do
             atShards world
             _ <- succeeded =<< planShards world
             first <- spawnsAdvised world
-            handsBackReady world "a1" "house-rules@api"
-            handsBackReady world "a2" "blockers@api"
-            between <- spawnsAdvised world
-            handsBackReady world "a3" "house-rules@ui"
-            handsBackReady world "a4" "blockers@ui"
-            after <- spawnsAdvised world
 
-            (first, between, after)
-                `shouldBe` (
-                               [ "SPAWN house-rules-reviewer --reviewer house-rules@ui background: no"
-                               , "SPAWN blockers-reviewer --reviewer blockers@ui background: no"
-                               , "SPAWN house-rules-reviewer --reviewer house-rules@api background: no"
-                               , "SPAWN blockers-reviewer --reviewer blockers@api background: no"
-                               ]
-                           ,
-                               [ "SPAWN house-rules-reviewer --reviewer house-rules@ui background: no"
-                               , "SPAWN blockers-reviewer --reviewer blockers@ui background: no"
-                               ]
-                           ,
-                               [ "SPAWN house-rules-reviewer --reviewer house-rules@seams background: no"
-                               , "SPAWN blockers-reviewer --reviewer blockers@seams background: no"
-                               , "SPAWN requirement-reviewer --reviewer G1@seams background: no"
-                               ]
-                           )
+            first
+                `shouldBe` [ "SPAWN house-rules-reviewer --reviewer house-rules@ui background: no"
+                           , "SPAWN blockers-reviewer --reviewer blockers@ui background: no"
+                           , "SPAWN house-rules-reviewer --reviewer house-rules@seams background: no"
+                           , "SPAWN blockers-reviewer --reviewer blockers@seams background: no"
+                           , "SPAWN requirement-reviewer --reviewer G1@seams background: no"
+                           , "SPAWN house-rules-reviewer --reviewer house-rules@api background: no"
+                           , "SPAWN blockers-reviewer --reviewer blockers@api background: no"
+                           ]
 
         it "refuses a plan leaving a file of the diff in no shard, naming it" $ \world -> do
             atShards world
@@ -638,24 +627,10 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 (refused.code, refused.err)
                     `shouldBe` ( 2
                                ,
-                                   [ "state record: review_plan.done - a plan of two or more shards holds shard seams, which waits on every other one, and it has none beside: api, ui, wire"
-                                   , "fix: state shard add seams --title \"<title>\" --why \"<why>\" --assign 'src/Api.hs'  # an --assign per file where the shards meet, this one a path the plan assigns; it waits on every other shard with no --after"
+                                   [ "state record: review_plan.done - a plan of two or more shards holds shard seams for the files where they meet, and it has none beside: api, ui, wire"
+                                   , "fix: state shard add seams --title \"<title>\" --why \"<why>\" --assign 'src/Api.hs'  # an --assign per file where the shards meet, this one a path the plan assigns; it starts with the first reviewers, with no --after"
                                    ]
                                )
-
-        it "waits seams on a shard planned after it, with no --after" $ \world -> do
-            atShards world
-            _ <- succeeded =<< state world ["shard", "drop", "ui"]
-            _ <- succeeded =<< addShard world "ui" ["src/Ui.hs"] []
-            _ <- succeeded =<< planShards world
-            first <- spawnsAdvised world
-
-            first
-                `shouldBe` [ "SPAWN house-rules-reviewer --reviewer house-rules@ui background: no"
-                           , "SPAWN blockers-reviewer --reviewer blockers@ui background: no"
-                           , "SPAWN house-rules-reviewer --reviewer house-rules@api background: no"
-                           , "SPAWN blockers-reviewer --reviewer blockers@api background: no"
-                           ]
 
         it
             "refuses a shard covering more files of the diff than a shard holds, its fix splitting it"
@@ -687,14 +662,14 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     `shouldBe` [
                                    ( 2
                                    ,
-                                       [ "state shard: seams - it waits on every other shard already, so it names no --after"
+                                       [ "state shard: seams - it starts with the first reviewers, so it names no --after"
                                        , "fix: state shard add seams --title 'the seams' --why 'it changes' --assign 'src/Wire.hs'  # without --after"
                                        ]
                                    )
                                ,
                                    ( 2
                                    ,
-                                       [ "state shard: wire - shard seams waits on every other shard, so none waits on it"
+                                       [ "state shard: wire - shard seams reviews alongside every shard, so none waits on it"
                                        , "fix: state shard add wire --title 'the wire' --why 'it changes' --assign 'src/Wire.hs' --after api  # without seams in --after"
                                        ]
                                    )
@@ -761,16 +736,20 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     <$> (succeeded =<< state world ["brief", "reviewer", "--reviewer", reviewer])
 
         it
-            "prints a reviewer's id line, what it reviews, its packet, then review_group's task"
+            "prints a group's id line, what it reviews, its diff, requirements file and the duties of lanes the plan lacks, its packet, then review_group's task"
             $ \world -> do
                 grouped world
 
                 brief <- succeeded =<< state world ["brief", "reviewer", "--reviewer", "G1"]
 
-                (take 15 brief, filter ("## " `Text.isPrefixOf`) brief)
+                (take 19 brief, filter ("## " `Text.isPrefixOf`) brief)
                     `shouldBe` (
                                    [ "Reviewer: G1"
                                    , "Reviews: group of R1 R2"
+                                   , "The review directory `$D`: line 1 of what `ctx diff aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0123456789abcdef0123456789abcdef01234567` prints."
+                                   , "The requirements file: /notes/requirements.md"
+                                   , "No regressions reviewer runs: also follow the Regressions steps in your instructions, those findings under `regressions`."
+                                   , "No tests reviewer runs: also ask whether each bug fix comes with a test that was red before it."
                                    , ""
                                    , "## Gathered sources"
                                    , ""
@@ -788,6 +767,21 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                , -- The researcher's and skeptic's hand-backs, each under its role, in their sources.
                                  ["## Gathered sources", "## researcher", "## skeptic", "## review_group"]
                                )
+
+        it
+            "prints a lane's brief with its diff, no requirements file and no duty the first group carries"
+            $ \world -> do
+                grouped world
+
+                brief <-
+                    succeeded =<< state world ["brief", "reviewer", "--reviewer", "blockers"]
+
+                take 4 brief
+                    `shouldBe` [ "Reviewer: blockers"
+                               , "Reviews: locked, standard"
+                               , "The review directory `$D`: line 1 of what `ctx diff aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0123456789abcdef0123456789abcdef01234567` prints."
+                               , ""
+                               ]
 
         it "refuses a reviewer the plan lacks" $ \world -> do
             grouped world
@@ -1236,6 +1230,95 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
 
                 optionsOf advised
                     `shouldBe` ["    state record context.enough - on to context/researchers", stopAdvised]
+
+    describe "state next --json, the ready list" $ do
+        it
+            "lists the spawns state next's SPAWN lines name, at each step that spawns, as pinned"
+            $ \_ -> do
+                printouts <- traverse readyScene readyScenes
+                pinned <- decodeUtf8 <$> BS.readFile "test/golden/ready/review.txt"
+
+                Text.unlines printouts `shouldBe` pinned
+
+        it "briefs each reviewer as state brief does" $ \world -> do
+            spawnerHarness world
+            grouped world
+            listed <- readyList world
+            briefs <-
+                traverse
+                    (\(role, slot, _) -> briefPrinted world ["brief", role, "--reviewer", slot])
+                    (readySpawns listed)
+
+            length briefs `shouldBe` length groupedReviewers
+            [brief | (_, _, brief) <- readySpawns listed] `shouldBe` briefs
+
+    describe "a spawner run's spawn hook" $ do
+        it
+            "denies the lead's own spawn, one whose input claims the spawner too, logging each refusal"
+            $ \world -> do
+                spawnerHarness world
+                grouped world
+                planned <- loggedEvents world
+                own <- hook world "spawn" houseRules
+                claimed <-
+                    hook
+                        world
+                        "spawn"
+                        (inputClaimingSpawner (spawnedWith "house-rules-reviewer" "a1" houseRulesBrief))
+                events <- drop (length planned) <$> loggedEvents world
+
+                map (fmap ("spawner tool alone" `Text.isInfixOf`) . denialOf) [own, claimed]
+                    `shouldBe` [Just True, Just True]
+                (counted "spawn_refused" events, counted "span_started" events)
+                    `shouldBe` (2, 0)
+
+        it
+            "starts a listed reviewer by the spawner, and denies a second start of its slot"
+            $ \world -> do
+                spawnerHarness world
+                grouped world
+                planned <- loggedEvents world
+                started <- hook world "spawn" (bySpawner houseRules)
+                again <-
+                    hook
+                        world
+                        "spawn"
+                        (bySpawner (spawnedWith "house-rules-reviewer" "a9" houseRulesBrief))
+                events <- drop (length planned) <$> loggedEvents world
+
+                (denialOf started, fmap ("ready list" `Text.isInfixOf`) (denialOf again))
+                    `shouldBe` (Nothing, Just True)
+                (counted "span_started" events, counted "spawn_refused" events)
+                    `shouldBe` (1, 1)
+
+        it "admits again a spawn whose hook fires twice" $ \world -> do
+            spawnerHarness world
+            grouped world
+            planned <- loggedEvents world
+            fired <-
+                traverse (const (hook world "spawn" (bySpawner houseRules))) [1 :: Int, 2]
+
+            map denialOf fired `shouldBe` [Nothing, Nothing]
+            counted "span_started" . drop (length planned) <$> loggedEvents world
+                `shouldReturn` 1
+
+        it "denies the spawner a role its ready list does not name" $ \world -> do
+            spawnerHarness world
+            grouped world
+            refused <- hook world "spawn" (bySpawner (spawnedAs "researcher" "a5"))
+
+            fmap ("ready list" `Text.isInfixOf`) (denialOf refused) `shouldBe` Just True
+
+        it
+            "never denies the lead's spawn in a strict run its harness names no spawner for"
+            $ \world -> do
+                grouped world
+                planned <- loggedEvents world
+                spawned' <- hook world "spawn" houseRules
+
+                denialOf spawned' `shouldBe` Nothing
+                counted "span_started" . drop (length planned) <$> loggedEvents world
+                    `shouldReturn` 1
 
     describe "a strict run's lost hand-back" $ do
         it "is never released by a FAILED pipe when a drain holds a reviewer's spawn" $ \world -> do
@@ -1709,6 +1792,141 @@ refusedPlanOf world switches line = do
 
     (refused.code, take 1 refused.err) `shouldBe` (2, [line])
     filter (== "reviewer_planted") events `shouldBe` []
+
+{- | Each step of a review that spawns, reached in a fresh world: titled,
+with how the run gets there.
+-}
+readyScenes :: [(Text, IORef World -> IO ())]
+readyScenes =
+    [
+        ( "at the context loop's research, in a run whose harness names a spawner and a deadline"
+        , \world -> do
+            spawnerHarness world
+            gatherAt world [] "balanced"
+            tookOutcome world "context.research"
+        )
+    ,
+        ( "at it again, its first researcher back with no facts: each spawn now a respawn"
+        , \world -> do
+            spawnerHarness world
+            gatherAt world [] "balanced"
+            researchedIn world "context" "researcher" "researcher-1" "READY\n\n"
+            tookOutcome world "context.research"
+        )
+    ,
+        ( "at the risk loop's research: SPAWN names the step's runner, the list its skeptic, first and alone"
+        , \world -> do
+            spawnerHarness world
+            gatherAt world [] "balanced"
+            researchedIn world "context" "researcher" "researcher-1" "READY\nThe code.\n"
+            for_
+                ["context.enough", "context/notes.done", "risk.research"]
+                (tookOutcome world)
+        )
+    ,
+        ( "at review_agents, in a run whose harness names a spawner and a deadline"
+        , \world -> spawnerHarness world >> grouped world
+        )
+    , ("at review_agents, in a run whose harness names neither", grouped)
+    ]
+
+{- | A scene's title, then @state next@'s SPAWN lines there and its ready
+list: the list's fields, then each spawn, its brief cut to its first line.
+-}
+readyScene :: (Text, IORef World -> IO ()) -> IO Text
+readyScene (title, reach) = do
+    world <- newWorld
+    reach world
+    spawns <- spawnsAdvised world
+    listed <- readyList world
+    pure
+        ( Text.unlines
+            ( ("## " <> title)
+                : "$ state next"
+                : spawns
+                    <> ("$ state next --json" : readyLines listed)
+            )
+        )
+  where
+    readyLines = \case
+        Aeson.Object top ->
+            jsonLine (Aeson.Object (KeyMap.delete "spawns" top))
+                : case KeyMap.lookup "spawns" top of
+                    Just (Aeson.Array spawns) -> map (("  " <>) . jsonLine . cut) (toList spawns)
+                    _ -> []
+        other -> [jsonLine other]
+    cut = \case
+        Aeson.Object spawn ->
+            Aeson.Object
+                (KeyMap.mapWithKey (\key -> if key == "brief" then firstLine else id) spawn)
+        other -> other
+    firstLine = \case
+        Aeson.String text -> Aeson.String (Text.takeWhile (/= '\n') text <> " ...")
+        other -> other
+    jsonLine = decodeUtf8 . LBS.toStrict . Aeson.encode
+
+-- | The lead's spawn of the house-rules reviewer, by agent @a0@, briefed as 'houseRulesBrief'.
+houseRules :: LBS.ByteString
+houseRules = spawnedWith "house-rules-reviewer" "a0" houseRulesBrief
+
+houseRulesBrief :: Text
+houseRulesBrief = "Reviewer: house-rules\nReview it.\n"
+
+-- | A spawn whose input claims the spawner's origin, the event itself naming none.
+inputClaimingSpawner :: LBS.ByteString -> LBS.ByteString
+inputClaimingSpawner = editedEvent claim
+  where
+    claim fields = case KeyMap.lookup "input" fields of
+        Just (Aeson.Object input) ->
+            KeyMap.insert
+                "input"
+                (Aeson.Object (KeyMap.insert "origin" (Aeson.String "spawner") input))
+                fields
+        _ -> error "a test's spawn event has no input object"
+
+-- | How many of the events are of this type.
+counted :: Text -> [Text] -> Int
+counted named = length . filter (== named)
+
+-- | A harness that names its spawner tool and a deadline four hours past the world's clock.
+spawnerHarness :: IORef World -> IO ()
+spawnerHarness world = do
+    exported world "STATE_SPAWNER" "spawn_agents"
+    exported world "REVIEW_DEADLINE" "1794542400"
+
+-- | @state record@ of this event, which succeeds.
+tookOutcome :: IORef World -> Text -> IO ()
+tookOutcome world event = void (succeeded =<< state world ["record", event])
+
+-- | The ready list @state next --json@ prints, once it succeeded.
+readyList :: IORef World -> IO Aeson.Value
+readyList world = do
+    ran <- state world ["next", "--json"]
+    _ <- succeeded ran
+    either fail pure (Aeson.eitherDecodeStrict ran.stdout)
+
+-- | Each spawn of a ready list on an assignment: its role, the assignment's id and its brief.
+readySpawns :: Aeson.Value -> [(Text, Text, Text)]
+readySpawns =
+    fromMaybe []
+        . parseMaybe
+            ( withObject "ready list" $ \top ->
+                top .: "spawns"
+                    >>= traverse
+                        ( withObject "spawn" $ \spawn ->
+                            (,,)
+                                <$> spawn .: "role"
+                                <*> (spawn .: "assignment" >>= withObject "assignment" (.: "id"))
+                                <*> spawn .: "brief"
+                        )
+            )
+
+-- | What this @state brief@ call prints, once it succeeded.
+briefPrinted :: IORef World -> [Text] -> IO Text
+briefPrinted world argv = do
+    ran <- state world argv
+    _ <- succeeded ran
+    pure (decodeUtf8 ran.stdout)
 
 -- | At @review_agents@: 'groupedReviewers' planted by a code tier, no worker sent.
 grouped :: IORef World -> IO ()

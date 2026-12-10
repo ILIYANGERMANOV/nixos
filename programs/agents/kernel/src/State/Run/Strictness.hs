@@ -9,13 +9,16 @@ commands that refuse a hatch and the lines that would offer one.
 module State.Run.Strictness (
     Strictness (..),
     strictness,
+    Spawning (..),
+    spawning,
     Hatch (..),
     outcomeHatch,
     byHand,
 ) where
 
+import Data.Set qualified as Set
 import State.Category.Step (OutcomeName, handedBackOutcome, spawnedOutcome)
-import State.Run.Ask (Principal (..))
+import State.Run.Ask (Op (Spawner), Principal (..))
 import State.Run.Event (Start (..))
 import State.Step.Artifact (RunFlow (..))
 
@@ -63,3 +66,17 @@ strictness start = case (start.flow, start.principal) of
     (Reviews _, ByRole {}) -> Lenient
     (Reviews _, ByCaller _) -> Lenient
     (Leads _, _) -> Lenient
+
+{- | Who starts a run's spawns: its lead, by the harness's own spawn tool,
+or, in a strict run whose harness gives it one ('Spawner'), the spawner,
+which starts exactly the spawns the kernel lists, so nothing the lead writes
+starts or briefs one.
+-}
+data Spawning = LeadSpawns | SpawnerSpawns
+    deriving stock (Eq, Show, Enum, Bounded)
+
+spawning :: Start -> Spawning
+spawning start = case (strictness start, Set.member Spawner start.interface) of
+    (Strict, True) -> SpawnerSpawns
+    (Strict, False) -> LeadSpawns
+    (Lenient, _) -> LeadSpawns

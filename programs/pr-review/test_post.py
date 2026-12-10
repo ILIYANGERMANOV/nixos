@@ -950,8 +950,15 @@ PR_URL = "https://github.com/o/r/pull/1"
 SHARDS = {"sa": "src/a.py", "sb": "src/b.py", "seams": "README.md"}
 # What review_plan.done plants for them: the code tier locks house-rules and
 # blockers, at balanced Fuel, on each shard; R1's group G1 reviews seams alone.
-SHARD_SLOTS = {"house-rules@sa", "blockers@sa", "house-rules@sb", "blockers@sb"}
-SEAMS_SLOTS = {"house-rules@seams", "blockers@seams", "G1@seams"}
+SLOTS = {
+    "house-rules@sa",
+    "blockers@sa",
+    "house-rules@sb",
+    "blockers@sb",
+    "house-rules@seams",
+    "blockers@seams",
+    "G1@seams",
+}
 # blockers@sa's one finding, by the id triage's `state next` lists it under.
 FINDING = "1.blockers.1"
 SPAWN = re.compile(r"^SPAWN (\S+) --reviewer (\S+) ", re.MULTILINE)
@@ -960,8 +967,9 @@ SPAWN = re.compile(r"^SPAWN (\S+) --reviewer (\S+) ", re.MULTILINE)
 @dataclass(frozen=True)
 class ReviewRun:
     env: dict[str, str]
-    # Each batch of reviewers `state next` told the lead to spawn, slot to role.
-    batches: list[dict[str, str]]
+    # The reviewers the first `state next` of review_group told the lead to
+    # spawn, slot to role.
+    batch: dict[str, str]
     # `state report review --json`, as the workflow writes it.
     report: Path
 
@@ -970,8 +978,8 @@ class ReviewRun:
 def review_run(
     github: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> ReviewRun:
-    """A finished review run of PR #1, with two file shards and seams after
-    them, one finding kept. The lead's loop is `state next`, then its record;
+    """A finished review run of PR #1, with two file shards and seams, one
+    finding kept. The lead's loop is `state next`, then its record;
     the hooks record each spawn and hand-back, in OpenCode's order."""
     repo = tmp_path / "repo"
     env = github | {
@@ -1022,12 +1030,9 @@ def review_run(
         add = ["shard", "add", shard, "--title", shard, "--why", shard]
         _ = state(*add, "--assign", path)
     step("review_plan.done", "code", "R1")
-    batches: list[dict[str, str]] = []
-    for _ in range(2):
-        spawns = cast("list[tuple[str, str]]", SPAWN.findall(state("next")))
-        batch = {slot: role for role, slot in spawns}
-        review(repo, batch)
-        batches.append(batch)
+    spawns = cast("list[tuple[str, str]]", SPAWN.findall(state("next")))
+    batch = {slot: role for role, slot in spawns}
+    review(repo, batch)
     step(
         "triage.done",
         "--decide",
@@ -1038,7 +1043,7 @@ def review_run(
     step("handback.done", "--assessment", "a changed its value")
     report = tmp_path / "review.json"
     _ = report.write_text(state("report", "review", "--pr", PR_URL, "--json"))
-    return ReviewRun(env, batches, report)
+    return ReviewRun(env, batch, report)
 
 
 def research(repo: Path, role: str) -> None:
@@ -1109,19 +1114,17 @@ def test_a_review_run_posts_its_kept_finding_on_the_prs_head(
 
 
 @needs_fake_gh
-def test_a_review_run_spawns_the_shards_reviewers_together_and_seams_after(
+def test_a_review_run_spawns_every_reviewer_together_seams_included(
     review_run: ReviewRun,
 ) -> None:
     spans = reviewer_spans(Path(review_run.env["XDG_STATE_HOME"]))
 
-    assert [set(batch) for batch in review_run.batches] == [SHARD_SLOTS, SEAMS_SLOTS]
-    assert set(spans) == SHARD_SLOTS | SEAMS_SLOTS
+    assert set(review_run.batch) == SLOTS
+    assert set(spans) == SLOTS
     ended = {slot: end for slot, (_, end) in spans.items() if end is not None}
     assert set(ended) == set(spans)
-    for a, b in combinations(sorted(SHARD_SLOTS), 2):
+    for a, b in combinations(sorted(SLOTS), 2):
         assert spans[a][0] < ended[b] and spans[b][0] < ended[a], (a, b)
-    last_shard_end = max(ended[slot] for slot in SHARD_SLOTS)
-    assert all(spans[slot][0] >= last_shard_end for slot in SEAMS_SLOTS)
 
 
 def reviewer_spans(

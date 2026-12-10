@@ -41,6 +41,7 @@ module State.Run.EventGen (
     genTasks,
     genTaskAt,
     genTaskId,
+    genAgentRole,
     genWorker,
     genTaskRef,
     genSliceId,
@@ -799,7 +800,8 @@ genSourceOf = \case
     Log.DiffIndexKind ->
         Log.DiffIndex
             <$> ( Log.Diff
-                    <$> Gen.maybe genSha
+                    <$> Gen.maybe (Branch <$> genText)
+                    <*> Gen.maybe genSha
                     <*> Gen.maybe Review.genRound
                     <*> Gen.list (Range.linear 0 3) genDiffFile
                 )
@@ -1031,6 +1033,7 @@ genStart =
         <*> genSet Gen.enumBounded
         <*> genAbsPath
         <*> Gen.maybe genRepo
+        <*> Gen.maybe genTime
 
 -- | Who starts a run: the user, a parent run of any link, or a caller.
 genPrincipal :: Gen Principal
@@ -1469,6 +1472,7 @@ start =
         (ByUser OwnPr)
         (Set.fromList [AskUser, Hooks])
         (absolutePath "/work")
+        Nothing
         Nothing
 
 started :: Event

@@ -98,7 +98,7 @@ stateCalls steps cwd command =
         Render _ _ -> False
         RenderFuel _ -> False
         Reviewers {} -> False
-        Next -> True
+        Next _ -> True
         HandbackOf {} -> True
         ConcernRaise _ -> True
         Move _ -> True

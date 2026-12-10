@@ -18,6 +18,9 @@ The envelope, one JSON object. Ids are OpenCode's session ids:
                `lead_role` on every event of the lead
     directory  OpenCode's instance directory
     before:    tool, args, callID      tool.execute.before's
+               origin                  "spawner" on an envelope the plugin's
+                                       spawner tool sends for a child it starts,
+                                       left out on the agent's own call
                history                 the session's earlier bash commands, oldest first
                model                   the {providerID, modelID} of the session's
                                        newest model call, null when none yet
@@ -119,6 +122,7 @@ from agent_hook import (
     hooks_for,
     parse_json,
     parse_manifest,
+    parse_origin,
     run_note_hook,
     run_verdict_hook,
 )
@@ -272,6 +276,7 @@ def parse_opencode(payload: Json, tools: ToolNames) -> Asked:
                 else (),
                 harness=HARNESS,
                 call=CallId(call),
+                origin=parse_origin(payload.get("origin")),
             )
             return with_model(
                 called,

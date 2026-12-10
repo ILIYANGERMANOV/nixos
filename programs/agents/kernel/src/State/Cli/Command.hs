@@ -8,6 +8,7 @@ and every failure in the shape the session analyzer (@programs/agents/analyze/an
 module State.Cli.Command (
     Command (..),
     noReviewedHead,
+    NextFormat (..),
     WakeStep (..),
     Until (seq),
     RunCommand (..),
@@ -359,7 +360,7 @@ data Command
       names none, and of the node its worker worked.
       -}
       HandbackOf AgentRole (Maybe RunId) (Maybe Worked)
-    | Next
+    | Next NextFormat
     | Render Block FlowName
     | -- | A role's Fuel rows: no flow's whole table, so each role pastes only its own.
       RenderFuel FuelRole
@@ -478,6 +479,12 @@ data Review
     = -- | Not seen yet: the command line that confirms it, this argv with @--reviewed@.
       Unreviewed Text
     | Reviewed
+    deriving stock (Eq, Show)
+
+{- | What @state next@ prints: its advice's lines, or its ready list
+("State.Protocol.Ready") for a spawner.
+-}
+data NextFormat = NextLines | ReadyList
     deriving stock (Eq, Show)
 
 -- | The plan's node a worker's hand-back ends: an implementer's slice, or a reviewer's reviewer.
@@ -821,7 +828,16 @@ commandInfo steps scope argv =
             , sub
                 "next"
                 "Print the next action, its facts and the step's task"
-                (pure (Right Next))
+                ( Right . Next
+                    <$> ( Optparse.flag'
+                            ReadyList
+                            ( Optparse.long "json"
+                                <> Optparse.help
+                                    "the ready list: the spawns to start now, as versioned JSON for a spawner"
+                            )
+                            <|> pure NextLines
+                        )
+                )
             , sub
                 "brief"
                 "Print a role's brief, a part of it, or this worker's"
@@ -2311,7 +2327,7 @@ hatchOf = \case
         RaiseFrom {} -> Nothing
     Init {} -> Nothing
     InitResume {} -> Nothing
-    Next -> Nothing
+    Next _ -> Nothing
     Render {} -> Nothing
     RenderFuel {} -> Nothing
     Help -> Nothing
@@ -3088,25 +3104,25 @@ explain g strict fuel at = \case
                 "review_plan.done"
                 ( "a plan of two or more shards holds shard "
                     <> shardIdText seamsShard
-                    <> ", which waits on every other one, and it has none beside: "
+                    <> " for the files where they meet, and it has none beside: "
                     <> shardIds (fmap (.id) others)
                 )
                 ( shardAddAs
                     (shardIdText seamsShard)
                     (NonEmpty.head (NonEmpty.head others).assigned :| [])
-                    `commented` "an --assign per file where the shards meet, this one a path the plan assigns; it waits on every other shard with no --after"
+                    `commented` "an --assign per file where the shards meet, this one a path the plan assigns; it starts with the first reviewers, with no --after"
                 )
         Log.SeamsAfter shard ->
             refused
                 (shardIdText shard.id)
-                "it waits on every other shard already, so it names no --after"
+                "it starts with the first reviewers, so it names no --after"
                 (shardAddOf shard {Log.after = []} `commented` "without --after")
         Log.AfterSeams shard ->
             refused
                 (shardIdText shard.id)
                 ( "shard "
                     <> shardIdText seamsShard
-                    <> " waits on every other shard, so none waits on it"
+                    <> " reviews alongside every shard, so none waits on it"
                 )
                 ( shardAddOf shard {Log.after = filter (/= seamsShard) shard.after}
                     `commented` ("without " <> shardIdText seamsShard <> " in --after")

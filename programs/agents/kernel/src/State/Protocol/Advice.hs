@@ -7,6 +7,7 @@ module State.Protocol.Advice (
     Facts (..),
     nothingRead,
     known,
+    requirementsPath,
     changedLinesOf,
     PullRequest (..),
     Readiness (..),
@@ -20,6 +21,8 @@ module State.Protocol.Advice (
     Awaited (..),
     Prs (..),
     Assignment (..),
+    assignmentKind,
+    assignmentId,
     End (..),
     explained,
     due,
@@ -31,7 +34,10 @@ module State.Protocol.Advice (
     unreadyDropped,
     drained,
     handedOn,
+    SpawnerTool (..),
     deliver,
+    AdvisedSpawn (..),
+    spawnsOf,
     copiedAsWritten,
     Expected (..),
     expected,
@@ -39,6 +45,7 @@ module State.Protocol.Advice (
     reopenRetry,
     deliverMore,
     handsBack,
+    handsBackOn,
     atWorkName,
     workerHandback,
     resumeFresh,
@@ -282,7 +289,12 @@ import State.Run.Fold (
     usedUp,
  )
 import State.Run.Id (seamsShard, shardIdText, sliceIdText)
-import State.Run.Strictness (Strictness (..), strictness)
+import State.Run.Strictness (
+    Spawning (..),
+    Strictness (..),
+    spawning,
+    strictness,
+ )
 import State.Run.Work (ChildRun (..), Work (..))
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer (ReviewerWork)
@@ -360,6 +372,7 @@ until the draft names them.
 known :: Facts -> RunState -> Slot -> Maybe Text
 known facts state = \case
     NotesSlot -> Just (Text.pack state.start.notes)
+    RequirementsSlot -> Just (Text.pack (requirementsPath state.start.notes))
     RunSlot -> Just (runIdText state.run)
     FuelSlot -> fuelName <$> state.fuel
     PrSlot -> urlText <$> prUrl facts state
@@ -390,6 +403,13 @@ known facts state = \case
     DropReasonSlot -> Nothing
   where
     draft = (.draft) <$> facts.pr <|> state.drafted
+
+{- | Where in a run's notes dir its requirements file lies: the review_plan
+step's task has the lead write @state requirements@ there, and a requirement
+group's reviewer reads it.
+-}
+requirementsPath :: FilePath -> FilePath
+requirementsPath notes = notes </> "requirements.md"
 
 -- | The advice with each slot the run knows filled ('known').
 filledIn :: (Text -> Text) -> Advice -> Advice
@@ -1796,7 +1816,7 @@ delivered line, so 'advise' stays principal-blind. Names the oldest worker.
 heldBy :: Start -> [Worker] -> Advice -> Advice
 heldBy start workers advice = case workers of
     worker : _
-        | handsBack (deliver start advice.action) ->
+        | handsBackOn start advice.action ->
             advice
                 { action = AwaitWorker worker
                 , more = []
@@ -2004,6 +2024,13 @@ drained end handing owing workers fans advice =
 outcomeWords :: OutcomeName -> Text
 outcomeWords (OutcomeName outcome) = Text.replace "_" " " outcome
 
+-- | What a spawn takes, as its flag names it: @task@, @slice@ or @reviewer@.
+assignmentKind :: Assignment -> Text
+assignmentKind = \case
+    ForTask _ -> "task"
+    ForSlice _ -> "slice"
+    ForReviewer _ -> "reviewer"
+
 -- | The id of the task, slice or reviewer a spawn takes.
 assignmentId :: Assignment -> Text
 assignmentId = \case
@@ -2054,17 +2081,31 @@ workerName worker = case worker.node of
     OnReviewer slot -> "for reviewer " <> slotText slot
     OnNoNode -> "(spawned at event " <> tshow worker.spawnedAt <> ")"
 
-{- | The advice as its first line, for this principal and interface: the only
-place either is read.
+{- | The tool a harness's spawner runs as, by the name @STATE_SPAWNER@ gives
+it: the kernel names no harness, so it prints the name it is told.
 -}
-deliver :: Start -> Action -> Text
-deliver start = \case
+newtype SpawnerTool = SpawnerTool Text
+    deriving stock (Eq, Show)
+
+-- | How a spawn the spawner starts runs: by its tool, by name where the harness gives it.
+bySpawner :: Maybe SpawnerTool -> Text
+bySpawner tool = " by " <> maybe "your spawner tool" (\(SpawnerTool name) -> name) tool
+
+{- | The advice as its first line, for this principal and interface: the only
+place either is read. A spawn the spawner starts ('SpawnerSpawns') names the
+spawner's tool, given when the harness names it, in place of how it runs.
+-}
+deliver :: Maybe SpawnerTool -> Start -> Action -> Text
+deliver tool start = \case
     Spawn (AgentRole role) task ->
         "SPAWN "
             <> role
             <> foldMap assignmentArg task
-            <> " background: "
-            <> if has Event.Background && inBackground task then "yes" else "no"
+            <> case spawning start of
+                LeadSpawns ->
+                    " background: "
+                        <> if has Event.Background && inBackground task then "yes" else "no"
+                SpawnerSpawns -> bySpawner tool
     Ask kind what -> "ASK " <> kindName kind <> " " <> what
     Triage question RulesOrForwards ->
         ruleLine question
@@ -2141,12 +2182,7 @@ deliver start = \case
   where
     above = upTo (Ask.deliver start.principal)
     has op = Set.member op start.interface
-    assignmentArg assignment = " --" <> assignmentFlag <> " " <> assignmentId assignment
-      where
-        assignmentFlag = case assignment of
-            ForTask _ -> "task"
-            ForSlice _ -> "slice"
-            ForReviewer _ -> "reviewer"
+    assignmentArg assignment = " --" <> assignmentKind assignment <> " " <> assignmentId assignment
     -- A run that cannot be woken hands the wait up to the run above (#360's AWAIT).
     awaiting awaited
         | has Event.Await =
@@ -2304,12 +2340,28 @@ reopenRetry :: TaskId -> Text
 reopenRetry task = "state retry " <> taskIdText task <> " --reopen --why " <> slotName WhySlot
 
 {- | The unindented lines after the advice's first: each other action it
-takes at once, none when the first hands the run back, which ends its turn.
+takes at once ('takenAtOnce').
 -}
-deliverMore :: Start -> Advice -> [Text]
-deliverMore start advice
-    | handsBack (deliver start advice.action) = []
-    | otherwise = map (deliver start) advice.more
+deliverMore :: Maybe SpawnerTool -> Start -> Advice -> [Text]
+deliverMore tool start = map (deliver tool start) . drop 1 . takenAtOnce start
+
+-- | A spawn the advice takes now: its role, and the task, slice or reviewer it takes, if any.
+data AdvisedSpawn = AdvisedSpawn {role :: AgentRole, assignment :: Maybe Assignment}
+    deriving stock (Eq, Show)
+
+{- | Each spawn the advice takes now, as 'deliver' prints its lines: the one
+list @state next@'s SPAWN lines and its ready list (@--json@) both show.
+-}
+spawnsOf :: Start -> Advice -> [AdvisedSpawn]
+spawnsOf start advice = [AdvisedSpawn role task | Spawn role task <- takenAtOnce start advice]
+
+{- | The advice's action, then each other it takes at once: none when the
+first hands the run back, which ends its turn.
+-}
+takenAtOnce :: Start -> Advice -> [Action]
+takenAtOnce start advice
+    | handsBackOn start advice.action = [advice.action]
+    | otherwise = advice.action : advice.more
 
 -- | The user's own line, or the hand-back carrying it to a parent run or the caller.
 upTo :: Above -> Text -> Text -> Text
@@ -2325,6 +2377,12 @@ byAbove above user handback = case above of
 -- | A delivered line that hands the run back to its parent.
 handsBack :: Text -> Bool
 handsBack = ("HANDBACK " `Text.isPrefixOf`)
+
+{- | Whether this principal's line for the action hands the run back
+('handsBack'): never a spawn, so the spawner's name never turns it.
+-}
+handsBackOn :: Start -> Action -> Bool
+handsBackOn start = handsBack . deliver Nothing start
 
 -- | What @state next@ prints for a step: an agent step's lead part, then the task.
 promptOf :: Row -> Text
@@ -2441,7 +2499,7 @@ atLine steps g state action more = case state.at of
                     <> " reviewers done"
                 )
                 :| [ "next: the await ends by itself once every reviewer is done"
-                   , "spawn every reviewer SPAWN names, each as the role it names, in the foreground, and wait for each: a background child dies when you hand back"
+                   , "spawn every reviewer SPAWN names as its line says, all in one message, and wait for each: a background child dies when you hand back"
                    , "each reviewer's brief holds, after the shared block, the line "
                         <> Reviewer.briefPrefix
                         <> " "
@@ -2615,7 +2673,7 @@ shardsLines =
     , "no shard reviews it whole; every picked lane reviews every shard; every changed file but a generated one is in a shard"
     , "two or more shards hold shard "
         <> shardIdText seamsShard
-        <> ", with no --after: it waits on every other; at most "
+        <> ", with no --after: it waits on no shard; at most "
         <> tshow Log.maxShardFiles
         <> " files of the diff a shard; "
         <> shardDropUsage
@@ -2685,8 +2743,8 @@ missedShown = \case
 if a hook missed ('missedShown'), then each option to take, or where the
 step's outcomes lead, one per line.
 -}
-explained :: Start -> Advice -> [Text]
-explained start advice =
+explained :: Maybe SpawnerTool -> Start -> Advice -> [Text]
+explained tool start advice =
     NonEmpty.toList advice.at
         <> missedShown (strictness start) advice.missed
         <> listed "options:" (runOptions advice.action)
@@ -2715,24 +2773,28 @@ explained start advice =
     listed _ [] = []
     listed heading options =
         heading
-            : [ "  " <> option.command <> " - " <> optionMeans start option | option <- options
+            : [ "  " <> option.command <> " - " <> optionMeans tool start option
+              | option <- options
               ]
 
 {- | What an option means for this interface: a spawn, of an agent or of a
-child run's lead, runs in the background only where the interface can, as
-'deliver' says of a @SPAWN@.
+child run's lead, runs in the background only where the interface can, or
+by the spawner where it starts the run's spawns, as 'deliver' says of a
+@SPAWN@.
 -}
-optionMeans :: Start -> Option -> Text
-optionMeans start option = case option.starts of
+optionMeans :: Maybe SpawnerTool -> Start -> Option -> Text
+optionMeans tool start option = case option.starts of
     SpawnsAgent -> option.means <> spawnMode
     BriefsChild -> option.means <> spawnMode
     StartsNothing -> option.means
     PipesHandback -> option.means
   where
-    spawnMode =
-        if Set.member Event.Background start.interface
-            then " in the background"
-            else " in the foreground"
+    spawnMode = case spawning start of
+        LeadSpawns ->
+            if Set.member Event.Background start.interface
+                then " in the background"
+                else " in the foreground"
+        SpawnerSpawns -> bySpawner tool
 
 -- | The options a 'Run' offers.
 runOptions :: Action -> [Option]
