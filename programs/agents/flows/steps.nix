@@ -249,7 +249,7 @@ let
       review_group = reviewStep {
         runner = "reviewer";
         prose = reviewerProse "reviewer";
-        lead = "Review: spawn the role each SPAWN line names, one per line, each in the foreground, its prompt as your role's review_group says. The await moves on by itself once each handed back. Each reviewer's task:";
+        lead = "Review: spawn the role each SPAWN line names, as its line says, all in one message, its prompt as your role's review_group says. The await moves on by itself once each handed back. Each reviewer's task:";
         task = "Review the diff for the lane or requirement group your prompt names, as your role and prompt say, and hand back as the bar's Return says: `READY`, then the Coverage, Findings and Requirements block.";
       };
       triage = reviewStep {

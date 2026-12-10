@@ -2487,7 +2487,7 @@ atLine steps g state action more = case state.at of
                     <> " reviewers done"
                 )
                 :| [ "next: the await ends by itself once every reviewer is done"
-                   , "spawn every reviewer SPAWN names, each as the role it names, in the foreground, and wait for each: a background child dies when you hand back"
+                   , "spawn every reviewer SPAWN names as its line says, all in one message, and wait for each: a background child dies when you hand back"
                    , "each reviewer's brief holds, after the shared block, the line "
                         <> Reviewer.briefPrefix
                         <> " "
