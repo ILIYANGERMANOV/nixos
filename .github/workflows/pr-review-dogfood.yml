@@ -26,10 +26,6 @@ on:
           - balanced
           - max
         default: max
-  # Temporary: GitHub only dispatches a workflow on the default branch or one
-  # that already ran, so this trigger registers the file while it is on the
-  # epic branch. Its job never runs on it. Remove it before epic -> main.
-  pull_request:
 
 permissions: {}
 
