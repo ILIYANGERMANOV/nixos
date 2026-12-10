@@ -1363,6 +1363,7 @@ spec = describe "State.Protocol.Advice" $ do
                         first
                         [Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t2")))]
                         ("" :| [])
+                        Nothing
                         []
                         []
                         ""
@@ -1402,6 +1403,7 @@ spec = describe "State.Protocol.Advice" $ do
                     (Done (OutputEnd (Just (Url "https://pr/1"))))
                     []
                     ("at the end: the flow is done" :| [])
+                    Nothing
                     [commandOption "state record x" ""]
                     ["fuel: balanced"]
                     ""

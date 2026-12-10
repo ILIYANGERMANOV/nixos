@@ -15,6 +15,7 @@ module State.Protocol.Record (
     recordGone,
     goneCommand,
     failedHandback,
+    failedPipe,
     failedCommand,
     commented,
     Option (..),
@@ -27,6 +28,7 @@ module State.Protocol.Record (
     spawnChildOption,
     capRecords,
     capFixes,
+    stopOption,
     reviewPlanDone,
     triageDone,
     sliceAddUsage,
@@ -81,7 +83,12 @@ import State.Category.Graph (
  )
 import State.Category.Meter (AtCap (..))
 import State.Category.Path (landing)
-import State.Category.Step (EventName, builtEvent, eventText, stateNameText)
+import State.Category.Step (
+    EventName (..),
+    builtEvent,
+    eventText,
+    stateNameText,
+ )
 import State.FlowName (FlowName (..))
 import State.Protocol.Handback (parseTouches, refusalText)
 import State.Requirement (RequirementId)
@@ -150,6 +157,7 @@ import State.Run.Gap qualified as Gap
 import State.Run.IJson (IJsonRefusal (..), ijsonCap, parseIJson)
 import State.Run.Id (EventRef (..), parseEventRef, parseSeq)
 import State.Run.Stopgap (StopgapAt (..), parseStopgapKey, stopgapKeyRule)
+import State.Run.Strictness (Strictness (..), byHand)
 import State.Step.Artifact (
     NonBlank,
     nonBlankText,
@@ -464,12 +472,27 @@ recordGone child =
 goneCommand :: Text -> Text
 goneCommand child = "state record gone " <> child <> " " <> slot WhySlot
 
+{- | The fix for a worker whose hand-back no hook recorded, as a run of this
+strictness gives it: a lenient run's is this line, a pipe into the worker's
+hand-back command ('failedPipe'). A strict run pipes nothing in
+("State.Run.Strictness"): the lead ends its turn, the stop hook closes the
+agent as one that ended with no hand-back, and @state next@ then spawns its
+retry. Every line that releases a lost hand-back goes through here, so a
+strict run never meets a pipe.
+-}
+failedHandback :: Strictness -> Text -> Text
+failedHandback = \case
+    Lenient -> id
+    Strict ->
+        const
+            "end your turn: the stop hook closes an agent that ended with no hand-back, then state next spawns its retry"
+
 {- | The fix that records a hook-tracked worker whose agent ended with no
 hand-back while no hook saw it end: this hand-back command, fed a FAILED
 line, its why the agent's to fill.
 -}
-failedHandback :: Text -> Text
-failedHandback handback =
+failedPipe :: Text -> Text
+failedPipe handback =
     failedCommand handback
         `commented` "if its agent ended with no hand-back and state next still counts it"
 
@@ -523,28 +546,37 @@ the ways out of its loop, then as its 'AtCap' says - nothing more, a stop,
 or an @extend@ (with the step's own outcomes when no way leaves).
 -}
 capRecords :: OpenGraph -> Place -> AtCap -> [Option]
-capRecords = capOptions recordCommand slotName
+capRecords = capOptions (const True) recordCommand slotName
 
--- | 'capRecords' as fix lines run them ('recordFix'), each slot quoted.
-capFixes :: OpenGraph -> Place -> AtCap -> [Text]
-capFixes g place = map (.command) . capOptions recordFix slot g place
+-- | 'capRecords' as fix lines run them ('recordFix'), each slot quoted, a strict run's hatches left out.
+capFixes :: Strictness -> OpenGraph -> Place -> AtCap -> [Text]
+capFixes strict g place =
+    map (.command) . capOptions (byHand strict . (.outcome)) recordFix slot g place
 
 -- | 'capRecords', each event's line and each slot rendered so.
 capOptions ::
-    (EventName -> Text) -> (Slot -> Text) -> OpenGraph -> Place -> AtCap -> [Option]
-capOptions render word g place atCap = case atCap of
+    (EventName -> Bool) ->
+    (EventName -> Text) ->
+    (Slot -> Text) ->
+    OpenGraph ->
+    Place ->
+    AtCap ->
+    [Option]
+capOptions named render word g place atCap = case atCap of
     Refuse -> exits
-    Stop ->
-        exits
-            <> [ commandOption
-                    ("state stop rounds " <> word WhySlot)
-                    "stops the run: the budget is used up"
-               ]
+    Stop -> exits <> [stopOption word]
     Extend -> extendWith word : if null exits then outs else exits
   where
-    exits = [way event edge | (event, edge) <- leaving g place]
-    outs = [way event edge | (event, edge) <- outOf place g.edges]
+    exits = [way event edge | (event, edge) <- leaving g place, named event]
+    outs = [way event edge | (event, edge) <- outOf place g.edges, named event]
     way event edge = commandOption (render event) (goes g edge)
+
+-- | The stop of a run whose budget is used up, its slot rendered so.
+stopOption :: (Slot -> Text) -> Option
+stopOption word =
+    commandOption
+        ("state stop rounds " <> word WhySlot)
+        "stops the run: the budget is used up"
 
 -- | The event that records a review's tier and requirement groups.
 reviewPlanDone :: EventName
@@ -742,6 +774,7 @@ recordables =
            , atHead ReReview ReReviewRows
            , reviewPlan
            , triage
+           , nothing TriageRegroup
            , outcome
                 (builtEvent HandBack HandBackDone)
                 ""

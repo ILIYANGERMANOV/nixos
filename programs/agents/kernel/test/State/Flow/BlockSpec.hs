@@ -38,7 +38,7 @@ spec = Hspec.describe "State.Flow.Block" $ do
             [ ("agree", graph agree)
             , ("gather", graph gather)
             , ("derisk", graph derisk)
-            , ("risk", graph (risk "risk" End))
+            , ("risk", graph (risk "risk" Stop End))
             , ("reviewGather", graph reviewGather)
             , ("propose", graph propose)
             , ("build", graph build)

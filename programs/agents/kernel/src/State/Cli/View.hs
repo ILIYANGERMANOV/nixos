@@ -69,6 +69,7 @@ import State.FlowName (FlowName (..), fixedFuel, namedFlowText)
 import State.Protocol.Advice (
     Expected (RunsState),
     factLines,
+    missedShown,
     missedStepHook,
     nothingRead,
     taskLine,
@@ -159,6 +160,7 @@ import State.Run.Job qualified as Job
 import State.Run.Observation (observationLine)
 import State.Run.SelfResume (selfResumeLine)
 import State.Run.Stall (Stall (..), Subject (..))
+import State.Run.Strictness (Strictness, strictness)
 import State.Run.Work (Breakdown (..), ChildRun (child), Work (..), asWork)
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
@@ -250,7 +252,7 @@ showRun steps g state kept =
                 | e <- kept
                 , SelfResumed step <- [e.event]
                 ]
-            <> section "hooks:" (hookLines steps g)
+            <> section "hooks:" (hookLines steps g (strictness state.start))
   where
     linkLine = \case
         InFan (Tasked task) -> ["task: " <> taskIdText task]
@@ -261,7 +263,7 @@ showRun steps g state kept =
 reviewerLines :: RunState -> [Text]
 reviewerLines state =
     map
-        (Reviewer.reviewerLine state.reviewers)
+        (Reviewer.reviewerLine (Fold.fuelOf state) state.reviewers)
         (Work.nodesOf Reviewer.kind state.reviewers)
 
 {- | A gap by its seq, typed, with where it was met, who saw it, its
@@ -330,14 +332,15 @@ answerLine answered =
 by hand: the spawn and the hand-back of each step a subagent runs as a child
 of a choice, the only steps whose spawn a hook sees ('opensChild'), at each
 place this flow takes it, named in its scopes. A hook is best effort: the
-last line names the commands that record a missed line by hand.
+last line names the commands that record a missed line by hand, but in a
+strict run, which records by hook alone ('missedShown').
 -}
-hookLines :: Steps -> OpenGraph -> [Text]
-hookLines steps g = case hooked of
+hookLines :: Steps -> OpenGraph -> Strictness -> [Text]
+hookLines steps g strict = case hooked of
     [] -> []
     _ ->
         hooked
-            <> [missedStepHook id]
+            <> missedShown strict (Just (missedStepHook id))
   where
     hooked =
         [ line

@@ -41,6 +41,7 @@ import State.Cli.Shell.World (
     nextIn,
     oneSliceTranscript,
     ownWorktreeNamed,
+    plantedReviewers,
     ready,
     reviewed,
     reviewerRole,
@@ -3288,7 +3289,7 @@ spec = describe "the state binary" $ do
                 $ \repo -> do
                     _ <-
                         startedIn bin repo ["--notes", repo.notes, "--flow", "review", "--base", "main"]
-                    done <- reviewedIn bin repo [] 0 []
+                    done <- strictlyReviewed bin repo
                     take 1 done `shouldBe` ["DONE findings: none"]
                     doesDirectoryExist repo.work `shouldReturn` True
 
@@ -5819,7 +5820,7 @@ reviewedIn bin lead groups kept judgement = do
         , ["record", "review_plan.done", "code"] <> groups
         ]
     tasks <- run ["tasks"]
-    let reviewers = plantedReviewers tasks
+    let reviewers = map Text.unpack (plantedReviewers tasks)
     mapM_ (\reviewer -> run ["reviewer", "spawned", reviewer]) reviewers
     mapM_
         ( \reviewer ->
@@ -5841,11 +5842,43 @@ reviewedIn bin lead groups kept judgement = do
         , ["record", "handback.done"]
         ]
     run ["next"]
-  where
-    -- The ids of @state tasks@' @reviewer <id> (...): planned@ lines.
-    plantedReviewers = concatMap $ \line -> case Text.words line of
-        "reviewer" : reviewer : _ -> [Text.unpack reviewer]
-        _ -> []
+
+{- | A review run the user started here, past its start, moved by legal
+moves alone, as a strict run must be: at Low, its gather ended by its
+records, on a code tier with no requirement group, each reviewer it plants
+spawned and handed back clean by its hooks, triaged, then @handback.done@;
+what its @state next@ then prints.
+-}
+strictlyReviewed :: FilePath -> Repo -> IO [Text]
+strictlyReviewed bin repo = do
+    hookBin <- getEnv "STATE_HOOK_BIN"
+    let run = succeeded <=< state bin repo
+        hooked name = succeeded <=< hook hookBin repo name
+    mapM_ run [["record", "fuel.set", "low"], ["next"]]
+    -- Each loop's researcher hands back READY with facts, by its hooks: a strict review plans on research.
+    for_ [("context", "researcher"), ("risk", "skeptic")] $ \(loop, role) -> do
+        let agent = "a-" <> role
+        _ <- run ["record", loop <> ".research"]
+        _ <- hooked "spawn" (spawnedWith repo role agent "Research it.\n")
+        _ <- hooked "bind" (spawnResult repo Null role agent)
+        _ <-
+            hooked "handback" (reportedBy repo (worker agent role) "READY\nThe facts.\n")
+        mapM_ run [["record", loop <> ".enough"], ["record", loop <> "/notes.done"]]
+    _ <- run ["record", "review_plan.done", "code"]
+    tasks <- run ["tasks"]
+    for_ (plantedReviewers tasks) $ \reviewer -> do
+        let role = reviewerRole reviewer
+            agent = "a-" <> reviewer
+        _ <-
+            hooked
+                "spawn"
+                (spawnedWith repo role agent ("Reviewer: " <> reviewer <> "\nReview it.\n"))
+        _ <- hooked "bind" (spawnResult repo Null role agent)
+        hooked
+            "handback"
+            (reportedBy repo (worker agent role) (childHandback 0 tasks reviewer))
+    mapM_ run [["record", "triage.done"], ["record", "handback.done"]]
+    run ["next"]
 
 unstated :: Text -> Text
 unstated line = fromMaybe line (Text.stripPrefix "state: " line)

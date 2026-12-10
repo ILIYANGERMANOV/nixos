@@ -19,6 +19,8 @@ module State.Run.Work.Slice (
     SliceWork,
     Merged (..),
     kind,
+    retries,
+    successors,
     sliceText,
     added,
     changed,
@@ -68,6 +70,7 @@ import State.Run.Work (
     Kind (..),
     Life (..),
     Releases (..),
+    Respawns (..),
     Revision (..),
     Settling (..),
     SpanRefusal (SpanGraph),
@@ -85,7 +88,8 @@ newtype Merged = Merged Sha
     deriving stock (Eq, Show)
 
 {- | An implementer per slice, as a span. Its caps by Fuel: live slices per
-plan, retries of a version and successors of a version.
+plan, retries of a version and successors of a version ('retries',
+'successors').
 -}
 kind :: Kind AsSpan SliceId Slice Merged
 kind =
@@ -94,7 +98,7 @@ kind =
         , worker = Fan.implementer
         , runsAs =
             AsSpan
-                { successors = PerFuel {low = 3, balanced = 6, max = 20}
+                { respawns = PerVersion {retries, successors}
                 , perPlan = PerFuel {low = 8, balanced = 20, max = Work.perPlanAtMax}
                 , inFlight = Unbounded
                 }
@@ -109,8 +113,15 @@ kind =
         , enables = \(Merged _) -> True
         , releases = OnDone
         , seed = []
-        , retries = PerFuel {low = 1, balanced = 2, max = 5}
         }
+
+-- | A slice version's retries by Fuel: its workers sent after one failed or was stopped.
+retries :: PerFuel Natural
+retries = PerFuel {low = 1, balanced = 2, max = 5}
+
+-- | A slice version's successors by Fuel: its workers sent after one handed it over unfinished.
+successors :: PerFuel Natural
+successors = PerFuel {low = 3, balanced = 6, max = 20}
 
 -- | A slice as the lead reads it: @slice S1@.
 sliceText :: SliceId -> Text
@@ -267,7 +278,7 @@ data Sending
     deriving stock (Eq, Show)
 
 -- | Which cap of the live version is spent, and its size at the run's Fuel.
-data Spent = RetriesOut Natural | SuccessorsOut Natural
+data Spent = RetriesOut Natural | SuccessorsOut Natural | AttemptsOut Natural
     deriving stock (Eq, Show)
 
 -- | The how-manyth retry or successor this one is, of the cap at the run's Fuel.
@@ -288,19 +299,21 @@ standing fuel work slice =
             | briefed == live -> RunsLive
             | otherwise -> RunsStale
         (Nothing, _, Nothing, Just deps) -> Waits deps
-        (Nothing, Just RetriesSpent, Nothing, Nothing) -> Spent (RetriesOut retries)
-        (Nothing, Just SuccessorsSpent, Nothing, Nothing) -> Spent (SuccessorsOut successors)
+        (Nothing, Just RetriesSpent, Nothing, Nothing) -> Spent (RetriesOut retryCap)
+        (Nothing, Just SuccessorsSpent, Nothing, Nothing) -> Spent (SuccessorsOut successorCap)
+        -- A slice's workers are capped per version: it never spends a cap in all.
+        (Nothing, Just (AttemptsSpent most), Nothing, Nothing) -> Spent (AttemptsOut most)
         (Nothing, Nothing, Nothing, Nothing) -> Sendable sending
   where
     live = Work.versionOf work slice.id
     attempts = Work.attemptsOf work slice.id
-    retries = atFuel fuel kind.retries
-    successors = atFuel fuel kind.runsAs.successors
+    retryCap = atFuel fuel retries
+    successorCap = atFuel fuel successors
     sending = case (reverse (Work.endingsAt work slice.id live), attempts) of
         (ending : _, _)
             | Work.retried ending ->
-                Retry (Count (Work.retriesAt work slice.id live) retries)
+                Retry (Count (Work.retriesAt work slice.id live) retryCap)
             | otherwise ->
-                Successor (Count (Work.successorsAt work slice.id live) successors)
+                Successor (Count (Work.successorsAt work slice.id live) successorCap)
         ([], []) -> Fresh
         ([], _ : _) -> Rebriefed

@@ -132,6 +132,7 @@ library
     State.Run.SelfResume
     State.Run.Stall
     State.Run.Stopgap
+    State.Run.Strictness
     State.Run.Tier
     State.Run.Trigger
     State.Run.Wake

@@ -32,7 +32,10 @@ Pick the rung by asking, in order:
   but no skill assumes a hook fired. Prose names the fallback, `state record
   <step>.spawned` or `state handback <role>`. A hook blocks only when it
   provably fires (PreToolUse, SessionStart, Stop); a missed best-effort hook
-  never blocks an agent or strands a run.
+  never blocks an agent or strands a run. One carve-out: a review run a user
+  starts is strict and closes override, void, hand spawns and piped
+  hand-backs. There a missed hook costs a respawn, never a pipe. Child
+  reviews keep every fallback (ADR 0026).
 - Is it judgment, taste or a fallback sentence, or would a program limit the
   agent or force a chain of commands (ADR 0013)? Prose.
 

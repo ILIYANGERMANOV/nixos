@@ -33,6 +33,11 @@ module State.Cli.Shell.World (
     childRun,
     childReview,
     reviewerRole,
+    spawnReviewer,
+    spawnReviewerAs,
+    reviewerHandsBack,
+    researched,
+    researchedLoops,
     childJudged,
     plantedReviewers,
     cleanHandback,
@@ -57,6 +62,10 @@ module State.Cli.Shell.World (
     headOf,
     draftPr,
     prOn,
+    onGitHub,
+    prDiff,
+    prReplyWith,
+    prHead,
     editLog,
     editLogIn,
     appendUnread,
@@ -67,6 +76,7 @@ module State.Cli.Shell.World (
     unknownType,
     newerStart,
     logRows,
+    logRowsIn,
     fileBytes,
     prUrl,
     notes,
@@ -183,7 +193,7 @@ import Doubles.Random (runRandomFixed)
 import Effectful (Eff, runPureEff)
 import Effectful.Error.Static (runErrorNoCallStack)
 import Effectful.State.Static.Local (runState)
-import Effects.Ctx (CtxDiff)
+import Effects.Ctx (CtxDiff (..))
 import Effects.Store.Connection (OpenRefusal)
 import Numeric.Natural (Natural)
 import State.Category.Flow (roleText)
@@ -192,7 +202,7 @@ import State.Cli.Shell qualified as Shell
 import State.Protocol.Advice (PrView (..), PullRequest (..), Readiness (..))
 import State.Protocol.Record (Slot, fillWith)
 import State.Protocol.SlotFill (filler)
-import State.Review.Gather (GraphQl)
+import State.Review.Gather (DiffFolder (..), GraphQl, gatherQuery)
 import State.Review.Log qualified as Log
 import State.Review.Slot qualified as Review
 import State.Run.Codec (eventType)
@@ -214,6 +224,7 @@ import State.Run.Event (
  )
 import State.Run.RunGen (breakdownArgs, plainTask)
 import State.Run.Work.Reviewer qualified as Reviewer
+import State.Step.Artifact (PrAddress (..), parseRepo)
 import System.Environment (getEnv)
 import System.Exit (ExitCode (..))
 import System.FilePath (splitDirectories, (</>))
@@ -677,6 +688,57 @@ childHandback kept tasks reviewer =
                  in before <> map (Text.dropEnd 2) (take 1 closing)
         _ -> []
 
+-- | The lead spawns reviewer @agent@ on this reviewer, its spawner's hook binding it.
+spawnReviewer :: IORef World -> Text -> Text -> IO ()
+spawnReviewer world agent reviewer = spawnReviewerAs world (reviewerRole reviewer) agent reviewer
+
+-- | 'spawnReviewer' of an agent of this role.
+spawnReviewerAs :: IORef World -> Text -> Text -> Text -> IO ()
+spawnReviewerAs world role agent reviewer = do
+    _ <-
+        succeeded
+            =<< hook
+                world
+                "spawn"
+                (spawnedWith role agent ("Reviewer: " <> reviewer <> "\nReview it.\n"))
+    _ <- succeeded =<< hook world "bind" (spawnResultOf role agent)
+    pure ()
+
+-- | 'spawnReviewer', then the agent hands back this report, its hook recording it.
+reviewerHandsBack :: IORef World -> Text -> Text -> Text -> IO ()
+reviewerHandsBack world agent reviewer report = do
+    spawnReviewer world agent reviewer
+    _ <-
+        succeeded
+            =<< hook world "handback" (handedBackBy (reviewerRole reviewer) agent report)
+    pure ()
+
+-- | A researcher of this role and agent id spawned and handing back this report, each by its hook.
+researched :: IORef World -> Text -> Text -> Text -> IO ()
+researched world role agent report = do
+    _ <- succeeded =<< hook world "spawn" (spawnedAs role agent)
+    _ <- succeeded =<< hook world "bind" (spawnResultOf role agent)
+    _ <- succeeded =<< hook world "handback" (handedBackBy role agent report)
+    pure ()
+
+{- | A review's research loops, context then risk, each walked as a strict
+run plans on: its research, one researcher 'researched' with READY and
+facts, its enough and its notes.done. The output of each of those two last
+records, in order.
+-}
+researchedLoops :: IORef World -> IO [[Text]]
+researchedLoops world =
+    concat
+        <$> traverse
+            ( \(loop, role, agent) -> do
+                _ <- succeeded =<< state world ["record", loop <> ".research"]
+                researched world role agent "READY\nThe facts.\n"
+                traverse
+                    (succeeded <=< state world . ("record" :))
+                    [[loop <> ".enough"], [loop <> "/notes.done"]]
+            )
+            [("context", "researcher", "researcher-1"), ("risk", "skeptic", "skeptic-1")]
+
 -- | The role a reviewer of this slot runs as, as its SPAWN names it.
 reviewerRole :: Text -> Text
 reviewerRole slot =
@@ -807,6 +869,58 @@ draftPr = prOn "main"
 -- | What @gh pr view@ prints for the branch's PR into this base.
 prOn :: Text -> Readiness -> PrView
 prOn base = printedPr . PullRequest (DraftPr (Url prUrl) (Branch base) (Branch "feat"))
+
+-- | GitHub holding the PR at 'prUrl', origin both its commits, and ctx their diff, 'prDiff'.
+onGitHub :: World -> World
+onGitHub w =
+    w
+        { graphql = [(gatherQuery (PrAddress repo 1), prReplyWith [])]
+        , origin = Just "https://github.com/o/r"
+        , originShas = [prBase]
+        , originPulls = [(1, prHead)]
+        , ctxDiffs = [((Branch hexBase, prHead), prDiff)]
+        }
+  where
+    repo = fromMaybe (error "a repo") (parseRepo "o/r")
+
+-- | ctx's folder for a diff of no file, under one rule file, with no earlier commit.
+prDiff :: CtxDiff
+prDiff = CtxDiff (DiffFolder "" "" "" "") "CLAUDE.md\n" ""
+
+-- | GitHub's Gather reply for the PR at 'prUrl': its body and refs, these reviews, no issue or thread.
+prReplyWith :: [Value] -> Value
+prReplyWith reviews =
+    object
+        [ "data"
+            .= object
+                [ "repository"
+                    .= object
+                        [ "pullRequest"
+                            .= object
+                                [ "body" .= ("Fixes the parser." :: Text)
+                                , "baseRefOid" .= hexBase
+                                , "headRefOid" .= hexHead
+                                , "comments" .= none
+                                , "closingIssuesReferences" .= none
+                                , "reviews" .= object ["totalCount" .= length reviews, "nodes" .= reviews]
+                                , "reviewThreads" .= none
+                                ]
+                        ]
+                ]
+        ]
+  where
+    none = object ["totalCount" .= (0 :: Int), "nodes" .= ([] :: [Value])]
+
+hexBase, hexHead :: Text
+hexBase = Text.replicate 40 "a"
+hexHead = "0123456789abcdef0123456789abcdef01234567"
+
+prBase :: Sha
+prBase = Sha hexBase
+
+-- | The PR's head commit.
+prHead :: Sha
+prHead = Sha hexHead
 
 -- | Edit the log of the worktree's notes' run by hand, row by row, as a store's rows are.
 editLog :: IORef World -> ([EventRow] -> [EventRow]) -> IO ()

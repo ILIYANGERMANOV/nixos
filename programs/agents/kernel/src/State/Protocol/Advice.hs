@@ -27,6 +27,8 @@ module State.Protocol.Advice (
     advise,
     waitedOn,
     heldBy,
+    researchStopped,
+    unreadyDropped,
     drained,
     handedOn,
     deliver,
@@ -47,6 +49,7 @@ module State.Protocol.Advice (
     childBudget,
     pickInto,
     missedStepHook,
+    missedShown,
 ) where
 
 import Control.Applicative ((<|>))
@@ -79,6 +82,7 @@ import State.Category.Effect (KnownOps)
 import State.Category.Effect qualified as Op
 import State.Category.Flow (
     FanEvent (Leaves),
+    Name,
     enoughOutcome,
     fanEvent,
     nameText,
@@ -109,6 +113,7 @@ import State.Category.Meter (
     owedBy,
     someMeterName,
  )
+import State.Category.Meter qualified as Meter
 import State.Category.Step (
     EventName (..),
     OutcomeName (..),
@@ -144,6 +149,7 @@ import State.Protocol.Record (
     concernRaiseCommand,
     extendOption,
     failedCommand,
+    failedHandback,
     fillWith,
     goes,
     goneCommand,
@@ -154,6 +160,7 @@ import State.Protocol.Record (
     sliceAddUsage,
     slotName,
     spawnChildOption,
+    stopOption,
  )
 import State.Protocol.Relay (childLeadRoom)
 import State.Protocol.Relay qualified as Relay
@@ -264,6 +271,8 @@ import State.Run.Fold (
     onRound,
     planSettled,
     recordedPr,
+    researchRespawnCap,
+    researchSpentText,
     rungOf,
     shape,
     stuck,
@@ -273,6 +282,7 @@ import State.Run.Fold (
     usedUp,
  )
 import State.Run.Id (seamsShard, shardIdText, sliceIdText)
+import State.Run.Strictness (Strictness (..), strictness)
 import State.Run.Work (ChildRun (..), Work (..))
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer (ReviewerWork)
@@ -309,9 +319,8 @@ import State.Step.Plan (
  )
 import State.Step.ReviewRun (
     Sing (ReviewGroup, ReviewPlanS, TriageS),
-    contextLoop,
     loopSource,
-    riskLoop,
+    researchLoops,
  )
 import State.Step.Ship (Outcome (..), Sing (Ready))
 import State.Table (
@@ -389,6 +398,7 @@ filledIn fill advice =
         { action = filledAction advice.action
         , more = map filledAction advice.more
         , at = fmap fill advice.at
+        , missed = fmap fill advice.missed
         , leads = map filledOption advice.leads
         , facts = map fill advice.facts
         , prompt = fill advice.prompt
@@ -507,6 +517,10 @@ data Advice = Advice
     , more :: [Action]
     , at :: NonEmpty Text
     -- ^ Where the run is, then one line per fact of how to work there.
+    , missed :: Maybe Text
+    {- ^ How to record by hand what a hook missed at this step, if a hook
+    records its work: 'explained' prints it after 'at', but in a strict run.
+    -}
     , leads :: [Option]
     , facts :: [Text]
     , prompt :: Text
@@ -703,12 +717,14 @@ advise steps g facts state =
         Advice
             action
             more
-            (atLine steps g state action more)
+            at
+            missed
             leads
             (factLines g facts state)
             prompt
             notify
   where
+    (at, missed) = atLine steps g state action more
     plain next = (next, "")
     askedKinds = map (.kind) state.askedHere
     more = case (state.stopped, fanHere, state.at) of
@@ -848,6 +864,7 @@ advise steps g facts state =
         ]
     {- At a choice's pick: the user says whether to go on at a used-up
     budget, once; then each action its budget leaves, extend, and enough.
+    A used-up budget that stops the run offers the stop too.
     -}
     atChoice place = case [budget | (_, budget) <- spentOn, budget.cap.atCap == Extend] of
         used : _ | Ask.Stuck `notElem` askedKinds -> goOn used
@@ -859,6 +876,7 @@ advise steps g facts state =
                       , isNothing (usedUpOn edge)
                       ]
                         <> [extendOption | not (null used)]
+                        <> [stopOption slotName | any ((== Meter.Stop) . (.cap.atCap) . snd) spentOn]
                     )
                 )
       where
@@ -1395,7 +1413,7 @@ reviewersAwait = namedState reviewAgents
 
 {- | At @review_agents@, the reviewers' await: send a worker to each
 reviewer that takes one, all at once ('reviewersAtOnce'); else end the turn
-while one runs. A spent reviewer settles as dropped
+while one runs. A failed reviewer settles as dropped
 ('Reviewer.unsettled'), and frees the reviewers waiting on it, so every
 other unsettled one takes a worker. With none to send and none running, a
 reviewer briefed for no reviewer of the plan still runs: the await is left
@@ -1560,6 +1578,7 @@ capSpentText :: Spent -> Text
 capSpentText = \case
     RetriesOut cap -> "out of retries, all " <> tshow cap <> " used at this Fuel"
     SuccessorsOut cap -> "out of successors, all " <> tshow cap <> " used at this Fuel"
+    AttemptsOut cap -> "out of attempts, all " <> tshow cap <> " used"
 
 {- | What a run names at its end. An architect's is its notes file, the
 fixed name its skill writes, its ticket's url if it wrote one, then its
@@ -1790,12 +1809,58 @@ heldBy start workers advice = case workers of
         [ "state handback: "
             <> workerNamed worker
             <> " is still at work - its hand-back is not recorded"
-        , "fix: wait for it, or state handback "
-            <> roleText worker.role
-            <> " for its report, or state void "
-            <> tshow worker.spawnedAt
-            <> " \"<why>\" for a lost one"
+        , "fix: wait for it, or "
+            <> failedHandback
+                (strictness start)
+                ( "state handback "
+                    <> roleText worker.role
+                    <> " for its report, or state void "
+                    <> tshow worker.spawnedAt
+                    <> " \"<why>\" for a lost one"
+                )
         ]
+
+{- | The advice once a review's gather spent its respawns
+('State.Run.Fold.researchStops'): the run stops, as no researcher it
+spawns again is one it may plan on. Decided on the log, so the shell
+applies it, as 'advise' reads no log.
+-}
+researchStopped :: Advice -> Advice
+researchStopped advice =
+    advice
+        { action = Run (stopOption slotName :| [])
+        , more = []
+        , leads = []
+        , facts = researchSpentText researchRespawnCap <> ": the run stops" : advice.facts
+        }
+
+{- | The advice at a strict review's research loop none of whose
+researchers qualifies ('State.Run.Fold.unreadyAt'): the loop's @enough@,
+which the run refuses, is no option. Decided on the log, as
+'researchStopped' is.
+-}
+unreadyDropped :: Name -> Advice -> Advice
+unreadyDropped loop advice = maybe advice (\action -> advice {action}) (kept advice.action)
+  where
+    enough = recordCommand (EventName (namedState loop) enoughOutcome)
+    -- The action less the loop's enough, if an option is left.
+    kept = \case
+        Run options ->
+            Run <$> NonEmpty.nonEmpty (NonEmpty.filter ((/= enough) . (.command)) options)
+        Spawn _ _ -> Nothing
+        Ask _ _ -> Nothing
+        Triage _ _ -> Nothing
+        AwaitAnswer _ -> Nothing
+        OnHold _ _ -> Nothing
+        AwaitOn _ -> Nothing
+        Resume _ _ -> Nothing
+        TriageStop {} -> Nothing
+        TriageHandback _ _ -> Nothing
+        AwaitWorker _ -> Nothing
+        AwaitChildren _ -> Nothing
+        AwaitMerge _ -> Nothing
+        Stopped _ -> Nothing
+        Done _ -> Nothing
 
 -- | What ends a session that handed its run over: its launch line, else @state show@ and who resumes.
 handedOn :: Relay.Ending -> Action
@@ -2329,27 +2394,37 @@ askUserAsText qid =
 {- | Where the run is, in plain lines: the state and what it means to an
 agent that knows nothing of the kernel, then at the slices' or the
 reviewers' await one line per fact of how its work moves on. A step that
-waits says so: the advice's first line, an await or its hand-back, comes first.
+waits says so: the advice's first line, an await or its hand-back, comes
+first. Beside them, at a step whose work a hook records, how to record
+what the hook missed ('Advice.missed').
 -}
-atLine :: Steps -> OpenGraph -> RunState -> Action -> [Action] -> NonEmpty Text
+atLine ::
+    Steps ->
+    OpenGraph ->
+    RunState ->
+    Action ->
+    [Action] ->
+    (NonEmpty Text, Maybe Text)
 atLine steps g state action more = case state.at of
     At place
         | place.name == slicesAwait -> case slices of
-            [] -> atPlace place ("no slice in the plan" <> stillRunning) :| []
+            [] -> (atPlace place ("no slice in the plan" <> stillRunning) :| [], Nothing)
             _ : _ ->
-                atPlace
+                ( atPlace
                     place
                     ( tshow (length (filter merged slices))
                         <> " of "
                         <> tshow (length slices)
                         <> " slices merged"
                     )
-                    :| [ "next: the await ends by itself once every live slice is merged or dropped"
-                       , missedHook
-                            id
-                            (Just (spawnedId "state slice spawned "))
-                            (spawnedId (roleText Slice.kind.worker <> " --slice "))
-                       ]
+                    :| ["next: the await ends by itself once every live slice is merged or dropped"]
+                , Just
+                    ( missedHook
+                        id
+                        (Just (spawnedId "state slice spawned "))
+                        (spawnedId (roleText Slice.kind.worker <> " --slice "))
+                    )
+                )
     At place
         | place.name == stepName ReviewPlanS ->
             stepLines
@@ -2357,7 +2432,7 @@ atLine steps g state action more = case state.at of
                 (reviewsLines state.start.flow <> seededLines (fuelOf state) <> shardsLines)
         | place.name == stepName TriageS -> stepLines place (triageLines state.review)
         | place.name == reviewersAwait ->
-            atPlace
+            ( atPlace
                 place
                 ( tshow
                     (length reviewers - length (Reviewer.unsettled (fuelOf state) state.reviewers))
@@ -2372,14 +2447,17 @@ atLine steps g state action more = case state.at of
                         <> " "
                         <> slotName IdSlot
                         <> ", the id SPAWN names: its spawn and hand-back move that reviewer"
-                   , missedHook
-                        id
-                        (Just (spawnedId "state reviewer spawned "))
-                        (spawnedRole <> " --reviewer " <> spawnedId "")
                    ]
+            , Just
+                ( missedHook
+                    id
+                    (Just (spawnedId "state reviewer spawned "))
+                    (spawnedRole <> " --reviewer " <> spawnedId "")
+                )
+            )
     At place -> stepLines place (inheritedLines state.review.sources place.name)
-    Out -> "at the end: the flow is done" :| []
-    Exit -> "at the end: the flow is done" :| []
+    Out -> ("at the end: the flow is done" :| [], Nothing)
+    Exit -> ("at the end: the flow is done" :| [], Nothing)
   where
     -- The role and id the one advised SPAWN names; with several, or none, the agent's to fill.
     spawned = case [(role, assignmentId a) | Spawn role (Just a) <- action : more] of
@@ -2388,10 +2466,10 @@ atLine steps g state action more = case state.at of
     spawnedId command = command <> maybe (slotName IdSlot) snd spawned
     spawnedRole = maybe "<role>" (roleText . fst) spawned
     atPlace place what = "at " <> stateNameText (placeName place) <> ": " <> what
-    -- What kind of step the run is at, what to do there, its facts, then what to do if a hook missed.
+    -- What kind of step the run is at, what to do there, its facts; and what to do if a hook missed.
     stepLines place facts =
         let (what, how, missed) = meaning place
-         in atPlace place what :| (("next: " <> how) : facts <> toList missed)
+         in (atPlace place what :| (("next: " <> how) : facts), missed)
     meaning place
         | isPick place.name =
             ("a branch you pick", "take one option below, then state next", Nothing)
@@ -2489,7 +2567,7 @@ inheritedLines ::
     Map Log.SourceKind (Log.SourceOrigin, Log.Source) -> StateName -> [Text]
 inheritedLines sources name =
     [ line
-    | loop <- [contextLoop, riskLoop]
+    | loop <- researchLoops
     , namedState loop == name
     , Just kind <- [loopSource loop]
     , line <- case Map.lookup (Log.BodyOf kind) sources of
@@ -2595,12 +2673,22 @@ withArticle role = case Text.uncons role of
     Just (first, _) | first `elem` ("aeiou" :: String) -> "an " <> role
     _ -> "a " <> role
 
-{- | The lines under the advice's first line: where the run is, then each
-option to take, or where the step's outcomes lead, one per line.
+{- | The hint 'missedHook' gives, as a run of this strictness shows it: a
+strict run records by hook alone, so it shows none.
+-}
+missedShown :: Strictness -> Maybe Text -> [Text]
+missedShown = \case
+    Lenient -> toList
+    Strict -> const []
+
+{- | The lines under the advice's first line: where the run is, what to do
+if a hook missed ('missedShown'), then each option to take, or where the
+step's outcomes lead, one per line.
 -}
 explained :: Start -> Advice -> [Text]
 explained start advice =
     NonEmpty.toList advice.at
+        <> missedShown (strictness start) advice.missed
         <> listed "options:" (runOptions advice.action)
         <> listed "outcomes:" advice.leads
         <> callerAnswers

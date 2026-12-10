@@ -52,6 +52,7 @@ Available commands:
                            [--trivial]
   triage.done              [--decide <finding-id>=<decision>]... [--verdict
                            R<number>=<met|not-met|unverified>]...
+  triage.regroup           no arguments
   handback.done            [--assessment <text>]
   describe.done            no arguments
   visual.done              no arguments

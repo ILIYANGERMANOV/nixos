@@ -55,6 +55,7 @@ not_live
 version_done
 out_of_retries
 out_of_successors
+out_of_attempts
 never_sent
 ended_already
 no_slice
@@ -114,3 +115,6 @@ sql_error
 re_review_left
 reviewers_past_cap
 shard_outside_plan
+strict_hatch
+unready_research
+research_spent
