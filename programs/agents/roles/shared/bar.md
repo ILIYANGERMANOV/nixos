@@ -63,8 +63,9 @@ review-lead names it in its `--assessment` line in a run, in its verdict
 line without one.
 
 **Always check**, from one read of the patch: TEMP, WIP or debug commit subjects
-(the `log` file), stray prints, `debugger`, commented-out blocks, hard-coded test
-values, `TODO: remove`; and the obviously broken - a syntax error, a file
+(the `log` file; an empty `Draft: <task> (plan only)` commit is none), stray
+prints, `debugger`, commented-out blocks, hard-coded test values,
+`TODO: remove`; and the obviously broken - a syntax error, a file
 referenced but not added, a missing symbol, a path to nowhere. An `rg` settles
 each; never a build.
 

@@ -55,9 +55,14 @@ This PR adds rate limiting to the API. One problem: the limit resets when the se
 - **Duplicate**: The limit resets when the server restarts. `src/limiter.ts:42`
 
 - **Outside the diff**: a reviewer's note the review could not read (about the old limiter)
+
+  <details><summary>The note</summary>
+
   ```
   Unread under `## Findings`: the limiter is `fine`
   ```
+
+  </details>
 
 </details>
 
@@ -88,7 +93,7 @@ Round 2 · Fuel Max · 12m 34s
 
 4 reviewers: 2 on claude-opus-4-5 · 1 on claude-sonnet-4-5 · 1 on the default model
 
-Reviewer tokens: 182400 in · 9310 out
+Reviewer tokens: 182400 in (150000 cached) · 9310 out
 
 </details>
 

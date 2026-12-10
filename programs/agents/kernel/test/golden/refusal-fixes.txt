@@ -261,7 +261,7 @@ shard_outside_plan
 strict_hatch
   fix: state next  # it names the edge the run takes from where it is
 unready_research
-  fix: state next  # end your turn while a researcher of the loop runs; else it spawns one again
+  fix: state next  # no research yet: record context.research to spawn a researcher, or end your turn while one runs
 research_spent
   fix: state stop rounds "<why>"
 no_live_requirement

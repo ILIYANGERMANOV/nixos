@@ -2315,7 +2315,7 @@ stopAdvised = "    state stop rounds <why> - stops the run: the budget is used u
 -- | The fix of a strict review's enough with no research to plan on.
 unreadyFix :: Text
 unreadyFix =
-    "fix: state next  # end your turn while a researcher of the loop runs; else it spawns one again"
+    "fix: state next  # no research yet: record context.research to spawn a researcher, or end your turn while one runs"
 
 -- | GitHub holding our round 1 summary of the PR, with no finding.
 postedRound1 :: World -> World

@@ -2613,7 +2613,10 @@ explainRefusal g strict fuel at = \case
             "a review the user started plans on research: no researcher of the loop handed back READY with its facts after line 1"
             ( pure
                 ( goOn
-                    `commented` "end your turn while a researcher of the loop runs; else it spawns one again"
+                    `commented` ( "no research yet: record "
+                                    <> nameText loop
+                                    <> ".research to spawn a researcher, or end your turn while one runs"
+                                )
                 )
             )
     ResearchSpent respawns ->
