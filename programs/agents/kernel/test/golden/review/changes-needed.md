@@ -2,7 +2,7 @@
 
 1 major finding should be fixed before merge, and 1 requirement is not met.
 
-**2 findings** · 1 nit · read 2 of 3 files
+**2 findings** · 1 nit · read 9 of 10 files
 
 - 🟠 Major · 🐛 Bug · Confirmed
   [The limit resets when the server restarts.](https://github.com/o/r/pull/1/files#diff-e5dc3bf6eb0828c0f06d81c0870634da77211acd0505554d93c3e268999e3fccR42) · New

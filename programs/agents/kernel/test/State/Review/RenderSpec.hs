@@ -38,6 +38,7 @@ import State.Review.Finding (
     atLine,
     categoryCase,
     categoryConfidence,
+    enoughCoverage,
     lineNumber,
     linesEnd,
     linesStart,
@@ -270,7 +271,7 @@ spec = describe "State.Review.Render" $ do
         it "opens with the verdict, one impact sentence and the counts" $
             Text.unlines
                 (take 5 (Text.lines (summaryOf (render limiterHunks changesNeededView))))
-                `shouldBe` "## 🟠 Changes needed\n\n1 major finding should be fixed before merge, and 1 requirement is not met.\n\n**2 findings** · 1 nit · read 2 of 3 files\n"
+                `shouldBe` "## 🟠 Changes needed\n\n1 major finding should be fixed before merge, and 1 requirement is not met.\n\n**2 findings** · 1 nit · read 9 of 10 files\n"
 
         it "needs changes for a requirement Not met, with only a Minor kept" $ do
             let view =
@@ -675,6 +676,12 @@ spec = describe "State.Review.Render" $ do
             goldenReview "review/dont-merge.md" limiterHunks dontMergeView
         it "renders a review that falls short of a verdict" $
             goldenReview "review/incomplete.md" limiterHunks incompleteView
+        it
+            "pins only views the log builds: LowCoverage exactly when too few files were read"
+            $ for_ [cleanView, changesNeededView, dontMergeView, incompleteView]
+            $ \view ->
+                [coverage | LowCoverage coverage <- view.shortfalls]
+                    `shouldBe` [view.filesRead | not (enoughCoverage view.filesRead)]
   where
     goldenReview file hunks view = golden file (asFile (render hunks view))
 
@@ -1106,9 +1113,15 @@ changesNeededView =
                 ( text
                     "This PR adds rate limiting to the API. One problem: the limit resets when the server restarts."
                 )
-        , -- A deferred file is out of the plan, not of the files to cover ('toCover').
-          toCover = Set.fromList [limiter, apiTest, docs]
-        , filesRead = Coverage {read = 2, total = 3}
+        , checked =
+            Map.fromList
+                [ (LaneId lane', Set.fromList (limiter : apiTest : routes))
+                | lane' <- [minBound .. maxBound]
+                ]
+        , -- A deferred file is out of the plan, not of the files to cover
+          -- ('toCover'). Nine of ten read is enough for a verdict.
+          toCover = Set.fromList (limiter : apiTest : docs : routes)
+        , filesRead = Coverage {read = 9, total = 10}
         , skipped =
             [ (path "package-lock.json", Filtered Generated)
             , (docs, Deferred (text "prose only <!-- no code"))
@@ -1126,6 +1139,7 @@ changesNeededView =
             ]
         }
   where
+    routes = [path ("src/routes/" <> Text.pack (show n) <> ".ts") | n <- [1 .. 7 :: Int]]
     findings =
         [ (resets, Kept Major (Bug Confirmed))
         , (testGap, Kept Minor Tests)
