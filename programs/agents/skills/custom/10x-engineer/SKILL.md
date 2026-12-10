@@ -426,9 +426,9 @@ friction three of them hit, and fix each wrong source. Fix or close none.
   with one empty commit, as GitHub refuses a PR with no commits:
   `git -C <clone> push origin "$(git -C <clone> commit-tree 'origin/main^{tree}' -p origin/main -m 'Draft: epic <name>')":refs/heads/epic/<name>`,
   and `state epic open <name> --repo <owner>/<repo> --branch epic/<name>`.
-- Then open the final PR to `main` as a draft (`gh pr create --draft`). Its
-  body leads with a task table `| Task | What | PR | Status |`: ✅ merged,
-  🔨 in progress, ⏳ waiting, ⏸️ parked. Keep it current with
+- Right after, open the final PR to `main` as a draft with
+  `gh pr create --draft`. Its body leads with a task table `| Task | What | PR | Status |`. Its statuses
+  are ✅ merged, 🔨 in progress, ⏳ waiting and ⏸️ parked. Keep it current with
   `gh pr edit --body-file` after each merge and Re-plan. A draft joins no queue.
 - Child PRs target `epic/<name>` and take the merge loop.
 - Children of a later wave branch from the epic.
