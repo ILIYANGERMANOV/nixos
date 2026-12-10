@@ -899,16 +899,12 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 running <- reviewerLines world
                 _ <- leadHandsBack world "house-rules" (cleanReview "house-rules")
                 _ <- leadHandsBack world "blockers" (cleanReview "blockers")
-                -- A reviewer's block with no token reads as READY, its missing token G1's concern.
+                -- A reviewer's block with no token above it reads as READY, whole: no concern.
                 _ <-
                     leadHandsBack world "G1" (Text.unlines (drop 1 (Text.lines (cleanReview "G1"))))
                 done <- reviewerLines world
                 awaited <- succeeded =<< state world ["next"]
-                _ <-
-                    succeeded
-                        =<< state
-                            world
-                            (["record", "triage.done", "--decide", "1.G1.c1=dropped:no_rule"] <> verdicts)
+                _ <- succeeded =<< state world (["record", "triage.done"] <> verdicts)
                 _ <- succeeded =<< state world ["record", "handback.done"]
                 ended <- succeeded =<< state world ["next"]
                 events <- loggedEvents world
