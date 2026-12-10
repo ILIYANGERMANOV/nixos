@@ -126,7 +126,7 @@ import State.Review.Reviewer (ReviewerId (..))
 import State.Review.Seed (Tiered)
 import State.Review.Slot (ShardRef (..), Slot (..), shardRefText)
 import State.Run.Id (ShardId, seamsShard)
-import State.Step.Artifact (Judgement, NonBlank, Sha)
+import State.Step.Artifact (Branch, Judgement, NonBlank, Sha)
 
 -- | A review run's log of its review: empty before its first review event.
 data ReviewLog = ReviewLog
@@ -215,13 +215,13 @@ data Refusal
       Unassigned (NonEmpty Path)
     | -- | A plan assigning these paths, which cover no file of the diff.
       Unmatched (NonEmpty Path)
-    | -- | A plan of these two or more shards with no 'seamsShard', which would wait on them all.
+    | -- | A plan of these two or more shards with no 'seamsShard' to review where they meet.
       SeamsMissing (NonEmpty Shard)
-    | {- | A 'seamsShard' planned after named shards: it waits on every other
-      shard already ('waitsOn'), so it names none.
+    | {- | A 'seamsShard' planned after named shards: it starts with the first
+      reviewers ('waitsOn'), so it names none.
       -}
       SeamsAfter Shard
-    | -- | A shard planned after 'seamsShard', which waits on it: a cycle.
+    | -- | A shard planned after 'seamsShard', which reviews alongside every shard: none waits on it.
       AfterSeams Shard
     | {- | A shard covering these files of the diff, none generated, more
       than 'maxShardFiles': its reviewers could not read them all.
@@ -272,8 +272,7 @@ gatherComplete log' =
 {- | A shard joins the plan, after shards the plan holds, unless a file was
 read or a finding raised in the whole diff. The same shard again is a
 no-op. As each waits only on shards planned before it, and 'seamsShard' on
-every other ('waitsOn') while 'plannable' keeps it out of any @after@, the
-plan has no cycle.
+none ('waitsOn'), the plan has no cycle.
 -}
 planned :: Shard -> ReviewLog -> Either Refusal ReviewLog
 planned shard log'
@@ -314,27 +313,25 @@ shard within its tool-call budget and still follows related code.
 maxShardFiles :: Int
 maxShardFiles = 12
 
-{- | The shards a planned shard waits on: every other planned one for
-'seamsShard', whatever @after@ an older kernel stored for it, else its own
-@after@. Derived, so seams waits on a shard planned after it too.
+{- | The shards a planned shard waits on: none for 'seamsShard', whatever
+@after@ an older kernel stored for it, so it starts with the first
+reviewers; else its own @after@.
 -}
-waitsOn :: Map ShardId Shard -> Shard -> [ShardId]
-waitsOn plan shard
-    | shard.id == seamsShard = filter (/= seamsShard) (Map.keys plan)
+waitsOn :: Shard -> [ShardId]
+waitsOn shard
+    | shard.id == seamsShard = []
     | otherwise = shard.after
 
 {- | The shard leaves the plan, refused while another waits on it or any of
 these live reviewers' slots sits on it. Dropping one the plan lacks holds
-already. 'seamsShard' never holds a drop back: it waits on whatever shards
-remain.
+already.
 -}
 shardDropped :: [Slot] -> ShardId -> ReviewLog -> Either Refusal ReviewLog
 shardDropped live shard log' =
     case ( nonEmpty
             [ other.id
             | other <- Map.elems log'.plan
-            , other.id /= seamsShard
-            , shard `elem` other.after
+            , shard `elem` waitsOn other
             ]
          , nonEmpty [slot | slot <- live, slot.shard == Planned shard]
          ) of
@@ -415,7 +412,7 @@ shardOrder log' =
             ( stronglyConnComp
                 [ ((Planned shard.id, map Planned waits), shard.id, waits)
                 | shard <- Map.elems log'.plan
-                , let waits = waitsOn log'.plan shard
+                , let waits = waitsOn shard
                 ]
             )
         ) of
@@ -960,11 +957,14 @@ sourceOriginText = \case
 data Source = DiffIndex Diff | Body BodyKind Text
     deriving stock (Eq, Show)
 
-{- | The diff under review as gather read it: the commit it ends at, the
-latest round that posted on its PR, and its files.
+{- | The diff under review as gather read it: the ref it was read from,
+the commit it ends at, the latest round that posted on its PR, and its
+files.
 -}
 data Diff = Diff
-    { headSha :: Maybe Sha
+    { base :: Maybe Branch
+    -- ^ As @ctx diff@ took it. None in a log an older kernel wrote, which did not log it.
+    , headSha :: Maybe Sha
     -- ^ None in a log an older kernel wrote, which did not log it.
     , lastPosted :: Maybe Round
     -- ^ None before any round posted, and on a diff with no PR.

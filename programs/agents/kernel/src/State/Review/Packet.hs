@@ -57,7 +57,7 @@ packet log' slot = case slot.shard of
                     [ earlier
                     , yourShard shard
                     , shardMap (filter ((/= shardId) . (.id)) (Map.elems log'.plan))
-                    , findingsBefore log' (waitsOn log'.plan shard)
+                    , findingsBefore log' (waitsOn shard)
                     , gathered
                     ]
                 )

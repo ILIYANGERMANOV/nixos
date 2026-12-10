@@ -166,7 +166,7 @@ unassigned_files
 unmatched_paths
   fix: state shard drop "<id>"  # the shard assigning one, then add it again with paths the diff index lists
 seams_missing
-  fix: state shard add seams --title "<title>" --why "<why>" --assign 'src/Api.hs'  # an --assign per file where the shards meet, this one a path the plan assigns; it waits on every other shard with no --after
+  fix: state shard add seams --title "<title>" --why "<why>" --assign 'src/Api.hs'  # an --assign per file where the shards meet, this one a path the plan assigns; it starts with the first reviewers, with no --after
 seams_after
   fix: state shard add seams --title 'the seams' --why 'its files change together' --assign 'src/Wire.hs'  # without --after
 after_seams

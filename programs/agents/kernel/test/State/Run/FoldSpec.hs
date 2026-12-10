@@ -447,7 +447,9 @@ spec = describe "State.Run.Fold" $ do
             mechanical =
                 ReviewGathered
                     Log.Gathered
-                    (Log.DiffIndex Log.Diff {headSha = Nothing, lastPosted = Nothing, files = []})
+                    ( Log.DiffIndex
+                        Log.Diff {base = Nothing, headSha = Nothing, lastPosted = Nothing, files = []}
+                    )
                     : [ ReviewGathered Log.Gathered (Log.Body kind "")
                       | kind <-
                             [Log.PrBody, Log.LinkedIssue, Log.RepoRules, Log.SimilarPrs, Log.EarlierThreads]

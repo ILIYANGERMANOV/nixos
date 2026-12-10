@@ -575,41 +575,27 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 listed
                     `shouldBe` [ "reviewer house-rules@ui (locked): planned"
                                , "reviewer blockers@ui (locked, standard): planned"
-                               , "reviewer house-rules@api (locked): planned"
-                               , "reviewer blockers@api (locked, standard): planned"
                                , "reviewer house-rules@seams (locked): planned"
                                , "reviewer blockers@seams (locked, standard): planned"
                                , "reviewer G1@seams (group of R1 R2): planned"
+                               , "reviewer house-rules@api (locked): planned"
+                               , "reviewer blockers@api (locked, standard): planned"
                                ]
 
-        it "advises the seams slots only once every other shard's slot is done" $ \world -> do
+        it "advises the seams slots with the first reviewers" $ \world -> do
             atShards world
             _ <- succeeded =<< planShards world
             first <- spawnsAdvised world
-            handsBackReady world "a1" "house-rules@api"
-            handsBackReady world "a2" "blockers@api"
-            between <- spawnsAdvised world
-            handsBackReady world "a3" "house-rules@ui"
-            handsBackReady world "a4" "blockers@ui"
-            after <- spawnsAdvised world
 
-            (first, between, after)
-                `shouldBe` (
-                               [ "SPAWN house-rules-reviewer --reviewer house-rules@ui background: no"
-                               , "SPAWN blockers-reviewer --reviewer blockers@ui background: no"
-                               , "SPAWN house-rules-reviewer --reviewer house-rules@api background: no"
-                               , "SPAWN blockers-reviewer --reviewer blockers@api background: no"
-                               ]
-                           ,
-                               [ "SPAWN house-rules-reviewer --reviewer house-rules@ui background: no"
-                               , "SPAWN blockers-reviewer --reviewer blockers@ui background: no"
-                               ]
-                           ,
-                               [ "SPAWN house-rules-reviewer --reviewer house-rules@seams background: no"
-                               , "SPAWN blockers-reviewer --reviewer blockers@seams background: no"
-                               , "SPAWN requirement-reviewer --reviewer G1@seams background: no"
-                               ]
-                           )
+            first
+                `shouldBe` [ "SPAWN house-rules-reviewer --reviewer house-rules@ui background: no"
+                           , "SPAWN blockers-reviewer --reviewer blockers@ui background: no"
+                           , "SPAWN house-rules-reviewer --reviewer house-rules@seams background: no"
+                           , "SPAWN blockers-reviewer --reviewer blockers@seams background: no"
+                           , "SPAWN requirement-reviewer --reviewer G1@seams background: no"
+                           , "SPAWN house-rules-reviewer --reviewer house-rules@api background: no"
+                           , "SPAWN blockers-reviewer --reviewer blockers@api background: no"
+                           ]
 
         it "refuses a plan leaving a file of the diff in no shard, naming it" $ \world -> do
             atShards world
@@ -638,24 +624,10 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 (refused.code, refused.err)
                     `shouldBe` ( 2
                                ,
-                                   [ "state record: review_plan.done - a plan of two or more shards holds shard seams, which waits on every other one, and it has none beside: api, ui, wire"
-                                   , "fix: state shard add seams --title \"<title>\" --why \"<why>\" --assign 'src/Api.hs'  # an --assign per file where the shards meet, this one a path the plan assigns; it waits on every other shard with no --after"
+                                   [ "state record: review_plan.done - a plan of two or more shards holds shard seams for the files where they meet, and it has none beside: api, ui, wire"
+                                   , "fix: state shard add seams --title \"<title>\" --why \"<why>\" --assign 'src/Api.hs'  # an --assign per file where the shards meet, this one a path the plan assigns; it starts with the first reviewers, with no --after"
                                    ]
                                )
-
-        it "waits seams on a shard planned after it, with no --after" $ \world -> do
-            atShards world
-            _ <- succeeded =<< state world ["shard", "drop", "ui"]
-            _ <- succeeded =<< addShard world "ui" ["src/Ui.hs"] []
-            _ <- succeeded =<< planShards world
-            first <- spawnsAdvised world
-
-            first
-                `shouldBe` [ "SPAWN house-rules-reviewer --reviewer house-rules@ui background: no"
-                           , "SPAWN blockers-reviewer --reviewer blockers@ui background: no"
-                           , "SPAWN house-rules-reviewer --reviewer house-rules@api background: no"
-                           , "SPAWN blockers-reviewer --reviewer blockers@api background: no"
-                           ]
 
         it
             "refuses a shard covering more files of the diff than a shard holds, its fix splitting it"
@@ -687,14 +659,14 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     `shouldBe` [
                                    ( 2
                                    ,
-                                       [ "state shard: seams - it waits on every other shard already, so it names no --after"
+                                       [ "state shard: seams - it starts with the first reviewers, so it names no --after"
                                        , "fix: state shard add seams --title 'the seams' --why 'it changes' --assign 'src/Wire.hs'  # without --after"
                                        ]
                                    )
                                ,
                                    ( 2
                                    ,
-                                       [ "state shard: wire - shard seams waits on every other shard, so none waits on it"
+                                       [ "state shard: wire - shard seams reviews alongside every shard, so none waits on it"
                                        , "fix: state shard add wire --title 'the wire' --why 'it changes' --assign 'src/Wire.hs' --after api  # without seams in --after"
                                        ]
                                    )
@@ -761,16 +733,20 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     <$> (succeeded =<< state world ["brief", "reviewer", "--reviewer", reviewer])
 
         it
-            "prints a reviewer's id line, what it reviews, its packet, then review_group's task"
+            "prints a group's id line, what it reviews, its diff, requirements file and the duties of lanes the plan lacks, its packet, then review_group's task"
             $ \world -> do
                 grouped world
 
                 brief <- succeeded =<< state world ["brief", "reviewer", "--reviewer", "G1"]
 
-                (take 15 brief, filter ("## " `Text.isPrefixOf`) brief)
+                (take 19 brief, filter ("## " `Text.isPrefixOf`) brief)
                     `shouldBe` (
                                    [ "Reviewer: G1"
                                    , "Reviews: group of R1 R2"
+                                   , "The review directory `$D`: line 1 of what `ctx diff aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0123456789abcdef0123456789abcdef01234567` prints."
+                                   , "The requirements file: /notes/requirements.md"
+                                   , "No regressions reviewer runs: also follow the Regressions steps in your instructions, those findings under `regressions`."
+                                   , "No tests reviewer runs: also ask whether each bug fix comes with a test that was red before it."
                                    , ""
                                    , "## Gathered sources"
                                    , ""
@@ -788,6 +764,21 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                , -- The researcher's and skeptic's hand-backs, each under its role, in their sources.
                                  ["## Gathered sources", "## researcher", "## skeptic", "## review_group"]
                                )
+
+        it
+            "prints a lane's brief with its diff, no requirements file and no duty the first group carries"
+            $ \world -> do
+                grouped world
+
+                brief <-
+                    succeeded =<< state world ["brief", "reviewer", "--reviewer", "blockers"]
+
+                take 4 brief
+                    `shouldBe` [ "Reviewer: blockers"
+                               , "Reviews: locked, standard"
+                               , "The review directory `$D`: line 1 of what `ctx diff aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0123456789abcdef0123456789abcdef01234567` prints."
+                               , ""
+                               ]
 
         it "refuses a reviewer the plan lacks" $ \world -> do
             grouped world

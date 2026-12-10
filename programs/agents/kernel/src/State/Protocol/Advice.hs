@@ -2615,7 +2615,7 @@ shardsLines =
     , "no shard reviews it whole; every picked lane reviews every shard; every changed file but a generated one is in a shard"
     , "two or more shards hold shard "
         <> shardIdText seamsShard
-        <> ", with no --after: it waits on every other; at most "
+        <> ", with no --after: it waits on no shard; at most "
         <> tshow Log.maxShardFiles
         <> " files of the diff a shard; "
         <> shardDropUsage

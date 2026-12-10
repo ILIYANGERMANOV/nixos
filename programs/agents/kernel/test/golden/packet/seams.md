@@ -10,20 +10,6 @@ Context: none
 - api: the API. Why: its handlers change together. Assigned: src/Api.hs
 - ui: the UI. Why: its screens share one store. Assigned: src/Ui.hs, src/Ui/Store.hs
 
-## Findings on the shards before yours
-
-### api
-
-1.blockers.1 src/Api.hs:3 Major the limiter resets on restart
-   its count lives in memory
-   Fix: keep the count in the store
-
-### ui
-
-1.tests.1 src/Ui.hs Minor the limiter resets on restart
-   its count lives in memory
-   Fix: keep the count in the store
-
 ## Gathered sources
 
 ### diff_index

@@ -1622,6 +1622,7 @@ eventGoldens =
         Log.Gathered
         ( Log.DiffIndex
             ( Log.Diff
+                (Just (Branch "origin/main"))
                 (Just (Sha "0123456789abcdef0123456789abcdef01234567"))
                 (Just (Review.round' 2))
                 [Log.DiffFile (Review.path "src/new.hs") Log.Added False [Hunk 1 12]]
@@ -1629,7 +1630,7 @@ eventGoldens =
         )
         :| ReviewGathered
             Log.Gathered
-            ( Log.DiffIndex . Log.Diff Nothing Nothing $
+            ( Log.DiffIndex . Log.Diff Nothing Nothing Nothing $
                 [ Log.DiffFile (Review.path "src/new.hs") Log.Added False [Hunk 1 12]
                 , Log.DiffFile
                     (Review.path "src/Main.hs")

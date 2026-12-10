@@ -43,10 +43,23 @@ import Test.Hspec.Hedgehog (hedgehog)
 spec :: Spec
 spec = describe "State.Review.Packet" $ do
     it
-        "gives a seams slot the same packet from the same log: its shard, the map and the findings before it"
+        "gives a seams slot the same packet from the same log: its shard and the map, no findings as it waits on none"
         $ golden
             "packet/seams.md"
             (either (error . show) id (packet (logged sharded) (blockersOn (Planned seams))))
+
+    it "gives a slot the findings raised on the shards its shard waits on" $
+        findingsOf (packet (logged sharded) (blockersOn (Planned ui)))
+            `shouldBe` Right
+                [ "## Findings on the shards before yours"
+                , ""
+                , "### api"
+                , ""
+                , "1.blockers.1 src/Api.hs:3 Major the limiter resets on restart"
+                , "   its count lives in memory"
+                , "   Fix: keep the count in the store"
+                , ""
+                ]
 
     it
         "gives a whole-diff slot the sources a shard's packet ends with, and no shard nor shard map"
@@ -106,12 +119,21 @@ blockersOn = Slot (LaneId BlockersLane)
 earlierOf :: Either Refusal Text -> Either Refusal [Text]
 earlierOf = fmap (take 3 . Text.lines)
 
+-- | A packet's findings section, up to the next section.
+findingsOf :: Either Refusal Text -> Either Refusal [Text]
+findingsOf =
+    fmap
+        ( takeWhile (/= "## Gathered sources")
+            . dropWhile (/= "## Findings on the shards before yours")
+            . Text.lines
+        )
+
 -- | The review's log after these events.
 logged :: [Event] -> ReviewLog
 logged events = either (error . show) (.review) (replay g (logOf (started :| events)))
 
-{- | Shards api and ui, and seams, which waits on both with no @after@, with
-a finding raised on each of the two.
+{- | Shards api, ui after api, and seams, which waits on none, with a
+finding raised on each of the two.
 -}
 sharded :: [Event]
 sharded =
@@ -132,7 +154,7 @@ sharded =
                     "its screens share one store"
                     ["src/Ui.hs", "src/Ui/Store.hs"]
                     []
-                    []
+                    [api]
                 )
            , ShardPlanned
                 ( shard
@@ -168,7 +190,8 @@ gathers =
         (ReviewGathered Gathered)
         [ DiffIndex
             Diff
-                { headSha = Nothing
+                { base = Nothing
+                , headSha = Nothing
                 , lastPosted = Nothing
                 , files =
                     [ DiffFile (path "src/Api.hs") Modified False [Hunk 3 5, Hunk 20 1]

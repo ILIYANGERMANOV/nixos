@@ -6156,8 +6156,8 @@ gathering = \case
                 =<< Gh.graphql (Gather.gatherQuery pr)
         fetched reply.baseOid Git.ShaOnOrigin
         fetched reply.headOid (Git.PullHead pr.number)
-        diff <-
-            Ctx.branchDiff (Event.Branch (Codec.shaText reply.baseOid)) reply.headOid
+        let base = Event.Branch (Codec.shaText reply.baseOid)
+        diff <- Ctx.branchDiff base reply.headOid
         commits <- readOr "ctx's similar file" (Gather.parseSimilarCommits diff.similar)
         similar <- case nonEmpty commits of
             Nothing -> pure ""
@@ -6167,7 +6167,7 @@ gathering = \case
                     . Gather.parseSimilarPrs found
                     =<< Gh.graphql (Gather.similarPrsQuery pr.repo (fmap (.sha) found))
         let fromPr = Gather.fromPr reply
-        mechanical diff reply.headOid fromPr.lastPosted similar fromPr.sources
+        mechanical base diff reply.headOid fromPr.lastPosted similar fromPr.sources
             <&> ( <>
                     [ FindingRaised (ReviewLog.At (ReviewLog.PostedIn e.posted)) e.finding
                     | e <- fromPr.earlier
@@ -6179,18 +6179,20 @@ gathering = \case
         diff <- Ctx.branchDiff base head'
         commits <- readOr "ctx's similar file" (Gather.parseSimilarCommits diff.similar)
         mechanical
+            base
             diff
             head'
             Nothing
             (Gather.similarCommitsBody commits)
             [ReviewLog.Body kind "" | kind <- Gather.prKinds]
   where
-    mechanical diff headSha lastPosted similar fromPr = do
+    mechanical base diff headSha lastPosted similar fromPr = do
         files <- readOr "ctx's diff folder" (Gather.diffIndex diff.folder)
         pure
             [ ReviewGathered ReviewLog.Gathered source
             | source <-
-                ReviewLog.DiffIndex ReviewLog.Diff {headSha = Just headSha, lastPosted, files}
+                ReviewLog.DiffIndex
+                    ReviewLog.Diff {base = Just base, headSha = Just headSha, lastPosted, files}
                     : ReviewLog.Body ReviewLog.RepoRules diff.rules
                     : ReviewLog.Body ReviewLog.SimilarPrs similar
                     : fromPr

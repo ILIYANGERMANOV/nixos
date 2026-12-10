@@ -513,7 +513,7 @@ spec = describe "State.Review.Log" $ do
                 `shouldBe` Left (UnknownShard (shardId "ui"))
 
         it
-            "drops a shard once no shard but seams waits on it, and one it lacks as a no-op"
+            "drops a shard once no shard waits on it, seams whatever after it stored, and one it lacks as a no-op"
             $ let three =
                     plannedAll
                         [ planShard "api" ["src"] []
@@ -592,18 +592,17 @@ spec = describe "State.Review.Log" $ do
                                ]
 
         it
-            "law: seams waits on every other shard and comes last, however the plan is built"
+            "law: seams waits on no shard, wherever it is planned and whatever after an older kernel stored"
             . hedgehog
             $ do
                 count <- forAll (Gen.int (Range.linear 1 5))
                 at <- forAll (Gen.int (Range.linear 0 count))
-                let ids = ["s" <> Text.pack (show n) | n <- [1 .. count]]
-                    (before, after) = splitAt at [planShard id' ["src"] [] | id' <- ids]
-                    log' = plannedAll (before <> [planShard "seams" ["src"] []] <> after)
-                    order = NonEmpty.toList (shardOrder log')
-                fst (last order) === Planned (shardId "seams")
-                fmap Set.fromList (lookup (Planned (shardId "seams")) order)
-                    === Just (Set.fromList (map (Planned . shardId) ids))
+                let (before, after) = splitAt at ["s" <> Text.pack (show n) | n <- [1 .. count]]
+                stored <- forAll (Gen.subsequence before)
+                let shards ids = [planShard id' ["src"] [] | id' <- ids]
+                    seams = planShard "seams" ["src"] stored
+                    order = shardOrder (plannedAll (shards before <> [seams] <> shards after))
+                lookup (Planned (shardId "seams")) (NonEmpty.toList order) === Just []
 
         it "law: dropping any shard but seams keeps a plan that holds" . hedgehog $ do
             count <- forAll (Gen.int (Range.linear 2 5))
@@ -624,11 +623,11 @@ spec = describe "State.Review.Log" $ do
                     (empty `withIndex` index)
                         { plan = (plannedAll [planShard "api" ["lib"] []]).plan
                         }
-            it "refuses seams after named shards: it waits on every other already" $
+            it "refuses seams after named shards: it starts with the first reviewers" $
                 plannable (planShard "seams" ["src/F1.hs"] ["api"]) many'
                     `shouldBe` Left (SeamsAfter (planShard "seams" ["src/F1.hs"] ["api"]))
 
-            it "refuses a shard after seams, which would wait on it" $
+            it "refuses a shard after seams, which reviews alongside every shard" $
                 plannable (planShard "ui" ["src/F1.hs"] ["api", "seams"]) many'
                     `shouldBe` Left (AfterSeams (planShard "ui" ["src/F1.hs"] ["api", "seams"]))
 
@@ -883,7 +882,8 @@ spec = describe "State.Review.Log" $ do
                             Gathered
                             ( DiffIndex
                                 Diff
-                                    { headSha = Nothing
+                                    { base = Nothing
+                                    , headSha = Nothing
                                     , lastPosted = Nothing
                                     , files =
                                         limiterDiff.files
@@ -914,7 +914,9 @@ spec = describe "State.Review.Log" $ do
                     ( either (error . show) id $
                         gathered
                             Gathered
-                            (DiffIndex Diff {headSha = Nothing, lastPosted = Nothing, files = []})
+                            ( DiffIndex
+                                Diff {base = Nothing, headSha = Nothing, lastPosted = Nothing, files = []}
+                            )
                             empty
                     )
                 )
@@ -1070,7 +1072,7 @@ withIndex log' files =
         id
         ( gathered
             Gathered
-            (DiffIndex Diff {headSha = Nothing, lastPosted = Nothing, files})
+            (DiffIndex Diff {base = Nothing, headSha = Nothing, lastPosted = Nothing, files})
             log'
         )
 
@@ -1131,7 +1133,7 @@ isAssigned assignment file = case assignment of
     Left' -> False
 
 {- | The entries split over one to three shards, the first entry in two when
-they overlap; two or more end with seams, which waits on every other.
+they overlap; two or more end with seams.
 -}
 shardsOf :: Bool -> NonEmpty Path -> [Shard]
 shardsOf overlap entries = case mapMaybe nonEmpty parts of
@@ -1170,7 +1172,7 @@ plannedFor split =
 
 -- | A diff with no files, after the round given posted, if any.
 diffPosted :: Maybe Round -> Source
-diffPosted lastPosted = DiffIndex Diff {headSha = Nothing, lastPosted, files = []}
+diffPosted lastPosted = DiffIndex Diff {base = Nothing, headSha = Nothing, lastPosted, files = []}
 
 {- | The limiter's diff: its code, and two generated files, one a reviewer
 reads and one none does.
@@ -1178,7 +1180,8 @@ reads and one none does.
 limiterDiff :: Diff
 limiterDiff =
     Diff
-        { headSha = Nothing
+        { base = Nothing
+        , headSha = Nothing
         , lastPosted = Nothing
         , files =
             [ DiffFile

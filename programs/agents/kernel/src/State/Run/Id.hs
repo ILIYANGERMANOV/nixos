@@ -80,8 +80,8 @@ shardIdText (ShardId shard) = shard
 newShardId :: Text -> Either Text ShardId
 newShardId = fmap ShardId . planWord "shard"
 
-{- | The shard a plan of two or more ends with: it waits on every other, so
-its reviewers read every other shard's findings and review where they meet.
+{- | The shard a plan of two or more holds: its reviewers review where the
+other shards meet, starting with the first reviewers.
 -}
 seamsShard :: ShardId
 seamsShard = ShardId "seams"

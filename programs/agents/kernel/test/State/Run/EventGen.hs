@@ -799,7 +799,8 @@ genSourceOf = \case
     Log.DiffIndexKind ->
         Log.DiffIndex
             <$> ( Log.Diff
-                    <$> Gen.maybe genSha
+                    <$> Gen.maybe (Branch <$> genText)
+                    <*> Gen.maybe genSha
                     <*> Gen.maybe Review.genRound
                     <*> Gen.list (Range.linear 0 3) genDiffFile
                 )

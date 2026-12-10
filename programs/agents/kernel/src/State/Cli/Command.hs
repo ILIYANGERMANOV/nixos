@@ -3088,25 +3088,25 @@ explain g strict fuel at = \case
                 "review_plan.done"
                 ( "a plan of two or more shards holds shard "
                     <> shardIdText seamsShard
-                    <> ", which waits on every other one, and it has none beside: "
+                    <> " for the files where they meet, and it has none beside: "
                     <> shardIds (fmap (.id) others)
                 )
                 ( shardAddAs
                     (shardIdText seamsShard)
                     (NonEmpty.head (NonEmpty.head others).assigned :| [])
-                    `commented` "an --assign per file where the shards meet, this one a path the plan assigns; it waits on every other shard with no --after"
+                    `commented` "an --assign per file where the shards meet, this one a path the plan assigns; it starts with the first reviewers, with no --after"
                 )
         Log.SeamsAfter shard ->
             refused
                 (shardIdText shard.id)
-                "it waits on every other shard already, so it names no --after"
+                "it starts with the first reviewers, so it names no --after"
                 (shardAddOf shard {Log.after = []} `commented` "without --after")
         Log.AfterSeams shard ->
             refused
                 (shardIdText shard.id)
                 ( "shard "
                     <> shardIdText seamsShard
-                    <> " waits on every other shard, so none waits on it"
+                    <> " reviews alongside every shard, so none waits on it"
                 )
                 ( shardAddOf shard {Log.after = filter (/= seamsShard) shard.after}
                     `commented` ("without " <> shardIdText seamsShard <> " in --after")
