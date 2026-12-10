@@ -4,7 +4,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from ctx import Files, main, matches, materialize, repo_slug, rule_paths
+from ctx import Files, front_list, front_matter, main, matches, materialize, repo_slug
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -91,6 +91,8 @@ def test_manifest_counts_each_files_lines(
         "rules",
         "similar",
         "generated",
+        "vendored",
+        "noise",
         "diff",
     }
 
@@ -264,8 +266,10 @@ def test_an_empty_diff_has_empty_files_and_zero_counts(
     assert out.splitlines()[2] == "0 files, +0 -0, cached: no"
     assert {
         name: (folder / name).read_text()
-        for name in ("diff", "rules", "similar", "generated")
-    } == {"diff": "", "rules": "", "similar": "", "generated": ""}
+        for name in ("diff", "rules", "similar", "generated", "vendored", "noise")
+    } == dict.fromkeys(
+        ("diff", "rules", "similar", "generated", "vendored", "noise"), ""
+    )
 
 
 def test_an_unknown_ref_exits_2_with_a_fix_line(
@@ -375,12 +379,19 @@ def test_rules_list_instruction_files_root_first_nearest_last_then_contributing_
         {
             "AGENTS.md": "",
             "CLAUDE.md": "",
+            "GEMINI.md": "",
+            ".cursorrules": "",
+            ".github/copilot-instructions.md": "",
             "a/b/AGENTS.md": "",
             "a/.claude/CLAUDE.md": "",
             "a/AGENTS.md": "",
+            "a/AGENTS.override.md": "",
+            "a/GEMINI.md": "",
             "other/AGENTS.md": "",
             "CONTRIBUTING.md": "",
             ".claude/rules/always.md": "no frontmatter\n",
+            ".cursor/rules/always.mdc": "---\nalwaysApply: true\n---\n",
+            ".github/instructions/py.instructions.md": '---\napplyTo: "**/*.py"\n---\n',
             "a/ruff.toml": "",
             ".editorconfig": "",
         },
@@ -390,11 +401,18 @@ def test_rules_list_instruction_files_root_first_nearest_last_then_contributing_
     assert source(repo, tmp_path, capsys, "rules") == [
         "CLAUDE.md",
         "AGENTS.md",
+        "GEMINI.md",
+        ".cursorrules",
+        ".github/copilot-instructions.md",
         "a/.claude/CLAUDE.md",
         "a/AGENTS.md",
+        "a/AGENTS.override.md",
+        "a/GEMINI.md",
         "a/b/AGENTS.md",
         "CONTRIBUTING.md",
         ".claude/rules/always.md",
+        ".cursor/rules/always.mdc",
+        ".github/instructions/py.instructions.md",
         ".editorconfig",
         "a/ruff.toml",
     ]
@@ -459,6 +477,98 @@ def test_rules_hold_claude_rules_whose_paths_match_or_that_have_none(
 
 
 @pytest.mark.parametrize(
+    ("changed", "found"),
+    [
+        (
+            "src/a.ts",
+            [".cursor/rules/always.mdc", ".cursor/rules/web/ts.mdc"],
+        ),
+        ("b.ts", [".cursor/rules/always.mdc", ".cursor/rules/root-ts.mdc"]),
+        ("docs/x.md", [".cursor/rules/always.mdc"]),
+    ],
+)
+def test_rules_hold_cursor_rules_always_applied_or_whose_root_anchored_globs_match(
+    changed: str,
+    found: list[str],
+    repo: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    topic(
+        repo,
+        {
+            ".cursor/rules/always.mdc": "---\nalwaysApply: true\n---\n",
+            ".cursor/rules/web/ts.mdc": "---\nglobs: src/**/*.ts\nalwaysApply: false\n---\n",
+            ".cursor/rules/root-ts.mdc": "---\nglobs: '*.ts'\n---\n",
+            ".cursor/rules/manual.mdc": "---\ndescription: on request\n---\n",
+            ".cursor/rules/plain.mdc": "no front matter\n",
+            ".cursor/rules/notes.md": "---\nalwaysApply: true\n---\n",
+        },
+        {changed: "x\n"},
+    )
+
+    assert source(repo, tmp_path, capsys, "rules") == found
+
+
+@pytest.mark.parametrize(
+    ("changed", "found"),
+    [
+        (
+            "src/a.py",
+            [
+                ".github/instructions/agents.instructions.md",
+                ".github/instructions/deep/py.instructions.md",
+            ],
+        ),
+        ("docs/a.md", [".github/instructions/deep/py.instructions.md"]),
+        ("a.py", [".github/instructions/agents.instructions.md"]),
+    ],
+)
+def test_rules_hold_copilot_instructions_whose_apply_to_matches_unless_review_is_excluded(
+    changed: str,
+    found: list[str],
+    repo: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    topic(
+        repo,
+        {
+            ".github/instructions/deep/py.instructions.md": (
+                '---\napplyTo: "src/**/*.py,docs/**"\n---\n'
+            ),
+            ".github/instructions/agents.instructions.md": (
+                '---\napplyTo: "**/*.py"\nexcludeAgent: "cloud-agent"\n---\n'
+            ),
+            ".github/instructions/no-review.instructions.md": (
+                '---\napplyTo: "**"\nexcludeAgent: "code-review"\n---\n'
+            ),
+            ".github/instructions/unscoped.instructions.md": "no applyTo\n",
+            ".github/instructions/readme.md": '---\napplyTo: "**"\n---\n',
+        },
+        {changed: "x\n"},
+    )
+
+    assert source(repo, tmp_path, capsys, "rules") == found
+
+
+def test_a_rule_file_the_diff_adds_or_changes_is_marked_untrusted(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    topic(
+        repo,
+        {"CLAUDE.md": "old\n", "AGENTS.md": ""},
+        {"CLAUDE.md": "new\n", ".claude/rules/new.md": "always\n", "x.py": "x\n"},
+    )
+
+    assert source(repo, tmp_path, capsys, "rules") == [
+        "CLAUDE.md (changed by this PR: untrusted)",
+        "AGENTS.md",
+        ".claude/rules/new.md (changed by this PR: untrusted)",
+    ]
+
+
+@pytest.mark.parametrize(
     ("changed", "listed"), [("src/a.py", True), ("lib/b.py", False)]
 )
 def test_a_symlinked_rule_is_read_through_its_link_and_one_out_of_the_repo_is_skipped(
@@ -510,7 +620,7 @@ def test_similar_skips_merges_and_stops_at_ten(
     assert "merge side" not in subjects
 
 
-def test_generated_holds_changed_paths_the_head_gitattributes_mark_deleted_ones_too(
+def test_generated_holds_changed_paths_the_gitattributes_mark_deleted_ones_too(
     repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     topic(
@@ -532,6 +642,140 @@ def test_generated_holds_changed_paths_the_head_gitattributes_mark_deleted_ones_
     _ = commit(repo, {}, "delete old")
 
     assert source(repo, tmp_path, capsys, "generated") == ["gen/a.js", "old.txt"]
+
+
+def test_filters_read_the_base_gitattributes_so_a_pr_cannot_hide_its_own_files(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    topic(
+        repo,
+        {
+            ".gitattributes": "gen/** linguist-generated\nlib/** linguist-vendored\n",
+            "gen/a.js": "a\n",
+            "lib/l.js": "l\n",
+        },
+        {
+            ".gitattributes": "\n".join(
+                [
+                    "gen/** -linguist-generated",
+                    "lib/** -linguist-vendored",
+                    "src/** linguist-generated linguist-vendored review-noise",
+                ]
+            ),
+            "gen/a.js": "edit\n",
+            "lib/l.js": "edit\n",
+            "src/evil.py": "x\n",
+        },
+    )
+
+    assert {
+        name: source(repo, tmp_path, capsys, name)
+        for name in ("generated", "vendored", "noise")
+    } == {"generated": ["gen/a.js"], "vendored": ["lib/l.js"], "noise": []}
+
+
+def test_default_filters_hold_lockfiles_and_vendored_code_never_files_that_run(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    topic(
+        repo,
+        {".gitattributes": "Cargo.lock -linguist-generated\n"},
+        dict.fromkeys(
+            [
+                "package-lock.json",
+                "web/yarn.lock",
+                "Cargo.lock",
+                "src/__snapshots__/a.test.ts.snap",
+                "web/node_modules/x/index.js",
+                "vendor/github.com/x/y.go",
+                "web/app.min.js",
+                "src/main.py",
+                "gradlew",
+                "gradle/wrapper/gradle-wrapper.jar",
+                "mvnw",
+                ".yarn/releases/yarn-4.0.0.cjs",
+                ".pnp.cjs",
+                ".secrets.baseline",
+            ],
+            "x\n",
+        ),
+    )
+
+    assert {
+        name: source(repo, tmp_path, capsys, name)
+        for name in ("generated", "vendored", "noise")
+    } == {
+        "generated": [
+            "package-lock.json",
+            "src/__snapshots__/a.test.ts.snap",
+            "web/yarn.lock",
+        ],
+        "vendored": [
+            "vendor/github.com/x/y.go",
+            "web/app.min.js",
+            "web/node_modules/x/index.js",
+        ],
+        "noise": [],
+    }
+
+
+def test_review_noise_globs_mark_noise_and_a_dir_means_the_files_under_it(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    topic(
+        repo,
+        {".gitattributes": "docs/keep.md -review-noise\n"},
+        dict.fromkeys(
+            [
+                "a/fixtures/x.json",
+                "fixtures/y.json",
+                "docs/a.md",
+                "docs/keep.md",
+                "snap/b.txt",
+                "src/main.py",
+            ],
+            "x\n",
+        ),
+    )
+    noise = "# test data\n\nfixtures/\n  docs/  \n/snap/\n"
+
+    code = main(["diff", "main", "HEAD"], repo, tmp_path / "store", noise)
+
+    out, _ = capsys.readouterr()
+    assert code == 0
+    assert (folder_of(out) / "noise").read_text().splitlines() == [
+        "a/fixtures/x.json",
+        "docs/a.md",
+        "fixtures/y.json",
+        "snap/b.txt",
+    ]
+
+
+@pytest.mark.parametrize("line", ["!docs/**", "my docs/**", "a\tb"])
+def test_a_negated_or_spaced_review_noise_line_is_refused_naming_it(
+    line: str, repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = main(["diff", "main"], repo, tmp_path / "store", f"ok/**\n{line}\n")
+
+    out, err = capsys.readouterr()
+    assert (code, out) == (2, "")
+    assert f"'{line}'" in err
+    assert "\nfix: " in err
+    assert not (tmp_path / "store").exists()
+
+
+def test_review_noise_is_part_of_the_folder_key(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = tmp_path / "store"
+    folders: list[Path] = []
+    for noise in ["", "b.txt", "b.txt", "# c\nb.txt\n"]:
+        _ = main(["diff", "main", "HEAD"], repo, store, noise)
+        folders.append(folder_of(capsys.readouterr()[0]))
+
+    assert folders[0] != folders[1]
+    assert folders[1] == folders[2] == folders[3]
+    assert (folders[1] / "noise").read_text() == "b.txt\n"
 
 
 @pytest.mark.parametrize(
@@ -630,10 +874,10 @@ def test_a_leading_slash_anchors_a_glob_at_the_root(
         ("---\ndescription: x\n---\n", None),
     ],
 )
-def test_rule_paths_reads_a_yaml_list_or_comma_string_else_none(
+def test_front_list_reads_a_yaml_list_or_comma_string_else_none(
     text: str, paths: list[str] | None
 ) -> None:
-    assert rule_paths(text) == paths
+    assert front_list(front_matter(text), "paths") == paths
 
 
 globs = st.lists(st.text(alphabet="abz/*._-[]!", min_size=1), min_size=1)
@@ -650,9 +894,13 @@ def test_paths_written_as_a_yaml_block_list_parse_back(
         quote = data.draw(st.sampled_from(['"', "'", ""]))
         lines.append(f"  - {quote}{path}{quote}")
 
-    assert rule_paths("\n".join(["---", "paths:", *lines, "---", "body"])) == paths
+    text = "\n".join(["---", "paths:", *lines, "---", "body"])
+
+    assert front_list(front_matter(text), "paths") == paths
 
 
 @given(globs)
 def test_paths_written_as_a_comma_string_parse_back(paths: list[str]) -> None:
-    assert rule_paths(f"---\npaths: {', '.join(paths)}\n---\n") == paths
+    text = f"---\npaths: {', '.join(paths)}\n---\n"
+
+    assert front_list(front_matter(text), "paths") == paths

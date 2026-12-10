@@ -212,6 +212,9 @@ jobs:
       fuel: max                   # low | balanced | max; caps reviewers, never skips a stage
       lead-model: <model id>      # default: DeepSeek Pro
       worker-model: <model id>    # default: DeepSeek Flash
+      noise: |                    # more files to skip, gitattributes globs
+        fixtures/
+        *.pb.go
       cachix-name: your-cache     # a Cachix cache to pull from
       cachix-push: true           # and push to; needs a write token
       extra-nix-config: |         # other caches, read-only
@@ -240,6 +243,13 @@ jobs:
 - The workflow reads the run's end with `state report review`, as
   [above](#review). While the run is unfinished it resumes the lead's
   session, at most twice, then fails.
+- The review skips noise: lockfiles, snapshots, `node_modules/`, `vendor/`,
+  `*.min.js` and the like, and what your base branch's `.gitattributes`
+  marks `linguist-generated`, `linguist-vendored` or `review-noise`. A
+  `-linguist-generated` there keeps a default out. `noise` adds globs, one
+  gitattributes pattern per line; `dir/` means the files under it. A line
+  with a space or a leading `!` is refused. Files that run, such as
+  `gradlew`, are never skipped by default.
 - The workflow checks out the pull request with its whole history and
   installs Nix itself. Your dev shell is not used.
 - Caches: `cachix-name` for a Cachix cache it pulls from, and pushes to
