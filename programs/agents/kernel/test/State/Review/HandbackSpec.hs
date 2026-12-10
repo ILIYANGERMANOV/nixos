@@ -360,7 +360,6 @@ spec = describe "State.Review.Handback" $ do
                 )
                 `shouldBe` (clean [], [MalformedLine Findings "F1 Typo in name\n   Why.\n   Fix: Fix."])
 
-        -- Dogfood #786: a commit-level finding's title held an ellipsis, read as the file `...`.
         it "never takes an ellipsis in the title for the place" $
             parseBlock
                 diff
