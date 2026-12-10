@@ -72,8 +72,8 @@ data Listed
 how many may start now ('allowance'); at a pre-mortem's research its
 skeptic starts first, alone, as its step's lead text says.
 -}
-listed :: OpenGraph -> [Envelope] -> RunState -> Start -> Advice -> [Listed]
-listed g logged state start = map entry . spawnsOf start
+listed :: OpenGraph -> [Envelope] -> RunState -> Advice -> [Listed]
+listed g logged state = map entry . spawnsOf state.start
   where
     entry spawn = case spawn.assignment of
         Just assignment -> OnAssignment spawn.role assignment

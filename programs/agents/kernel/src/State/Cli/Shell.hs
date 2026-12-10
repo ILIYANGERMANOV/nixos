@@ -1781,13 +1781,7 @@ runAnswer steps call found want = case want of
                     let (_, settled, _, advice) = settledAdvice steps facts stamp run
                      in Ready.admit
                             (spawning run.state.start)
-                            ( Ready.listed
-                                settled.g
-                                (keptLines settled)
-                                settled.state
-                                settled.state.start
-                                advice
-                            )
+                            (Ready.listed settled.g (keptLines settled) settled.state advice)
                             origin
                             ( ( \started -> Ready.askedOf (familyOf steps started.role) started.role started.brief
                               )
@@ -4520,7 +4514,7 @@ readyOf steps facts stamp run =
     , Ready.readyJson start (NonEmpty.head settled.logged).ts
         <$> traverse
             briefed
-            (Ready.listed settled.g kept settled.state start advice)
+            (Ready.listed settled.g kept settled.state advice)
     )
   where
     (new, settled, _, advice) = settledAdvice steps facts stamp run

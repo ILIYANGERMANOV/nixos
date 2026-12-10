@@ -864,7 +864,7 @@ CREATE VIEW v_spans AS
 -- Each subagent span with the conversation it belongs to. The columns of spans, then:
 SELECT
   spans.*,
-  events.session_id AS conversation_id  -- gen_ai.conversation.id: the lead's harness session that spawned it.
+  events.session_id AS conversation_id  -- gen_ai.conversation.id: the run's root harness session.
                                         -- NULL: the line that started it named no session
 FROM spans
 JOIN events ON events.run_id = spans.run_id AND events.seq = spans.id;

@@ -207,7 +207,8 @@ The `v_` views are the read API:
 - `v_sessions`: each harness session of a run, with the lead's
   `request_model` and `provider_name` from its `session_started`.
 - `v_spans`: each subagent span with its `conversation_id`
-  (`gen_ai.conversation.id`): the lead's session that spawned it.
+  (`gen_ai.conversation.id`): the run's root session, the lead's, for
+  every span, one the spawner started included.
 - `v_coverage`: each file a reviewer read in a shard of a run's review,
   with its aspect.
 - `v_findings`: each finding of a run's review, with its reviewer, its
