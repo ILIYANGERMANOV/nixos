@@ -140,6 +140,7 @@ spec = describe "State.Review.Report" $ do
                     { filesRead = Coverage {read = 1, total = 4}
                     , shortfalls =
                         [ NoPlan
+                        , NoDiff
                         , SlotFailed (LaneId BlockersLane)
                         , SlotUnsettled (GroupId 2)
                         , LowCoverage (Coverage {read = 1, total = 4})
@@ -151,6 +152,7 @@ spec = describe "State.Review.Report" $ do
                         [ "verdict" .= ("incomplete" :: Text)
                         , "shortfalls"
                             .= [ Aeson.object ["kind" .= ("no_plan" :: Text)]
+                               , Aeson.object ["kind" .= ("no_diff" :: Text)]
                                , Aeson.object
                                     ["kind" .= ("slot_failed" :: Text), "reviewer" .= ("blockers" :: Text)]
                                , Aeson.object
