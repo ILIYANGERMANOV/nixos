@@ -2,7 +2,7 @@
 # DeepSeek, with OpenCode's own data, state and cache under ~/.<name>.
 # `permission` holds the rules it adds to the shared ones; a rule both set is
 # an eval error. `env` holds the variables it adds to the wrapper's
-# environment.
+# environment. `gh` is the gh its agents and kernel run: a check passes a fake.
 #
 # codegen/ renders the profiles into one read-only config dir in the store,
 # which the wrapper hands OpenCode as OPENCODE_CONFIG_DIR. So there is no
@@ -20,6 +20,7 @@
   profiles,
   permission ? { },
   env ? { },
+  gh ? pkgs.gh,
 }:
 
 let
@@ -194,7 +195,7 @@ assert lib.assertMsg (lib.intersectAttrs shared permission == { })
     inherit name;
     runtimeInputs = profile.runtime ++ [
       opencode
-      pkgs.gh
+      gh
       pkgs.git
       pkgs.jq
       pkgs.ripgrep

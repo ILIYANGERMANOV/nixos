@@ -19,4 +19,5 @@ import "${root}/programs/opencode" {
       kernelTests
       ;
   };
+  dryRunGh = (import "${root}/adapters/harness-dry-run.nix" { inherit root pkgs inputs; }).gh;
 }
