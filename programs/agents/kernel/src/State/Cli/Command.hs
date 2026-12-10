@@ -7,6 +7,7 @@ and every failure in the shape the session analyzer (@programs/agents/analyze/an
 -}
 module State.Cli.Command (
     Command (..),
+    noReviewedHead,
     WakeStep (..),
     Until (seq),
     RunCommand (..),
@@ -173,9 +174,11 @@ import State.Protocol.Record (
 import State.Requirement qualified as Requirement
 import State.Review.Finding (
     ConcernId,
+    LineCount (..),
     Undecided (..),
     concernIdText,
     findingIdText,
+    lineText,
     parseConcernId,
     pathText,
     undecidedText,
@@ -2268,6 +2271,12 @@ data CommandRefusal
       made this many, its cap ('Fold.researchRespawnCap'): the run stops.
       -}
       ResearchSpent Natural
+    | {- | A triage's decision that does not hold: a keep on no live
+      requirement, a duplicate of a finding not kept, or a false positive
+      whose line the reviewed head lacks. The fold takes it, so every log
+      replays.
+      -}
+      TriageRefused Log.TriageRefusal
     deriving stock (Eq, Show)
 
 {- | The escape hatch a command is, if any: a move the run's hooks or its
@@ -2548,6 +2557,7 @@ explainRefusal g strict fuel at = \case
             "the research"
             (Fold.researchSpentText respawns <> ": it spawns none again")
             (pure (stopOption slot).command)
+    TriageRefused refusal -> triageRefused at refusal
 
 -- | A hatch as the refusal names it.
 hatchText :: Hatch -> Text
@@ -2568,6 +2578,88 @@ hatchFix = \case
     PipedHandback ->
         "the hand-back hook records each one; "
             <> failedHandback Strict (failedPipe "state handback <role>")
+
+{- | A refused decision, its fix the triage again with that decision
+corrected: never a move past the triage.
+-}
+triageRefused :: Node -> Log.TriageRefusal -> Failure
+triageRefused at = \case
+    Log.NoLiveRequirement target rid ->
+        Failure
+            BadInput
+            (undecidedText target)
+            ( "a requirement category names a live requirement the review checks, and "
+                <> Requirement.requirementIdText rid
+                <> " is none"
+            )
+            ( pure
+                ( redecided target
+                    `commented` ( "an id that state requirements lists, or another category; "
+                                    <> triageFlagsItHad
+                                )
+                )
+            )
+    Log.DuplicateNotKept target original ->
+        Failure
+            BadInput
+            (undecidedText target)
+            ( "a duplicate names a finding kept, in this triage or an earlier one, and "
+                <> findingIdText original
+                <> " is not kept"
+            )
+            ( pure
+                ( redecided target
+                    `commented` ( "a duplicate of a kept finding, or another reason; "
+                                    <> triageFlagsItHad
+                                )
+                )
+            )
+    Log.NoFileAtHead target path ->
+        Failure
+            BadInput
+            (undecidedText target)
+            ( "a false positive names a line of a file at the reviewed head, and "
+                <> pathText path
+                <> " is no file there"
+            )
+            (pure (redecided target `commented` lineOrReason))
+    Log.PastFileEnd target path line (LineCount count) ->
+        Failure
+            BadInput
+            (undecidedText target)
+            ( pathText path
+                <> " has "
+                <> tshow count
+                <> " lines at the reviewed head: line "
+                <> lineText line
+                <> " is past its end"
+            )
+            (pure (redecided target `commented` lineOrReason))
+  where
+    redecided target = triageAgain at (decideFlag target)
+    lineOrReason =
+        "a path and line the reviewed head holds, or another reason; "
+            <> triageFlagsItHad
+
+-- | A triage whose false positives name no line to check: the review logged no head commit, as a log an older kernel wrote.
+noReviewedHead :: Node -> Failure
+noReviewedHead at =
+    Failure
+        BadInput
+        "false_positive"
+        "the review logged no head commit to check a line at"
+        ( pure
+            ( triageAgain at ("--decide " <> slot IdSlot <> "=" <> slot DecisionSlot)
+                `commented` ("each false positive dropped for another reason; " <> triageFlagsItHad)
+            )
+        )
+
+-- | The triage again where the run stands, with this flag: a corrected triage, never a move past it.
+triageAgain :: Node -> Text -> Text
+triageAgain at flag = Text.unwords ["state record", eventText (qualifiedAt at triageDone), flag]
+
+triageFlagsItHad :: Text
+triageFlagsItHad = "with the other --decide, --note and --verdict flags it had"
 
 {- | A need's close naming a line outside the caller's run tree, told with
 its code, as no run logs it.
@@ -3417,9 +3509,6 @@ explain g strict fuel at = \case
             )
       where
         concerns = [cid | OnConcern cid <- toList undecided]
-    decideFlag = \case
-        OnFinding fid -> "--decide " <> findingIdText fid <> "=" <> slot DecisionSlot
-        OnConcern cid -> concernDropFlag (concernIdText cid) (slot DropReasonSlot)
     reviewers = ("reviewers " <>) . Text.unwords . map slotText . toList
     -- A reviewer's plan is the kernel's: its fix waits on the review, but a group's reviewer is dropped.
     reviewerRefused = \case
@@ -3642,10 +3731,7 @@ hand-back to the triage, the line alone is printed and is refused there.
 atStep :: OpenGraph -> Node -> EventName -> (EventName -> Text) -> Text
 atStep g at done line = Text.intercalate " && " (maybeToList route <> [line event])
   where
-    event = case at of
-        At place -> qualifyEvent place.scope done
-        Out -> done
-        Exit -> done
+    event = qualifiedAt at done
     route = case at of
         At place
             | not (atStepOf done at) ->
@@ -3654,6 +3740,19 @@ atStep g at done line = Text.intercalate " && " (maybeToList route <> [line even
         At _ -> Nothing
         Out -> Nothing
         Exit -> Nothing
+
+-- | The outcome as recorded in the scope the run stands in.
+qualifiedAt :: Node -> EventName -> EventName
+qualifiedAt at done = case at of
+    At place -> qualifyEvent place.scope done
+    Out -> done
+    Exit -> done
+
+-- | The @--decide@ flag of one finding or concern, its decision a slot: a concern's is a drop.
+decideFlag :: Undecided -> Text
+decideFlag = \case
+    OnFinding fid -> "--decide " <> findingIdText fid <> "=" <> slot DecisionSlot
+    OnConcern cid -> concernDropFlag (concernIdText cid) (slot DropReasonSlot)
 
 -- | The move to this state, outside the graph's edges.
 override :: Text -> Text
@@ -3814,6 +3913,11 @@ refusalCode =
         StrictHatch {} -> "strict_hatch"
         UnreadyResearch {} -> "unready_research"
         ResearchSpent {} -> "research_spent"
+        TriageRefused inner -> case inner of
+            Log.NoLiveRequirement {} -> "no_live_requirement"
+            Log.DuplicateNotKept {} -> "duplicate_not_kept"
+            Log.NoFileAtHead {} -> "no_file_at_head"
+            Log.PastFileEnd {} -> "past_file_end"
 
 {- | The code of a work graph's refusal: an edit of the plan's names the
 kind (@task_cycle@, @slice_cycle@), a worker's is alike for every kind.

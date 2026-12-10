@@ -784,14 +784,18 @@ CREATE TABLE findings (
   -- How bad the lead says it is. Set only when kept.
   triage_severity TEXT
                   CONSTRAINT findings_triage_severity_enum CHECK (triage_severity IN ('nit', 'minor', 'major', 'blocker')),
+  -- The kind of problem the lead says it is. Set only when kept.
+  category        TEXT
+                  CONSTRAINT findings_category_enum CHECK (category IN ('bug', 'security', 'data_integrity', 'requirement', 'performance', 'design', 'rule', 'tests', 'other')),
   -- Why the lead dropped it. Set only when dropped.
   drop_reason     TEXT
-                  CONSTRAINT findings_drop_reason_enum CHECK (drop_reason IN ('not_reproduced', 'duplicate', 'out_of_scope', 'no_rule', 'fixed', 'refuted')),
+                  CONSTRAINT findings_drop_reason_enum CHECK (drop_reason IN ('duplicate', 'false_positive', 'outside_diff', 'disputed', 'fixed', 'refuted')),
   -- What is wrong, in a line.
   title           TEXT    NOT NULL,
   PRIMARY KEY (run_id, finding_id),
   CONSTRAINT findings_shard_xor_posted CHECK ((shard IS NULL) = (posted IS NOT NULL)),
   CONSTRAINT findings_triage_severity_iff_kept CHECK ((triage_severity IS NOT NULL) = (decision IS 'kept')),
+  CONSTRAINT findings_category_iff_kept CHECK ((category IS NOT NULL) = (decision IS 'kept')),
   CONSTRAINT findings_drop_reason_iff_dropped CHECK ((drop_reason IS NOT NULL) = (decision IS 'dropped'))
 ) STRICT;
 CREATE VIEW v_sessions AS
@@ -878,6 +882,7 @@ SELECT
   severity,                             -- how bad the reviewer said it is
   decision,                             -- kept or dropped. NULL: untriaged
   triage_severity,                      -- how bad the lead says it is. Set only when kept
+  category,                             -- the kind of problem the lead says it is. Set only when kept
   drop_reason,                          -- why the lead dropped it. Set only when dropped
   title                                 -- what is wrong, in a line
 FROM findings;

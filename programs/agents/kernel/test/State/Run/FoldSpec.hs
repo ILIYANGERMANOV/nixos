@@ -274,15 +274,16 @@ spec = describe "State.Run.Fold" $ do
                     (Review.findingAt "1.blockers.1" location Review.Major)
             raised = raisedAt (Review.InFile (Review.path "src/Main.hs"))
         it "refuses a decision on a finding the review never raised" $
-            reviewed [FindingTriaged fid (Review.Kept Review.Minor)]
+            reviewed [FindingTriaged fid (Review.Kept Review.Minor Review.Other)]
                 `shouldBe` Left (ReviewRefused (Log.UnknownFinding fid))
         it "refuses another finding under a raised finding's id" $
             reviewed
                 [raised, raisedAt (Review.atLine (Review.path "src/Main.hs") (Review.line 3))]
                 `shouldBe` Left (ReviewRefused (Log.FindingTaken fid))
         it "takes the same finding raised again as a no-op that keeps its decision" $
-            reviewed [raised, FindingTriaged fid (Review.Kept Review.Minor), raised]
-                `shouldBe` reviewed [raised, FindingTriaged fid (Review.Kept Review.Minor)]
+            reviewed
+                [raised, FindingTriaged fid (Review.Kept Review.Minor Review.Other), raised]
+                `shouldBe` reviewed [raised, FindingTriaged fid (Review.Kept Review.Minor Review.Other)]
         let api = shardId "api"
             plannedFor file =
                 ShardPlanned
@@ -422,7 +423,7 @@ spec = describe "State.Run.Fold" $ do
                 decisions <- forAll (decideEach findings)
                 verdicts <- forAll genVerdicts
                 let picks = picksFrom verdicts (settledBy findings decisions)
-                    kept = [Label (Review.findingIdText fid) | (fid, Review.Kept _) <- decisions]
+                    kept = [Label (Review.findingIdText fid) | (fid, Review.Kept _ _) <- decisions]
                 cover 10 "a kept finding" (not (null kept))
                 (picks.rows, picks.verdicts) === (Set.fromList kept, verdicts)
 

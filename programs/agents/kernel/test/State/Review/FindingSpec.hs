@@ -9,6 +9,7 @@ import Hedgehog.Range qualified as Range
 import State.Review.Finding (
     Finding (..),
     FindingId (..),
+    Group (..),
     Location (..),
     Marker (..),
     MergeVerdict (..),
@@ -16,9 +17,13 @@ import State.Review.Finding (
     Path,
     Severity (..),
     atLine,
+    categoryLabel,
+    cweIdFrom,
+    cweIdText,
     findingIdText,
     fingerprint,
     fingerprintText,
+    group,
     lineText,
     linesEnd,
     linesStart,
@@ -26,6 +31,8 @@ import State.Review.Finding (
     locationText,
     mergeVerdict,
     origin,
+    parseCategoryLabel,
+    parseCweId,
     parseFindingId,
     parseFindingNo,
     parseLine,
@@ -129,6 +136,35 @@ spec = describe "State.Review.Finding" $ do
                 ( verdict (before <> [lower] <> after)
                     <= verdict (before <> [changed] <> after)
                 )
+
+    describe "Category" $ do
+        it "groups correctness, efficiency and evolvability by the category's case" $
+            map group [minBound .. maxBound]
+                `shouldBe` [ Correctness
+                           , Correctness
+                           , Correctness
+                           , Correctness
+                           , Efficiency
+                           , Evolvability
+                           , Evolvability
+                           , Evolvability
+                           , Evolvability
+                           ]
+
+        it "reads a category's label back as its case" . hedgehog $ do
+            category <- forAll Gen.enumBounded
+            parseCategoryLabel (categoryLabel category) === Just category
+
+        it "reads no category from a label in another case" $
+            parseCategoryLabel "data integrity" `shouldBe` Nothing
+
+        it "reads a CWE id back" . hedgehog $ do
+            n <- forAll (Gen.integral (Range.linear 1 2000))
+            fmap cweIdText (cweIdFrom n) === Just ("CWE-" <> Text.pack (show n))
+            (cweIdFrom n >>= parseCweId . cweIdText) === cweIdFrom n
+
+        it "refuses CWE 0, a leading zero and a bare number" $
+            map parseCweId ["CWE-0", "CWE-079", "79"] `shouldBe` [Nothing, Nothing, Nothing]
 
     describe "codecs" $ do
         it "reads a severity back in any case" . hedgehog $ do

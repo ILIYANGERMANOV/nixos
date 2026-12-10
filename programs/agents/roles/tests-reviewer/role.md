@@ -92,7 +92,7 @@ The why also quotes the rule from the engineering tests reference verbatim,
 with its line when you have it, next to the offending test lines. For an
 intent contradiction, quote the source of the intent (commit subject, changed
 production line, doc) next to the assertion. The review-lead never loads the
-rules: it judges on your quote alone and drops a paraphrase.
+rules: it judges on your quote.
 
 ## Output
 

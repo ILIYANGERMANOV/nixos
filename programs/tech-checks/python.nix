@@ -39,6 +39,7 @@ let
           # test_review_report_schema.py validates the kernel's golden report.
           "review-report.v2.schema.json"
           "review-report.json"
+          "sarif-enums.json"
           # test_post.py holds post.py to the kernel's summary format.
           "review-summary.md"
         ]

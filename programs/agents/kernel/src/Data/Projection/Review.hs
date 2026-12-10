@@ -19,7 +19,6 @@ import Data.Projection (
     Projection (..),
     Table,
     Value (..),
-    enumIn,
     enumLiteral,
     insertInto,
     integer,
@@ -34,10 +33,12 @@ import State.Review.Finding (
     DecisionCase (..),
     Finding (..),
     Location (..),
+    categoryCase,
+    categoryCaseText,
     decisionCase,
     decisionCaseText,
-    dropReasonText,
-    dropReasons,
+    dropReasonCase,
+    dropReasonCaseText,
     findingIdText,
     lane,
     lineNumber,
@@ -106,8 +107,12 @@ findingInsert run logged =
                , ("line", nullable (integer . lineNumber) line)
                , ("severity", SqlText (severityName finding.severity))
                , ("decision", nullable (SqlText . decisionCaseText . decisionCase) decision)
-               , ("triage_severity", nullable (SqlText . severityName) kept)
-               , ("drop_reason", nullable (SqlText . dropReasonText) dropped)
+               , ("triage_severity", nullable (SqlText . severityName . fst) kept)
+               , ("category", nullable (SqlText . categoryCaseText . categoryCase . snd) kept)
+               ,
+                   ( "drop_reason"
+                   , nullable (SqlText . dropReasonCaseText . dropReasonCase) dropped
+                   )
                , ("title", SqlText (nonBlankText finding.title))
                ]
         )
@@ -122,7 +127,7 @@ findingInsert run logged =
         AtLines p ls -> (p, Just (linesStart ls))
     (decision, kept, dropped) = case logged.triage of
         Untriaged -> (Nothing, Nothing, Nothing)
-        Triaged d@(Kept severity) -> (Just d, Just severity, Nothing)
+        Triaged d@(Kept severity category) -> (Just d, Just (severity, category), Nothing)
         Triaged d@(Dropped reason) -> (Just d, Nothing, Just reason)
 
 filesReviewed :: Table
@@ -182,16 +187,24 @@ findings =
         , "                  CONSTRAINT findings_triage_severity_enum CHECK (triage_severity IN "
             <> spellings severityName
             <> "),"
+        , "  -- The kind of problem the lead says it is. Set only when kept."
+        , "  category        TEXT"
+        , "                  CONSTRAINT findings_category_enum CHECK (category IN "
+            <> spellings categoryCaseText
+            <> "),"
         , "  -- Why the lead dropped it. Set only when dropped."
         , "  drop_reason     TEXT"
         , "                  CONSTRAINT findings_drop_reason_enum CHECK (drop_reason IN "
-            <> enumIn (map dropReasonText dropReasons)
+            <> spellings dropReasonCaseText
             <> "),"
         , "  -- What is wrong, in a line."
         , "  title           TEXT    NOT NULL,"
         , "  PRIMARY KEY (run_id, finding_id),"
         , "  CONSTRAINT findings_shard_xor_posted CHECK ((shard IS NULL) = (posted IS NOT NULL)),"
         , "  CONSTRAINT findings_triage_severity_iff_kept CHECK ((triage_severity IS NOT NULL) = (decision IS "
+            <> enumLiteral (decisionCaseText KeptCase)
+            <> ")),"
+        , "  CONSTRAINT findings_category_iff_kept CHECK ((category IS NOT NULL) = (decision IS "
             <> enumLiteral (decisionCaseText KeptCase)
             <> ")),"
         , "  CONSTRAINT findings_drop_reason_iff_dropped CHECK ((drop_reason IS NOT NULL) = (decision IS "

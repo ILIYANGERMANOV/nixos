@@ -130,11 +130,11 @@ RUN one option below
   next: do the task below, run the option that fits its result, then state next
   no finding is left to decide
   options:
-    state record triage.done [--decide <finding-id>=<decision>]... [--verdict R<number>=<met|not-met|unverified>]... - on to handback
+    state record triage.done [--decide <finding-id>=<decision>]... [--note <finding-id>=<why>]... [--verdict R<number>=<met|not-met|unverified>]... - on to handback
     state record triage.regroup - back to review_plan, the regroup loop's next round
   fuel: balanced
   Regroups: 0 of 2 used, 2 left
-Review: triage the reviewers' findings and settle each requirement as your role's triage says. Then run `state record triage.done` with: one `--decide` for each finding the run logged, by the id `state next` lists, a reviewer's or an earlier review's on the PR; and one `--verdict` for each live requirement. The kept findings are the rows. A decision is `kept:<severity>` or `dropped:<reason>`: a wrong one is refused with every form. Only an earlier round's finding is dropped as fixed or refuted. Settle each reviewer's concern `state next` lists first: `state concern raise` its findings, or drop it with `--decide <concern-id>=dropped:<reason>`. A refusal names each logged finding and concern still undecided.
+Review: triage the reviewers' findings and settle each requirement as your role's triage says. Then run `state record triage.done` with: one `--decide` for each finding the run logged, by the id `state next` lists, a reviewer's or an earlier review's on the PR; and one `--verdict` for each live requirement. The kept findings are the rows. A decision is `kept:<severity>:<category>` or `dropped:<reason>`: a wrong one is refused with every form. A dispute's why goes in `dropped:disputed:<why>`; `--note <finding-id>=<why>` adds an optional note to any discard. Only an earlier round's finding is dropped as fixed or refuted. Settle each reviewer's concern `state next` lists first: `state concern raise` its findings, or drop it with `--decide <concern-id>=dropped:<reason>`. A refusal names each logged finding and concern still undecided.
 
 == handback
 RUN state record handback.done [--assessment <text>]

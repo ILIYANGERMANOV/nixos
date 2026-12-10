@@ -255,6 +255,14 @@ unready_research
   fix: state next  # end your turn while a researcher of the loop runs; else it spawns one again
 research_spent
   fix: state stop rounds "<why>"
+no_live_requirement
+  fix: state record triage.done --decide 1.blockers.2="<decision>"  # an id that state requirements lists, or another category; with the other --decide, --note and --verdict flags it had
+duplicate_not_kept
+  fix: state record triage.done --decide 1.blockers.2="<decision>"  # a duplicate of a kept finding, or another reason; with the other --decide, --note and --verdict flags it had
+no_file_at_head
+  fix: state record triage.done --decide 1.blockers.c1=dropped:"<drop-reason>"  # a path and line the reviewed head holds, or another reason; with the other --decide, --note and --verdict flags it had
+past_file_end
+  fix: state record triage.done --decide 1.blockers.2="<decision>"  # a path and line the reviewed head holds, or another reason; with the other --decide, --note and --verdict flags it had
 at_work
   fix: state next  # until its child hands back
   fix: state record gone r7f2 "<why>"  # if its agent is gone

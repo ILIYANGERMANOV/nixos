@@ -16,7 +16,7 @@ module State.Cli.Shell (
     childJudgement,
 ) where
 
-import Control.Applicative ((<|>))
+import Control.Applicative (liftA3, (<|>))
 import Control.Exception (Exception, IOException)
 import Control.Monad ((<=<))
 import Control.Monad qualified as Monad
@@ -134,6 +134,7 @@ import State.Cli.Command (
     help,
     initFix,
     initLineOf,
+    noReviewedHead,
     notOpenYet,
     notStarted,
     noteLines,
@@ -2116,12 +2117,13 @@ execute steps = \case
   where
     onRunCommand command =
         -- Read before the lock, as GitHub is: the requirements a review run under a parent reviews.
-        liftA2 (,)
+        liftA3 (,,)
             <$> reviewingHere
             <*> childJudgedHere command
+            <*> linesAtHeadHere command
             >>= \case
                 Left failure -> pure (Left failure)
-                Right (reviewing, judged) -> do
+                Right (reviewing, judged, atHead) -> do
                     -- And the file the command names, and the run's files.
                     file <- traverse readAt (fileOf command)
                     unknown <- Monad.filterM unstored (evidenceOf command)
@@ -2142,6 +2144,7 @@ execute steps = \case
                                                 steps
                                                 stamp.head
                                                 file
+                                                atHead
                                                 unknown
                                                 reviewing
                                                 judged
@@ -2235,6 +2238,34 @@ childJudgedHere = \case
             Nothing -> pure (Right Nothing)
             Just run -> childJudgement run
     _ -> pure (Right Nothing)
+
+{- | For a triage, each false positive's line beside its file at the
+reviewed head, read with git before the lock, the run read without it as
+'reviewingHere' reads; any other command reads none. A git failure but a
+missing file throws ('Git.fileAt').
+-}
+linesAtHeadHere ::
+    (Git :> es, Log :> es) =>
+    RunCommand -> Eff es (Either Failure [ReviewLog.LineAtHead])
+linesAtHeadHere = \case
+    Record (Triaging findings concerns _ _)
+        | pointed@(_ : _) <-
+            ReviewLog.falsePositives (ReviewLog.discards findings concerns) ->
+            runHere >>= \case
+                Nothing -> pure (Right [])
+                Just run ->
+                    replayedRun run >>= \case
+                        Left failure -> pure (Left failure)
+                        Right state -> case ReviewLog.reviewedHead state.review of
+                            Nothing -> pure (Left (noReviewedHead state.at))
+                            Just sha ->
+                                Right
+                                    <$> traverse
+                                        ( \(target, path, line) ->
+                                            ReviewLog.LineAtHead target path line <$> Git.fileAt sha path
+                                        )
+                                        pointed
+    _ -> pure (Right [])
 
 -- | The requirements the run's review is checked against, where it keeps them.
 reviewRequirements :: RequirementsAt Requirements -> RunState -> Requirements
@@ -3562,6 +3593,8 @@ planOf ::
     Steps ->
     Maybe Sha ->
     Maybe (AbsPath, Contents) ->
+    -- | A triage's false positives, each beside its file at the reviewed head.
+    [ReviewLog.LineAtHead] ->
     [EventRef] ->
     -- | Where the run keeps the requirements its review is checked against.
     RequirementsAt Requirements ->
@@ -3576,11 +3609,20 @@ planOf ::
     QId ->
     RunCommand ->
     Either Unplanned Plan
-planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mode next = \case
+planOf steps worktreeHead file atHead unstoredEvidence reviewing judged g state kept mode next = \case
     -- A strict run moves by its hooks and edges alone: no hatch, whatever the hook logged before.
     command
         | Just hatch <- strictHatch state.start (OnRun command) ->
             Left (Refusing (StrictHatch hatch))
+    Record (Triaging findings concerns _ _)
+        | Just refusal <-
+            ReviewLog.triageRefusal
+                (map fst (Requirement.live reviewed))
+                state.review
+                findings
+                concerns
+                atHead ->
+            Left (Refusing (TriageRefused refusal))
     -- A review run under a parent reviews the parent's requirements: it edits none of its own.
     Record (AddsRequirement _) | ParentLog _ <- reviewing -> Left (Told parentsRequirements)
     Record (Plain (RequirementChanged _ _))

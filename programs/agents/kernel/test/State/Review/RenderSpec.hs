@@ -2,8 +2,10 @@
 module State.Review.RenderSpec (spec) where
 
 import Data.Foldable (for_)
+import Data.List (sort)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (mapMaybe)
+import Data.Ord (Down (..))
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -14,19 +16,23 @@ import Numeric.Natural (Natural)
 import State.Category.Fuel (Fuel (..))
 import State.Golden (golden)
 import State.Review.Finding (
+    Category (..),
+    Confidence (..),
     Coverage (..),
     Decision (..),
+    Discard (..),
+    DiscardReason (..),
     DropReason (..),
     Finding (..),
     FindingId (..),
     Location (..),
     Marker (..),
-    NewReason (..),
     Path,
     Round,
     Severity (..),
     Shortfall (..),
     atLine,
+    categoryCase,
     lineNumber,
     linesEnd,
     linesStart,
@@ -38,11 +44,13 @@ import State.Review.Finding (
     spanning,
  )
 import State.Review.FindingGen (
+    genCategory,
     genDecision,
     genFinding,
     genPath,
     genReviewerId,
     genRound,
+    genSeverity,
  )
 import State.Review.Fixtures (findingId, line, no, path, rid, round', text)
 import State.Review.Render (
@@ -75,7 +83,7 @@ spec :: Spec
 spec = describe "State.Review.Render" $ do
     describe "placement" $ do
         it "posts a finding of this round on a line inside a hunk as an inline comment" $ do
-            let review = render limiterHunks (viewOf [(resets, Kept Major)])
+            let review = render limiterHunks (viewOf [(resets, Kept Major Other)])
             map (\c -> (c.path, c.lines)) review.inline
                 `shouldBe` [(limiter, oneLine (line 42))]
             summaryOf review `shouldNotSatisfy` Text.isInfixOf "resets"
@@ -84,13 +92,15 @@ spec = describe "State.Review.Render" $ do
             let review =
                     render
                         limiterHunks
-                        (viewOf [(resets {location = atLine limiter (line 12)}, Kept Major)])
+                        (viewOf [(resets {location = atLine limiter (line 12)}, Kept Major Other)])
             review.inline `shouldBe` []
             summaryOf review `shouldSatisfy` Text.isInfixOf "resets"
 
         it "posts a range inside one hunk as one comment over its lines" $ do
             let review =
-                    render limiterHunks (viewOf [(resets {location = limiterAt 40 44}, Kept Major)])
+                    render
+                        limiterHunks
+                        (viewOf [(resets {location = limiterAt 40 44}, Kept Major Other)])
             map (\c -> (c.path, c.lines)) review.inline
                 `shouldBe` [(limiter, spanning (line 40) (line 44))]
             map (markdownText . (.body)) review.inline
@@ -98,7 +108,8 @@ spec = describe "State.Review.Render" $ do
 
         it "posts a range across two hunks on its last line, the range in its text" $ do
             let hunks = Map.fromList [(limiter, [Hunk 30 5, Hunk 40 10])]
-                review = render hunks (viewOf [(resets {location = limiterAt 32 44}, Kept Major)])
+                review =
+                    render hunks (viewOf [(resets {location = limiterAt 32 44}, Kept Major Other)])
             map (\c -> (c.path, c.lines)) review.inline
                 `shouldBe` [(limiter, oneLine (line 44))]
             map (markdownText . (.body)) review.inline
@@ -106,17 +117,24 @@ spec = describe "State.Review.Render" $ do
 
         it "lists a range whose last line is outside every hunk in the summary" $ do
             let review =
-                    render limiterHunks (viewOf [(resets {location = limiterAt 44 52}, Kept Major)])
+                    render
+                        limiterHunks
+                        (viewOf [(resets {location = limiterAt 44 52}, Kept Major Other)])
             review.inline `shouldBe` []
             summaryOf review `shouldSatisfy` Text.isInfixOf "`src/limiter.ts:44-52`"
 
         it "lists a finding beside a deletion-only hunk in the summary" $
-            (render (Map.fromList [(limiter, [Hunk 42 0])]) (viewOf [(resets, Kept Major)])).inline
+            ( render
+                (Map.fromList [(limiter, [Hunk 42 0])])
+                (viewOf [(resets, Kept Major Other)])
+            ).inline
                 `shouldBe` []
 
         it "lists a finding on a whole file in the summary" $ do
             let review =
-                    render limiterHunks (viewOf [(resets {location = InFile limiter}, Kept Major)])
+                    render
+                        limiterHunks
+                        (viewOf [(resets {location = InFile limiter}, Kept Major Other)])
             review.inline `shouldBe` []
             summaryOf review `shouldSatisfy` Text.isInfixOf "`src/limiter.ts`"
 
@@ -126,24 +144,57 @@ spec = describe "State.Review.Render" $ do
                 let review =
                         render
                             limiterHunks
-                            (viewOf [(resets {id = findingId "1.regressions.1"}, Kept Major)])
+                            (viewOf [(resets {id = findingId "1.regressions.1"}, Kept Major Other)])
                 review.inline `shouldBe` []
                 summaryOf review `shouldSatisfy` Text.isInfixOf "Raised again: The limit resets"
 
         it "shows no dropped finding, and counts it by reason" $ do
-            let review = render limiterHunks (viewOf [(resets, Dropped (Rejected NotReproduced))])
+            let disputed = Disputed (text "the limit is per process by design")
+                review =
+                    render
+                        limiterHunks
+                        (viewOf [(resets, Dropped (Discarded (Discard disputed Nothing)))])
             review.inline `shouldBe` []
             summaryOf review `shouldNotSatisfy` Text.isInfixOf "resets"
-            summaryOf review `shouldSatisfy` Text.isInfixOf "- Not reproduced: 1"
+            summaryOf review `shouldSatisfy` Text.isInfixOf "- Disputed: 1"
 
         it "shows five findings worst first and collapses the rest" $ do
-            let review = render Map.empty (viewOf ((resets, Kept Major) : map nit [1 .. 6]))
+            let review = render Map.empty (viewOf ((resets, Kept Major Other) : map nit [1 .. 6]))
                 visible = Text.lines (fst (Text.breakOn "<details>" (summaryOf review)))
             filter (Text.isPrefixOf "- **") visible `shouldSatisfy` ((== 5) . length)
             take 1 (filter (Text.isPrefixOf "- **") visible)
                 `shouldSatisfy` all (Text.isPrefixOf "- **Major**")
             summaryOf review
                 `shouldSatisfy` Text.isInfixOf "<summary>2 more findings</summary>"
+
+        it "lists a bug before a design finding of the same severity" $ do
+            let design = (resets, Kept Major Design)
+                bug = (resets {id = findingId "2.regressions.2"}, Kept Major (Bug Potential))
+                listed review = [fid | FindingMarker fid _ <- markersIn review.summary]
+            listed (render Map.empty (viewOf [design, bug]))
+                `shouldBe` [findingId "2.regressions.2", findingId "2.regressions.1"]
+
+        it
+            "law: the summary lists each kept finding once, worst first, bugs before style within a severity"
+            . hedgehog
+            $ do
+                calls <-
+                    forAll (Gen.list (Range.linear 0 12) ((,) <$> genSeverity <*> genCategory))
+                let findings =
+                        [ ( resets {id = FindingId (round' 2) (LaneId BlockersLane) (no k)}
+                          , Kept severity category
+                          )
+                        | (k, (severity, category)) <- zip [1 ..] calls
+                        ]
+                    rankOf = Map.fromList [(f.id, (Down s, categoryCase c)) | (f, Kept s c) <- findings]
+                    listed =
+                        [ fid
+                        | FindingMarker fid _ <- markersIn (render Map.empty (viewOf findings)).summary
+                        ]
+                    ranks = mapMaybe (`Map.lookup` rankOf) listed
+                length listed === length findings
+                Set.fromList listed === Map.keysSet rankOf
+                ranks === sort ranks
 
         it "says how many files each aspect left unread, after the coverage line" $ do
             let view =
@@ -165,7 +216,7 @@ spec = describe "State.Review.Render" $ do
     describe "verdict" $ do
         it "needs changes for a requirement Not met, with only a Minor kept" $ do
             let view =
-                    (viewOf [(resets, Kept Minor)])
+                    (viewOf [(resets, Kept Minor Other)])
                         { requirements =
                             Map.fromList [(rid "R1", (NotMet, Just (text "The limit resets.")))]
                         }
@@ -182,7 +233,7 @@ spec = describe "State.Review.Render" $ do
     describe "reviewer text" $ do
         it "cannot close a collapsed block nor open or close a comment" $ do
             let hostile = resets {title = text "Ends </DETAILS> <details> and <!-- hides -->"}
-                summary = summaryOf (render Map.empty (viewOf [(hostile, Kept Major)]))
+                summary = summaryOf (render Map.empty (viewOf [(hostile, Kept Major Other)]))
             summary
                 `shouldSatisfy` Text.isInfixOf "Ends &lt;/DETAILS> &lt;details> and &lt;!-- hides --&gt;"
 
@@ -205,7 +256,7 @@ spec = describe "State.Review.Render" $ do
                             map (parseMarker . markdownText . (.body)) review.inline
                         ]
                     summaryIds = [fid | FindingMarker fid _ <- markersIn review.summary]
-                    kept = [f | (f, Kept _) <- findings]
+                    kept = [f | (f, Kept _ _) <- findings]
                     anchored f = case f.location of
                         AtLines file lines'
                             | let at = linesEnd lines' ->
@@ -225,7 +276,7 @@ spec = describe "State.Review.Render" $ do
             $ do
                 (current, hunks, findings) <- forAll genReview
                 let review = render hunks (viewWith current findings)
-                    ends = Map.fromList [(f.id, f.location) | (f, Kept _) <- findings]
+                    ends = Map.fromList [(f.id, f.location) | (f, Kept _ _) <- findings]
                 for_ review.inline $ \c -> do
                     annotate (Text.unpack (markdownText c.body))
                     let holds h l = h.start <= lineNumber l && lineNumber l < h.start + h.count
@@ -249,7 +300,7 @@ spec = describe "State.Review.Render" $ do
                 Set.fromList markers
                     === Set.fromList
                         ( Just (SummaryMarker current)
-                            : [Just (FindingMarker f.id current) | (f, Kept _) <- findings]
+                            : [Just (FindingMarker f.id current) | (f, Kept _ _) <- findings]
                         )
 
         it "ends the summary with its round's marker, whatever it kept" $
@@ -325,14 +376,14 @@ markersIn = mapMaybe (parseMarker . Text.strip) . Text.lines . markdownText
 -- | The kept findings by id, each at the severity the lead kept it at.
 keptAt ::
     [(Finding FindingId, Decision)] -> Map.Map FindingId (Finding FindingId)
-keptAt findings = Map.fromList [(f.id, f {severity}) | (f, Kept severity) <- findings]
+keptAt findings = Map.fromList [(f.id, f {severity}) | (f, Kept severity _) <- findings]
 
 -- | All a summary bullet of the round given shows of a finding.
 shown :: Round -> Finding FindingId -> PostedBullet
 shown posted f = PostedBullet f.id posted f.severity f.title f.location
 
 inlineWhy :: Text -> [Text]
-inlineWhy why = case (render limiterHunks (viewOf [(resets {why = text why}, Kept Major)])).inline of
+inlineWhy why = case (render limiterHunks (viewOf [(resets {why = text why}, Kept Major Other)])).inline of
     [comment] -> Text.lines (markdownText comment.body)
     _ -> []
 
@@ -427,7 +478,7 @@ nit k =
         , why = text "The house rules ask for full words."
         , fix = text "Spell the name out."
         }
-    , Kept Nit
+    , Kept Nit Other
     )
 
 -- | Round 3: the earlier findings are fixed, the one new finding is dropped, and one verdict has no reason.
@@ -453,7 +504,10 @@ cleanView =
                 , why = text "A user name in a cache key leaks to the logs."
                 , fix = text "Hash the key."
                 }
-            , Dropped (Rejected NotReproduced)
+            , Dropped
+                ( Discarded
+                    (Discard (Disputed (text "the limit is per process by design")) Nothing)
+                )
             )
         ]
 
@@ -477,8 +531,8 @@ changesNeededView =
         }
   where
     findings =
-        [ (resets, Kept Major)
-        , (testGap, Kept Minor)
+        [ (resets, Kept Major Other)
+        , (testGap, Kept Minor Other)
         ,
             ( Finding
                 { id = findingId "2.house-rules.1"
@@ -488,11 +542,11 @@ changesNeededView =
                 , why = text "The house rules ask for full words."
                 , fix = text "Rename `cnt` to `count`."
                 }
-            , Kept Nit
+            , Kept Nit Other
             )
         ,
             ( resets {id = findingId "2.blockers.1", severity = Blocker}
-            , Dropped (Rejected Duplicate)
+            , Dropped (Discarded (Discard (Duplicate (findingId "2.regressions.1")) Nothing))
             )
         , (resets {id = findingId "1.scream.1", location = InFile limiter}, Dropped Fixed)
         ,
@@ -506,7 +560,10 @@ read, with a Major kept inline.
 -}
 incompleteView :: ReviewView
 incompleteView =
-    (viewWith (round' 1) [(resets {id = findingId "1.regressions.1"}, Kept Major)])
+    ( viewWith
+        (round' 1)
+        [(resets {id = findingId "1.regressions.1"}, Kept Major Other)]
+    )
         { assessment =
             Just (text "The limiter resets on restart; the review read too little.")
         , filesRead = Coverage {read = 2, total = 5}
@@ -540,14 +597,14 @@ dontMergeView =
                     "It reads the limit of the free plan for every client, so paid clients are cut off early."
             , fix = text "Read the limit from the client's plan."
             }
-        , Kept Blocker
+        , Kept Blocker Other
         )
             : [ ( resets
                     { id = FindingId (round' 1) (LaneId TestsLane) (no k)
                     , location = atLine limiter (line (60 + k))
                     , title = text t
                     }
-                , Kept s
+                , Kept s Other
                 )
               | (k, (s, t)) <-
                     zip

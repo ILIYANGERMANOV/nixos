@@ -437,8 +437,8 @@ data Event
       FindingRaised Log.Raise (Review.Finding Review.FindingId)
     | -- | The lead's call on a raised finding from here on: the latest wins.
       FindingTriaged Review.FindingId Review.Decision
-    | -- | The lead dropped an open concern at the triage, for this reason, which settles it.
-      ConcernDropped Review.ConcernId Review.NewReason
+    | -- | The lead discarded an open concern at the triage, for this reason, which settles it.
+      ConcernDropped Review.ConcernId Review.Discard
     | {- | A reviewer's judgement of a requirement in its slot, and its
       reason: the latest per requirement wins.
       -}

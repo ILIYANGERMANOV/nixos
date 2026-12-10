@@ -595,11 +595,12 @@ eventData = \case
         findingIdData fid
             <> "decision" .= Review.decisionCaseText (Review.decisionCase decision)
             <> case decision of
-                Review.Kept severity -> "severity" .= Review.severityName severity
-                Review.Dropped reason -> "reason" .= Review.dropReasonText reason
-    ConcernDropped cid reason ->
+                Review.Kept severity category ->
+                    "severity" .= Review.severityName severity <> categoryData category
+                Review.Dropped reason -> dropReasonData reason
+    ConcernDropped cid discard ->
         "concern" .= Review.concernIdText cid
-            <> "reason" .= Review.dropReasonText (Review.Rejected reason)
+            <> dropReasonData (Review.Discarded discard)
     RequirementJudged slot rid judgement reason ->
         slotData slot
             <> requirementIdData rid
@@ -838,8 +839,8 @@ eventOf kind obj = case kind of
     "concern_dropped" ->
         ConcernDropped
             <$> (obj .: "concern" >>= concernIdNamed)
-            <*> ( obj .: "reason" >>= named "drop reason" Review.parseDropReason >>= \case
-                    Review.Rejected reason -> pure reason
+            <*> ( dropReasonAt obj >>= \case
+                    Review.Discarded discard -> pure discard
                     Review.Fixed -> fail "a concern is dropped as a new finding is, never fixed"
                     Review.Refuted -> fail "a concern is dropped as a new finding is, never refuted"
                 )
@@ -847,10 +848,8 @@ eventOf kind obj = case kind of
         FindingTriaged
             <$> findingIdAt obj
             <*> ( obj .: "decision" >>= named "decision" (parseByName Review.decisionCaseText) >>= \case
-                    Review.KeptCase -> Review.Kept <$> findingSeverityAt obj
-                    Review.DroppedCase ->
-                        Review.Dropped
-                            <$> (obj .: "reason" >>= named "drop reason" Review.parseDropReason)
+                    Review.KeptCase -> Review.Kept <$> findingSeverityAt obj <*> categoryAt obj
+                    Review.DroppedCase -> Review.Dropped <$> dropReasonAt obj
                 )
     "requirement_judged" ->
         RequirementJudged
@@ -1218,15 +1217,106 @@ findingIdData :: Review.FindingId -> Series
 findingIdData fid = "finding" .= Review.findingIdText fid
 
 findingIdAt :: Object -> Parser Review.FindingId
-findingIdAt obj =
-    obj .: "finding"
-        >>= named "finding id, <round>.<reviewer>.<n>" Review.parseFindingId
+findingIdAt obj = obj .: "finding" >>= findingIdNamed
+
+findingIdNamed :: Text -> Parser Review.FindingId
+findingIdNamed = named "finding id, <round>.<reviewer>.<n>" Review.parseFindingId
 
 concernIdNamed :: Text -> Parser Review.ConcernId
 concernIdNamed = named "concern id, <round>.<reviewer>.c<n>" Review.parseConcernId
 
 findingSeverityAt :: Object -> Parser Review.Severity
 findingSeverityAt obj = obj .: "severity" >>= named "severity" (parseByName Review.severityName)
+
+{- | A kept finding's category, flat: its case under @category@, beside it
+the case's data: @confidence@, @cwe@ (optional), @requirement@ or @rule_path@.
+-}
+categoryData :: Review.Category -> Series
+categoryData category =
+    "category" .= Review.categoryCaseText (Review.categoryCase category)
+        <> case category of
+            Review.Bug confidence -> confidenceData confidence
+            Review.Security confidence cwe ->
+                confidenceData confidence <> foldMap (("cwe" .=) . Review.cweIdText) cwe
+            Review.DataIntegrity confidence -> confidenceData confidence
+            Review.Requirement rid -> requirementIdData rid
+            Review.Performance -> mempty
+            Review.Design -> mempty
+            Review.Rule path -> "rule_path" .= Review.pathText path
+            Review.Tests -> mempty
+            Review.Other -> mempty
+  where
+    confidenceData confidence = "confidence" .= Review.confidenceText confidence
+
+categoryAt :: Object -> Parser Review.Category
+categoryAt obj =
+    obj .: "category" >>= named "category" (parseByName Review.categoryCaseText) >>= \case
+        Review.BugCase -> Review.Bug <$> confidenceAt
+        Review.SecurityCase ->
+            Review.Security
+                <$> confidenceAt
+                <*> (obj .:? "cwe" >>= traverse (named "CWE id, CWE-<n>" Review.parseCweId))
+        Review.DataIntegrityCase -> Review.DataIntegrity <$> confidenceAt
+        Review.RequirementCase -> Review.Requirement <$> requirementIdAt obj
+        Review.PerformanceCase -> pure Review.Performance
+        Review.DesignCase -> pure Review.Design
+        Review.RuleCase -> Review.Rule <$> (obj .: "rule_path" >>= pathNamed)
+        Review.TestsCase -> pure Review.Tests
+        Review.OtherCase -> pure Review.Other
+  where
+    confidenceAt =
+        obj .: "confidence" >>= named "confidence" (parseByName Review.confidenceText)
+
+{- | A drop reason, flat: its case under @reason@, beside it a discard's
+evidence, @duplicate_of@, @path@ and @line@, or @dispute@, and its
+optional @note@.
+-}
+dropReasonData :: Review.DropReason -> Series
+dropReasonData reason =
+    "reason" .= Review.dropReasonCaseText (Review.dropReasonCase reason)
+        <> case reason of
+            Review.Discarded discard ->
+                evidenceData discard.reason
+                    <> foldMap (("note" .=) . Artifact.nonBlankText) discard.note
+            Review.Fixed -> mempty
+            Review.Refuted -> mempty
+  where
+    evidenceData = \case
+        Review.Duplicate fid -> "duplicate_of" .= Review.findingIdText fid
+        Review.FalsePositive path line ->
+            "path" .= Review.pathText path <> "line" .= Review.lineNumber line
+        Review.OutsideDiff -> mempty
+        Review.Disputed why -> "dispute" .= Artifact.nonBlankText why
+
+dropReasonAt :: Object -> Parser Review.DropReason
+dropReasonAt obj =
+    obj .: "reason" >>= named "drop reason" (parseByName Review.dropReasonCaseText) >>= \case
+        Review.DuplicateCase ->
+            discarded
+                (Review.Duplicate <$> (obj .: "duplicate_of" >>= findingIdNamed))
+        Review.FalsePositiveCase ->
+            discarded
+                ( Review.FalsePositive
+                    <$> (obj .: "path" >>= pathNamed)
+                    <*> ( obj .: "line"
+                            >>= maybe (fail "\"line\" is a line from 1") pure . Review.lineFrom
+                        )
+                )
+        Review.OutsideDiffCase -> discarded (pure Review.OutsideDiff)
+        Review.DisputedCase ->
+            discarded
+                ( Review.Disputed
+                    <$> (obj .: "dispute" >>= named "non-blank line" Artifact.parseNonBlank)
+                )
+        Review.FixedCase -> pure Review.Fixed
+        Review.RefutedCase -> pure Review.Refuted
+  where
+    discarded reason =
+        Review.Discarded
+            <$> ( Review.Discard
+                    <$> reason
+                    <*> (obj .:? "note" >>= traverse (named "non-blank line" Artifact.parseNonBlank))
+                )
 
 -- | The whole diff leaves the @shard@ key out: a review that plans no shards names none.
 shardRefData :: ShardRef -> Series

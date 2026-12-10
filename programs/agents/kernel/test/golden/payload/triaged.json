@@ -1,9 +1,18 @@
 [
-{"finding":"1.blockers.1","decision":"kept","severity":"major"},
-{"finding":"1.blockers.1","decision":"dropped","reason":"not_reproduced"},
-{"finding":"1.blockers.1","decision":"dropped","reason":"duplicate"},
-{"finding":"1.blockers.1","decision":"dropped","reason":"out_of_scope"},
-{"finding":"1.blockers.1","decision":"dropped","reason":"no_rule"},
+{"finding":"1.blockers.1","decision":"kept","severity":"major","category":"bug","confidence":"confirmed"},
+{"finding":"1.blockers.1","decision":"kept","severity":"minor","category":"security","confidence":"potential","cwe":"CWE-79"},
+{"finding":"1.blockers.1","decision":"kept","severity":"minor","category":"security","confidence":"confirmed"},
+{"finding":"1.blockers.1","decision":"kept","severity":"minor","category":"data_integrity","confidence":"potential"},
+{"finding":"1.blockers.1","decision":"kept","severity":"minor","category":"requirement","requirement":"R2"},
+{"finding":"1.blockers.1","decision":"kept","severity":"minor","category":"performance"},
+{"finding":"1.blockers.1","decision":"kept","severity":"minor","category":"design"},
+{"finding":"1.blockers.1","decision":"kept","severity":"minor","category":"rule","rule_path":".claude/rules/haskell.md"},
+{"finding":"1.blockers.1","decision":"kept","severity":"minor","category":"tests"},
+{"finding":"1.blockers.1","decision":"kept","severity":"minor","category":"other"},
+{"finding":"1.blockers.1","decision":"dropped","reason":"duplicate","duplicate_of":"1.blockers.2"},
+{"finding":"1.blockers.1","decision":"dropped","reason":"false_positive","path":"src/Main.hs","line":40,"note":"line 40 resets the count first"},
+{"finding":"1.blockers.1","decision":"dropped","reason":"outside_diff"},
+{"finding":"1.blockers.1","decision":"dropped","reason":"disputed","dispute":"the limit is per process by design"},
 {"finding":"1.blockers.1","decision":"dropped","reason":"fixed"},
 {"finding":"1.blockers.1","decision":"dropped","reason":"refuted"}
 ]

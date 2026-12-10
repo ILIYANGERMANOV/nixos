@@ -69,8 +69,9 @@ import State.Requirement (Version (..))
 import State.Review.Finding (
     Location (..),
     atLine,
-    dropReasonText,
-    dropReasons,
+    categoryCaseText,
+    confidenceText,
+    dropReasonCaseText,
     severityName,
  )
 import State.Review.Finding qualified as Review
@@ -654,6 +655,70 @@ spec = describe "Data.Payload.Event" $ do
                 decodeRow shipped (eventRow picked) {Row.schemaVersion = 3}
                     `shouldBe` Unknown (unknownOf (eventRow picked) {Row.schemaVersion = 3})
 
+    describe
+        "a triage's payload, version 2 since a keep names its category and a discard its closed reason"
+        $ do
+            let fid = Review.findingId "1.blockers.1"
+                triaged =
+                    reviewRows {event = FindingTriaged fid (Review.Kept Review.Major Review.Other)}
+                -- A row as a version 1 kernel wrote it, after its finding id.
+                v1Row fields =
+                    (eventRow triaged)
+                        { Row.schemaVersion = 1
+                        , Row.payload = "{\"finding\":\"1.blockers.1\"," <> fields <> "}"
+                        }
+                v1Decided = fmap (.event) . known . decodeRow shipped . v1Row
+                disputed word =
+                    Review.Dropped
+                        (Review.Discarded (Review.Discard (Review.Disputed (titled word)) Nothing))
+            it "writes a triage at version 2" $
+                (eventRow triaged).schemaVersion `shouldBe` 2
+
+            it
+                "law: reads every version 1 triage as its version 2 decision (TriagedWithCategory)"
+                . hedgehog
+                $ do
+                    (fields, decision) <-
+                        forAll
+                            ( Gen.choice
+                                [ ( \severity ->
+                                        ( "\"decision\":\"kept\",\"severity\":\"" <> severityName severity <> "\""
+                                        , Review.Kept severity Review.Other
+                                        )
+                                  )
+                                    <$> Gen.enumBounded
+                                , (\(word, d) -> ("\"decision\":\"dropped\",\"reason\":\"" <> word <> "\"", d))
+                                    <$> Gen.element
+                                        [
+                                            ( "out_of_scope"
+                                            , Review.Dropped (Review.Discarded (Review.Discard Review.OutsideDiff Nothing))
+                                            )
+                                        , ("no_rule", disputed "no_rule")
+                                        , ("not_reproduced", disputed "not_reproduced")
+                                        , ("duplicate", disputed "duplicate")
+                                        , ("fixed", Review.Dropped Review.Fixed)
+                                        , ("refuted", Review.Dropped Review.Refuted)
+                                        ]
+                                ]
+                            )
+                    v1Decided fields === Right (FindingTriaged fid decision)
+
+            it "reads a version 1 triage with a word no kernel wrote as unknown" $
+                decodeRow shipped (v1Row "\"decision\":\"dropped\",\"reason\":\"stale\"")
+                    `shouldBe` Unknown (unknownOf (v1Row "\"decision\":\"dropped\",\"reason\":\"stale\""))
+
+            it "refuses a version 2 duplicate that names no finding it duplicates" $
+                decodeRow
+                    shipped
+                    (eventRow triaged)
+                        { Row.payload =
+                            "{\"finding\":\"1.blockers.1\",\"decision\":\"dropped\",\"reason\":\"duplicate\"}"
+                        }
+                    `shouldSatisfy` \case
+                        Unknown _ -> True
+                        Known _ -> False
+                        Retired _ -> False
+
     it
         "reads a review plan's sweep hit off docs-only, as a tier before its refusal held it, as dropped"
         $ let plannedTier =
@@ -1141,7 +1206,9 @@ enumSpellings =
         , map sourceKindText [minBound ..]
         , map changeCaseText [minBound ..]
         , map severityName [minBound ..]
-        , map dropReasonText dropReasons
+        , map dropReasonCaseText [minBound ..]
+        , map categoryCaseText [minBound ..]
+        , map confidenceText [minBound ..]
         ]
 
 -- | Lowercase snake_case: words of @a-z@ and @0-9@, joined by single underscores.
@@ -1620,13 +1687,34 @@ eventGoldens =
                 (Log.FromConcern (Review.no 1))
                 (raisedAt "1.blockers.3" (InFile (Review.path "src/Main.hs")))
            ]
-    , FindingTriaged (Review.findingId "1.blockers.1") (Review.Kept Review.Major)
-        :| [ FindingTriaged (Review.findingId "1.blockers.1") (Review.Dropped reason)
-           | reason <- dropReasons
+    , FindingTriaged
+        (Review.findingId "1.blockers.1")
+        (Review.Kept Review.Major (Review.Bug Review.Confirmed))
+        :| [ FindingTriaged
+                (Review.findingId "1.blockers.1")
+                (Review.Kept Review.Minor category)
+           | category <-
+                [ Review.Security Review.Potential (Review.cweIdFrom 79)
+                , Review.Security Review.Confirmed Nothing
+                , Review.DataIntegrity Review.Potential
+                , Review.Requirement (requirementId 2)
+                , Review.Performance
+                , Review.Design
+                , Review.Rule (Review.path ".claude/rules/haskell.md")
+                , Review.Tests
+                , Review.Other
+                ]
            ]
-    , ConcernDropped (Review.concernId "1.blockers.c1") minBound
-        :| [ ConcernDropped (Review.concernId "1.blockers.c1") reason
-           | reason <- drop 1 [minBound ..]
+        <> [ FindingTriaged (Review.findingId "1.blockers.1") (Review.Dropped reason)
+           | reason <- map Review.Discarded discards <> [Review.Fixed, Review.Refuted]
+           ]
+    , ConcernDropped
+        (Review.concernId "1.blockers.c1")
+        ( Review.Discard
+            Review.OutsideDiff
+            (Just (titled "the concern is about the old handler"))
+        )
+        :| [ ConcernDropped (Review.concernId "1.blockers.c1") discard | discard <- discards
            ]
     , RequirementJudged
         (Slot (GroupId 1) (Log.Planned (shardId "api")))
@@ -1643,6 +1731,17 @@ eventGoldens =
     ]
   where
     raisedAt fid location = Review.findingAt fid location Review.Blocker
+    -- Each discard reason, the false positive's with a note.
+    discards =
+        [ Review.Discard (Review.Duplicate (Review.findingId "1.blockers.2")) Nothing
+        , Review.Discard
+            (Review.FalsePositive (Review.path "src/Main.hs") (Review.line 40))
+            (Just (titled "line 40 resets the count first"))
+        , Review.Discard Review.OutsideDiff Nothing
+        , Review.Discard
+            (Review.Disputed (titled "the limit is per process by design"))
+            Nothing
+        ]
     qid = QId child 3
     parent = runId "r7f2"
     child = runId "c1"

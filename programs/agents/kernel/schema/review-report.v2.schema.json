@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/ILIYANGERMANOV/nixos/main/programs/agents/kernel/schema/review-report.v2.schema.json",
   "title": "Review report, version 2",
-  "description": "What `state report review --pr <url> --json` prints: the latest review run of a PR and, once it finished, its review. Version policy: a new optional field keeps `version` 2; removing, renaming or changing the meaning of a field bumps `version` and makes a new schema file and `$id`. Each finding is a SARIF 2.1.0 `result` by its names: `ruleId`, `level` (never `kind`), `message`, `locations`, `partialFingerprints`, `baselineState`, `suppressions`, `properties`. `partialFingerprints.reviewFinding/v1` is the SHA-256 hex of the UTF-8 bytes of the path, the rule id and the title (case-folded, trimmed, inner whitespace one space), joined by NUL; a change to that recipe is `reviewFinding/v2`. Version 2 adds the `incomplete` verdict, with the `shortfalls` that make it and the `coverage` they read.",
+  "description": "What `state report review --pr <url> --json` prints: the latest review run of a PR and, once it finished, its review. Version policy: a new optional field keeps `version` 2; removing, renaming or changing the meaning of a field bumps `version` and makes a new schema file and `$id`. Each finding is a SARIF 2.1.0 `result` by its names: `ruleId`, `level` (never `kind`), `message`, `locations`, `partialFingerprints`, `baselineState`, `suppressions`, `taxa`, `properties`. `partialFingerprints.reviewFinding/v1` is the SHA-256 hex of the UTF-8 bytes of the path, the rule id and the title (case-folded, trimmed, inner whitespace one space), joined by NUL; a change to that recipe is `reviewFinding/v2`. Version 2 adds the `incomplete` verdict, with the `shortfalls` that make it and the `coverage` they read, and each finding's `category` or `discardReason` in its `properties`, a security finding's CWE in its `taxa`.",
   "$comment": "Written by State.Review.Report in the kernel. Objects stay open: no additionalProperties, so a new optional field validates against this file. test_review_report_schema.py validates the kernel's golden report against it.",
   "type": "object",
   "required": ["version", "run", "pr", "headSha", "round"],
@@ -208,7 +208,7 @@
           "enum": ["new", "unchanged", "updated", "absent"]
         },
         "suppressions": {
-          "description": "Empty for a kept finding; one external, accepted suppression for a dropped one, its justification the drop reason.",
+          "description": "Empty for a kept finding; one external, accepted suppression for a dropped one.",
           "type": "array",
           "maxItems": 1,
           "items": {
@@ -218,14 +218,26 @@
               "kind": { "const": "external" },
               "status": { "const": "accepted" },
               "justification": {
-                "enum": [
-                  "not_reproduced",
-                  "duplicate",
-                  "out_of_scope",
-                  "no_rule",
-                  "fixed",
-                  "refuted"
-                ]
+                "description": "Free text from the lead, untrusted: its note on the discard, else the dispute's text, else a label of the reason. The reason itself is `properties.discardReason`.",
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "taxa": {
+          "description": "A security finding's CWE weakness, by its number, as a SARIF 3.27.8 taxon reference into the CWE taxonomy. Absent otherwise.",
+          "type": "array",
+          "maxItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["id", "toolComponent"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[1-9][0-9]*$" },
+              "toolComponent": {
+                "type": "object",
+                "required": ["name"],
+                "properties": { "name": { "const": "CWE" } }
               }
             }
           }
@@ -248,9 +260,68 @@
             "placement": {
               "description": "Where the posted review shows it: inline on its line, a summary bullet, or nowhere once dropped.",
               "enum": ["inline", "summary", "unposted"]
+            },
+            "category": {
+              "description": "A kept finding's kind of problem, as the lead set it.",
+              "enum": [
+                "bug",
+                "security",
+                "data_integrity",
+                "requirement",
+                "performance",
+                "design",
+                "rule",
+                "tests",
+                "other"
+              ]
+            },
+            "confidence": {
+              "description": "A bug, security or data integrity finding's proof: confirmed by a traced input, or potential under a stated assumption.",
+              "enum": ["confirmed", "potential"]
+            },
+            "requirement": {
+              "description": "A requirement finding's requirement, R<n>.",
+              "type": "string",
+              "pattern": "^R[1-9][0-9]*$"
+            },
+            "rulePath": {
+              "description": "A rule finding's rule file, by its path in the repository.",
+              "type": "string",
+              "minLength": 1
+            },
+            "discardReason": {
+              "description": "Why the lead dropped it: a reason from a closed list, or an earlier thread fixed since or refuted.",
+              "enum": [
+                "duplicate",
+                "false_positive",
+                "outside_diff",
+                "disputed",
+                "fixed",
+                "refuted"
+              ]
+            },
+            "duplicateOf": {
+              "description": "A duplicate's kept finding, <round>.<reviewer>.<n>.",
+              "type": "string",
+              "pattern": "^[1-9][0-9]*\\.[^.]+\\.[1-9][0-9]*$"
+            },
+            "evidence": {
+              "description": "A false positive's evidence: the line, at the reviewed head, that shows the finding wrong. A SARIF physicalLocation.",
+              "type": "object",
+              "required": ["artifactLocation", "region"]
             }
           }
         }
+      },
+      "$comment": "The lead's decision is a sum: a dropped finding, with its one suppression, states its discardReason; a kept one, with none, its category.",
+      "if": {
+        "properties": { "suppressions": { "minItems": 1 } }
+      },
+      "then": {
+        "properties": { "properties": { "required": ["discardReason"] } }
+      },
+      "else": {
+        "properties": { "properties": { "required": ["category"] } }
       }
     },
     "reviewer": {

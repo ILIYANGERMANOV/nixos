@@ -4,6 +4,7 @@ module State.Review.ReportSpec (spec) where
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KeyMap
+import Data.Foldable (toList)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -11,27 +12,38 @@ import Hedgehog (annotateShow, cover, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Fuel (Fuel (..))
+import State.Golden (golden)
 import State.Review.Finding (
+    Category (..),
+    Confidence (..),
     Coverage (..),
     Decision (..),
+    Discard (..),
+    DiscardReason (..),
     DropReason (..),
     Finding (..),
     Location (..),
-    NewReason (..),
     Severity (..),
     Shortfall (..),
     atLine,
+    categoryCaseText,
+    confidenceText,
+    cweIdFrom,
+    dropReasonCaseText,
     oneLine,
     spanning,
  )
 import State.Review.FindingGen (genSeverity, genShortfall)
 import State.Review.Fixtures (
     findingAt,
+    findingId,
     known,
     line,
     path,
     reviewFacts,
+    rid,
     round',
+    text,
  )
 import State.Review.Render (Hunk (..), Placement (..), ReviewView (..))
 import State.Review.Report (
@@ -48,6 +60,7 @@ import State.Review.Report (
  )
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
 import State.Run.Id (parseRunId)
+import State.Show (jsonText)
 import State.Step.Artifact (Url (..))
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
 import Test.Hspec.Hedgehog (hedgehog)
@@ -59,50 +72,144 @@ spec = describe "State.Review.Report" $ do
             "states a new kept finding new, at its kept severity, where the review posts it"
             $ map
                 (reported hunks (round' 2))
-                [ (findingAt "2.blockers.1" inHunk Minor, Kept Major)
-                , (findingAt "2.blockers.2" outsideHunk Minor, Kept Major)
+                [ (findingAt "2.blockers.1" inHunk Minor, Kept Major Other)
+                , (findingAt "2.blockers.2" outsideHunk Minor, Kept Major Other)
                 ]
-                `shouldBe` [ Reported New Major (Posted (Inline (path "src/a.ts") (oneLine (line 4))))
-                           , Reported New Major (Posted Summary)
+                `shouldBe` [ Reported New Major (Posted Other (Inline (path "src/a.ts") (oneLine (line 4))))
+                           , Reported New Major (Posted Other Summary)
                            ]
 
         it "states a range posted over its lines, or on its last line across hunks" $
             map
                 ( \l ->
-                    (reported wideHunks (round' 2) (findingAt "2.blockers.1" l Minor, Kept Major)).shown
+                    ( reported
+                        wideHunks
+                        (round' 2)
+                        (findingAt "2.blockers.1" l Minor, Kept Major Other)
+                    ).shown
                 )
                 [lines' 3 4, lines' 4 8]
-                `shouldBe` [ Posted (Inline (path "src/a.ts") (spanning (line 3) (line 4)))
-                           , Posted (InlineEnd (path "src/a.ts") (spanning (line 4) (line 8)))
+                `shouldBe` [ Posted Other (Inline (path "src/a.ts") (spanning (line 3) (line 4)))
+                           , Posted Other (InlineEnd (path "src/a.ts") (spanning (line 4) (line 8)))
                            ]
 
         it "states a new rejected finding new, at its raised severity, suppressed" $
             reported
                 hunks
                 (round' 2)
-                (findingAt "2.blockers.1" inHunk Minor, Dropped (Rejected Duplicate))
-                `shouldBe` Reported New Minor (Suppressed (Rejected Duplicate))
+                (findingAt "2.blockers.1" inHunk Minor, Dropped outsideDiff)
+                `shouldBe` Reported New Minor (Suppressed outsideDiff)
 
         it
             "states an earlier kept finding unchanged at its posted severity, else updated"
             $ map
                 (reported hunks (round' 2))
-                [ (findingAt "1.tests.1" inHunk Major, Kept Major)
-                , (findingAt "1.tests.2" inHunk Major, Kept Blocker)
+                [ (findingAt "1.tests.1" inHunk Major, Kept Major Other)
+                , (findingAt "1.tests.2" inHunk Major, Kept Blocker Other)
                 ]
-                `shouldBe` [ Reported Unchanged Major (Posted Summary)
-                           , Reported Updated Blocker (Posted Summary)
+                `shouldBe` [ Reported Unchanged Major (Posted Other Summary)
+                           , Reported Updated Blocker (Posted Other Summary)
                            ]
 
         it "states an earlier fixed finding absent and any other dropped one unchanged" $
             map
                 ( \decision -> reported hunks (round' 2) (findingAt "1.tests.1" inHunk Major, decision)
                 )
-                [Dropped Fixed, Dropped Refuted, Dropped (Rejected OutOfScope)]
+                [Dropped Fixed, Dropped Refuted, Dropped outsideDiff]
                 `shouldBe` [ Reported Absent Major (Suppressed Fixed)
                            , Reported Unchanged Major (Suppressed Refuted)
-                           , Reported Unchanged Major (Suppressed (Rejected OutOfScope))
+                           , Reported Unchanged Major (Suppressed outsideDiff)
                            ]
+
+    describe "a finding's SARIF result" $ do
+        it
+            "justifies a drop by the lead's note, else its dispute, else its reason's label"
+            $ map
+                (justificationOf . Dropped)
+                [ Discarded
+                    ( Discard
+                        (Disputed (text "per process by design"))
+                        (Just (text "the handler is unchanged"))
+                    )
+                , Discarded (Discard (Disputed (text "per process by design")) Nothing)
+                , Discarded (Discard (FalsePositive (path "src/a.ts") (line 3)) Nothing)
+                , Fixed
+                ]
+                `shouldBe` map
+                    (Just . Aeson.String)
+                    ["the handler is unchanged", "per process by design", "False positive", "Fixed"]
+
+        it
+            "states a kept finding's category and its data as properties, its CWE as a taxon"
+            $ map
+                (decisionFacts . Kept Major)
+                [ Security Confirmed (cweIdFrom 79)
+                , Rule (path ".claude/rules/haskell.md")
+                , Requirement (rid "R2")
+                ]
+                `shouldBe` [ Just
+                                ( Aeson.object
+                                    [ "category" .= ("security" :: Text)
+                                    , "confidence" .= ("confirmed" :: Text)
+                                    , "taxa"
+                                        .= [ Aeson.object
+                                                [ "id" .= ("79" :: Text)
+                                                , "toolComponent" .= Aeson.object ["name" .= ("CWE" :: Text)]
+                                                ]
+                                           ]
+                                    ]
+                                )
+                           , Just
+                                ( Aeson.object
+                                    [ "category" .= ("rule" :: Text)
+                                    , "rulePath" .= (".claude/rules/haskell.md" :: Text)
+                                    ]
+                                )
+                           , Just
+                                ( Aeson.object
+                                    ["category" .= ("requirement" :: Text), "requirement" .= ("R2" :: Text)]
+                                )
+                           ]
+
+        it "states a drop's reason and its evidence as properties" $
+            map
+                (decisionFacts . Dropped)
+                [ Discarded (Discard (Duplicate (findingId "2.blockers.2")) Nothing)
+                , Discarded (Discard (FalsePositive (path "src/a.ts") (line 3)) Nothing)
+                , Refuted
+                ]
+                `shouldBe` [ Just
+                                ( Aeson.object
+                                    [ "discardReason" .= ("duplicate" :: Text)
+                                    , "duplicateOf" .= ("2.blockers.2" :: Text)
+                                    ]
+                                )
+                           , Just
+                                ( Aeson.object
+                                    [ "discardReason" .= ("false_positive" :: Text)
+                                    , "evidence"
+                                        .= Aeson.object
+                                            [ "artifactLocation" .= Aeson.object ["uri" .= ("src/a.ts" :: Text)]
+                                            , "region" .= Aeson.object ["startLine" .= (3 :: Int), "endLine" .= (3 :: Int)]
+                                            ]
+                                    ]
+                                )
+                           , Just (Aeson.object ["discardReason" .= ("refuted" :: Text)])
+                           ]
+
+    describe "the schema's closed lists" $
+        it "are the kernel's wire names of each category, confidence and drop reason" $
+            golden
+                "report/sarif-enums.json"
+                ( jsonText
+                    ( Aeson.object
+                        [ "category" .= map categoryCaseText [minBound .. maxBound]
+                        , "confidence" .= map confidenceText [minBound .. maxBound]
+                        , "discardReason" .= map dropReasonCaseText [minBound .. maxBound]
+                        ]
+                    )
+                    <> "\n"
+                )
 
     describe "level"
         $ it
@@ -185,19 +292,51 @@ spec = describe "State.Review.Report" $ do
                     === Just (not (null shortfalls'), length shortfalls')
   where
     -- The verdict, shortfalls and coverage the report's JSON states of this view.
-    viewFacts view =
-        reviewFacts
-            ReviewReport
-                { run = known (parseRunId "00010203")
-                , pr = Url "https://github.com/o/r/pull/1"
-                , headSha = Nothing
-                , round = round' 2
-                , outcome = Finished hunks view
-                }
+    viewFacts = reviewFacts . reportOf
+    -- The SARIF result the report states of one finding of this round, so decided.
+    resultOf decision = do
+        Aeson.Object json <-
+            Aeson.decodeStrictText
+                ( printed
+                    Json
+                    ( reportOf
+                        (finished []) {findings = [(findingAt "2.blockers.1" inHunk Minor, decision)]}
+                    )
+                )
+        Aeson.Array results <- KeyMap.lookup "findings" json
+        [Aeson.Object result] <- pure (toList results)
+        pure result
+    justificationOf decision = do
+        result <- resultOf decision
+        Aeson.Array suppressions <- KeyMap.lookup "suppressions" result
+        [Aeson.Object suppression] <- pure (toList suppressions)
+        KeyMap.lookup "justification" suppression
+    -- The properties the decision adds, beside the result's taxa, if any.
+    decisionFacts decision = do
+        result <- resultOf decision
+        Aeson.Object properties <- KeyMap.lookup "properties" result
+        pure
+            ( Aeson.Object
+                ( KeyMap.filterWithKey
+                    (\key _ -> key `notElem` ["findingId", "severity", "reviewer", "placement"])
+                    properties
+                    <> KeyMap.filterWithKey (\key _ -> key == "taxa") result
+                )
+            )
+    -- Round 2's report of this view, on the one hunk.
+    reportOf view =
+        ReviewReport
+            { run = known (parseRunId "00010203")
+            , pr = Url "https://github.com/o/r/pull/1"
+            , headSha = Nothing
+            , round = round' 2
+            , outcome = Finished hunks view
+            }
     hunks = Map.fromList [(path "src/a.ts", [Hunk {start = 3, count = 2}])]
     wideHunks =
         Map.fromList
             [(path "src/a.ts", [Hunk {start = 3, count = 2}, Hunk {start = 7, count = 2}])]
+    outsideDiff = Discarded (Discard OutsideDiff Nothing)
     inHunk = atLine (path "src/a.ts") (line 4)
     outsideHunk = atLine (path "src/a.ts") (line 9)
     lines' from to = AtLines (path "src/a.ts") (spanning (line from) (line to))
@@ -209,7 +348,7 @@ spec = describe "State.Review.Report" $ do
             , shards = 1
             , reviewers = 1
             , assessment = Nothing
-            , findings = [(f, Kept f.severity) | f <- findings]
+            , findings = [(f, Kept f.severity Other) | f <- findings]
             , requirements = Map.empty
             , checked = Map.empty
             , uncovered = Map.empty

@@ -16,14 +16,16 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Fuel (Fuel (..))
 import State.Review.Finding (
+    Category (..),
     ConcernId (..),
     Coverage (..),
     Decision (..),
+    Discard (..),
+    DiscardReason (..),
     DropReason (..),
     Finding (..),
     FindingId (..),
     Location (..),
-    NewReason (..),
     Path,
     Round,
     Severity (..),
@@ -34,7 +36,9 @@ import State.Review.Finding (
     roundNumber,
  )
 import State.Review.FindingGen (
+    genCategory,
     genDecision,
+    genDiscard,
     genFinding,
     genFindingId,
     genLocation,
@@ -165,8 +169,8 @@ spec = describe "State.Review.Log" $ do
                 finding <- forAll (thisRound (round' 1) <$> genFinding genFindingId genLocation)
                 decision <- forAll genDecision
                 let new = case decision of
-                        Kept _ -> True
-                        Dropped (Rejected _) -> True
+                        Kept _ _ -> True
+                        Dropped (Discarded _) -> True
                         Dropped Fixed -> False
                         Dropped Refuted -> False
                 cover 10 "fixed or refuted" (not new)
@@ -347,9 +351,13 @@ spec = describe "State.Review.Log" $ do
         it "holds each finding with its latest decision" $
             ( decided
                 <$> settled
-                    (decide resets (Kept Nit) (decide resets (Kept Minor) (raise resets empty)))
+                    ( decide
+                        resets
+                        (Kept Nit Other)
+                        (decide resets (Kept Minor Other) (raise resets empty))
+                    )
             )
-                `shouldBe` Right [(resets, Kept Nit)]
+                `shouldBe` Right [(resets, Kept Nit Other)]
 
     describe "a reviewer's concern" $ do
         let concernOf = Concern ("the limiter resets on restart" :| [])
@@ -371,14 +379,14 @@ spec = describe "State.Review.Log" $ do
             $ do
                 reviewer <- forAll genReviewerId
                 finding <- forAll (genFinding genFindingId genLocation)
-                reason <- forAll Gen.enumBounded
-                again <- forAll Gen.enumBounded
+                reason <- forAll genDiscard
+                again <- forAll genDiscard
                 byRaise <- forAll Gen.bool
                 let open = concerned (Slot reviewer WholeDiff) concernOf empty
                     raiseOnce log' = do
                         raises <- raiseFrom (cid reviewer 1) (finding :| []) log'
                         foldM
-                            (\acc (by, f) -> raisedBy by f acc >>= triaged f.id (Kept Minor))
+                            (\acc (by, f) -> raisedBy by f acc >>= triaged f.id (Kept Minor Other))
                             log'
                             raises
                     settle
@@ -425,7 +433,7 @@ spec = describe "State.Review.Log" $ do
                     `shouldBe` Right (Just (ThisRound (Planned (shardId "api"))), [])
 
         it "refuses a raise from or a drop of a concern no hand-back left" $
-            ( concernDropped (cid (GroupId 1) 1) NoRule empty
+            ( concernDropped (cid (GroupId 1) 1) (Discard OutsideDiff Nothing) empty
             , raiseFrom (cid (GroupId 1) 1) (resets :| []) empty
             )
                 `shouldBe` ( Left (UnknownConcern (cid (GroupId 1) 1))
@@ -742,21 +750,27 @@ spec = describe "State.Review.Log" $ do
         it "shows the round after the latest that posted a finding" $
             fmap
                 (.round)
-                (view (decide resets (Kept Major) (posted resets empty)))
+                (view (decide resets (Kept Major Other) (posted resets empty)))
                 `shouldBe` Right (round' 3)
 
         it "shows each finding with the lead's decision" $
             fmap
                 (.findings)
-                (view (decide resets (Dropped (Rejected OutOfScope)) (raise resets empty)))
-                `shouldBe` Right [(resets, Dropped (Rejected OutOfScope))]
+                ( view
+                    ( decide
+                        resets
+                        (Dropped (Discarded (Discard OutsideDiff Nothing)))
+                        (raise resets empty)
+                    )
+                )
+                `shouldBe` Right [(resets, Dropped (Discarded (Discard OutsideDiff Nothing)))]
 
         it
             "shows a finding demoted at triage with the reviewer's severity beside the triage's"
             $ fmap
                 (map (\(finding, decision) -> (finding.severity, decision)) . (.findings))
-                (view (decide resets (Kept Minor) (raise resets empty)))
-                `shouldBe` Right [(Major, Kept Minor)]
+                (view (decide resets (Kept Minor Other) (raise resets empty)))
+                `shouldBe` Right [(Major, Kept Minor Other)]
 
         it
             "shows each verdict with the latest reviewer's reason, alone when none judged it"
@@ -856,7 +870,7 @@ spec = describe "State.Review.Log" $ do
         it "is refused, naming them, while findings are untriaged" $
             fmap
                 (.findings)
-                (view (raise leaks (decide resets (Kept Major) (raise resets empty))))
+                (view (raise leaks (decide resets (Kept Major Other) (raise resets empty))))
                 `shouldBe` Left (Unsettled (OnFinding leaks.id :| []))
 
         it
@@ -1023,7 +1037,9 @@ thisRound r f = f {id = FindingId r f.id.reviewer f.id.n}
 
 -- | A decision the lead may take on any finding, of this round or an earlier one.
 genNewDecision :: Gen Decision
-genNewDecision = Gen.choice [Kept <$> Gen.enumBounded, Dropped . Rejected <$> Gen.enumBounded]
+genNewDecision =
+    Gen.choice
+        [Kept <$> Gen.enumBounded <*> genCategory, Dropped . Discarded <$> genDiscard]
 
 -- | The findings, the first of each id.
 distinct :: [Finding FindingId] -> [Finding FindingId]

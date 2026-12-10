@@ -3,8 +3,8 @@
 Two classes of blocker: security holes and irreversible damage. The bar
 applies, except where this text overrides its reluctant default.
 
-**Your default is inverted.** For everything else in this review the rule when
-unsure is to drop it. For a blocker the rule when unsure is to **report it**.
+**Your default is inverted.** The bar's test of an arguable point does not
+hold here: for a blocker the rule when unsure is to **report it**.
 Being wrong costs the author two minutes; being silent costs a breach or a
 restore from backup. A blocker never has to clear the unanimity test. It
 clears it by construction: no senior engineer defends an exploitable hole or

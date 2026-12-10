@@ -140,6 +140,7 @@ import State.Step.Artifact (
     ReviewTarget (..),
     Shape (..),
     Url (..),
+    knownNonBlank,
     shellPathText,
  )
 import State.Step.Catalog (
@@ -416,51 +417,130 @@ spec = describe "State.Cli.Command" $ do
         it "records each decision a triage takes, in order" $
             triagedBy
                 [ "--decide"
-                , "1.blockers.1=kept:minor"
+                , "1.blockers.1=kept:minor:bug:potential"
                 , "--decide"
                 , "2.G1.3=dropped:fixed"
                 , "--decide"
-                , "1.tests.2=dropped:out_of_scope"
+                , "1.tests.2=dropped:outside_diff"
                 ]
                 `shouldBe` Right
                     (
-                        [ (Review.findingId "1.blockers.1", Review.Kept Review.Minor)
-                        , (Review.findingId "2.G1.3", Review.Dropped Review.Fixed)
-                        ,
-                            ( Review.findingId "1.tests.2"
-                            , Review.Dropped (Review.Rejected Review.OutOfScope)
+                        [
+                            ( Review.findingId "1.blockers.1"
+                            , Review.Kept Review.Minor (Review.Bug Review.Potential)
                             )
+                        , (Review.findingId "2.G1.3", Review.Dropped Review.Fixed)
+                        , (Review.findingId "1.tests.2", discarded Review.OutsideDiff)
                         ]
                     , stepTook (TriageDone Map.empty)
                     )
 
-        it "reads every drop reason a triage may give back as itself" . hedgehog $ do
-            reason <- forAll (Gen.element Review.dropReasons)
-            (fmap fst . triagedBy)
-                ["--decide", "1.G1.1=dropped:" <> Review.dropReasonText reason]
-                === Right [(Review.findingId "1.G1.1", Review.Dropped reason)]
-
-        it "refuses a decision that is none, an unknown reason, or no finding id" $
+        it "reads each category a keep takes, with its data" $
             map
-                (fmap fst . triagedBy . ("--decide" :) . pure)
-                ["1.G1.1=gone", "1.G1.1=dropped:stale", "1.G1.1=kept:huge", "F1=kept:minor"]
-                `shouldBe` replicate 4 (Left "record triage.done")
+                (fmap fst . triagedBy . ("--decide" :) . pure . ("1.G1.1=kept:major:" <>) . fst)
+                categories
+                `shouldBe` map
+                    ( \(_, category) -> Right [(Review.findingId "1.G1.1", Review.Kept Review.Major category)]
+                    )
+                    categories
 
-        it "drops a concern for each reason a new finding may be rejected for"
-            . hedgehog
-            $ do
-                reason <- forAll Gen.enumBounded
-                droppedBy
-                    [ "--decide"
-                    , "1.blockers.c1=dropped:" <> Review.dropReasonText (Review.Rejected reason)
+        it "reads each drop reason, with its evidence" $
+            map
+                (fmap fst . triagedBy . ("--decide" :) . pure . ("1.G1.1=dropped:" <>) . fst)
+                reasons
+                `shouldBe` map
+                    (\(_, reason) -> Right [(Review.findingId "1.G1.1", Review.Dropped reason)])
+                    reasons
+
+        it
+            "refuses a keep with no category, a category or reason missing its data or given data it takes none of, and an unknown word"
+            $ map
+                (fmap fst . triagedBy . ("--decide" :) . pure . ("1.G1.1=" <>))
+                malformed
+                `shouldBe` map (const (Left "record triage.done")) malformed
+
+        it "refuses a decision with every form, each category and each reason" $
+            (.why) <$> refusal ["record", "triage.done", "--decide", "1.G1.1=kept:minor"]
+                `shouldSatisfy` either
+                    (const False)
+                    ( \why ->
+                        all
+                            (`Text.isInfixOf` why)
+                            [ "kept:<nit|minor|major|blocker>:<category>|dropped:<reason>"
+                            , "security:<confirmed|potential>[:CWE-<n>]"
+                            , "rule:<path>"
+                            , "false_positive:<path>:<line>"
+                            , "disputed:<text>"
+                            ]
+                    )
+
+        it "refuses a decision no id names" $
+            (fmap fst . triagedBy) ["--decide", "F1=kept:minor:other"]
+                `shouldBe` Left "record triage.done"
+
+        it "puts a --note on the discard of its id alone" $
+            (fmap fst . triagedBy)
+                [ "--decide"
+                , "1.G1.1=dropped:outside_diff"
+                , "--decide"
+                , "1.G1.2=dropped:outside_diff"
+                , "--note"
+                , "1.G1.2=the parser is out of this PR"
+                ]
+                `shouldBe` Right
+                    [ (Review.findingId "1.G1.1", discarded Review.OutsideDiff)
+                    ,
+                        ( Review.findingId "1.G1.2"
+                        , Review.Dropped
+                            ( Review.Discarded
+                                ( Review.Discard
+                                    Review.OutsideDiff
+                                    (Just (knownNonBlank "the parser is out of this PR"))
+                                )
+                            )
+                        )
                     ]
-                    === Right [(Review.concernId "1.blockers.c1", reason)]
+
+        it
+            "refuses a --note on a kept id, an earlier thread's drop, an id not decided, or a second one"
+            $ map
+                (fmap fst . triagedBy)
+                [ ["--decide", "1.G1.1=kept:minor:other", "--note", "1.G1.1=why"]
+                , ["--decide", "1.G1.1=dropped:fixed", "--note", "1.G1.1=why"]
+                , ["--decide", "1.G1.1=dropped:outside_diff", "--note", "1.G1.2=why"]
+                ,
+                    [ "--decide"
+                    , "1.G1.1=dropped:outside_diff"
+                    , "--note"
+                    , "1.G1.1=a"
+                    , "--note"
+                    , "1.G1.1=b"
+                    ]
+                , ["--decide", "1.G1.1=dropped:outside_diff", "--note", "1.G1.1="]
+                ]
+                `shouldBe` replicate 5 (Left "record triage.done")
+
+        it "drops a concern with any discard, and its note" $
+            droppedBy
+                [ "--decide"
+                , "1.blockers.c1=dropped:disputed:a matter of taste"
+                , "--note"
+                , "1.blockers.c1=the repo has no rule on it"
+                ]
+                `shouldBe` Right
+                    [
+                        ( Review.concernId "1.blockers.c1"
+                        , Review.Discard
+                            (Review.Disputed (knownNonBlank "a matter of taste"))
+                            (Just (knownNonBlank "the repo has no rule on it"))
+                        )
+                    ]
 
         it
             "refuses a concern kept, fixed or refuted: findings are raised from it instead"
             $ map
                 (droppedBy . ("--decide" :) . pure)
-                [ "1.blockers.c1=kept:minor"
+                [ "1.blockers.c1=kept:minor:other"
                 , "1.blockers.c1=dropped:fixed"
                 , "1.blockers.c1=dropped:refuted"
                 ]
@@ -1591,3 +1671,74 @@ spec = describe "State.Cli.Command" $ do
     notesOf = \case
         Init args -> Just (shellPathText args.notes)
         _ -> Nothing
+
+-- | A discard of this round's finding, with no note.
+discarded :: Review.DiscardReason -> Review.Decision
+discarded = Review.Dropped . discardedFor
+
+-- | A drop for a discard reason, with no note.
+discardedFor :: Review.DiscardReason -> Review.DropReason
+discardedFor reason = Review.Discarded (Review.Discard reason Nothing)
+
+-- | Each category's form after a keep's severity, and the category it reads as.
+categories :: [(Text, Review.Category)]
+categories =
+    [ ("bug:confirmed", Review.Bug Review.Confirmed)
+    , ("bug:potential", Review.Bug Review.Potential)
+    , ("security:potential", Review.Security Review.Potential Nothing)
+    ,
+        ( "security:confirmed:CWE-79"
+        , Review.Security Review.Confirmed (Review.cweIdFrom 79)
+        )
+    , ("data_integrity:potential", Review.DataIntegrity Review.Potential)
+    , ("requirement:R2", Review.Requirement (requirementId 2))
+    , ("performance", Review.Performance)
+    , ("design", Review.Design)
+    , ("rule:docs/rules.md", Review.Rule (Review.path "docs/rules.md"))
+    , ("tests", Review.Tests)
+    , ("other", Review.Other)
+    ]
+
+-- | Each drop reason's form after @dropped:@, and the reason it reads as.
+reasons :: [(Text, Review.DropReason)]
+reasons =
+    [
+        ( "duplicate:2.blockers.1"
+        , discardedFor (Review.Duplicate (Review.findingId "2.blockers.1"))
+        )
+    ,
+        ( "false_positive:src/Api.hs:12"
+        , discardedFor (Review.FalsePositive (Review.path "src/Api.hs") (Review.line 12))
+        )
+    , ("outside_diff", discardedFor Review.OutsideDiff)
+    ,
+        ( "disputed:a style call: no harm"
+        , discardedFor (Review.Disputed (knownNonBlank "a style call: no harm"))
+        )
+    , ("fixed", Review.Fixed)
+    , ("refuted", Review.Refuted)
+    ]
+
+-- | Decisions after the @=@ that read as none.
+malformed :: [Text]
+malformed =
+    [ "gone"
+    , "kept:huge:other"
+    , "kept:minor"
+    , "kept:minor:"
+    , "kept:minor:bug"
+    , "kept:minor:bug:sure"
+    , "kept:minor:design:clean"
+    , "kept:minor:security:confirmed:79"
+    , "kept:minor:requirement:2"
+    , "kept:minor:rule:"
+    , "dropped:stale"
+    , "dropped:duplicate"
+    , "dropped:duplicate:F1"
+    , "dropped:false_positive:src/Api.hs"
+    , "dropped:false_positive:src/Api.hs:0"
+    , "dropped:disputed:"
+    , "dropped:disputed: "
+    , "dropped:outside_diff:far"
+    , "dropped:fixed:since"
+    ]

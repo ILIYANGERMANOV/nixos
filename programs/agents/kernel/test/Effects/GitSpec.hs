@@ -20,6 +20,7 @@ import Effects.Git (
     Fetch (..),
     Git,
     fetchCommit,
+    fileAt,
     headBranch,
     headSha,
     runGitIO,
@@ -29,6 +30,8 @@ import Effects.Git (
     worktreeRemove,
  )
 import Effects.TempRepo (commitIn, gitIn, headIn)
+import State.Review.Finding (FileAt (..), LineCount (..))
+import State.Review.Fixtures (path)
 import State.Run.Event (Branch (..), Sha (..))
 import State.Step.Artifact (shaText)
 import System.Directory (
@@ -41,17 +44,64 @@ import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec (
     Spec,
     SpecWith,
+    anyIOException,
     around,
     describe,
     it,
     shouldBe,
     shouldReturn,
+    shouldThrow,
  )
 
 spec :: Spec
 spec = describe "Effects.Git" $ do
     worktrees
     around withOrigin fetches
+    around withRepo filesAt
+
+filesAt :: SpecWith Repo
+filesAt = describe "fileAt" $ do
+    it
+        "answers as git does: lines with and without a last newline, an empty file, a directory, a path that is none"
+        $ \repo -> do
+            sha <- commitIn repo.work contents "files"
+            let program :: (Git :> es) => Eff es [FileAt]
+                program =
+                    traverse
+                        (fileAt sha . path)
+                        ["a.txt", "dir/b.txt", "empty.txt", "dir", "dir/", "gone.txt"]
+
+            real <- inRepo repo program
+
+            real
+                `shouldBe` inDoubleOn
+                    Worktree
+                        { gitDir = Right "/work/.git"
+                        , head = Just sha
+                        , branch = Just (Branch "main")
+                        , numstats = []
+                        , origin = Nothing
+                        , history = []
+                        , onOrigin = []
+                        , pullHeads = []
+                        , committed = [((sha, Text.pack file), Text.pack text) | (file, text) <- contents]
+                        }
+                    program
+            real
+                `shouldBe` [ Present (LineCount 3)
+                           , Present (LineCount 2)
+                           , Present (LineCount 0)
+                           , Absent
+                           , Absent
+                           , Absent
+                           ]
+
+    it "throws at a commit the repo lacks" $ \repo ->
+        inRepo repo (fileAt (Sha (Text.replicate 40 "f")) (path "a.txt"))
+            `shouldThrow` anyIOException
+  where
+    contents =
+        [("a.txt", "one\ntwo\nthree\n"), ("dir/b.txt", "one\ntwo"), ("empty.txt", "")]
 
 fetches :: SpecWith Cloned
 fetches = describe "fetchCommit" $ do
@@ -91,6 +141,7 @@ fetches = describe "fetchCommit" $ do
                         , history = []
                         , onOrigin = [cloned.onBase]
                         , pullHeads = [(7, cloned.prHead)]
+                        , committed = []
                         }
                     program
             real `shouldBe` [Done, Done, Refused, Done, Refused, Refused]
@@ -224,6 +275,7 @@ inDouble =
             , history = []
             , onOrigin = []
             , pullHeads = []
+            , committed = []
             }
 
 -- | The program on the double of this worktree, run in it at @/work@.

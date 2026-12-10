@@ -30,6 +30,9 @@ module State.Review.Finding (
     Path,
     pathText,
     parsePath,
+    FileAt (..),
+    LineCount (..),
+    pastEnd,
     Lines,
     spanning,
     oneLine,
@@ -61,13 +64,31 @@ module State.Review.Finding (
     decisionCase,
     decisionCaseText,
     DropReason (..),
-    dropReasons,
-    dropReasonText,
-    parseDropReason,
-    NewReason (..),
+    Discard (..),
+    DiscardReason (..),
+    DropReasonCase (..),
+    dropReasonCase,
+    discarding,
+    dropReasonCaseText,
+    dropReasonCaseLabel,
     NewDecision (..),
     newDecision,
     parseNewDecision,
+    Category (..),
+    Confidence (..),
+    confidenceText,
+    CweId,
+    cweIdFrom,
+    cweNumber,
+    cweIdText,
+    parseCweId,
+    CategoryCase (..),
+    categoryCase,
+    categoryCaseText,
+    categoryLabel,
+    parseCategoryLabel,
+    Group (..),
+    group,
     MergeVerdict (..),
     severityVerdict,
     mergeVerdict,
@@ -96,6 +117,7 @@ import Data.Text.Encoding qualified as Text
 import Numeric.Natural (Natural)
 import State.Artifact (Sha256, sha256Of, sha256Text)
 import State.Category.Fuel (parseByName)
+import State.Requirement.Id (RequirementId)
 import State.Review.Reviewer (
     ReviewerId,
     parseReviewerId,
@@ -211,6 +233,18 @@ parsePath raw
     | otherwise = Just (Path raw)
   where
     unfit c = isSpace c || breaksLine c || c `elem` [':', '`', '<']
+
+-- | A path at a commit as git reads it: no file there, or a file of so many lines.
+data FileAt = Absent | Present LineCount
+    deriving stock (Eq, Show)
+
+-- | How many lines a file holds: a last line with no newline counts, an empty file has none.
+newtype LineCount = LineCount Natural
+    deriving stock (Eq, Ord, Show)
+
+-- | Whether the line is past the end of a file of so many lines.
+pastEnd :: LineCount -> Line -> Bool
+pastEnd (LineCount n) (Line line) = line > n
 
 {- | The lines from a start to an end, both in: one line when the two are the
 same, as a SARIF region and a GitHub review comment's optional @start_line@
@@ -382,8 +416,10 @@ data Finding i = Finding
 lane :: Finding FindingId -> ReviewerId
 lane finding = finding.id.reviewer
 
--- | The lead's call on one finding, this round's or earlier: kept with a severity it may change, or dropped.
-data Decision = Kept Severity | Dropped DropReason
+{- | The lead's call on one finding, this round's or earlier: kept with a
+severity it may change and the kind of problem it is, or dropped.
+-}
+data Decision = Kept Severity Category | Dropped DropReason
     deriving stock (Eq, Show)
 
 -- | A 'Decision''s case alone, without its data.
@@ -392,7 +428,7 @@ data DecisionCase = KeptCase | DroppedCase
 
 decisionCase :: Decision -> DecisionCase
 decisionCase = \case
-    Kept _ -> KeptCase
+    Kept _ _ -> KeptCase
     Dropped _ -> DroppedCase
 
 -- | As the log's and the store's @decision@ spell it: @kept@.
@@ -401,51 +437,231 @@ decisionCaseText = \case
     KeptCase -> "kept"
     DroppedCase -> "dropped"
 
-{- | Why a finding is dropped: a new finding the lead rejects, or an earlier
+{- | Why a finding is dropped: a new finding the lead discards, or an earlier
 thread fixed since or refuted by the author's reply.
 -}
-data DropReason = Rejected NewReason | Fixed | Refuted
-    deriving stock (Eq, Ord, Show)
+data DropReason = Discarded Discard | Fixed | Refuted
+    deriving stock (Eq, Show)
 
--- | Every drop reason, in order: the store's CHECK lists them.
-dropReasons :: [DropReason]
-dropReasons = map Rejected [minBound .. maxBound] <> [Fixed, Refuted]
+{- | A finding or concern the lead sets aside: a reason from a closed list,
+and a note the lead may add in its own words.
+-}
+data Discard = Discard {reason :: DiscardReason, note :: Maybe NonBlank}
+    deriving stock (Eq, Show)
 
--- | As the log and the store spell it, flat: @not_reproduced@, @fixed@.
-dropReasonText :: DropReason -> Text
-dropReasonText = \case
-    Rejected NotReproduced -> "not_reproduced"
-    Rejected Duplicate -> "duplicate"
-    Rejected OutOfScope -> "out_of_scope"
-    Rejected NoRule -> "no_rule"
-    Fixed -> "fixed"
-    Refuted -> "refuted"
+-- | Why the lead discards a finding raised this round, with its evidence.
+data DiscardReason
+    = -- | Another finding, which the lead keeps, says the same.
+      Duplicate FindingId
+    | -- | This line, at the reviewed head, shows the finding wrong.
+      FalsePositive Path Line
+    | -- | The finding is about code the diff does not change.
+      OutsideDiff
+    | -- | A competent engineer would argue it, for this reason.
+      Disputed NonBlank
+    deriving stock (Eq, Show)
 
-parseDropReason :: Text -> Maybe DropReason
-parseDropReason raw = lookup raw [(dropReasonText reason, reason) | reason <- dropReasons]
-
--- | Why the lead rejects a finding raised this round.
-data NewReason = NotReproduced | Duplicate | OutOfScope | NoRule
+{- | A 'DropReason''s case alone, without its data. Its order is the order
+reports list the counts in; the store's CHECK, the CLI's choices and the
+parse derive from it.
+-}
+data DropReasonCase
+    = DuplicateCase
+    | FalsePositiveCase
+    | OutsideDiffCase
+    | DisputedCase
+    | FixedCase
+    | RefutedCase
     deriving stock (Eq, Ord, Show, Enum, Bounded)
+
+dropReasonCase :: DropReason -> DropReasonCase
+dropReasonCase = \case
+    Discarded discard -> discardReasonCase discard.reason
+    Fixed -> FixedCase
+    Refuted -> RefutedCase
+
+discardReasonCase :: DiscardReason -> DropReasonCase
+discardReasonCase = \case
+    Duplicate _ -> DuplicateCase
+    FalsePositive _ _ -> FalsePositiveCase
+    OutsideDiff -> OutsideDiffCase
+    Disputed _ -> DisputedCase
+
+{- | Whether a drop reason discards a finding raised this round, or a
+concern: a 'Discard''s, as 'discardReasonCase' gives. Fixed and refuted say
+a thread changed since it was raised, so only an earlier round's finding
+takes them.
+-}
+discarding :: DropReasonCase -> Bool
+discarding = \case
+    DuplicateCase -> True
+    FalsePositiveCase -> True
+    OutsideDiffCase -> True
+    DisputedCase -> True
+    FixedCase -> False
+    RefutedCase -> False
+
+-- | As the CLI, the log, the store and SARIF properties spell it: @false_positive@.
+dropReasonCaseText :: DropReasonCase -> Text
+dropReasonCaseText = \case
+    DuplicateCase -> "duplicate"
+    FalsePositiveCase -> "false_positive"
+    OutsideDiffCase -> "outside_diff"
+    DisputedCase -> "disputed"
+    FixedCase -> "fixed"
+    RefutedCase -> "refuted"
+
+-- | As a person reads it, in a review's counts: @False positive@.
+dropReasonCaseLabel :: DropReasonCase -> Text
+dropReasonCaseLabel = \case
+    DuplicateCase -> "Duplicate"
+    FalsePositiveCase -> "False positive"
+    OutsideDiffCase -> "Outside the diff"
+    DisputedCase -> "Disputed"
+    FixedCase -> "Fixed"
+    RefutedCase -> "Refuted"
 
 {- | The lead's call on a finding raised this round: nothing has changed
 since it was raised, so it cannot be fixed or refuted.
 -}
-data NewDecision = KeepNew Severity | Reject NewReason
+data NewDecision = KeepNew Severity Category | Reject Discard
     deriving stock (Eq, Show)
 
 newDecision :: NewDecision -> Decision
 newDecision = \case
-    KeepNew severity -> Kept severity
-    Reject reason -> Dropped (Rejected reason)
+    KeepNew severity category -> Kept severity category
+    Reject discard -> Dropped (Discarded discard)
 
 -- | The decision as one on a finding raised this round, unless it says fixed or refuted.
 parseNewDecision :: Decision -> Maybe NewDecision
 parseNewDecision = \case
-    Kept severity -> Just (KeepNew severity)
-    Dropped (Rejected reason) -> Just (Reject reason)
+    Kept severity category -> Just (KeepNew severity category)
+    Dropped (Discarded discard) -> Just (Reject discard)
     Dropped Fixed -> Nothing
     Dropped Refuted -> Nothing
+
+{- | The kind of problem a kept finding is. A bug, a security hole or a data
+integrity problem is proven ('Confirmed') or only reachable ('Potential').
+-}
+data Category
+    = Bug Confidence
+    | Security Confidence (Maybe CweId)
+    | DataIntegrity Confidence
+    | -- | The finding shows this requirement not met.
+      Requirement RequirementId
+    | Performance
+    | Design
+    | -- | The repo's written rule, by its file, that the code breaks.
+      Rule Path
+    | Tests
+    | Other
+    deriving stock (Eq, Show)
+
+{- | 'Confirmed': an input traced, by reading the code, to a wrong result.
+'Potential': the types or data model allow an input that can reach a
+failure, under a stated assumption.
+-}
+data Confidence = Confirmed | Potential
+    deriving stock (Eq, Ord, Show, Enum, Bounded)
+
+-- | As the CLI, the log and SARIF properties spell it: @potential@.
+confidenceText :: Confidence -> Text
+confidenceText = \case
+    Confirmed -> "confirmed"
+    Potential -> "potential"
+
+-- | A CWE weakness by its number, from 1. Built by 'cweIdFrom' and 'parseCweId' alone.
+newtype CweId = CweId Natural
+    deriving stock (Eq, Ord, Show)
+
+cweIdFrom :: Natural -> Maybe CweId
+cweIdFrom = fmap CweId . positive
+
+cweNumber :: CweId -> Natural
+cweNumber (CweId n) = n
+
+-- | As MITRE spells it: @CWE-79@.
+cweIdText :: CweId -> Text
+cweIdText (CweId n) = "CWE-" <> tshow n
+
+parseCweId :: Text -> Maybe CweId
+parseCweId raw = CweId <$> (Text.stripPrefix "CWE-" raw >>= parsePositive)
+
+{- | A 'Category''s case alone, without its data. Ordered bugs before style:
+within one severity, findings list in this order.
+-}
+data CategoryCase
+    = BugCase
+    | SecurityCase
+    | DataIntegrityCase
+    | RequirementCase
+    | PerformanceCase
+    | DesignCase
+    | RuleCase
+    | TestsCase
+    | OtherCase
+    deriving stock (Eq, Ord, Show, Enum, Bounded)
+
+categoryCase :: Category -> CategoryCase
+categoryCase = \case
+    Bug _ -> BugCase
+    Security _ _ -> SecurityCase
+    DataIntegrity _ -> DataIntegrityCase
+    Requirement _ -> RequirementCase
+    Performance -> PerformanceCase
+    Design -> DesignCase
+    Rule _ -> RuleCase
+    Tests -> TestsCase
+    Other -> OtherCase
+
+-- | As the CLI, the log, the store and SARIF properties spell it: @data_integrity@.
+categoryCaseText :: CategoryCase -> Text
+categoryCaseText = \case
+    BugCase -> "bug"
+    SecurityCase -> "security"
+    DataIntegrityCase -> "data_integrity"
+    RequirementCase -> "requirement"
+    PerformanceCase -> "performance"
+    DesignCase -> "design"
+    RuleCase -> "rule"
+    TestsCase -> "tests"
+    OtherCase -> "other"
+
+-- | As a comment's header shows it: @Data integrity@.
+categoryLabel :: CategoryCase -> Text
+categoryLabel = \case
+    BugCase -> "Bug"
+    SecurityCase -> "Security"
+    DataIntegrityCase -> "Data integrity"
+    RequirementCase -> "Requirement"
+    PerformanceCase -> "Performance"
+    DesignCase -> "Design"
+    RuleCase -> "Rule"
+    TestsCase -> "Tests"
+    OtherCase -> "Other"
+
+-- | The case whose label is exactly the text, so a posted header reads back.
+parseCategoryLabel :: Text -> Maybe CategoryCase
+parseCategoryLabel = parseByName categoryLabel
+
+-- | What a finding's category puts at stake: the code's results, its cost, or its future changes.
+data Group = Correctness | Efficiency | Evolvability
+    deriving stock (Eq, Show, Enum, Bounded)
+
+{- | Derived, never stored. Takes the case, not the 'Category' the design
+names: only the case decides the group.
+-}
+group :: CategoryCase -> Group
+group = \case
+    BugCase -> Correctness
+    SecurityCase -> Correctness
+    DataIntegrityCase -> Correctness
+    RequirementCase -> Correctness
+    PerformanceCase -> Efficiency
+    DesignCase -> Evolvability
+    RuleCase -> Evolvability
+    TestsCase -> Evolvability
+    OtherCase -> Evolvability
 
 {- | What the kept findings and the requirement verdicts say about merging,
 best to worst. Joining takes the worse, and 'Mergeable' is the identity: no

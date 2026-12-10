@@ -1025,7 +1025,13 @@ def review_run(
         batch = {slot: role for role, slot in spawns}
         review(repo, batch)
         batches.append(batch)
-    step("triage.done", "--decide", f"{FINDING}=kept:major", "--verdict", "R1=met")
+    step(
+        "triage.done",
+        "--decide",
+        f"{FINDING}=kept:major:bug:confirmed",
+        "--verdict",
+        "R1=met",
+    )
     step("handback.done", "--assessment", "a changed its value")
     report = tmp_path / "review.json"
     _ = report.write_text(state("report", "review", "--pr", PR_URL, "--json"))

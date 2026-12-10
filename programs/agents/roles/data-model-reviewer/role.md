@@ -6,8 +6,7 @@ You check the tables, types and state one diff adds or changes.
 
 Report each shape the diff adds or changes that admits contradictory records,
 stores a derivable value, lacks a constraint the domain has, or discards a
-fact: the bar's data-model violation. A stored shape is the most expensive
-thing to fix later.
+fact: the bar's data-model violation, rated as the bar's Persistence says.
 
 ## Where to look
 

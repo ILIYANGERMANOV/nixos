@@ -34,7 +34,7 @@ import State.Run.Event (
     Event (FindingRaised, ShardPlanned),
  )
 import State.Run.EventGen (plannedShard, shardId)
-import State.Step.Artifact (shaText)
+import State.Step.Artifact (Sha (..), shaText)
 import Test.Hspec (
     Spec,
     before,
@@ -114,7 +114,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                         =<< hook world "handback" (handedBackBy "reviewer" "a2" (cleanReview "G1"))
                 done <- reviewerLines world
                 awaited <- succeeded =<< state world ["next"]
-                let kept = ["record", "triage.done", "--decide", "1.blockers.1=kept:major"]
+                let kept = ["record", "triage.done", "--decide", "1.blockers.1=kept:major:other"]
                 partial <- state world (kept <> ["--verdict", "R1=met"])
                 _ <- succeeded =<< state world (kept <> verdicts)
                 _ <- succeeded =<< state world ["record", "handback.done"]
@@ -317,19 +317,157 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     `shouldBe` (2, [unsettledLine "1.tests.1 2.blockers.1"])
                 take 1 ended `shouldBe` ["DONE R1=met R2=not-met findings: 2.blockers.1"]
 
-        it "refuses a decision with an unknown severity, naming every form" $ \world -> do
+        it "refuses a keep with no category, naming every form" $ \world -> do
             atTriage world
             refused <-
                 state
                     world
-                    (["record", "triage.done", "--decide", "2.blockers.1=kept:huge"] <> verdicts)
+                    (["record", "triage.done", "--decide", "2.blockers.1=kept:major"] <> verdicts)
 
             (refused.code, take 1 refused.err)
                 `shouldBe` ( 2
                            ,
-                               [ "state record: record triage.done - kept:huge is not kept:<nit|minor|major|blocker>|dropped:<not_reproduced|duplicate|out_of_scope|no_rule|fixed|refuted>"
+                               [ "state record: record triage.done - kept:major is not kept:<nit|minor|major|blocker>:<category>|dropped:<reason>; <category>: bug:<confirmed|potential>|security:<confirmed|potential>[:CWE-<n>]|data_integrity:<confirmed|potential>|requirement:R<number>|performance|design|rule:<path>|tests|other; <reason>: duplicate:<finding-id>|false_positive:<path>:<line>|outside_diff|disputed:<text>|fixed|refuted, fixed and refuted only on an earlier round's finding"
                                ]
                            )
+
+        describe "a keep's requirement" $ do
+            let keptOn requirement =
+                    [ "record"
+                    , "triage.done"
+                    , "--decide"
+                    , "1.tests.1=dropped:fixed"
+                    , "--decide"
+                    , "2.blockers.1=kept:major:requirement:" <> requirement
+                    ]
+                        <> verdicts
+
+            it "takes a live requirement the review checks" $ \world -> do
+                atTriage world
+                ran <- state world (keptOn "R2")
+
+                ran.code `shouldBe` 0
+
+            it
+                "refuses a requirement the review does not check, its fix the triage again"
+                $ \world -> do
+                    atTriage world
+                    refused <- state world (keptOn "R9")
+                    rows <- logRows world
+
+                    (refused.code, refused.err)
+                        `shouldBe` ( 2
+                                   ,
+                                       [ "state record: 2.blockers.1 - a requirement category names a live requirement the review checks, and R9 is none"
+                                       , "fix: state record triage.done --decide 2.blockers.1=\"<decision>\"  # an id that state requirements lists, or another category; with the other --decide, --note and --verdict flags it had"
+                                       ]
+                                   )
+                    ofType "triaged" rows `shouldBe` []
+
+        it "takes a duplicate of a finding an earlier triage kept" $ \world -> do
+            atTriageLenient world
+            _ <-
+                succeeded =<< state world (["record", "triage.done"] <> decisions <> verdicts)
+            editLog
+                world
+                (appendEvent (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff)) raisedLate))
+            _ <-
+                succeeded =<< state world ["override", "triage", "a finding was raised late"]
+            ran <-
+                state
+                    world
+                    ( ["record", "triage.done", "--decide", "2.G1.1=dropped:duplicate:2.blockers.1"]
+                        <> verdicts
+                    )
+
+            (ran.code, ran.err) `shouldBe` (0, [])
+
+        it "refuses a false positive when the review logged no head commit" $ \world -> do
+            atTriage world
+            editLog world forgetReviewedHead
+            refused <-
+                state
+                    world
+                    ( [ "record"
+                      , "triage.done"
+                      , "--decide"
+                      , "1.tests.1=dropped:fixed"
+                      , "--decide"
+                      , "2.blockers.1=dropped:false_positive:src/Api.hs:1"
+                      ]
+                        <> verdicts
+                    )
+
+            (refused.code, refused.err)
+                `shouldBe` ( 2
+                           ,
+                               [ "state record: false_positive - the review logged no head commit to check a line at"
+                               , "fix: state record triage.done --decide \"<id>\"=\"<decision>\"  # each false positive dropped for another reason; with the other --decide, --note and --verdict flags it had"
+                               ]
+                           )
+
+        describe "a discard's evidence" $ do
+            let triageWith decided =
+                    ["record", "triage.done"]
+                        <> concatMap
+                            (\d -> ["--decide", d])
+                            (filter (not . Text.isPrefixOf "2.G1.1=") reportedDecisions <> [decided])
+                        <> verdicts
+                atHeadHolding world = do
+                    atReportedTriage world
+                    modifyIORef'
+                        world
+                        (\w -> w {committed = [((Sha headSha, "src/Api.hs"), "one\ntwo\nthree\n")]})
+
+            it "takes a false positive at a line the reviewed head holds" $ \world -> do
+                atHeadHolding world
+                ran <- state world (triageWith "2.G1.1=dropped:false_positive:src/Api.hs:3")
+
+                ran.code `shouldBe` 0
+
+            it
+                "refuses a false positive past its file's end at the reviewed head, its fix the triage again"
+                $ \world -> do
+                    atHeadHolding world
+                    refused <- state world (triageWith "2.G1.1=dropped:false_positive:src/Api.hs:4")
+
+                    (refused.code, refused.err)
+                        `shouldBe` ( 2
+                                   ,
+                                       [ "state record: 2.G1.1 - src/Api.hs has 3 lines at the reviewed head: line 4 is past its end"
+                                       , "fix: state record triage.done --decide 2.G1.1=\"<decision>\"  # a path and line the reviewed head holds, or another reason; with the other --decide, --note and --verdict flags it had"
+                                       ]
+                                   )
+
+            it "refuses a false positive whose file the reviewed head lacks" $ \world -> do
+                atHeadHolding world
+                refused <-
+                    state world (triageWith "2.G1.1=dropped:false_positive:src/Gone.hs:1")
+
+                (refused.code, take 1 refused.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state record: 2.G1.1 - a false positive names a line of a file at the reviewed head, and src/Gone.hs is no file there"
+                                   ]
+                               )
+
+            it "takes a duplicate of a finding the same triage keeps" $ \world -> do
+                atHeadHolding world
+                ran <- state world (triageWith "2.G1.1=dropped:duplicate:2.blockers.1")
+
+                ran.code `shouldBe` 0
+
+            it "refuses a duplicate of a finding the triage drops" $ \world -> do
+                atHeadHolding world
+                refused <- state world (triageWith "2.G1.1=dropped:duplicate:1.tests.3")
+
+                (refused.code, refused.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state record: 2.G1.1 - a duplicate names a finding kept, in this triage or an earlier one, and 1.tests.3 is not kept"
+                                   , "fix: state record triage.done --decide 2.G1.1=\"<decision>\"  # a duplicate of a kept finding, or another reason; with the other --decide, --note and --verdict flags it had"
+                                   ]
+                               )
 
         it
             "refuses the hand-back while a finding raised since the triage has no decision"
@@ -417,7 +555,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 `shouldBe` ( 2
                            ,
                                [ "state record: the spend at triage - Regroups allows 2 at this Fuel, all spent"
-                               , "fix: state record triage.done  # with --decide, --verdict as it needs"
+                               , "fix: state record triage.done  # with --decide, --note, --verdict as it needs"
                                , "fix: state stop rounds \"<why>\""
                                ]
                            )
@@ -813,7 +951,9 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     succeeded
                         =<< state
                             world
-                            (["record", "triage.done", "--decide", "1.blockers.1=kept:major"] <> verdicts)
+                            ( ["record", "triage.done", "--decide", "1.blockers.1=kept:major:other"]
+                                <> verdicts
+                            )
                 rows <- logRows world
 
                 raised.code `shouldBe` 0
@@ -830,7 +970,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 succeeded
                     =<< state
                         world
-                        ( ["record", "triage.done", "--decide", "1.blockers.c1=dropped:out_of_scope"]
+                        ( ["record", "triage.done", "--decide", "1.blockers.c1=dropped:outside_diff"]
                             <> verdicts
                         )
             rows <- logRows world
@@ -838,7 +978,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             map
                 (\row -> (payloadAt "concern" row, payloadAt "reason" row))
                 (ofType "concern_dropped" rows)
-                `shouldBe` [(Just (Aeson.String "1.blockers.c1"), Just (Aeson.String "out_of_scope"))]
+                `shouldBe` [(Just (Aeson.String "1.blockers.c1"), Just (Aeson.String "outside_diff"))]
 
         it "refuses a second raise from a settled concern, logging only its refusal" $ \world -> do
             atConcern world
@@ -891,7 +1031,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     succeeded
                         =<< state
                             world
-                            ( ["record", "triage.done", "--decide", "1.blockers.c1=dropped:out_of_scope"]
+                            ( ["record", "triage.done", "--decide", "1.blockers.c1=dropped:outside_diff"]
                                 <> verdicts
                             )
                 _ <-
@@ -1594,8 +1734,18 @@ groupedReviewers = [("a0", "house-rules"), ("a1", "blockers"), ("a2", "G1")]
 
 -- | At @triage@: 'grouped', every reviewer sent and handed back, 'earlier' and 'found' raised.
 atTriage :: IORef World -> IO ()
-atTriage world = do
-    grouped world
+atTriage = atTriageIn grouped
+
+{- | 'atTriage' in a review a subagent started: not strict, it keeps the
+override a test of a later triage takes back to the triage.
+-}
+atTriageLenient :: IORef World -> IO ()
+atTriageLenient = atTriageIn groupedLenient
+
+-- | 'atTriage', its reviewers planted by this setup.
+atTriageIn :: (IORef World -> IO ()) -> IORef World -> IO ()
+atTriageIn plant world = do
+    plant world
     for_ groupedReviewers (uncurry (handsBackReady world))
     editLog
         world
@@ -1690,11 +1840,11 @@ fixed and refuted.
 -}
 reportedDecisions :: [Text]
 reportedDecisions =
-    [ "2.blockers.1=kept:blocker"
-    , "2.blockers.2=kept:minor"
-    , "2.G1.1=dropped:duplicate"
-    , "1.tests.1=kept:nit"
-    , "1.tests.2=kept:major"
+    [ "2.blockers.1=kept:blocker:other"
+    , "2.blockers.2=kept:minor:other"
+    , "2.G1.1=dropped:outside_diff"
+    , "1.tests.1=kept:nit:other"
+    , "1.tests.2=kept:major:other"
     , "1.tests.3=dropped:fixed"
     , "1.tests.4=dropped:refuted"
     ]
@@ -1715,7 +1865,11 @@ raisedLate = Review.findingAt "2.G1.1" (InFile (Review.path "src/Ui.hs")) Major
 -- | A decision on 'earlier' and 'found', and the verdicts on R1 and R2.
 decisions, verdicts :: [Text]
 decisions =
-    ["--decide", "1.tests.1=dropped:fixed", "--decide", "2.blockers.1=kept:minor"]
+    [ "--decide"
+    , "1.tests.1=dropped:fixed"
+    , "--decide"
+    , "2.blockers.1=kept:minor:other"
+    ]
 verdicts = ["--verdict", "R1=met", "--verdict", "R2=not-met"]
 
 -- | The refusal's line naming the findings and concerns with no decision.

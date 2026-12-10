@@ -13,6 +13,9 @@ module State.Review.FindingGen (
     genReviewText,
     genFinding,
     genDecision,
+    genCategory,
+    requirementId,
+    genDiscard,
     genMarker,
     genMergeVerdict,
     genShortfall,
@@ -25,10 +28,15 @@ import Hedgehog (Gen)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Numeric.Natural (Natural)
+import State.Requirement.Id (RequirementId, parseRequirementId)
 import State.Review.Finding (
+    Category (..),
     ConcernId (..),
     Coverage (..),
+    CweId,
     Decision (..),
+    Discard (..),
+    DiscardReason (..),
     DropReason (..),
     Finding (..),
     FindingId (..),
@@ -42,6 +50,7 @@ import State.Review.Finding (
     Round,
     Severity,
     Shortfall (..),
+    cweIdFrom,
     findingNoFrom,
     lineFrom,
     oneLine,
@@ -164,6 +173,43 @@ genMarker =
 genDecision :: Gen Decision
 genDecision =
     Gen.choice
-        [ Kept <$> genSeverity
-        , Dropped <$> Gen.choice [Rejected <$> Gen.enumBounded, pure Fixed, pure Refuted]
+        [ Kept <$> genSeverity <*> genCategory
+        , Dropped <$> Gen.choice [Discarded <$> genDiscard, pure Fixed, pure Refuted]
         ]
+
+-- | Every category, with and without its optional data.
+genCategory :: Gen Category
+genCategory =
+    Gen.choice
+        [ Bug <$> Gen.enumBounded
+        , Security <$> Gen.enumBounded <*> Gen.maybe genCweId
+        , DataIntegrity <$> Gen.enumBounded
+        , Requirement . requirementId <$> Gen.integral (Range.linear 1 20)
+        , pure Performance
+        , pure Design
+        , Rule <$> genPath
+        , pure Tests
+        , pure Other
+        ]
+
+-- | @R<n>@, n from 1.
+requirementId :: Natural -> RequirementId
+requirementId n =
+    fromMaybe
+        (error "R<n> from 1 is an id")
+        (parseRequirementId ("R" <> Text.pack (show n)))
+
+genCweId :: Gen CweId
+genCweId = positiveOf cweIdFrom 1 1500
+
+-- | Every discard reason, with a note or none; reviewer text is untrusted, so is the lead's.
+genDiscard :: Gen Discard
+genDiscard =
+    Discard
+        <$> Gen.choice
+            [ Duplicate <$> genFindingId
+            , FalsePositive <$> genPath <*> genLine
+            , pure OutsideDiff
+            , Disputed <$> genReviewText
+            ]
+        <*> Gen.maybe genReviewText
