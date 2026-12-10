@@ -79,7 +79,8 @@ spec = describe "State.Review.Report" $ do
                            , Reported New Major (Posted Other Summary)
                            ]
 
-        it "states a finding whose inline comment would be over the limit in the summary" $
+        it
+            "states a finding whose inline comment would be over the limit in the summary" $
             ( reported
                 hunks
                 (round' 2)
