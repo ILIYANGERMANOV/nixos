@@ -237,7 +237,7 @@ one; the repo's rules and the tests read alike across files, so house-rules
 and tests read two, and a big plan takes fewer slots.
 -}
 data Reach = Single | Paired
-    deriving stock (Eq, Show, Enum, Bounded)
+    deriving stock (Eq, Show)
 
 shardsPerReviewer :: Lane -> Reach
 shardsPerReviewer = \case

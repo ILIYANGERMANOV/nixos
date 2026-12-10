@@ -25,7 +25,6 @@ module State.Review.Log (
     skip,
     toPlan,
     toCover,
-    shardFiles,
     slotShards,
     planHolds,
     unassigned,
