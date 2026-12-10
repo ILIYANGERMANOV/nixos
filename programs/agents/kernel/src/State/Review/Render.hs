@@ -37,7 +37,7 @@ import Data.Bifunctor (first)
 import Data.ByteString qualified as ByteString
 import Data.Char (isAscii, isPunctuation, isSpace, isSymbol, toLower)
 import Data.Foldable (toList)
-import Data.List (find, isPrefixOf, partition, sortOn)
+import Data.List (find, partition, sortOn)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -76,6 +76,7 @@ import State.Review.Finding (
     Shortfall (..),
     Verdict (..),
     categoryCase,
+    categoryConfidence,
     categoryLabel,
     coveragePercent,
     dropReasonCase,
@@ -180,6 +181,10 @@ data Tokens = Tokens {input :: Natural, output :: Natural}
 data RenderedReview = RenderedReview
     { summary :: Markdown
     , inline :: [InlineComment]
+    , fallback :: Markdown
+    {- ^ The summary to post alone when GitHub refuses the inline comments:
+    each inline finding's bullet holds its comment's why and fix, collapsed.
+    -}
     }
     deriving stock (Eq, Show)
 
@@ -204,18 +209,26 @@ data Kept = KeptFinding
 kept finding is a summary bullet, a nit in the collapsed Nits; a finding of
 this round 'placement' anchors is an inline comment too, unless its body
 alone is over the limit. The summary ends with the round's marker, so a
-later round counts this one even when it kept no finding.
+later round counts this one even when it kept no finding. So does the
+fallback, whose bullets read back as the summary's do.
 -}
 render :: Hunks -> ReviewView -> RenderedReview
 render hunks view =
     RenderedReview
-        { summary = Markdown (partsText (fitParts bodyLimit (summaryParts view)))
+        { summary = fitted (const Nothing)
         , inline =
             [ comment
             | kept <- keptFindings view
             , Just comment <- [inlineComment hunks view.round kept]
             ]
+        , fallback = fitted inlineDetail
         }
+  where
+    fitted detailOf = Markdown (partsText (fitParts bodyLimit (summaryParts detailOf view)))
+    inlineDetail kept = case placement hunks view.round kept of
+        Inline _ _ -> Just (collapsed detailTitle (commentDetail kept))
+        InlineEnd _ _ -> Just (collapsed detailTitle (commentDetail kept))
+        Summary -> Nothing
 
 inlineComment :: Hunks -> Round -> Kept -> Maybe InlineComment
 inlineComment hunks current kept = case placement hunks current kept of
@@ -274,10 +287,11 @@ visibleBullets :: Int
 visibleBullets = 5
 
 {- | Verdict, impact and counts first, then the findings, then the collapsed
-sections, the least needed last, as 'fitParts' drops from the end.
+sections, the least needed last, as 'fitParts' drops from the end. Each
+bullet ends with its finding's detail, if it has one.
 -}
-summaryParts :: ReviewView -> [Part]
-summaryParts view =
+summaryParts :: (Kept -> Maybe Text) -> ReviewView -> [Part]
+summaryParts detailOf view =
     [Stays (verdictHeading verdict), Stays (impactOf verdict view)]
         <> [Stays (shortfallList missed) | Incomplete missed <- [verdict]]
         <> [ Stays (countsLine (length findings') (length nits) view.filesRead)
@@ -298,8 +312,16 @@ summaryParts view =
     verdict = verdictOf view
     (nitsKept, findingsKept) =
         partition ((== Nit) . (.severity)) (sortOn keptOrder (keptFindings view))
-    findings' = map (bullet view.pr view.round) findingsKept
-    nits = map (bullet view.pr view.round) nitsKept
+    findings' = map detailed findingsKept
+    nits = map detailed nitsKept
+    detailed kept =
+        bullet view.pr view.round kept
+            <> foldMap (("\n\n" <>) . indented) (detailOf kept)
+    -- To the list item's content, so the detail stays in its bullet (CommonMark 0.31.2 §5.2).
+    indented =
+        Text.intercalate "\n"
+            . map (\l -> if Text.null l then l else "  " <> l)
+            . Text.lines
     (shown, more) = splitAt visibleBullets findings'
     unread = unreadFiles view
     discards = discarded view
@@ -450,8 +472,8 @@ bullet pr posted kept =
 -- | Whether a kept finding is new this round or raised again.
 tagText :: Origin -> Text
 tagText = \case
-    ThisRound -> "New"
-    Earlier _ -> "Still open"
+    ThisRound -> fateText New
+    Earlier _ -> fateText StillOpen
 
 {- | The finding's place in the PR's Files tab: GitHub anchors a file at the
 SHA-256 of its path, and lines of the new side at @R<n>@. Display alone,
@@ -491,7 +513,11 @@ legend =
     ]
         <> [ "- A requirement not met: "
                 <> Text.toLower (verdictTitle (judgementVerdict NotMet))
-           , "- Confirmed: an input traced, by reading the code, to a wrong result. Potential: the code allows an input that can reach a failure, under a stated assumption."
+           , "- "
+                <> Text.unwords
+                    [ confidenceLabel confidence <> ": " <> confidenceMeaning confidence
+                    | confidence <- [minBound .. maxBound]
+                    ]
            , "- No verdict while a reviewer failed or the review read under "
                 <> tshow coveragePercent
                 <> "% of its files."
@@ -550,12 +576,14 @@ discardDetail discard =
 
 {- | Text as written, in a code fence longer than any backtick run in it, so
 nothing in it closes the fence; each line indented to the list item's content
-(CommonMark 0.31.2 §4.5, §5.2).
+(CommonMark 0.31.2 §4.5, §5.2). A lone CR ends a line too (§2.1), so it
+must not reach the post unindented.
 -}
 fenced :: Text -> Text -> Text
 fenced indent body =
-    Text.intercalate "\n" (map (indent <>) ([fence] <> Text.lines body <> [fence]))
+    Text.intercalate "\n" (map (indent <>) ([fence] <> lines' <> [fence]))
   where
+    lines' = Text.lines (Text.replace "\r" "\n" (Text.replace "\r\n" "\n" body))
     fence = Text.replicate (max 3 (longestRun + 1)) "`"
     longestRun =
         maximum (0 : map Text.length (filter ("`" `Text.isPrefixOf`) (Text.group body)))
@@ -753,7 +781,7 @@ header severity category =
     Text.intercalate
         " · "
         ( [severityLabel severity, categoryShown (categoryCase category)]
-            <> map confidenceLabel (toList (confidenceOf category))
+            <> map confidenceLabel (toList (categoryConfidence category))
         )
 
 -- | 'header' undone, each field by its label exactly.
@@ -799,17 +827,12 @@ confidenceLabel = \case
     Confirmed -> "Confirmed"
     Potential -> "Potential"
 
-confidenceOf :: Category -> Maybe Confidence
-confidenceOf = \case
-    Bug confidence -> Just confidence
-    Security confidence _ -> Just confidence
-    DataIntegrity confidence -> Just confidence
-    Requirement _ -> Nothing
-    Performance -> Nothing
-    Design -> Nothing
-    Rule _ -> Nothing
-    Tests -> Nothing
-    Other -> Nothing
+-- | What a confidence claims, as the legend states it: one sentence.
+confidenceMeaning :: Confidence -> Text
+confidenceMeaning = \case
+    Confirmed -> "an input traced, by reading the code, to a wrong result."
+    Potential ->
+        "the code allows an input that can reach a failure, under a stated assumption."
 
 -- * The inline comment
 
@@ -822,21 +845,31 @@ inlineBody posted kept =
         "\n\n"
         ( [ header kept.severity kept.category
           , "**" <> reviewerText kept.finding.title <> "**"
-          , reviewerText impact
-          , "**Fix:** " <> reviewerText kept.finding.fix
           ]
-            <> [collapsed whyTitle [reviewerText more] | Just more <- [rest]]
+            <> commentDetail kept
             <> [ locationMarker kept.finding.location
                     <> "\n"
                     <> renderMarker (FindingMarker kept.finding.id posted)
                ]
         )
         <> "\n"
+
+-- | The impact, the fix and the rest of the why collapsed: all a bullet does not show.
+commentDetail :: Kept -> [Text]
+commentDetail kept =
+    [ reviewerText impact
+    , "**Fix:** " <> reviewerText kept.finding.fix
+    ]
+        <> [collapsed whyTitle [reviewerText more] | Just more <- [rest]]
   where
     (impact, rest) = firstSentence kept.finding.why
 
 whyTitle :: Text
 whyTitle = "Why this was flagged"
+
+-- | The fallback's title for what an inline comment would have shown.
+detailTitle :: Text
+detailTitle = "Why and fix"
 
 {- | The text's first sentence, and the rest when there is more: it ends at
 the first @.@, @!@ or @?@ a space and more text follow. The two joined by
@@ -1022,8 +1055,7 @@ link text nor opens a code span that would hide its end (CommonMark 0.31.2
 linkText :: NonBlank -> Text
 linkText = everyMention . brackets . html . Text.stripStart . nonBlankText
   where
-    -- Link text holds neither a code span, its backticks escaped, nor a URL GitHub would link.
-    everyMention = Text.replace "@" "@&#8203;"
+    -- Link text holds no code span: its backticks are escaped.
     brackets =
         Text.concatMap
             (\c -> if c `elem` linkSpecial then Text.pack ['\\', c] else Text.singleton c)
@@ -1040,30 +1072,34 @@ unescapeLinkText = parseNonBlank . unhtml . Text.pack . unbracket . Text.unpack 
 linkSpecial :: [Char]
 linkSpecial = ['\\', '`', '[', ']']
 
-{- | Every @\@@ outside a code span and a URL, followed by a zero-width space,
-so the text pings no one, as Renovate's @sanitizeMarkdown@ does: GitHub links
-no mention in code, and a space would break a URL. A backslash escape is
-skipped whole, so an escaped backtick opens no code span (CommonMark 0.31.2
-§2.4, §6.1).
+{- | Every @\@@ outside a code span, followed by a zero-width space, so the
+text pings no one, as Renovate's @sanitizeMarkdown@ does: GitHub links no
+mention in code. A URL gets no exception, as GitHub pings a mention in one
+it does not link (@http://\@user@); the cost is a URL with an @\@@ that no
+longer links. A backslash escape is skipped whole, so an escaped backtick
+opens no code span (CommonMark 0.31.2 §2.4, §6.1). From the first @<@ on,
+every @\@@ is escaped, code span or not: a backtick inside an autolink or an
+HTML tag opens none (§6.1), and telling those apart is not worth it.
 -}
 mentions :: Text -> Text
-mentions = Text.pack . outside True . Text.unpack
+mentions = Text.pack . outside . Text.unpack
   where
-    -- Whether the text starts a word, where a URL may start.
-    outside :: Bool -> String -> String
-    outside wordStart = \case
+    outside :: String -> String
+    outside = \case
         [] -> []
-        text
-            | wordStart && any (`isPrefixOf` text) ["http://", "https://"] ->
-                let (url, rest) = break isSpace text in url <> outside False rest
-        '\\' : c : rest | isAscii c && (isPunctuation c || isSymbol c) -> '\\' : c : outside False rest
+        '\\' : c : rest | isAscii c && (isPunctuation c || isSymbol c) -> '\\' : c : outside rest
         text@('`' : _) ->
             let (ticks, rest) = span (== '`') text
              in case codeEnd (length ticks) rest of
-                    Just (code, after) -> ticks <> code <> outside False after
-                    Nothing -> ticks <> outside False rest
-        '@' : rest -> "@&#8203;" <> outside False rest
-        c : rest -> c : outside (isSpace c) rest
+                    Just (code, after) -> ticks <> code <> outside after
+                    Nothing -> ticks <> outside rest
+        '<' : rest -> '<' : Text.unpack (everyMention (Text.pack rest))
+        '@' : rest -> "@&#8203;" <> outside rest
+        c : rest -> c : outside rest
+
+-- | Every @\@@, code or not, followed by a zero-width space ('mentions').
+everyMention :: Text -> Text
+everyMention = Text.replace "@" "@&#8203;"
 
 {- | A code span's content and closing run, up to the next run of exactly
 as many backticks, and the text after it; none when no run closes it.

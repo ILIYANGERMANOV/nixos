@@ -34,6 +34,7 @@ import State.Review.Finding (
     Shortfall (..),
     atLine,
     categoryCase,
+    categoryConfidence,
     lineNumber,
     linesEnd,
     linesStart,
@@ -49,6 +50,9 @@ import State.Review.FindingGen (
     genCategory,
     genDecision,
     genDiscard,
+    genFinding,
+    genFindingUpTo,
+    genReviewTextUpTo,
     genReviewerId,
     genRound,
     genSeverity,
@@ -90,7 +94,7 @@ import State.Review.Render (
 import State.Review.Render qualified as Posted (PostedBullet (..))
 import State.Review.Reviewer (Lane (..), ReviewerId (..), reviewerIdText)
 import State.Review.Skip (Filter (..), Skip (..))
-import State.Step.Artifact (Judgement (..), NonBlank, knownNonBlank)
+import State.Step.Artifact (Judgement (..))
 import Test.Hspec (
     Spec,
     describe,
@@ -347,6 +351,17 @@ spec = describe "State.Review.Render" $ do
                     `shouldSatisfy` Text.isInfixOf
                         "- **Outside the diff**: a reviewer's note the review could not read\n  ``````\n  Unread: a ````` b\n  ``````\n  ```\n  two\n  lines\n  ```"
 
+        it
+            "ends a concern's line at a lone CR or a CRLF, as Markdown does, inside its fence"
+            $ do
+                let concern = Concern ("a\rb" :| ["c\r\nd"])
+                    review =
+                        render
+                            Map.empty
+                            (viewOf []) {discardedConcerns = [(concern, Discard OutsideDiff Nothing)]}
+                summaryOf review
+                    `shouldSatisfy` Text.isInfixOf "\n  ```\n  a\n  b\n  ```\n  ```\n  c\n  d\n  ```"
+
     describe "the header" $ do
         it "shows the severity, the category and its confidence" $
             map
@@ -368,7 +383,7 @@ spec = describe "State.Review.Render" $ do
                     (Just (FindingMarker fid _), Just read') ->
                         Just read'
                             === fmap
-                                (\(s, cat) -> (s, categoryCase cat, confidenceIn cat))
+                                (\(s, cat) -> (s, categoryCase cat, categoryConfidence cat))
                                 (Map.lookup fid kept)
                     _ -> failure
 
@@ -393,9 +408,18 @@ spec = describe "State.Review.Render" $ do
                 `shouldBe` []
             filter (Text.isInfixOf "@&#8203;alice") bodies `shouldSatisfy` ((== 2) . length)
 
-        it "leaves a mention in a code span or a URL as written" $
-            inlineWhy "Call `@alice` at https://x.io/@bob now."
-                `shouldSatisfy` elem "Call `@alice` at https://x.io/@bob now."
+        it "leaves a mention in a code span as written" $
+            inlineWhy "Call `@alice` now." `shouldSatisfy` elem "Call `@alice` now."
+
+        it "pings no one in a URL, which GitHub may not link" $
+            inlineWhy "See http://@octocat and https://x.io/@bob now."
+                `shouldSatisfy` elem "See http://@&#8203;octocat and https://x.io/@&#8203;bob now."
+
+        it
+            "pings no one after a backtick inside an autolink or an HTML tag, which no code span opens"
+            $ inlineWhy "See <https://x.io/`>@org/team` and <b title=\"`\">@victim` now."
+                `shouldSatisfy` elem
+                    "See <https://x.io/`>@&#8203;org/team` and <b title=\"`\">@&#8203;victim` now."
 
         it "keeps a bracket in a title inside its link, and reads it back" $ do
             let bracketed = resets {id = findingId "1.regressions.1", title = text "Index a[0] first."}
@@ -421,7 +445,7 @@ spec = describe "State.Review.Render" $ do
         it "law: no rendered body holds a live mention" $ hedgehog $ do
             (current, hunks, findings) <- forAll genReview
             let review = render hunks (viewWith current findings)
-            for_ (review.summary : map (.body) review.inline) $ \body -> do
+            for_ (review.summary : review.fallback : map (.body) review.inline) $ \body -> do
                 annotate (Text.unpack (markdownText body))
                 liveMentions (markdownText body) === []
 
@@ -453,10 +477,11 @@ spec = describe "State.Review.Render" $ do
             let review = render limiterHunks view
                 summary = markdownText review.summary
             cover 20 "the summary dropped items" (Text.isInfixOf "more not shown." summary)
-            for_ (summary : map (markdownText . (.body)) review.inline) $ \body -> do
+            for_ (summary : map markdownText (review.fallback : map (.body) review.inline)) $ \body -> do
                 assert (bodyBytes body <= bodyLimit)
                 assert (balanced body)
             parseMarker summary === Just (SummaryMarker view.round)
+            parseMarker (markdownText review.fallback) === Just (SummaryMarker view.round)
 
         it "law: parts within the limit come back unchanged" $ hedgehog $ do
             parts <- forAll genParts
@@ -564,20 +589,24 @@ spec = describe "State.Review.Render" $ do
                             Just finding === Map.lookup finding.id (keptAt findings)
                         Nothing -> failure
 
-        it "law: reads each summary bullet back into what it shows of its finding" $
-            hedgehog $ do
+        it
+            "law: reads each bullet of the summary and the fallback back into what it shows of its finding"
+            $ hedgehog
+            $ do
                 (current, hunks, findings) <- forAll genReview
                 let review = render hunks (viewWith current findings)
-                    bullets = parseBullets (markdownText review.summary)
-                annotate (Text.unpack (markdownText review.summary))
-                length bullets === length [() | FindingMarker _ _ <- markersIn review.summary]
-                for_ bullets $ \case
-                    Right posted ->
-                        Just posted
-                            === (shown current <$> Map.lookup posted.id (keptAt findings))
-                    Left raw -> do
-                        annotate (Text.unpack raw)
-                        failure
+                for_ [review.summary, review.fallback] $ \body -> do
+                    let bullets = parseBullets (markdownText body)
+                    annotate (Text.unpack (markdownText body))
+                    length bullets === length [() | FindingMarker _ _ <- markersIn body]
+                    length bullets === length (keptAt findings)
+                    for_ bullets $ \case
+                        Right posted ->
+                            Just posted
+                                === (shown current <$> Map.lookup posted.id (keptAt findings))
+                        Left raw -> do
+                            annotate (Text.unpack raw)
+                            failure
 
         it "reads a bullet an older renderer posted as not read" $
             parseBullets
@@ -629,19 +658,6 @@ keptAt findings = Map.fromList [(f.id, f {severity}) | (f, Kept severity _) <- f
 shown :: Round -> Finding FindingId -> PostedBullet
 shown posted f = PostedBullet f.id posted f.severity f.title f.location
 
--- | The confidence a header shows for a category.
-confidenceIn :: Category -> Maybe Confidence
-confidenceIn = \case
-    Bug c -> Just c
-    Security c _ -> Just c
-    DataIntegrity c -> Just c
-    Requirement _ -> Nothing
-    Performance -> Nothing
-    Design -> Nothing
-    Rule _ -> Nothing
-    Tests -> Nothing
-    Other -> Nothing
-
 inlineWhy :: Text -> [Text]
 inlineWhy why = case (render limiterHunks (viewOf [(resets {why = text why}, Kept Major Other)])).inline of
     [comment] -> Text.lines (markdownText comment.body)
@@ -674,11 +690,22 @@ outsideFences = go Nothing . Text.lines
 
 -- | A line without its code spans and backslash escapes (CommonMark 0.31.2 §2.4, §6.1).
 withoutCode :: Text -> Text
-withoutCode = Text.pack . go . Text.unpack
+withoutCode = codeFree False
+
+{- | A line without the code spans GitHub surely reads as code: none from
+its first @<@ on, which may open an HTML tag or an autolink, inside which a
+backtick opens no span (CommonMark 0.31.2 §6.1).
+-}
+withoutSureCode :: Text -> Text
+withoutSureCode = codeFree True
+
+codeFree :: Bool -> Text -> Text
+codeFree stopsAtTag = Text.pack . go . Text.unpack
   where
     go = \case
         [] -> []
         '\\' : c : rest | c `elem` ("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~" :: String) -> ' ' : go rest
+        chars@('<' : _) | stopsAtTag -> chars
         chars@('`' : _) ->
             let (ticks, rest) = span (== '`') chars
              in maybe (ticks <> go rest) go (closing (length ticks) rest)
@@ -689,13 +716,14 @@ withoutCode = Text.pack . go . Text.unpack
             let (ticks, after) = span (== '`') rest
              in if length ticks == n then Just after else closing n after
 
--- | Each @\@@ GitHub would link as a mention: outside code and URLs, no zero-width space after it.
+{- | Each @\@@ GitHub may link as a mention: outside code, a URL's too, as
+GitHub pings one in a URL it does not link, and no zero-width space after it.
+-}
 liveMentions :: Text -> [Text]
 liveMentions body =
     [ word
     | l <- fromMaybe [] (outsideFences (visibleText body))
-    , word <- Text.words (withoutCode l)
-    , not ("http" `Text.isPrefixOf` word)
+    , word <- Text.words (withoutSureCode l)
     , (_, at) <- Text.breakOnAll "@" word
     , not ("@&#8203;" `Text.isPrefixOf` at)
     ]
@@ -739,10 +767,11 @@ genReview = do
     raw <-
         Gen.list
             (Range.linear 0 10)
-            ((,) <$> genHostileFinding (genNear paths) 8 <*> genDecision)
+            ((,) <$> genFinding (pure placeholderId) (genNear paths) <*> genDecision)
     findings <- traverse (identify current) (zip [1 ..] raw)
     pure (current, hunks, findings)
   where
+    placeholderId = findingId "1.blockers.1"
     genHunk = Hunk <$> Gen.integral (Range.linear 0 30) <*> Gen.integral (Range.linear 0 8)
     genNear paths =
         Gen.choice
@@ -755,55 +784,6 @@ genReview = do
         raised <- round' <$> Gen.integral (Range.linear 1 (roundNumber current))
         reviewer <- genReviewerId
         pure (finding {id = FindingId raised reviewer (no k)}, decision)
-
--- | A finding of a placeholder id at the location given, its text up to so many words.
-genHostileFinding :: Gen Location -> Int -> Gen (Finding FindingId)
-genHostileFinding genAt words' =
-    Finding (findingId "1.blockers.1")
-        <$> genAt
-        <*> genSeverity
-        <*> genHostileText words'
-        <*> genHostileText words'
-        <*> genHostileText words'
-
-{- | One line of up to so many words, some of them Markdown, HTML, mentions,
-link brackets, sentence ends and URLs. None holds an escape's own result
-(@&lt;@, @--&gt;@, @\@&#8203;@), which reads back changed by design.
--}
-genHostileText :: Int -> Gen NonBlank
-genHostileText most =
-    knownNonBlank . Text.unwords
-        <$> Gen.list
-            (Range.linear 1 most)
-            (Gen.frequency [(4, plain), (2, Gen.element hostile)])
-  where
-    plain = Gen.text (Range.linear 1 10) Gen.alphaNum
-    hostile =
-        [ "<!--"
-        , "-->"
-        , "<!-- review:F1.blockers.1 round:1 -->"
-        , "</details>"
-        , "<details>"
-        , "```"
-        , "~~~"
-        , "<div>"
-        , "**"
-        , "|"
-        , "@someone"
-        , "@"
-        , "##"
-        , "\\"
-        , "`"
-        , "``"
-        , "`@code`"
-        , "["
-        , "]"
-        , "](x)"
-        , "end."
-        , "why?"
-        , "https://x.io/@u"
-        , "·"
-        ]
 
 -- | A path a reviewer may cite: some parts end a comment, encode a byte or look like an anchor.
 genHostilePath :: Gen Path
@@ -828,11 +808,14 @@ genBigView = do
         Gen.list
             (Range.constant 0 400)
             ( (,)
-                <$> genHostileFinding (Gen.element [atLine limiter (line 42), InFile apiTest]) 80
+                <$> genFindingUpTo
+                    80
+                    (pure (findingId "1.blockers.1"))
+                    (Gen.element [atLine limiter (line 42), InFile apiTest])
                 <*> genDecision
             )
     concerns <- Gen.list (Range.linear 0 20) ((,) <$> genConcern <*> genDiscard)
-    assessment <- Gen.maybe (genHostileText 200)
+    assessment <- Gen.maybe (genReviewTextUpTo 200)
     pure
         ( viewOf
             [ (f {id = FindingId (round' 2) (LaneId TestsLane) (no k)}, d)

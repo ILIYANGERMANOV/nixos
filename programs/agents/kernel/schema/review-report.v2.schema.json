@@ -80,7 +80,7 @@
       "properties": {
         "summary": { "type": "string" },
         "fallback": {
-          "description": "The summary with no inline comment, every kept finding a bullet, within the body limit: what to post when GitHub refuses the review's inline anchors (HTTP 422).",
+          "description": "The summary with no inline comment, every kept finding a bullet, an inline one's bullet holding its why and fix, within the body limit: what to post when GitHub refuses the review's inline anchors (HTTP 422).",
           "type": "string"
         },
         "inline": {

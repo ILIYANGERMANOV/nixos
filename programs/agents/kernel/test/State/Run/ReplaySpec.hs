@@ -43,7 +43,7 @@ import State.Protocol.Advice (advise, nothingRead)
 import State.Protocol.AdviceLint (lint)
 import State.Protocol.Printed (printed)
 import State.Review.Finding qualified as Finding
-import State.Review.Fixtures (findingId, reviewFacts, text)
+import State.Review.Fixtures (findingId, prUrl, reviewFacts, text)
 import State.Review.Log qualified as Log
 import State.Review.Report qualified as Report
 import State.Run.Codec qualified as Codec
@@ -66,7 +66,6 @@ import State.Run.Fold (
 import State.Run.RunGen (architectGraph, g, loadSteps, reviewGraph, tenXGraph)
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
-import State.Step.Artifact (Url (..))
 import State.Step.Review (Outcome (PickFinal))
 import State.Step.Ship (Outcome (GapsDone))
 import State.Table (Steps)
@@ -150,7 +149,7 @@ spec = describe "an in-flight log, as stored" $ do
             <$> Bifunctor.first
                 show
                 ( uncurry
-                    (Report.reviewReport (Url "https://github.com/o/r/pull/1"))
+                    (Report.reviewReport prUrl)
                     (replayed reviewGraph runC)
                 )
         )

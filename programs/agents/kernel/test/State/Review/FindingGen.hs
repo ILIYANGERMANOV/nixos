@@ -11,7 +11,9 @@ module State.Review.FindingGen (
     genFindingId,
     genConcernId,
     genReviewText,
+    genReviewTextUpTo,
     genFinding,
+    genFindingUpTo,
     genDecision,
     genCategory,
     requirementId,
@@ -126,13 +128,19 @@ genConcernId :: Gen ConcernId
 genConcernId = ConcernId <$> genRound <*> genReviewerId <*> genFindingNo
 
 {- | One line of a reviewer's prose, words apart, with the Markdown and HTML a
-reviewer may write, forged markers included: reviewer text is untrusted.
+reviewer may write, forged markers, mentions, link brackets, sentence ends
+and URLs included: reviewer text is untrusted. None holds an escape's own
+result (@&lt;@, @--&gt;@, @\@&#8203;@), which reads back changed by design.
 -}
 genReviewText :: Gen NonBlank
-genReviewText = do
+genReviewText = genReviewTextUpTo 8
+
+-- | 'genReviewText' of up to so many words.
+genReviewTextUpTo :: Int -> Gen NonBlank
+genReviewTextUpTo most = do
     words' <-
         Gen.list
-            (Range.linear 1 8)
+            (Range.linear 1 most)
             (Gen.frequency [(4, plain), (1, Gen.element hostile)])
     pure
         (knownNonBlank (Text.unwords words'))
@@ -151,19 +159,38 @@ genReviewText = do
         , "**"
         , "|"
         , "@someone"
+        , "@"
         , "##"
+        , "\\"
+        , "`"
+        , "``"
+        , "`@code`"
+        , "["
+        , "]"
+        , "](x)"
+        , "end."
+        , "why?"
+        , "https://x.io/@u"
+        , "http://@u"
+        , "<https://x.io/`>@u`"
+        , "<b title=\"`\">@u`"
+        , "·"
         ]
 
 -- | A finding keyed by the id given, at the location given.
 genFinding :: Gen i -> Gen Location -> Gen (Finding i)
-genFinding genId genAt =
+genFinding = genFindingUpTo 8
+
+-- | 'genFinding', its title, why and fix each of up to so many words.
+genFindingUpTo :: Int -> Gen i -> Gen Location -> Gen (Finding i)
+genFindingUpTo most genId genAt =
     Finding
         <$> genId
         <*> genAt
         <*> genSeverity
-        <*> genReviewText
-        <*> genReviewText
-        <*> genReviewText
+        <*> genReviewTextUpTo most
+        <*> genReviewTextUpTo most
+        <*> genReviewTextUpTo most
 
 genMarker :: Gen Marker
 genMarker =

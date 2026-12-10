@@ -107,7 +107,8 @@ class Comment:
 class Report:
     """The kernel's review, its bodies already fitted to GitHub's limit and
     each ending in its summary marker line. `fallback` is the body to post
-    alone when GitHub refuses the inline comments: each finding as a bullet."""
+    alone when GitHub refuses the inline comments: each finding as a bullet,
+    an inline one with its why and fix."""
 
     head_sha: Sha
     summary: str

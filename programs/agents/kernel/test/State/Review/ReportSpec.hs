@@ -319,6 +319,16 @@ spec = describe "State.Review.Report" $ do
                 )
                 `shouldBe` Just ["2.blockers.1", "2.blockers.2"]
 
+        it "holds an inline finding's why and fix, which its comment no longer carries" $
+            fmap
+                ( \fallback ->
+                    map
+                        (`Text.isInfixOf` fallback)
+                        ["its count lives in memory", "**Fix:** keep the count in the store"]
+                )
+                (fallbackOf (finished [findingAt "2.blockers.1" inHunk Major]))
+                `shouldBe` Just [True, True]
+
         it "fits an oversized review within the limit" $
             fmap
                 ( \fallback -> (bodyBytes fallback <= bodyLimit, Text.isInfixOf "more not shown." fallback)

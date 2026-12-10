@@ -267,7 +267,8 @@ schemaName = "review-report.v" <> tshow reportVersion <> ".schema.json"
 {- | The report as 'schemaName' states it. A finished run adds its review:
 the verdict, or why it has none, the lead's assessment, the requirements,
 the files read and left unread, what the review posts, the summary alone
-it posts when GitHub refuses the review's anchors, and each finding.
+it posts when GitHub refuses the review's anchors, each inline finding's why
+and fix in its bullet, and each finding.
 -}
 json :: ReviewReport -> Value
 json report =
@@ -299,7 +300,7 @@ reviewJson hunks view =
         .= object
             [ "summary" .= markdownText rendered.summary
             , "inline" .= map inlineJson rendered.inline
-            , "fallback" .= markdownText (render Map.empty view).summary
+            , "fallback" .= markdownText rendered.fallback
             ]
     , "findings"
         .= [ findingJson finding (reported hunks view.round (finding, decision))
