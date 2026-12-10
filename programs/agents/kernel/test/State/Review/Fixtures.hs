@@ -8,6 +8,7 @@ module State.Review.Fixtures (
     concernId,
     rid,
     text,
+    prUrl,
     findingAt,
     known,
     reviewFacts,
@@ -38,7 +39,11 @@ import State.Review.Finding (
     roundFrom,
  )
 import State.Review.Report (Format (Json), ReviewReport, printed)
-import State.Step.Artifact (NonBlank, knownNonBlank)
+import State.Step.Artifact (NonBlank, Url (..), knownNonBlank)
+
+-- | The PR every review fixture is on.
+prUrl :: Url
+prUrl = Url "https://github.com/o/r/pull/1"
 
 path :: Text -> Path
 path = known . parsePath

@@ -343,12 +343,12 @@ spec = describe "State.Review.Report" $ do
     finished findings =
         ReviewView
             { round = round' 2
+            , pr = Url "https://github.com/o/r/pull/1"
             , fuel = Balanced
-            , run = "00010203"
-            , shards = 1
             , reviewers = 1
             , assessment = Nothing
             , findings = [(f, Kept f.severity Other) | f <- findings]
+            , discardedConcerns = []
             , requirements = Map.empty
             , checked = Map.empty
             , uncovered = Map.empty

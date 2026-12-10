@@ -138,8 +138,8 @@ reviewReport pr state =
             RunFinished ->
                 Finished (Log.hunks state.review)
                     <$> Log.reviewView
+                        pr
                         (fuelOf state)
-                        (runIdText state.run)
                         state.assessment
                         verdicts
                         Log.Staffing

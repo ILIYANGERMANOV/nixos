@@ -46,7 +46,16 @@ import State.Review.FindingGen (
     genReviewerId,
     genRound,
  )
-import State.Review.Fixtures (findingAt, line, no, path, rid, round', text)
+import State.Review.Fixtures (
+    findingAt,
+    line,
+    no,
+    path,
+    prUrl,
+    rid,
+    round',
+    text,
+ )
 import State.Review.Handback (Concern (..))
 import State.Review.Log (
     BodyKind (..),
@@ -885,7 +894,7 @@ spec = describe "State.Review.Log" $ do
 
     describe "the view" $ do
         it
-            "shows the facts given, the files each reviewer read, and the shards and reviewers that read one"
+            "shows the facts given, the files each reviewer read, and how many distinct reviewers read one"
             $ view
                 ( either (error . show) id $
                     readAll
@@ -899,12 +908,12 @@ spec = describe "State.Review.Log" $ do
                 `shouldBe` Right
                     ReviewView
                         { round = round' 1
+                        , pr = prUrl
                         , fuel = Balanced
-                        , run = "r7f2"
-                        , shards = 2
-                        , reviewers = 3
+                        , reviewers = 2
                         , assessment = Just (text "the limiter is sound")
                         , findings = []
+                        , discardedConcerns = []
                         , requirements = Map.empty
                         , checked =
                             Map.fromList
@@ -951,6 +960,35 @@ spec = describe "State.Review.Log" $ do
                 `shouldBe` Right [(resets, Dropped (Discarded (Discard OutsideDiff Nothing)))]
 
         it
+            "shows each concern the lead discarded with its reason, none it raised or left open"
+            $ do
+                let concernOf = Concern ("the limiter resets on restart" :| [])
+                    dropped = Discard (Disputed (text "the restart is planned")) Nothing
+                    cid reviewer k = ConcernId (round' 1) reviewer (no k)
+                    log' =
+                        either (error . show) id $
+                            concernDropped
+                                (cid (GroupId 1) 1)
+                                dropped
+                                ( concerned
+                                    (Slot (GroupId 2) WholeDiff)
+                                    concernOf
+                                    (concerned (Slot (GroupId 1) WholeDiff) concernOf empty)
+                                )
+                -- The open concern refuses the view, so drop it too and keep one apart.
+                fmap (.discardedConcerns) (view log')
+                    `shouldBe` Left (Unsettled (OnConcern (cid (GroupId 2) 1) :| []))
+                fmap
+                    (.discardedConcerns)
+                    ( view
+                        ( either (error . show) id $
+                            concernDropped (cid (GroupId 2) 1) (Discard OutsideDiff Nothing) log'
+                        )
+                    )
+                    `shouldBe` Right
+                        [(concernOf, dropped), (concernOf, Discard OutsideDiff Nothing)]
+
+        it
             "shows a finding demoted at triage with the reviewer's severity beside the triage's"
             $ fmap
                 (map (\(finding, decision) -> (finding.severity, decision)) . (.findings))
@@ -962,8 +1000,8 @@ spec = describe "State.Review.Log" $ do
             $ fmap
                 (.requirements)
                 ( reviewView
+                    prUrl
                     Balanced
-                    "r7f2"
                     Nothing
                     (Map.fromList [(rid "R1", Met), (rid "R2", NotMet)])
                     (staffed [])
@@ -997,8 +1035,8 @@ spec = describe "State.Review.Log" $ do
             fmap
                 (.uncovered)
                 ( reviewView
+                    prUrl
                     Balanced
-                    "r7f2"
                     Nothing
                     Map.empty
                     ( staffed
@@ -1151,8 +1189,8 @@ spec = describe "State.Review.Log" $ do
   where
     view =
         reviewView
+            prUrl
             Balanced
-            "r7f2"
             (Just (text "the limiter is sound"))
             Map.empty
             (staffed [])

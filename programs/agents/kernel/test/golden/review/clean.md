@@ -1,44 +1,52 @@
 ## ✅ Mergeable
 
+Nothing to change was found.
+
+**0 findings** · read 2 of 2 files
+
+<details><summary>What this PR does</summary>
+
 This PR adds rate limiting to the API.
 
-I found nothing to change.
+- R1 Met: Each client gets its own limit.
 
-Read 2 changed files for 6 aspects.
-
-<details><summary>What I checked</summary>
-
-- blockers: 2 files
-- regressions: 2 files
-- house-rules: 2 files
-- data-model: 2 files
-- scream: 2 files
-- tests: 2 files
+- R2 Met
 
 </details>
 
-<details><summary>Since last review: 2 fixed</summary>
+<details><summary>Why this verdict</summary>
+
+- 🔴 Blocker: don't merge
+
+- 🟠 Major: changes needed
+
+- 🟡 Minor: mergeable
+
+- ⚪ Nit: mergeable
+
+- A requirement not met: changes needed
+
+- Confirmed: an input traced, by reading the code, to a wrong result. Potential: the code allows an input that can reach a failure, under a stated assumption.
+
+- No verdict while a reviewer failed or the review read under 90% of its files.
+
+</details>
+
+<details><summary>Outside the diff · Discarded (1)</summary>
+
+- **Disputed**: The key may hold a user name. `src/limiter.ts:18`: the limit is per process by design
+
+</details>
+
+<details><summary>Since last review</summary>
 
 - Fixed: 2
 
 </details>
 
-<details><summary>Dropped: 1 finding</summary>
-
-- Disputed: 1
-
-</details>
-
-<details><summary>Requirements: 2 met</summary>
-
-- R1 Met: Each client gets its own limit.
-- R2 Met
-
-</details>
-
 <details><summary>How this review ran</summary>
 
-Round 3 · Fuel Max · 1 shard · 6 reviewers · run `8f3c2a1e`
+Round 3 · Fuel Max · 6 reviewers
 
 </details>
 
