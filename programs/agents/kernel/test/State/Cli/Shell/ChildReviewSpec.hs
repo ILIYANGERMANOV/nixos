@@ -65,6 +65,23 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                            ]
                        )
 
+    it
+        "with no requirement group under a parent of none, plants the regressions reviewer too"
+        $ \world -> do
+            engineer <- startedRun world
+            parent <-
+                maybe (fail ("no run id: " <> show engineer)) pure (parseRunId engineer)
+            reviewUnder world parent "balanced"
+            _ <- succeeded =<< state world ["record", "review_plan.done", "code"]
+            listed <-
+                filter ("reviewer " `Text.isPrefixOf`) <$> (succeeded =<< state world ["tasks"])
+
+            listed
+                `shouldBe` [ "reviewer house-rules (locked): planned"
+                           , "reviewer blockers (locked, standard): planned"
+                           , "reviewer regressions (locked): planned"
+                           ]
+
     it "refuses a triage lacking a verdict on a parent's requirement" $ \world -> do
         engineer <- engineerWithRequirements world
         houseRulesAlone world engineer

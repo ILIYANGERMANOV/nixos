@@ -21,6 +21,7 @@ import Data.Aeson (
     Value,
     eitherDecodeStrictText,
     withObject,
+    (.!=),
     (.:),
     (.:?),
     (.=),
@@ -582,6 +583,10 @@ eventData = \case
             <> "why" .= Artifact.nonBlankText shard.why
             <> "assigned" .= fmap Review.pathText shard.assigned
             <> "context" .= map Review.pathText shard.context
+            -- Optional, so a shard of no port writes what an older kernel wrote.
+            <> case shard.ports of
+                [] -> mempty
+                ports -> "ports" .= map Review.pathText ports
             <> "after" .= map shardIdText shard.after
     ShardDropped shard -> "shard" .= shardIdText shard
     FileDeferred path reason ->
@@ -824,6 +829,7 @@ eventOf kind obj = case kind of
                     <*> nonBlankAt "why"
                     <*> (obj .: "assigned" >>= traverse pathNamed)
                     <*> (obj .: "context" >>= traverse pathNamed)
+                    <*> (obj .:? "ports" .!= [] >>= traverse pathNamed)
                     <*> (obj .: "after" >>= traverse shardIdNamed)
                 )
     "shard_dropped" -> ShardDropped <$> (obj .: "shard" >>= shardIdNamed)

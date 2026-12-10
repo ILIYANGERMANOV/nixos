@@ -91,6 +91,45 @@ spec = describe "State.Review.Packet" $ do
                 , "Files still to read, the others read already: src/Ui.hs"
                 ]
 
+    it
+        "tells a bug lane its shard's ports with the input-parity ask, and a paired lane or a group none"
+        $ let ported = logged (shardedPorting ["src/Old.hs"])
+              portLines slot = filter ("Ports: " `Text.isPrefixOf`) . Text.lines <$> packet ported slot
+           in map
+                portLines
+                [ blockersOn (Planned api)
+                , houseRulesOn (Planned api)
+                , Slot (GroupId 1) (Planned api)
+                ]
+                `shouldBe` [ Right
+                                [ "Ports: src/Old.hs. Its code moves or rewrites theirs: check it takes every input the old code took, and treats each the same."
+                                ]
+                           , Right []
+                           , Right []
+                           ]
+
+    it
+        "gives a paired lane's slot both its shards, maps only the others, and leaves the files of both to read"
+        $ let read' =
+                logged
+                    ( sharded
+                        <> [FileReviewed (LaneId HouseRulesLane) (Planned ui) (path "src/Ui.hs")]
+                    )
+              headings =
+                filter (\l -> any (`Text.isPrefixOf` l) ["## ", "### ", "- ", "Files still"])
+                    . Text.lines
+           in takeWhile (/= "## Gathered sources") . headings
+                <$> packet read' (houseRulesOn (Planned ui))
+                `shouldBe` Right
+                    [ "## Your slot's earlier attempts"
+                    , "Files still to read, the others read already: src/Api.hs"
+                    , "## Your shards: ui, api"
+                    , "### ui"
+                    , "### api"
+                    , "## The other shards"
+                    , "- seams: the seams. Why: the API and the UI meet here. Assigned: src/Api.hs, src/Ui.hs"
+                    ]
+
     it "tells a slot's next attempt why the kernel rejected its last hand-back" $
         earlierOf
             ( packet
@@ -144,6 +183,10 @@ kinds = [PrBody, LinkedIssue, RepoRules]
 blockersOn :: ShardRef -> Slot
 blockersOn = Slot (LaneId BlockersLane)
 
+-- | The house-rules lane's slot on this shard: a paired lane's.
+houseRulesOn :: ShardRef -> Slot
+houseRulesOn = Slot (LaneId HouseRulesLane)
+
 -- | A packet's lines before its first blank line after a heading's: its opening section.
 earlierOf :: Either Refusal Text -> Either Refusal [Text]
 earlierOf = fmap (take 3 . Text.lines)
@@ -165,7 +208,11 @@ logged events = either (error . show) (.review) (replay g (logOf (started :| eve
 finding raised on each of the two.
 -}
 sharded :: [Event]
-sharded =
+sharded = shardedPorting []
+
+-- | 'sharded', its api shard porting from these paths.
+shardedPorting :: [Text] -> [Event]
+shardedPorting from =
     gathers
         <> [ ShardPlanned
                 ( shard
@@ -176,6 +223,8 @@ sharded =
                     ["src/Types.hs"]
                     []
                 )
+                    { ports = map path from
+                    }
            , ShardPlanned
                 ( shard
                     ui
@@ -209,6 +258,7 @@ sharded =
             (titled why)
             (path assigned :| map path more)
             (map path context)
+            []
             after
     shard _ _ _ [] _ _ = error "a test's shard assigns a file"
 

@@ -949,11 +949,12 @@ PR_URL = "https://github.com/o/r/pull/1"
 # Each shard the review plan adds, by the one file it assigns.
 SHARDS = {"sa": "src/a.py", "sb": "src/b.py", "seams": "README.md"}
 # What review_plan.done plants for them: the code tier locks house-rules and
-# blockers, at balanced Fuel, on each shard; R1's group G1 reviews seams alone.
+# blockers, at balanced Fuel: blockers on each shard, house-rules on sb and sa
+# as a pair, its slot on sb, the first in the plan's order; R1's group G1
+# reviews seams alone.
 SLOTS = {
-    "house-rules@sa",
-    "blockers@sa",
     "house-rules@sb",
+    "blockers@sa",
     "blockers@sb",
     "house-rules@seams",
     "blockers@seams",

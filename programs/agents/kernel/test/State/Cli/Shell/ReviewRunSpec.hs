@@ -12,12 +12,13 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as LBS
 import Data.Entity.Event (EventRow (..))
 import Data.Foldable (for_, toList)
-import Data.IORef (IORef, modifyIORef')
+import Data.IORef (IORef, modifyIORef', readIORef)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8, encodeUtf8)
+import Doubles.FileSystem (Disk (..))
 import Effects.Ctx (CtxDiff (..))
 import State.Cli.Shell.World
 import State.Review.Finding (
@@ -39,6 +40,7 @@ import State.Run.Event (
  )
 import State.Run.EventGen (plannedShard, shardId)
 import State.Step.Artifact (Sha (..), shaText)
+import System.FilePath ((</>))
 import Test.Hspec (
     Spec,
     before,
@@ -574,7 +576,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
 
     describe "a plan of two shards and seams" $ do
         it
-            "plants every locked lane on each shard and the requirement group on seams alone"
+            "plants blockers on each shard, house-rules on ui and api as a pair, and the requirement group on seams alone"
             $ \world -> do
                 atShards world
                 _ <- succeeded =<< planShards world
@@ -586,7 +588,6 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                , "reviewer house-rules@seams (locked): planned"
                                , "reviewer blockers@seams (locked, standard): planned"
                                , "reviewer G1@seams (group of R1 R2): planned"
-                               , "reviewer house-rules@api (locked): planned"
                                , "reviewer blockers@api (locked, standard): planned"
                                ]
 
@@ -601,7 +602,6 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                            , "SPAWN house-rules-reviewer --reviewer house-rules@seams background: no"
                            , "SPAWN blockers-reviewer --reviewer blockers@seams background: no"
                            , "SPAWN requirement-reviewer --reviewer G1@seams background: no"
-                           , "SPAWN house-rules-reviewer --reviewer house-rules@api background: no"
                            , "SPAWN blockers-reviewer --reviewer blockers@api background: no"
                            ]
 
@@ -724,7 +724,66 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             refusedPlanOf
                 world
                 ["--changes-model", "--changes-tests"]
-                "state record: review_plan.done - its plants leave 16 live reviewers, past the cap of 8 at the run's Fuel: 12 files fit, in 1 shard of 12"
+                "state record: review_plan.done - its plants leave 14 live reviewers, past the cap of 8 at the run's Fuel: 12 files fit, in 1 shard of 12"
+
+        it
+            "refuses a port outside the checkout, tells blockers a shard's ports and house-rules both its shards"
+            $ \world -> do
+                atShards world
+                top <- (.disk.cwd) <$> readIORef world
+                putFile world (top </> "src/Old.hs") "module Old where\n"
+                missing <-
+                    state
+                        world
+                        [ "shard"
+                        , "add"
+                        , "wire"
+                        , "--title"
+                        , "the wire"
+                        , "--why"
+                        , "it changes"
+                        , "--assign"
+                        , "src/Wire.hs"
+                        , "--port"
+                        , "src/Gone.hs"
+                        ]
+                _ <- succeeded =<< state world ["shard", "drop", "api"]
+                _ <-
+                    succeeded
+                        =<< state
+                            world
+                            [ "shard"
+                            , "add"
+                            , "api"
+                            , "--title"
+                            , "the api"
+                            , "--why"
+                            , "it changes"
+                            , "--assign"
+                            , "src/Api.hs"
+                            , "--port"
+                            , "src/Old.hs"
+                            ]
+                _ <- succeeded =<< planShards world
+                blockers <-
+                    succeeded =<< state world ["brief", "reviewer", "--reviewer", "blockers@api"]
+                houseRules <-
+                    succeeded =<< state world ["brief", "reviewer", "--reviewer", "house-rules@ui"]
+
+                (missing.code, missing.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state shard: wire - it ports from paths neither in the checkout nor deleted by the diff: src/Gone.hs"
+                                   , "fix: state shard add wire --title 'the wire' --why 'it changes' --assign 'src/Wire.hs'  # each --port a path as the repository's root names it, in the checkout or deleted by the diff"
+                                   ]
+                               )
+                filter ("Ports: " `Text.isPrefixOf`) blockers
+                    `shouldBe` [ "Ports: src/Old.hs. Its code moves or rewrites theirs: check it takes every input the old code took, and treats each the same."
+                               ]
+                ( filter ("## Your shard" `Text.isPrefixOf`) houseRules
+                    , any ("Ports: " `Text.isPrefixOf`) houseRules
+                    )
+                    `shouldBe` (["## Your shards: ui, api"], False)
 
         it
             "refuses to drop a shard another waits on, and drops one seams alone waits on"

@@ -25,6 +25,10 @@ import State.Cli.Route (Segment (..), segments)
 import State.Cli.Shell.World
 import State.Protocol.Record (Slot (..))
 import State.Protocol.SlotFill (filler)
+import State.Review.Fixtures qualified as Review
+import State.Review.Log qualified as Log
+import State.Review.Render (Hunk (..))
+import State.Run.Event (Event (ReviewGathered))
 import State.Run.RunGen (plainTask, taskAddArgs)
 import Test.Hspec (
     Spec,
@@ -497,6 +501,31 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
             sort (map fst goingOn <> ranAbove <> map fst neverReached)
                 `shouldBe` sort continues
 
+-- | A review of a PR at @review_plan@ with R1 and R2, its diff index of these files, each modified.
+reviewAtPlan :: IORef World -> [Text] -> IO ()
+reviewAtPlan world files = do
+    _ <- startedIn world ["--flow", "review", "--pr", prUrl]
+    _ <-
+        succeeded
+            =<< state world ["override", "review_plan", "the sources are gathered"]
+    addRequirements world
+    editLog
+        world
+        ( appendEvent
+            ( ReviewGathered
+                Log.Gathered
+                ( Log.DiffIndex
+                    Log.Diff
+                        { headSha = Nothing
+                        , lastPosted = Nothing
+                        , files =
+                            [ Log.DiffFile (Review.path file) Log.Modified Nothing [Hunk 1 1] | file <- files
+                            ]
+                        }
+                )
+            )
+        )
+
 {- | Each code of 'continues' a call reaches that no section above runs: the
 call refused with it, then its first fix line run as written.
 -}
@@ -569,6 +598,19 @@ goingOn =
                 ]
                 (succeeded <=< state world)
             fixedAfter world code ["shard", "drop", "api"]
+        )
+    ,
+        ( "nothing_to_defer"
+        , \code world -> do
+            reviewAtPlan world []
+            fixedAfter world code ["shard", "defer", "docs", "--why", "no such files"]
+        )
+    ,
+        ( "deferred_twice"
+        , \code world -> do
+            reviewAtPlan world ["src/Api.hs"]
+            _ <- succeeded =<< state world ["shard", "defer", "src", "--why", "a fixture"]
+            fixedAfter world code ["shard", "defer", "src", "--why", "another reason"]
         )
     ,
         ( "unknown_finding"

@@ -1701,6 +1701,7 @@ eventGoldens =
             (titled "its handlers change together")
             (Review.path "src/Api.hs" :| [Review.path "src/Api/Auth.hs"])
             [Review.path "src/Db.hs"]
+            [Review.path "src/OldApi.hs"]
             [shardId "db"]
         )
         :| []

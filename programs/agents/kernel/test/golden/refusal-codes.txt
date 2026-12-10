@@ -79,6 +79,7 @@ seams_missing
 seams_after
 after_seams
 shard_too_large
+ports_missing
 nothing_to_defer
 deferred_twice
 gathered_twice

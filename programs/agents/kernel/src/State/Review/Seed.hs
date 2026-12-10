@@ -23,6 +23,9 @@ module State.Review.Seed (
     reviewAgents,
     lockedReviewers,
     lockedNames,
+    Reach (..),
+    shardsPerReviewer,
+    reachOf,
 ) where
 
 import Data.Foldable (toList)
@@ -31,7 +34,13 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
 import State.Category.Fuel (Fuel (..), PerFuel, byLevel)
-import State.Review.Reviewer (Depth (..), LockedReviewer (..), lockedText)
+import State.Review.Reviewer (
+    Depth (..),
+    Lane (..),
+    LockedReviewer (..),
+    ReviewerId (..),
+    lockedText,
+ )
 
 {- | How much a diff risks, as the review-lead judges it. A sensitive diff
 is never trivial, so only the others carry whether Low's sweep judged them
@@ -221,3 +230,26 @@ lockedReviewers fuel tier facts (GroupCount groups) = HouseRules :| gated
 -- | The locked reviewers named for the lead.
 lockedNames :: NonEmpty LockedReviewer -> Text
 lockedNames = Text.intercalate ", " . map lockedText . toList
+
+{- | How many shards one reviewer reads: one, or two adjacent ones
+("State.Review.Slot.readings"). A bug hides in detail, so a bug lane reads
+one; the repo's rules and the tests read alike across files, so house-rules
+and tests read two, and a big plan takes fewer slots.
+-}
+data Reach = Single | Paired
+    deriving stock (Eq, Show, Enum, Bounded)
+
+shardsPerReviewer :: Lane -> Reach
+shardsPerReviewer = \case
+    BlockersLane -> Single
+    RegressionsLane -> Single
+    HouseRulesLane -> Paired
+    DataModelLane -> Single
+    ScreamLane -> Single
+    TestsLane -> Paired
+
+-- | A reviewer's reach: its lane's, and a requirement group's one shard.
+reachOf :: ReviewerId -> Reach
+reachOf = \case
+    LaneId lane -> shardsPerReviewer lane
+    GroupId _ -> Single

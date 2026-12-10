@@ -12,6 +12,8 @@ module State.Review.Packet (
 import Data.Bifunctor (first)
 import Data.Char (isSpace)
 import Data.Foldable (toList)
+import Data.List (nub)
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -34,10 +36,13 @@ import State.Review.Log (
     changeCase,
     changeCaseText,
     remaining,
+    slotShards,
     sourceKindText,
     waitsOn,
  )
 import State.Review.Render (Hunk (..))
+import State.Review.Reviewer (ReviewerId (..))
+import State.Review.Seed (Reach (..), shardsPerReviewer)
 import State.Review.Skip (filterName)
 import State.Review.Slot (Slot (..))
 import State.Run.Id (ShardId, shardIdText)
@@ -45,28 +50,47 @@ import State.Show (tshow)
 import State.Step.Artifact (nonBlankText)
 
 {- | The packet of a slot: what its earlier attempts left it, then its
-shard. A whole-diff slot gets the sources alone: no shard is planned, so it
-has no other shard to map nor one to wait on. Refused for a shard the plan
-lacks.
+shards, a paired lane's two ('slotShards'). A whole-diff slot gets the
+sources alone: no shard is planned, so it has no other shard to map nor one
+to wait on. Refused for a shard the plan lacks.
 -}
 packet :: ReviewLog -> Slot -> Either Refusal Text
-packet log' slot = case slot.shard of
-    WholeDiff -> Right (sections [earlier, gathered])
-    Planned shardId -> case Map.lookup shardId log'.plan of
-        Nothing -> Left (UnknownShard shardId)
-        Just shard ->
-            Right
+packet log' slot = case (slot.shard, slotShards log' slot) of
+    (WholeDiff, _) -> Right (sections [earlier, gathered])
+    (Planned shardId, Nothing) -> Left (UnknownShard shardId)
+    (Planned _, Just shards) ->
+        let own = fmap (.id) shards
+         in Right
                 ( sections
                     [ earlier
-                    , yourShard shard
-                    , shardMap (filter ((/= shardId) . (.id)) (Map.elems log'.plan))
-                    , findingsBefore log' (waitsOn shard)
+                    , yourShards (portsShown slot.reviewer) shards
+                    , shardMap (filter ((`notElem` own) . (.id)) (Map.elems log'.plan))
+                    , findingsBefore
+                        log'
+                        ( nub
+                            [ before
+                            | shard <- toList shards
+                            , before <- waitsOn shard
+                            , before `notElem` own
+                            ]
+                        )
                     , gathered
                     ]
                 )
   where
     earlier = earlierAttempts log' slot
     gathered = sources log'
+
+{- | The ports a reviewer is told of: a bug lane's, which reads one shard
+and checks the moved code keeps its inputs; none for a paired lane or a
+group.
+-}
+portsShown :: ReviewerId -> Shard -> [Path]
+portsShown reviewer shard = case reviewer of
+    LaneId lane -> case shardsPerReviewer lane of
+        Single -> shard.ports
+        Paired -> []
+    GroupId _ -> []
 
 {- | What the slot's earlier attempts left its next one: why the kernel
 rejected the latest, and the files still to read once one read some
@@ -93,15 +117,31 @@ earlierAttempts log' slot = case rejectedWhy <> left of
 sections :: [[Text]] -> Text
 sections = foldMap (\lines' -> Text.unlines (lines' <> [""])) . filter (not . null)
 
-yourShard :: Shard -> [Text]
-yourShard shard =
-    [ "## Your shard: " <> shardIdText shard.id
-    , ""
-    , nonBlankText shard.title
-    , "Why: " <> nonBlankText shard.why
-    , "Assigned: " <> pathList (toList shard.assigned)
-    , "Context: " <> pathList shard.context
-    ]
+-- | The slot's shard, or its two, each with the ports it is told of.
+yourShards :: (Shard -> [Path]) -> NonEmpty Shard -> [Text]
+yourShards ports = \case
+    shard :| [] -> ("## Your shard: " <> shardIdText shard.id) : "" : shardLines shard
+    shards ->
+        ( "## Your shards: "
+            <> Text.intercalate ", " (map (shardIdText . (.id)) (toList shards))
+        )
+            : concatMap
+                (\shard -> ["", "### " <> shardIdText shard.id, ""] <> shardLines shard)
+                shards
+  where
+    shardLines shard =
+        [ nonBlankText shard.title
+        , "Why: " <> nonBlankText shard.why
+        , "Assigned: " <> pathList (toList shard.assigned)
+        , "Context: " <> pathList shard.context
+        ]
+            <> case ports shard of
+                [] -> []
+                some ->
+                    [ "Ports: "
+                        <> pathList some
+                        <> ". Its code moves or rewrites theirs: check it takes every input the old code took, and treats each the same."
+                    ]
 
 pathList :: [Path] -> Text
 pathList = \case

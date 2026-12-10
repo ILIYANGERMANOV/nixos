@@ -322,6 +322,7 @@ import State.Protocol.Relay qualified as Relay
 import State.Requirement (Requirements)
 import State.Requirement qualified as Requirement
 import State.Review.Finding (ConcernId, concernIdText)
+import State.Review.Finding qualified as Finding
 import State.Review.Gather qualified as Gather
 import State.Review.Handback (exampleBlock, findingBlocks, renderBlock)
 import State.Review.Log qualified as ReviewLog
@@ -470,7 +471,7 @@ import State.Step.Fuel (Outcome (LevelSet))
 import State.Step.ReviewRun qualified as ReviewRun
 import State.Table (Steps, familyOf, parseRoles, parseSteps)
 import System.Exit (ExitCode (..), exitWith)
-import System.FilePath (equalFilePath, takeDirectory)
+import System.FilePath (equalFilePath, takeDirectory, (</>))
 import System.IO (hSetEncoding, mkTextEncoding, stderr, stdout)
 import System.IO qualified as IO
 import System.IO.Error (isDoesNotExistError)
@@ -2231,6 +2232,7 @@ execute steps = \case
                     -- And the file the command names, and the run's files.
                     file <- traverse readAt (fileOf command)
                     unknown <- Monad.filterM unstored (evidenceOf command)
+                    absent <- portsAbsent command
                     again <- rereadable
                     handingBack
                         steps
@@ -2250,6 +2252,7 @@ execute steps = \case
                                                 file
                                                 atHead
                                                 unknown
+                                                absent
                                                 reviewing
                                                 judged
                                                 asked.g
@@ -2447,6 +2450,21 @@ wholeLog run =
         Left unread -> Left (unreadRefusal run unread)
         Right Log.Logged {events = []} -> Left (noSuchRun run)
         Right Log.Logged {events = first : rest} -> Right (first :| rest)
+
+{- | The paths a shard the command plans ports from that are not in the
+checkout, read before the lock: each, with no checkout here.
+-}
+portsAbsent ::
+    (Git :> es, RoFileSystem :> es) => RunCommand -> Eff es [Finding.Path]
+portsAbsent command = case [port | Record (Plain (ShardPlanned shard)) <- [command], port <- shard.ports] of
+    [] -> pure []
+    ports ->
+        Git.toplevel >>= \case
+            Left _ -> pure ports
+            Right top ->
+                Monad.filterM
+                    (fmap not . FileSystem.exists . (top </>) . Text.unpack . Finding.pathText)
+                    ports
 
 -- | The lines a gap's evidence names: each must be stored, in any run.
 evidenceOf :: RunCommand -> [EventRef]
@@ -3707,6 +3725,8 @@ planOf ::
     -- | A triage's false positives, each beside its file at the reviewed head.
     [ReviewLog.LineAtHead] ->
     [EventRef] ->
+    -- | The paths a shard the command plans ports from that the checkout lacks ('portsAbsent').
+    [Finding.Path] ->
     -- | Where the run keeps the requirements its review is checked against.
     RequirementsAt Requirements ->
     -- | For a pick, the latest child review run's judgement.
@@ -3720,7 +3740,7 @@ planOf ::
     QId ->
     RunCommand ->
     Either Unplanned Plan
-planOf steps worktreeHead file atHead unstoredEvidence reviewing judged g state kept mode next = \case
+planOf steps worktreeHead file atHead unstoredEvidence absent reviewing judged g state kept mode next = \case
     -- A strict run moves by its hooks and edges alone: no hatch, whatever the hook logged before.
     command
         | Just hatch <- strictHatch state.start (OnRun command) ->
@@ -3744,7 +3764,7 @@ planOf steps worktreeHead file atHead unstoredEvidence reviewing judged g state 
     Record (Plain (ShardPlanned _))
         | not (atStepOf reviewPlanDone state.at) -> Left (Refusing ShardOutsidePlan)
     Record (Plain (ShardPlanned shard))
-        | Left refusal <- ReviewLog.plannable shard state.review ->
+        | Left refusal <- ReviewLog.plannable (`notElem` absent) shard state.review ->
             Left (Refusing (FoldRefused (Fold.ReviewRefused refusal)))
     Record (Plain (ShardDropped _))
         | not (atStepOf reviewPlanDone state.at) -> Left (Refusing ShardOutsidePlan)

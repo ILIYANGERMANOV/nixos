@@ -639,6 +639,11 @@ constructorSamples given =
                     :| [Review.path ("src/F" <> Text.pack (show n) <> ".hs") | n <- [2 .. 13 :: Int]]
                 )
             )
+        , ReviewRefused
+            ( Log.PortsMissing
+                (shardOf "api" ["src/Api.hs"] []) {Log.ports = [Review.path "src/Old.hs"]}
+                (Review.path "src/Old.hs" :| [])
+            )
         , ReviewRefused (Log.NothingToDefer (Review.path "gen"))
         , ReviewRefused (Log.DeferredTwice (Review.path "src"))
         , ReviewRefused (Log.GatheredTwice (Log.BodyOf Log.Risk))
@@ -729,5 +734,6 @@ shardOf id' assigned after =
         (titled ("the " <> id'))
         (titled "its files change together")
         (Review.path <$> NonEmpty.fromList assigned)
+        []
         []
         (map shardId after)

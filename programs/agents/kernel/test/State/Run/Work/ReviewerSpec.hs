@@ -6,7 +6,7 @@ module State.Run.Work.ReviewerSpec (spec) where
 
 import Control.Monad (foldM)
 import Data.Either (fromRight, isRight)
-import Data.Foldable (toList)
+import Data.Foldable (for_, toList)
 import Data.Function ((&))
 import Data.List (sortOn)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -31,7 +31,7 @@ import State.Review.Reviewer (
     reviewerId,
     reviewerIdText,
  )
-import State.Review.Seed (GroupCount (..), Tier (..), lockedReviewers)
+import State.Review.Seed (GroupCount (..), Reach (..), Tier (..), lockedReviewers, shardsPerReviewer)
 import State.Review.Slot (
     Placed (..),
     ShardRef (WholeDiff),
@@ -180,13 +180,13 @@ spec = describe "State.Run.Work.Reviewer" $ do
                 `shouldBe` Right [Slot tests api, Slot tests ui]
 
         it
-            "plants every lane on every shard, groups on seams, each after its shard's after shards' slots"
+            "plants a single lane on every shard, groups on seams, each after its shard's after shards' slots"
             $ let shards = (api, []) :| [(ui, []), (seams, [api, ui])]
-                  lanes = [Slot tests api, Slot tests ui]
-               in Reviewer.planting shards [Tests] [r 1 :| []] Work.empty
-                    `shouldBe` [ ReviewerPlanted (Placed (Locked Tests) api [])
-                               , ReviewerPlanted (Placed (Locked Tests) ui [])
-                               , ReviewerPlanted (Placed (Locked Tests) seams lanes)
+                  lanes = [Slot scream api, Slot scream ui]
+               in Reviewer.planting shards [Scream] [r 1 :| []] Work.empty
+                    `shouldBe` [ ReviewerPlanted (Placed (Locked Scream) api [])
+                               , ReviewerPlanted (Placed (Locked Scream) ui [])
+                               , ReviewerPlanted (Placed (Locked Scream) seams lanes)
                                , ReviewerPlanted (Placed (group 1 [1]) seams lanes)
                                ]
 
@@ -197,6 +197,62 @@ spec = describe "State.Run.Work.Reviewer" $ do
                     Reviewer.planting shards [Tests] [r 1 :| [], r 2 :| []] Work.empty
                 ]
                     `shouldBe` [seams, seams]
+
+        it
+            "plants a paired lane on the first of two shards, seams and an odd last alone, after both shards' after shards but its own"
+            $ let shards = (api, []) :| [(ui, [api]), (db, []), (seams, [api, ui, db])]
+                  before =
+                    [ Slot houseRules api
+                    , Slot scream api
+                    , Slot scream ui
+                    , Slot houseRules db
+                    , Slot scream db
+                    ]
+               in Reviewer.planting shards [HouseRules, Scream] [] Work.empty
+                    `shouldBe` [ ReviewerPlanted (Placed (Locked HouseRules) api [])
+                               , ReviewerPlanted (Placed (Locked Scream) api [])
+                               , ReviewerPlanted
+                                    (Placed (Locked Scream) ui [Slot houseRules api, Slot scream api])
+                               , ReviewerPlanted (Placed (Locked HouseRules) db [])
+                               , ReviewerPlanted (Placed (Locked Scream) db [])
+                               , ReviewerPlanted (Placed (Locked HouseRules) seams before)
+                               , ReviewerPlanted (Placed (Locked Scream) seams before)
+                               ]
+
+        it
+            "law: each lane's slots read every shard of a fresh plan once, a paired lane's two consecutive named ones or one"
+            . hedgehog
+            $ do
+                count <- forAll (Gen.int (Range.linear 0 9))
+                locked <-
+                    forAll
+                        ( Gen.filter
+                            (not . null)
+                            ( Gen.subsequence
+                                [HouseRules, Blockers Standard, Regressions, DataModel, Tests, Scream]
+                            )
+                        )
+                let named = [Slot.Planned (shardId ("s" <> tshow n)) | n <- [1 .. count]]
+                    order = named <> [seams]
+                    shards = case named of
+                        [] -> (seams, []) :| []
+                        first : rest -> fmap (,[]) (first :| rest) <> ((seams, named) :| [])
+                    placed = [p | ReviewerPlanted p <- Reviewer.planting shards locked [] Work.empty]
+                    readsOf lane =
+                        [ toList (Slot.slotReads (shardsPerReviewer lane) order p.shard)
+                        | p <- placed
+                        , reviewerId p.reviewer == LaneId lane
+                        ]
+                cover 10 "a paired lane" (any ((== Paired) . shardsPerReviewer . laneOf) locked)
+                cover 10 "an odd count of named shards" (odd count)
+                for_ (map laneOf locked) $ \lane -> do
+                    concat (readsOf lane) === order
+                    case shardsPerReviewer lane of
+                        Single -> map length (readsOf lane) === map (const 1) order
+                        Paired -> do
+                            length (readsOf lane) === (count + 1) `div` 2 + 1
+                            for_ (readsOf lane) $ \read' ->
+                                assert (read' == [seams] || seams `notElem` read')
 
         it "regroups on seams, after the slots planted before" $
             let shards = (api, []) :| [(seams, [api])]
@@ -316,7 +372,7 @@ spec = describe "State.Run.Work.Reviewer" $ do
                 assert (past (fit + 1))
 
         it
-            "counts 1 shard at Low for four lanes and a group, as 2 shards and seams plant 13"
+            "counts 1 shard at Low for four lanes and a group, as 1 shard and seams plant 9"
             $ Reviewer.shardsFit
                 Low
                 [HouseRules, Blockers Standard, DataModel, Tests]
@@ -877,9 +933,10 @@ gid n = Slot (GroupId n) WholeDiff
 g1 :: Slot
 g1 = gid 1
 
-api, ui, seams :: ShardRef
+api, ui, db, seams :: ShardRef
 api = Slot.Planned (shardId "api")
 ui = Slot.Planned (shardId "ui")
+db = Slot.Planned (shardId "db")
 seams = Slot.Planned (shardId "seams")
 
 group :: Natural -> [Natural] -> Reviewer
@@ -887,8 +944,10 @@ group n requirements = case map r requirements of
     first' : rest -> Grouped n (first' :| rest)
     [] -> error "a group reviews one requirement at least"
 
-tests :: ReviewerId
+tests, scream, houseRules :: ReviewerId
 tests = LaneId TestsLane
+scream = LaneId ScreamLane
+houseRules = LaneId HouseRulesLane
 
 -- | The slot of the tests lane's reviewer on the whole diff.
 testsSlot :: Slot

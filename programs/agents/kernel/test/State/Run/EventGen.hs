@@ -751,6 +751,7 @@ plannedShard shard =
         (ReviewFixture.path "src/Main.hs" :| [])
         []
         []
+        []
 
 shardId :: Text -> ShardId
 shardId = either (error . show) id . newShardId
@@ -780,7 +781,7 @@ genSplitRef = \case
     Whole -> pure Log.WholeDiff
     Sharded -> Log.Planned <$> genShardId
 
--- | A shard of one to three files, reading a few more, after none to a few others.
+-- | A shard of one to three files, reading a few more, porting from none to a few, after none to a few others.
 genShard :: Gen Log.Shard
 genShard =
     Log.Shard
@@ -788,6 +789,7 @@ genShard =
         <*> genNonBlank
         <*> genNonBlank
         <*> Gen.nonEmpty (Range.linear 1 3) Review.genPath
+        <*> Gen.list (Range.linear 0 2) Review.genPath
         <*> Gen.list (Range.linear 0 2) Review.genPath
         <*> Gen.list (Range.linear 0 2) genShardId
 

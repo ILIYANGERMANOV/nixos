@@ -60,7 +60,7 @@ import State.Review.Log (
     Refusal (..),
     Remaining (..),
     ReviewLog (..),
-    Shard (Shard),
+    Shard (Shard, ports),
     ShardRef (..),
     SlotStanding (..),
     Source (..),
@@ -105,15 +105,24 @@ import State.Review.Log (
     uncovered,
  )
 import State.Review.Render (Hunk (..), ReviewView (..))
-import State.Review.Reviewer (Lane (..), ReviewerId (..))
+import State.Review.Reviewer (
+    Depth (..),
+    Lane (..),
+    LockedReviewer (..),
+    ReviewerId (..),
+ )
+import State.Review.Reviewer qualified as Locked
 import State.Review.Seed (
     DiffFacts (..),
+    Reach (..),
     Tier (..),
     Tiered (..),
     Triviality (..),
+    shardsPerReviewer,
  )
 import State.Review.Skip (Filter (..), Skip (..))
-import State.Review.Slot (Slot (..))
+import State.Review.Slot (Slot (..), placedSlot)
+import State.Run.Event (Event (ReviewerPlanted))
 import State.Run.EventGen (
     Split (..),
     genNonBlank,
@@ -122,6 +131,8 @@ import State.Run.EventGen (
     splitPlan,
     titled,
  )
+import State.Run.Work qualified as Work
+import State.Run.Work.Reviewer qualified as Reviewer
 import State.Step.Artifact (Judgement (..), NonBlank)
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
@@ -258,6 +269,32 @@ spec = describe "State.Review.Log" $ do
                     (or (zipWith (/=) (map left logs) (drop 1 (map left logs))))
                 assert (and (zipWith Set.isSubsetOf (drop 1 (map left logs)) (map left logs)))
                 assert (all (\log' -> Set.disjoint (left log') (read' log')) logs)
+
+        it
+            "law: each lane's slots, as planting plants them, leave every file to plan to exactly one slot"
+            . hedgehog
+            $ do
+                count <- forAll (Gen.int (Range.linear 0 7))
+                lane <- forAll Gen.enumBounded
+                let ids = ["s" <> Text.pack (show n) | n <- [1 .. count]]
+                    fileOf id' = "src/" <> id' <> ".hs"
+                    log' =
+                        plannedAll
+                            ( [planShard id' [fileOf id'] [] | id' <- ids]
+                                <> [planShard "seams" [fileOf "seams"] []]
+                            )
+                            `withIndex` map (changed . fileOf) ("seams" : ids)
+                    slots =
+                        [ placedSlot placed
+                        | ReviewerPlanted placed <-
+                            Reviewer.planting (shardOrder log') [lockedOf lane] [] Work.empty
+                        ]
+                    lefts = [files | slot <- slots, Remaining files <- [remaining slot log']]
+                cover 10 "a paired lane" (shardsPerReviewer lane == Paired)
+                cover 10 "an odd count of named shards" (odd count)
+                length lefts === length slots
+                sum (map Set.size lefts) === length (toPlan log')
+                Set.unions lefts === Set.fromList (toPlan log')
 
     describe "the ids a reviewer's findings take" $ do
         it
@@ -733,15 +770,15 @@ spec = describe "State.Review.Log" $ do
                         { plan = (plannedAll [planShard "api" ["lib"] []]).plan
                         }
             it "refuses seams after named shards: it starts with the first reviewers" $
-                plannable (planShard "seams" ["src/F1.hs"] ["api"]) many'
+                plannable onDisk (planShard "seams" ["src/F1.hs"] ["api"]) many'
                     `shouldBe` Left (SeamsAfter (planShard "seams" ["src/F1.hs"] ["api"]))
 
             it "refuses a shard after seams, which reviews alongside every shard" $
-                plannable (planShard "ui" ["src/F1.hs"] ["api", "seams"]) many'
+                plannable onDisk (planShard "ui" ["src/F1.hs"] ["api", "seams"]) many'
                     `shouldBe` Left (AfterSeams (planShard "ui" ["src/F1.hs"] ["api", "seams"]))
 
             it "refuses a shard covering more files of the diff than its cap, naming them" $
-                plannable (planShard "ui" ["src"] []) many'
+                plannable onDisk (planShard "ui" ["src"] []) many'
                     `shouldBe` Left
                         ( ShardTooLarge
                             (ReadShard (planShard "ui" ["src"] []))
@@ -753,7 +790,7 @@ spec = describe "State.Review.Log" $ do
                 $ let marked change' = case index of
                         file : rest -> change' file : rest
                         [] -> []
-                      ui = plannable (planShard "ui" ["src"] [])
+                      ui = plannable onDisk (planShard "ui" ["src"] [])
                    in ( ui (empty `withIndex` marked (\file -> file {filtered = Just Generated}))
                       , ui (empty `withIndex` marked (\file -> file {change = Deleted}))
                       , ui
@@ -761,6 +798,24 @@ spec = describe "State.Review.Log" $ do
                       , ui empty
                       )
                         `shouldBe` (Right (), Right (), Right (), Right ())
+
+            it
+                "refuses a shard porting from a path neither on disk nor deleted, naming it, and takes the others"
+                $ let porting from = (planShard "ui" ["src/F1.hs"] []) {ports = map path from}
+                      gone =
+                        empty
+                            `withIndex` [changed "src/F1.hs", (changed "old/Gone.hs") {change = Deleted}]
+                      onDisk' = (`elem` [path "lib/Kept.hs"])
+                   in ( plannable onDisk' (porting ["lib/Kept.hs", "old/Gone.hs", "old"]) gone
+                      , plannable onDisk' (porting ["lib/Kept.hs", "lib/Lost.hs"]) gone
+                      )
+                        `shouldBe` ( Right ()
+                                   , Left
+                                        ( PortsMissing
+                                            (porting ["lib/Kept.hs", "lib/Lost.hs"])
+                                            (path "lib/Lost.hs" :| [])
+                                        )
+                                   )
 
         it
             "law: a path normalises a trailing slash and refuses an empty, . or .. segment"
@@ -1161,6 +1216,20 @@ genNewDecision =
 distinct :: [Finding FindingId] -> [Finding FindingId]
 distinct = nubBy (\a b -> a.id == b.id)
 
+-- | The locked reviewer of a lane, a standard one for blockers.
+lockedOf :: Lane -> LockedReviewer
+lockedOf = \case
+    BlockersLane -> Blockers Standard
+    RegressionsLane -> Regressions
+    HouseRulesLane -> HouseRules
+    DataModelLane -> DataModel
+    ScreamLane -> Scream
+    TestsLane -> Locked.Tests
+
+-- | A checkout holding every path a shard ports from.
+onDisk :: Path -> Bool
+onDisk = const True
+
 -- | A shard planned under this id, assigning these paths, after these shards.
 planShard :: Text -> [Text] -> [Text] -> Shard
 planShard id' assigned = shardOver id' (path <$> NonEmpty.fromList assigned)
@@ -1172,6 +1241,7 @@ shardOver id' assigned after =
         (titled "a part of the diff")
         (titled "its files change together")
         assigned
+        []
         []
         (map shardId after)
 

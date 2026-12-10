@@ -215,7 +215,10 @@ change is for, in two or three sentences of your own.
    keeps a small one, within your Files per shard row. Lanes times shards
    counts against your Reviewers per plan row: draw few, and fit them to
    it. With two or more, add shard `seams` for the files where they meet,
-   with no `--after`: it starts with the first reviewers.
+   with no `--after`: it starts with the first reviewers. Bug lanes take
+   one shard each, house-rules and tests two adjacent ones. Past the cap,
+   `state shard defer` files no reviewer needs, with a reason. Name the
+   code a shard moves or rewrites with `--port`.
 
 The kernel seeds the locked reviewers from the tier and facts, house-rules
 always: never drop one.

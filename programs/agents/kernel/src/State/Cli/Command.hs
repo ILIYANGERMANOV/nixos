@@ -1405,7 +1405,7 @@ commandInfo steps scope argv =
         sub
             "add"
             "Add a shard at review_plan: its reviewers wait on those of its --after shards"
-            $ ( \raw title why assigned context after ->
+            $ ( \raw title why assigned context ports after ->
                     OnRun . Record . Plain . ShardPlanned
                         <$> ( Log.Shard
                                 <$> shardIdOf raw
@@ -1413,6 +1413,7 @@ commandInfo steps scope argv =
                                 <*> whyOf why
                                 <*> traverse shardPathOf assigned
                                 <*> traverse shardPathOf context
+                                <*> traverse shardPathOf ports
                                 <*> maybe (Right []) (afterOf newShardId) after
                             )
               )
@@ -1430,6 +1431,12 @@ commandInfo steps scope argv =
                         "context"
                         "<path>"
                         "a file or directory its reviewers read for context, one per flag; repeatable"
+                    )
+                <*> many
+                    ( textOption
+                        "port"
+                        "<path>"
+                        "a file or directory, in the checkout or deleted by the diff, whose code the shard moves or rewrites; repeatable"
                     )
                 <*> optional
                     ( textOption
@@ -3200,6 +3207,15 @@ explain g strict fuel at = \case
                             `commented` "this or another file or directory no reviewer needs to read, so it leaves the plan"
                        ]
                 )
+        Log.PortsMissing shard missing ->
+            refused
+                (shardIdText shard.id)
+                ( "it ports from paths neither in the checkout nor deleted by the diff: "
+                    <> Text.unwords (map pathText (toList missing))
+                )
+                ( shardAddOf shard {Log.ports = filter (`notElem` missing) shard.ports}
+                    `commented` "each --port a path as the repository's root names it, in the checkout or deleted by the diff"
+                )
         Log.NothingToDefer path ->
             refused
                 (pathText path)
@@ -3542,6 +3558,7 @@ explain g strict fuel at = \case
                    | path <- toList shard.assigned
                    ]
                 <> ["--context " <> Artifact.shellWord (pathText path) | path <- shard.context]
+                <> ["--port " <> Artifact.shellWord (pathText path) | path <- shard.ports]
                 <> [ "--after " <> Text.intercalate "," (map shardIdText shard.after)
                    | not (null shard.after)
                    ]
@@ -3953,6 +3970,7 @@ refusalCode =
                 Log.SeamsAfter {} -> "seams_after"
                 Log.AfterSeams {} -> "after_seams"
                 Log.ShardTooLarge {} -> "shard_too_large"
+                Log.PortsMissing {} -> "ports_missing"
                 Log.NothingToDefer {} -> "nothing_to_defer"
                 Log.DeferredTwice {} -> "deferred_twice"
                 Log.GatheredTwice {} -> "gathered_twice"

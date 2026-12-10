@@ -132,9 +132,9 @@ import State.Review.Finding (
 import State.Review.Handback (Concern)
 import State.Review.Render (Hunk, Hunks, ReviewView (..))
 import State.Review.Reviewer (ReviewerId (..))
-import State.Review.Seed (Tiered)
+import State.Review.Seed (Tiered, reachOf)
 import State.Review.Skip (Filter, Skip (..))
-import State.Review.Slot (ShardRef (..), Slot (..), shardRefText)
+import State.Review.Slot (ShardRef (..), Slot (..), shardRefText, slotReads)
 import State.Run.Id (ShardId, seamsShard)
 import State.Step.Artifact (Branch, Judgement, NonBlank, Sha)
 
@@ -241,6 +241,8 @@ data Refusal
       planned. Its reviewers could not read them all.
       -}
       ShardTooLarge ReadOf (NonEmpty Path)
+    | -- | A shard porting code from these paths, neither in the checkout nor deleted by the diff.
+      PortsMissing Shard (NonEmpty Path)
     | -- | A deferral of a path that covers no file of the diff a reviewer would read ('toCover').
       NothingToDefer Path
     | -- | A deferral of a path deferred already for another reason: a path is deferred once.
@@ -305,16 +307,23 @@ planned shard log'
             || any ((== ThisRound WholeDiff) . (.raisedIn)) log'.found
 
 {- | Refused for a shard @state shard add@ must not plan: a 'seamsShard'
-after named shards, a shard after 'seamsShard', or one covering more than
-'maxShardFiles' files of the diff to plan ('shardFiles'). Checked as the shard is added,
-never in the fold, so an older log, whose seams named its @--after@ and
-whose shards held any number of files, replays.
+after named shards, a shard after 'seamsShard', one covering more than
+'maxShardFiles' files of the diff to plan ('shardFiles'), or one porting
+from a path neither in the checkout, as the caller read it (@onDisk@), nor
+covering a file the diff deletes. Checked as the shard is added, never in the fold,
+so an older log, whose seams named its @--after@ and whose shards held any
+number of files, replays.
 -}
-plannable :: Shard -> ReviewLog -> Either Refusal ()
-plannable shard log'
+plannable :: (Path -> Bool) -> Shard -> ReviewLog -> Either Refusal ()
+plannable onDisk shard log'
     | shard.id == seamsShard, not (null shard.after) = Left (SeamsAfter shard)
     | seamsShard `elem` shard.after = Left (AfterSeams shard)
+    | Just missing <- nonEmpty (filter (not . ported) shard.ports) =
+        Left (PortsMissing shard missing)
     | otherwise = readable (ReadShard shard) (shardFiles log' shard)
+  where
+    ported path = onDisk path || any (covers path) deleted
+    deleted = [file.path | file <- diffFiles log', file.change == Deleted]
 
 {- | Refused when a read holds more than 'maxShardFiles' files. A deferral
 only shrinks a read, as none is undone, so a read that fits stays so.
@@ -417,13 +426,22 @@ toCover log' =
 shardFiles :: ReviewLog -> Shard -> [Path]
 shardFiles log' shard = filter (\path -> any (`covers` path) shard.assigned) (toPlan log')
 
-{- | The planned shards a slot reads, its own first: none for the whole diff
-or a shard the plan lacks.
+{- | The planned shards a slot reads, its own first: a paired lane's next
+shard too ('slotReads'). None for the whole diff or a shard the plan lacks.
 -}
 slotShards :: ReviewLog -> Slot -> Maybe (NonEmpty Shard)
-slotShards log' slot = case slot.shard of
-    Planned shard -> (:| []) <$> Map.lookup shard log'.plan
-    WholeDiff -> Nothing
+slotShards log' slot =
+    traverse
+        planned'
+        ( slotReads
+            (reachOf slot.reviewer)
+            (map fst (toList (shardOrder log')))
+            slot.shard
+        )
+  where
+    planned' = \case
+        Planned shard -> Map.lookup shard log'.plan
+        WholeDiff -> Nothing
 
 {- | The laws a plan of shards keeps as its reviewers are planted: every
 file of the diff in some shard, every path assigned covering a file of it,
@@ -1014,6 +1032,8 @@ data Shard = Shard
     , why :: NonBlank
     , assigned :: NonEmpty Path
     , context :: [Path]
+    , ports :: [Path]
+    -- ^ The files or directories whose code the shard's moves or rewrites: the bug lanes check it keeps their inputs.
     , after :: [ShardId]
     }
     deriving stock (Eq, Show)

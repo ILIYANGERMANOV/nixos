@@ -74,10 +74,10 @@ The caps by Fuel:
 | Slices per plan | 8 | 20 | 100 | one more add is refused |
 | Retries per slice | 1 | 2 | 5 | a new spawn after a failed or stopped worker is refused |
 | Successors per slice | 3 | 6 | 20 | a new spawn after an unfinished hand-back is refused |
-| Reviewers per plan | 8 | 24 | 80 | a `review_plan.done` planting more slots (reviewer x shard) is refused, saying how many files fit; replay never refuses an old log |
+| Reviewers per plan | 8 | 24 | 80 | a `review_plan.done` planting more slots (reviewer x shard, a house-rules or tests slot reading two shards) is refused, saying how many files fit; replay never refuses an old log |
 | Attempts per reviewer | 4 | 4 | 4 | every spawn counts, a respawn while one runs too; once 4 ended with none READY the slot fails and settles as dropped. The advice spawns no 5th; one spawned by hand is not logged |
 | Reviewers in flight | 24 | 24 | 24 | the advice spawns no more; a spawn by hand is still recorded |
-| Files per shard | 12 | 12 | 12 | a `state shard add` covering more files of the diff, filtered, deferred or deleted ones aside, is refused, and so is a `review_plan.done` with no shard over more; replay never refuses an old log |
+| Files per shard | 12 | 12 | 12 | a `state shard add` covering more files of the diff, filtered, deferred or deleted ones aside, is refused, and so is a `review_plan.done` with no shard over more, or a shard whose `--port` is neither in the checkout nor deleted by the diff; replay never refuses an old log |
 | Requirement groups | 1 | 4 | all | a `review_plan.done` with more groups is refused |
 | Gather respawns per review | 3 | 3 | 3 | a researcher or skeptic spawned after another of its loop handed back no READY with facts after line 1 is a respawn, one count over the context and risk loops; a loop's first researchers are none. Past 3 a respawn's `research` pick is refused, and once a loop's researchers all ended with no facts `state next` offers only `state stop rounds <why>`. A loop with a researcher that has facts never stops. Counted from the log |
 
