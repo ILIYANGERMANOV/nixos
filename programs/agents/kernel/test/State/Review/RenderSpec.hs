@@ -270,7 +270,7 @@ spec = describe "State.Review.Render" $ do
         it "opens with the verdict, one impact sentence and the counts" $
             Text.unlines
                 (take 5 (Text.lines (summaryOf (render limiterHunks changesNeededView))))
-                `shouldBe` "## 🟠 Changes needed\n\n1 major finding should be fixed before merge, and 1 requirement is not met.\n\n**2 findings** · 1 nit · read 2 of 2 files\n"
+                `shouldBe` "## 🟠 Changes needed\n\n1 major finding should be fixed before merge, and 1 requirement is not met.\n\n**2 findings** · 1 nit · read 2 of 3 files\n"
 
         it "needs changes for a requirement Not met, with only a Minor kept" $ do
             let view =
@@ -1106,6 +1106,9 @@ changesNeededView =
                 ( text
                     "This PR adds rate limiting to the API. One problem: the limit resets when the server restarts."
                 )
+        , -- A deferred file is out of the plan, not of the files to cover ('toCover').
+          toCover = Set.fromList [limiter, apiTest, docs]
+        , filesRead = Coverage {read = 2, total = 3}
         , skipped =
             [ (path "package-lock.json", Filtered Generated)
             , (docs, Deferred (text "prose only <!-- no code"))
