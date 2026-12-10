@@ -109,23 +109,23 @@ spec = describe "State.Review.Packet" $ do
                            ]
 
     it
-        "gives a paired lane's slot both its shards, maps only the others, and leaves the files of both to read"
+        "gives a paired lane's slot both its shards, maps only the others, and leaves the files of both to read, waiting on neither"
         $ let read' =
                 logged
                     ( sharded
-                        <> [FileReviewed (LaneId HouseRulesLane) (Planned ui) (path "src/Ui.hs")]
+                        <> [FileReviewed (LaneId HouseRulesLane) (Planned api) (path "src/Ui.hs")]
                     )
               headings =
                 filter (\l -> any (`Text.isPrefixOf` l) ["## ", "### ", "- ", "Files still"])
                     . Text.lines
            in takeWhile (/= "## Gathered sources") . headings
-                <$> packet read' (houseRulesOn (Planned ui))
+                <$> packet read' (houseRulesOn (Planned api))
                 `shouldBe` Right
                     [ "## Your slot's earlier attempts"
                     , "Files still to read, the others read already: src/Api.hs"
-                    , "## Your shards: ui, api"
-                    , "### ui"
+                    , "## Your shards: api, ui"
                     , "### api"
+                    , "### ui"
                     , "## The other shards"
                     , "- seams: the seams. Why: the API and the UI meet here. Assigned: src/Api.hs, src/Ui.hs"
                     ]

@@ -47,8 +47,9 @@ review_group:  lane@api     lane@ui     lane@seams    <- in parallel
 - **`seams` is a plain shard with a reserved id**
   ([`Run/Id.hs`](../../programs/agents/kernel/src/State/Run/Id.hs)).
   Every locked lane reviews every shard. A bug lane's slot reads one; a
-  house-rules or tests slot reads two adjacent named ones, sitting on the
-  first, so slot ids and the store stay
+  house-rules or tests slot reads two named ones adjacent in the plan's
+  order, `seams` between them aside, sitting on the first, so slot ids and
+  the store stay
   ([`Review/Seed.hs`](../../programs/agents/kernel/src/State/Review/Seed.hs)
   `shardsPerReviewer`). `seams` stays single, and so does a named shard
   left without a partner. Requirement groups go on `seams`,

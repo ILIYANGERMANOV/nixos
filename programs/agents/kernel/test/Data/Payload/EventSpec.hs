@@ -725,7 +725,9 @@ spec = describe "Data.Payload.Event" $ do
         $ let gatheredDiff files =
                 reviewRows
                     { event =
-                        ReviewGathered Log.Gathered (Log.DiffIndex (Log.Diff Nothing Nothing files))
+                        ReviewGathered
+                            Log.Gathered
+                            (Log.DiffIndex (Log.Diff Nothing Nothing Nothing files))
                     }
               file raw filtered = Log.DiffFile (Review.path raw) Log.Modified filtered []
            in (.event)

@@ -761,7 +761,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 _ <- succeeded =<< planShards world
                 blockers <-
                     succeeded =<< state world ["brief", "reviewer", "--reviewer", "blockers@api"]
-                houseRules <-
+                pairedBrief <-
                     succeeded =<< state world ["brief", "reviewer", "--reviewer", "house-rules@ui"]
 
                 (missing.code, missing.err)
@@ -774,8 +774,8 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 filter ("Ports: " `Text.isPrefixOf`) blockers
                     `shouldBe` [ "Ports: src/Old.hs. Its code moves or rewrites theirs: check it takes every input the old code took, and treats each the same."
                                ]
-                ( filter ("## Your shard" `Text.isPrefixOf`) houseRules
-                    , any ("Ports: " `Text.isPrefixOf`) houseRules
+                ( filter ("## Your shard" `Text.isPrefixOf`) pairedBrief
+                    , any ("Ports: " `Text.isPrefixOf`) pairedBrief
                     )
                     `shouldBe` (["## Your shards: ui, api"], False)
 

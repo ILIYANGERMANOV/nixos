@@ -88,9 +88,10 @@ wholeDiff reviewer = Placed reviewer WholeDiff []
 
 {- | The shards each slot of this reach reads, over the plan's shards in
 this order, the slot on the first: each shard alone, or for 'Paired' two
-consecutive ones together. 'seamsShard', which waits on every other, and an
-odd last shard stay alone. Each shard sits in exactly one. Derived, so slot
-ids and the store hold a slot's first shard alone.
+consecutive named ones together. 'seamsShard' and an odd last named shard
+stay alone. Seams pairs with none and splits no pair: it waits on no shard,
+so the plan's order may put it anywhere. Each shard sits in exactly one.
+Derived, so slot ids and the store hold a slot's first shard alone.
 -}
 readings :: Reach -> [ShardRef] -> [NonEmpty ShardRef]
 readings = \case
@@ -98,8 +99,10 @@ readings = \case
     Paired -> paired
   where
     paired = \case
-        first : second : rest
-            | pairable first && pairable second -> (first :| [second]) : paired rest
+        first : rest
+            | pairable first
+            , (between, second : after) <- break pairable rest ->
+                (first :| [second]) : map pure between <> paired after
         shard : rest -> pure shard : paired rest
         [] -> []
     pairable = \case

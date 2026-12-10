@@ -31,7 +31,13 @@ import State.Review.Reviewer (
     reviewerId,
     reviewerIdText,
  )
-import State.Review.Seed (GroupCount (..), Reach (..), Tier (..), lockedReviewers, shardsPerReviewer)
+import State.Review.Seed (
+    GroupCount (..),
+    Reach (..),
+    Tier (..),
+    lockedReviewers,
+    shardsPerReviewer,
+ )
 import State.Review.Slot (
     Placed (..),
     ShardRef (WholeDiff),
@@ -220,16 +226,18 @@ spec = describe "State.Run.Work.Reviewer" $ do
                                ]
 
         it
-            "law: each lane's slots read every shard of a fresh plan once, a paired lane's two consecutive named ones or one"
+            "law: each lane's slots read every shard of a fresh plan once, a paired lane's two consecutive named ones or one, wherever seams sits"
             . hedgehog
             $ do
                 count <- forAll (Gen.int (Range.linear 0 9))
+                at <- forAll (Gen.int (Range.linear 0 count))
                 locked <- forAll genLocked
                 let named = [Slot.Planned (shardId ("s" <> tshow n)) | n <- [1 .. count]]
-                    order = named <> [seams]
-                    shards = case named of
+                    -- Seams waits on no shard, so the plan's order may put it anywhere.
+                    order = take at named <> [seams] <> drop at named
+                    shards = case fmap (,[]) order of
+                        first : rest -> first :| rest
                         [] -> (seams, []) :| []
-                        first : rest -> fmap (,[]) (first :| rest) <> ((seams, named) :| [])
                     placed = [p | ReviewerPlanted p <- Reviewer.planting shards locked [] Work.empty]
                     readsOf lane =
                         [ toList (Slot.slotReads (shardsPerReviewer lane) order p.shard)
@@ -238,8 +246,10 @@ spec = describe "State.Run.Work.Reviewer" $ do
                         ]
                 cover 10 "a paired lane" (any ((== Paired) . shardsPerReviewer . laneOf) locked)
                 cover 10 "an odd count of named shards" (odd count)
+                cover 10 "seams between named shards" (at > 0 && at < count)
                 for_ (map laneOf locked) $ \lane -> do
-                    concat (readsOf lane) === order
+                    concatMap (filter (/= seams)) (readsOf lane) === named
+                    concatMap (filter (== seams)) (readsOf lane) === [seams]
                     case shardsPerReviewer lane of
                         Single -> map length (readsOf lane) === map (const 1) order
                         Paired -> do

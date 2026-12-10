@@ -56,7 +56,6 @@ import State.Review.Seed (
     Triviality (..),
  )
 import State.Review.Slot (wholeDiff)
-import State.Review.Log (BodyKind (PrBody, RepoRules), Source (Body), SourceOrigin (Gathered))
 import State.Run.Ask (Kind (..), Op (Spawner), QId (..), Question (..))
 import State.Run.Event (
     AgentRole (..),
