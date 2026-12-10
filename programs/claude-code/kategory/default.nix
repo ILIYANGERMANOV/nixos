@@ -19,8 +19,7 @@
   # name -> the role's rendered agents/<name>.md.
   roleSources,
   # Permission deny rules that hold off the factory too: no push to main, no
-  # reading credentials or keys. The factory allows force pushes; this flavor
-  # keeps denying them (forcePushDeny).
+  # reading credentials or keys.
   deny,
   # The gh on the harness's PATH, ahead of the caller's: programs/harness-dry-run
   # swaps in its fake.

@@ -56,9 +56,8 @@ let
   # allow entries cover what the classifier blocked in past factory runs
   # though it was the task's own work, and `environment` tells it the
   # factory's layout: sessions start in one worktree and work in others. The
-  # entries say what they never cover only for what stays blocked: an agent
-  # answering its own question to the user, a launch with the real login, and
-  # skipping git hooks.
+  # entries say what they never cover only for what stays blocked
+  # (stillBlocked).
   #
   # harness-dry-run must always run. The classifier would deny it as
   # self-replication, since it starts another Claude Code with the account's

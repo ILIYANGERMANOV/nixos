@@ -101,8 +101,7 @@ and never wait on one:
   layout. Both keep `"$defaults"`.
 - Three things stay blocked: an agent answering its own question to the user,
   a launch with the real login outside `harness-dry-run` and `claude-relay`,
-  and skipping git
-  hooks.
+  and skipping git hooks.
 - `soft_deny` and `hard_deny` keep their defaults.
 - The deploy token is readable by root alone. `NoNewPrivileges` on the Remote
   Control units is defence in depth, not a boundary: `systemd-run --user`

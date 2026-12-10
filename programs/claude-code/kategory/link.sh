@@ -5,9 +5,10 @@
 # projects are never written here. claude-relay alone writes .claude.json,
 # only the keys programs/software-factory/trust.sh names: a worktree's trust
 # once its repository's is given, and the answers that hold for every folder
-# (Remote Control's first run, auto mode's first outside read). The harness settings go in as `--settings`, a
-# layer above the user's settings.json that Claude Code merges hooks and
-# permission lists across, so the user's own file stays theirs.
+# (Remote Control's first run, auto mode's first outside read). The harness
+# settings go in as `--settings`, a layer above the user's settings.json that
+# Claude Code merges hooks and permission lists across, so the user's own file
+# stays theirs.
 
 export CLAUDE_CONFIG_DIR="$HOME/$config_dir"
 mkdir -p "$CLAUDE_CONFIG_DIR"
