@@ -1,4 +1,4 @@
-# The lead's AGENTS.md ends with this: the instructions and skills name Claude
+# The AGENTS.md every session reads: the instructions and skills name Claude
 # Code's tools, and stay as they are; OpenCode's names come from tools.nix.
 { pkgs, lib }:
 
@@ -6,9 +6,7 @@ let
   tools = import ./tools.nix;
   name = capability: lib.concatMapStringsSep " or " (tool: "`${tool}`") tools.${capability}.tools;
 in
-# It opens with a blank line: the lead's render ends in one newline.
 pkgs.writeText "opencode-glossary.md" ''
-
   ## OpenCode
 
   This session runs in OpenCode, not Claude Code. Your instructions and skills

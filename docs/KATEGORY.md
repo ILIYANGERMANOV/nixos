@@ -337,6 +337,13 @@ the lead's model. The roles keep theirs.
   `/nix/store/**` without asking.
 - A skill marked `disable-model-invocation` (such as `grilling`) runs only as
   its command. The model cannot invoke it.
+- The lead's instructions reach the lead's session only. A subagent gets its
+  role's own, and every session the OpenCode tool glossary.
+- A role that may spawn also has `spawn_agents`, the plugin's spawner. In a
+  run whose spawns it starts (`state next --json` says `"spawning":
+  "spawner"`), it starts every agent the ready list holds at once, and asks
+  again as each one ends. It aborts a child at the list's deadline. Each
+  child's start and hand-back reach the hooks as a task's would.
 
 A project's own OpenCode config (`.opencode/`, `opencode.json`) loads and
 runs, plugins too. So a pull request that changes it runs that change. A later

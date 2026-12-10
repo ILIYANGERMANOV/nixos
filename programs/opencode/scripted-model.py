@@ -12,12 +12,13 @@ worker's, told apart by the request's `model`:
     worker  first turn: one shell call running <command>
             after its result: its hand-back
 
-It appends the model of each request but a title one to <models-file>, one per
-line, so the check sees which models ran. A request it has no turn for gets a
-400 naming it, which OpenCode reports and exits 1 on, where a 500 would be
+It appends each request but a title one to <requests-file>, one JSON object
+per line with its `model` and its `system` prompt, so the check sees which
+models ran and what each was told. A request it has no turn for gets a 400
+naming it, which OpenCode reports and exits 1 on, where a 500 would be
 retried.
 
-Usage: scripted-model.py <port-file> <models-file> <lead-model> <worker-model>
+Usage: scripted-model.py <port-file> <requests-file> <lead-model> <worker-model>
 <command> <final-text>. Each model is a bare model id. It listens on a free
 loopback port and writes the port to <port-file> once it accepts connections.
 """
@@ -92,10 +93,14 @@ def turn(script: Script, request: Payload) -> Turn:
 def is_title(request: Payload) -> bool:
     """OpenCode asks for a session title with no tools and a system prompt
     about titles; a lead or a worker sends its tools."""
-    system = " ".join(
+    return not request.get("tools") and "title" in system(request).lower()
+
+
+def system(request: Payload) -> str:
+    """The request's system prompt, its system messages joined."""
+    return " ".join(
         str(m.get("content")) for m in messages(request) if m.get("role") == "system"
     )
-    return not request.get("tools") and "title" in system.lower()
 
 
 def messages(request: Payload) -> list[Payload]:
@@ -138,7 +143,7 @@ def chunk(delta: Payload, finish: str | None) -> str:
     )
 
 
-def handler(script: Script, models_file: Path) -> type[BaseHTTPRequestHandler]:
+def handler(script: Script, requests_file: Path) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
             request = cast(
@@ -146,8 +151,9 @@ def handler(script: Script, models_file: Path) -> type[BaseHTTPRequestHandler]:
                 json.loads(self.rfile.read(int(self.headers["Content-Length"]))),
             )
             if not is_title(request):
-                with models_file.open("a") as models:
-                    _ = models.write(f"{request.get('model')}\n")
+                logged = {"model": request.get("model"), "system": system(request)}
+                with requests_file.open("a") as requests:
+                    _ = requests.write(json.dumps(logged) + "\n")
             match turn(script, request):
                 case Unscripted(why):
                     error = {"error": {"message": why, "type": "invalid_request_error"}}
@@ -170,9 +176,9 @@ def handler(script: Script, models_file: Path) -> type[BaseHTTPRequestHandler]:
 
 
 def main() -> None:
-    port_file, models_file, lead, worker, command, final_text = sys.argv[1:]
+    port_file, requests_file, lead, worker, command, final_text = sys.argv[1:]
     script = Script(lead, worker, command, final_text)
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler(script, Path(models_file)))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler(script, Path(requests_file)))
     # Written whole, then renamed, so a reader never sees half a port.
     partial = Path(port_file).with_suffix(".partial")
     _ = partial.write_text(str(server.server_address[1]))

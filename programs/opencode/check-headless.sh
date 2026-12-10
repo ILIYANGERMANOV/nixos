@@ -5,7 +5,6 @@
 #
 # - `debug config` denies the question tool and ignores the project's own
 #   opencode.json;
-# - the lead's AGENTS.md holds the headless profile's prose;
 # - its plugin ($plugin) runs this flavor's hooks ($hook_manifest): a lead may
 #   not edit before its run exists;
 # - `run --auto` against a scripted model ($scripted_model) exits 0 with no
@@ -13,6 +12,8 @@
 #   DeepSeek's API. KATEGORY_LEAD_MODEL and KATEGORY_WORKER_MODEL name two of
 #   its models: the lead, on the first, spawns one reviewer, which runs a shell
 #   call on the second, and the lead prints its final text;
+# - the lead's prose, the headless profile's with it, reaches the lead's
+#   requests and no worker's;
 # - the adapter tells the kernel each model: the lead's sessionStart names
 #   the lead's, the spawn's beforeTool the worker's, each with its provider;
 #   every event of the lead names the agent it runs as (`lead_role`).
@@ -33,8 +34,6 @@ echo '{"username": "project-config-loaded"}' >opencode.json
 "$kategory" debug config >config.json
 jq -e '.permission.question == "deny"' config.json >/dev/null || fail "the question tool is not denied"
 jq -e '.username != "project-config-loaded"' config.json >/dev/null || fail "the project's opencode.json loaded"
-lead=$(jq -r '.instructions[0]' config.json)
-grep -qx '# No user is present' "$lead" || fail "the lead's $lead lacks the headless prose"
 
 # The plugin, imported as check.sh does, under this flavor's wrapper.
 grep -qF "$hook_manifest" "$plugin" || fail "the plugin does not run this flavor's hooks"
@@ -60,8 +59,8 @@ marker=HEADLESS-MARKER
 final_text="HEADLESS-DONE: the scripted run ended"
 lead_model=scripted-lead
 worker_model=scripted-worker
-touch models
-python3 -I "$scripted_model" "$PWD/port" "$PWD/models" "$lead_model" "$worker_model" \
+touch requests
+python3 -I "$scripted_model" "$PWD/port" "$PWD/requests" "$lead_model" "$worker_model" \
   "echo $marker > marker.txt" "$final_text" &
 model=$!
 trap 'kill "$model" 2>/dev/null || true' EXIT
@@ -108,8 +107,19 @@ OPENCODE_CONFIG_CONTENT=$provider DEEPSEEK_API_KEY=dummy OPENCODE_DISABLE_MODELS
 [ "$status" = 0 ] || fail "run exited $status: $(tail -c 2000 run.out run.err)"
 [ "$(cat marker.txt 2>/dev/null)" = "$marker" ] || fail "the reviewer's shell call did not run: $(tail -c 2000 run.out run.err)"
 grep -qF "$final_text" run.out || fail "run did not print the final text: $(cat run.out)"
-grep -qx "$lead_model" models || fail "no request ran on the lead's model: $(cat models)"
-grep -qx "$worker_model" models || fail "no request ran on the worker's model: $(cat models)"
+jq -se --arg model "$lead_model" 'any(.[]; .model == $model)' requests >/dev/null ||
+  fail "no request ran on the lead's model: $(jq -c .model requests)"
+jq -se --arg model "$worker_model" 'any(.[]; .model == $model)' requests >/dev/null ||
+  fail "no request ran on the worker's model: $(jq -c .model requests)"
+# The lead's prose, the headless profile's with it, reaches the lead's
+# requests only: a worker runs on its role's prose alone.
+prose='# No user is present'
+jq -se --arg model "$lead_model" --arg prose "$prose" \
+  'all(.[] | select(.model == $model); .system | contains($prose))' requests >/dev/null ||
+  fail "a lead request lacks the headless prose"
+jq -se --arg model "$worker_model" --arg prose "$prose" \
+  'all(.[] | select(.model == $model); .system | contains($prose) | not)' requests >/dev/null ||
+  fail "a worker request holds the lead's prose"
 
 # The events the adapter sent the kernel's hook, `state-hook <hook>`.
 kernel_events() {

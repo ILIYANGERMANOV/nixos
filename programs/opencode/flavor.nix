@@ -76,6 +76,8 @@ let
   gitignore = pkgs.writeText "${name}-gitignore" "*\n";
   # Where the wrapper saves them, as one JSON object.
   userXdgVar = "OPENCODE_KATEGORY_USER_XDG";
+  # The lead's instructions, by their path in the config dir.
+  leadFile = "lead.md";
 
   # The rules every agent, the lead too, ends with.
   shared = {
@@ -124,8 +126,8 @@ let
     }
   );
 
-  # opencode.json without the lead's instructions, which live beside it: the
-  # build below puts their store path first.
+  # opencode.json without the glossary, which lives beside it: the build
+  # below puts its store path first.
   config = pkgs.writeText "${name}-opencode.json" (
     builtins.toJSON {
       "$schema" = "https://opencode.ai/config.json";
@@ -147,11 +149,14 @@ let
     agents.foldTargets (
       [
         {
-          "AGENTS.md" = pkgs.concatText "${name}-AGENTS.md" (
-            agents.renderLead profile.instructions ++ [ (import ./codegen/glossary.nix { inherit pkgs lib; }) ]
-          );
+          # Every session's: opencode.json's instructions name it.
+          "AGENTS.md" = import ./codegen/glossary.nix { inherit pkgs lib; };
+          # The lead's alone: the plugin puts it in a root session's system
+          # prompt, where instructions would reach every subagent too.
+          ${leadFile} = pkgs.concatText "${name}-lead.md" (agents.renderLead profile.instructions);
           "plugin/kategory.js" = pkgs.replaceVars ./plugin/kategory.js {
-            inherit userXdgVar;
+            inherit userXdgVar leadFile;
+            inherit (tools.delegate) spawner;
             # The profile's hooks, which the plugin runs through the adapter.
             hookAdapter = lib.getExe' adapter.bin "agent-hook-opencode";
             hookTools = adapter.toolsFile;
@@ -170,7 +175,7 @@ let
   # ~/.claude path in their text pointed at this dir, then opencode.json.
   configDir = pkgs.runCommand "${name}-config" { nativeBuildInputs = [ pkgs.jq ]; } ''
     bash ${./relocate.sh} ${links} "$out" ${lib.escapeShellArg agents.homePathPattern}
-    jq --arg lead "$out/AGENTS.md" '.instructions = [$lead] + .instructions' ${config} >"$out/opencode.json"
+    jq --arg glossary "$out/AGENTS.md" '.instructions = [$glossary] + .instructions' ${config} >"$out/opencode.json"
   '';
 in
 # The profile's hooks run through plugin/kategory.js and the adapter. What a
