@@ -300,9 +300,15 @@ lineOne message = case Text.lines message of
     [] -> ("", [])
     top : below -> (fromMaybe top (Text.stripPrefix "HANDBACK " top), below)
 
--- | The lines below line 1 that 'parseHandback' does not read: the worker's prose, its block among them.
+{- | The lines 'parseHandback' does not read: the worker's prose, its block
+among them. Line 1 is prose too when it opens with no token word.
+-}
 proseLines :: Text -> [Text]
-proseLines = filter (not . readsLine) . snd . lineOne
+proseLines message = filter (not . readsLine) $ case tokenWordOf first of
+    Just _ -> rest
+    Nothing -> first : rest
+  where
+    (first, rest) = lineOne message
 
 -- | Whether 'parseHandback' reads this line, below line 1: a trailer, a @Gap:@ line or a ruling.
 readsLine :: Text -> Bool

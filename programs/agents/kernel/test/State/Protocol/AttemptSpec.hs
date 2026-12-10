@@ -52,9 +52,17 @@ spec = describe "State.Protocol.Attempt" $ do
         $ settle (lane NeverHandsOver) taken (twoFindings "READY")
             `shouldBe` Accepted twoRaised ReadyWord Nothing
 
-    it "reads a hand-back with no token as READY, so its block is taken too" $
-        settle (lane NeverHandsOver) taken (twoFindings "Done.")
-            `shouldBe` settle (lane NeverHandsOver) taken (twoFindings "READY")
+    it
+        "reads a hand-back with no token as READY, its block taken and its line 1 prose"
+        $ settle (lane NeverHandsOver) taken (twoFindings "Done.")
+            `shouldBe` Accepted
+                twoRaised
+                ReadyWord
+                (concern [renderBlockError (StrayLine "Done.")])
+
+    it "reads a hand-back that opens with its block, no token above it, as READY" $
+        settle (lane NeverHandsOver) taken (Text.drop (Text.length "READY\n") clean)
+            `shouldBe` settle (lane NeverHandsOver) taken clean
 
     it "takes a finding cited as a line range" $
         settle
