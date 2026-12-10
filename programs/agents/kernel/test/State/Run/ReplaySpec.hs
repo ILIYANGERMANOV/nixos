@@ -149,9 +149,9 @@ spec = describe "an in-flight log, as stored" $ do
         ( reviewFacts
             <$> Bifunctor.first
                 show
-                ( Report.reviewReport
-                    (Url "https://github.com/o/r/pull/1")
-                    (snd (replayed reviewGraph runC))
+                ( uncurry
+                    (Report.reviewReport (Url "https://github.com/o/r/pull/1"))
+                    (replayed reviewGraph runC)
                 )
         )
             `shouldBe` Right

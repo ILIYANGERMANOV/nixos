@@ -2416,9 +2416,10 @@ reportReview pr format =
                         (pure reviewInitFix)
                     )
                 )
-        Just run -> (>>= told run) <$> replayedRun run
+        Just run -> (>>= reportOf run) <$> wholeLog run
   where
-    told run state = case Review.reviewReport pr state of
+    reportOf run events = told run events . snd =<< replayed run events
+    told run events state = case Review.reviewReport pr events state of
         Left refusal ->
             Left
                 ( Failure

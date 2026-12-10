@@ -75,6 +75,8 @@ import State.Review.Render (
     PostedBullet (PostedBullet),
     RenderedReview (..),
     ReviewView (..),
+    RunFacts (..),
+    Tokens (..),
     bodyBytes,
     bodyLimit,
     fitParts,
@@ -301,6 +303,22 @@ spec = describe "State.Review.Render" $ do
                 , "Since last review"
                 ]
                 `shouldBe` replicate 6 False
+
+        it
+            "tells how the review ran: round, fuel, wall time, reviewers by model and their tokens"
+            $ summaryOf (render Map.empty (viewOf []))
+                `shouldSatisfy` Text.isInfixOf
+                    "<details><summary>How this review ran</summary>\n\nRound 2 · Fuel Max · 12m 34s\n\n4 reviewers: 2 on claude-opus-4-5 · 1 on claude-sonnet-4-5 · 1 on the default model\n\nReviewer tokens: 182400 in · 9310 out\n\n</details>"
+
+        it "states the wall time in whole seconds, from the first unit not zero" $
+            for_ [(0, "0s"), (59.9, "59s"), (3600, "1h 0m 0s"), (3725, "1h 2m 5s")] $ \(time, spelled) ->
+                summaryOf (render Map.empty (ranWith (\facts -> facts {wallTime = time})))
+                    `shouldSatisfy` Text.isInfixOf ("Fuel Max · " <> spelled <> "\n")
+
+        it "omits the reviewers' tokens when they are not known" $
+            summaryOf
+                (render Map.empty (ranWith (\facts -> facts {reviewerTokens = Nothing})))
+                `shouldNotSatisfy` Text.isInfixOf "tokens"
 
         it
             "tells new, still open, fixed and refuted findings apart since the last review"
@@ -864,13 +882,28 @@ genParts =
 viewOf :: [(Finding FindingId, Decision)] -> ReviewView
 viewOf = viewWith (round' 2)
 
+-- | A view of no finding whose run's facts are changed so.
+ranWith :: (RunFacts -> RunFacts) -> ReviewView
+ranWith change = (viewOf []) {ran = change (viewOf []).ran}
+
 viewWith :: Round -> [(Finding FindingId, Decision)] -> ReviewView
 viewWith current findings =
     ReviewView
         { round = current
         , pr = prUrl
         , fuel = Max
-        , reviewers = 6
+        , ran =
+            RunFacts
+                { reviewers =
+                    Map.fromList
+                        [ (LaneId BlockersLane, Set.singleton "claude-opus-4-5")
+                        , (LaneId TestsLane, Set.singleton "claude-sonnet-4-5")
+                        , (GroupId 1, Set.singleton "claude-opus-4-5")
+                        , (GroupId 2, Set.empty)
+                        ]
+                , wallTime = 754
+                , reviewerTokens = Just Tokens {input = 182400, output = 9310}
+                }
         , assessment = Just (text "This PR adds rate limiting to the API.")
         , findings
         , discardedConcerns = []
@@ -971,8 +1004,7 @@ two files out of the plan and a concern discarded.
 changesNeededView :: ReviewView
 changesNeededView =
     (viewWith (round' 2) findings)
-        { reviewers = 14
-        , assessment =
+        { assessment =
             Just
                 ( text
                     "This PR adds rate limiting to the API. One problem: the limit resets when the server restarts."

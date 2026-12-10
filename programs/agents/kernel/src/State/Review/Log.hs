@@ -129,7 +129,7 @@ import State.Review.Finding (
     pathText,
  )
 import State.Review.Handback (Concern)
-import State.Review.Render (Hunk, Hunks, ReviewView (..))
+import State.Review.Render (Hunk, Hunks, ReviewView (..), RunFacts)
 import State.Review.Reviewer (ReviewerId (..))
 import State.Review.Seed (Tiered, reachOf)
 import State.Review.Skip (Filter, Skip (..))
@@ -921,29 +921,30 @@ data SlotStanding
       LiveUnsettled
     deriving stock (Eq, Show)
 
-{- | The view the posted review shows: the PR, the fuel, the lead's
-assessment, the requirements' verdicts and the review's staffing, given, and
-the rest, the round too, from the log. A verdict shows the reason of the
-latest reviewer that judged its requirement ('judged'), alone when none did.
-The reviewers counted are the distinct ones that read a file. Refused, as
+{- | The view the posted review shows: the PR, the fuel, the run's facts,
+the lead's assessment, the requirements' verdicts and the review's staffing,
+given, and the rest, the round too, from the log. A verdict shows the reason
+of the latest reviewer that judged its requirement ('judged'), alone when
+none did. Refused, as
 'settled' is, while any finding or concern has no decision: the review shows
 a decision on each, so no 'Shortfall' names an undecided one.
 -}
 reviewView ::
     Url ->
     Fuel ->
+    RunFacts ->
     Maybe NonBlank ->
     Map RequirementId Judgement ->
     Staffing ->
     ReviewLog ->
     Either Refusal ReviewView
-reviewView pr fuel assessment verdicts staffing log' =
+reviewView pr fuel ran assessment verdicts staffing log' =
     ( \review ->
         ReviewView
             { round = currentRound log'
             , pr
             , fuel
-            , reviewers = fromIntegral (Map.size checked)
+            , ran
             , assessment
             , findings = decided review
             , discardedConcerns =

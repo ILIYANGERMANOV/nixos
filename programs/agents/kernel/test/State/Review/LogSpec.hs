@@ -47,6 +47,7 @@ import State.Review.FindingGen (
     genRound,
  )
 import State.Review.Fixtures (
+    bareRun,
     findingAt,
     line,
     no,
@@ -894,7 +895,7 @@ spec = describe "State.Review.Log" $ do
 
     describe "the view" $ do
         it
-            "shows the facts given, the files each reviewer read, and how many distinct reviewers read one"
+            "shows the facts given and the files each reviewer read"
             $ view
                 ( either (error . show) id $
                     readAll
@@ -910,7 +911,7 @@ spec = describe "State.Review.Log" $ do
                         { round = round' 1
                         , pr = prUrl
                         , fuel = Balanced
-                        , reviewers = 2
+                        , ran = bareRun
                         , assessment = Just (text "the limiter is sound")
                         , findings = []
                         , discardedConcerns = []
@@ -1002,6 +1003,7 @@ spec = describe "State.Review.Log" $ do
                 ( reviewView
                     prUrl
                     Balanced
+                    bareRun
                     Nothing
                     (Map.fromList [(rid "R1", Met), (rid "R2", NotMet)])
                     (staffed [])
@@ -1037,6 +1039,7 @@ spec = describe "State.Review.Log" $ do
                 ( reviewView
                     prUrl
                     Balanced
+                    bareRun
                     Nothing
                     Map.empty
                     ( staffed
@@ -1191,6 +1194,7 @@ spec = describe "State.Review.Log" $ do
         reviewView
             prUrl
             Balanced
+            bareRun
             (Just (text "the limiter is sound"))
             Map.empty
             (staffed [])

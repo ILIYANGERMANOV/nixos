@@ -9,6 +9,8 @@ module State.Review.Render (
     Hunk (..),
     Hunks,
     ReviewView (..),
+    RunFacts (..),
+    Tokens (..),
     RenderedReview (..),
     InlineComment (..),
     Markdown,
@@ -46,6 +48,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
+import Data.Time (NominalDiffTime)
 import Network.URI (escapeURIString, isUnreserved, unEscapeString)
 import Numeric.Natural (Natural)
 import State.Artifact (sha256Of, sha256Text)
@@ -134,8 +137,7 @@ data ReviewView = ReviewView
     , pr :: Url
     -- ^ The PR under review, whose diff the summary's bullets link into.
     , fuel :: Fuel
-    , reviewers :: Natural
-    -- ^ How many distinct reviewers read a file.
+    , ran :: RunFacts
     , assessment :: Maybe NonBlank
     -- ^ None when the lead handed back without one.
     , findings :: [(Finding FindingId, Decision)]
@@ -154,6 +156,25 @@ data ReviewView = ReviewView
     , shortfalls :: [Shortfall]
     -- ^ Each way the review falls short of the data a verdict needs: none when its findings judge it.
     }
+    deriving stock (Eq, Show)
+
+{- | How the run went, from its log: each reviewer the lead spawned with the
+names of the models its spawns asked for, none when they named none; the
+time from its first event to its last; and the reviewers' tokens, none
+unless every reviewer span reported both counts. The lead's own tokens are
+never logged.
+-}
+data RunFacts = RunFacts
+    { reviewers :: Map ReviewerId (Set Text)
+    , wallTime :: NominalDiffTime
+    , reviewerTokens :: Maybe Tokens
+    }
+    deriving stock (Eq, Show)
+
+{- | Tokens summed over spans: @input@ includes the cached ones, as
+OpenTelemetry's @gen_ai.usage.input_tokens@ does.
+-}
+data Tokens = Tokens {input :: Natural, output :: Natural}
     deriving stock (Eq, Show)
 
 data RenderedReview = RenderedReview
@@ -268,7 +289,9 @@ summaryParts view =
            , section (Collapsed (titled "Outside the diff · Discarded" discards)) discards
            , section (Collapsed (titled "Nits" nits)) nits
            , section (Collapsed "Since last review") (sinceLastReview view)
-           , section (Collapsed "How this review ran") [howItRan view]
+           , section
+                (Collapsed "How this review ran")
+                (howItRan view.round view.fuel view.ran)
            , Stays (renderMarker (SummaryMarker view.round))
            ]
   where
@@ -574,14 +597,51 @@ fateText = \case
     RefutedSince -> "Refuted"
     DiscardedSince -> "Discarded"
 
-howItRan :: ReviewView -> Text
-howItRan view =
-    Text.intercalate
+{- | The round, fuel and wall time; how many reviewers ran on each model,
+by count alone, as no reviewer id shows outside a marker; and their tokens
+when known.
+-}
+howItRan :: Round -> Fuel -> RunFacts -> [Text]
+howItRan round' fuel ran =
+    [ Text.intercalate
         " · "
-        [ "Round " <> roundText view.round
-        , "Fuel " <> fuelLabel view.fuel
-        , counted (fromIntegral view.reviewers) "reviewer" "reviewers"
+        [ "Round " <> roundText round'
+        , "Fuel " <> fuelLabel fuel
+        , durationText ran.wallTime
         ]
+    , counted (Map.size ran.reviewers) "reviewer" "reviewers"
+        <> case tally (concatMap modelsOf (Map.elems ran.reviewers)) of
+            [] -> ""
+            onModels ->
+                ": "
+                    <> Text.intercalate
+                        " · "
+                        [tshow n <> " on " <> model | (model, n) <- onModels]
+    ]
+        <> [ "Reviewer tokens: "
+                <> tshow tokens.input
+                <> " in · "
+                <> tshow tokens.output
+                <> " out"
+           | Just tokens <- [ran.reviewerTokens]
+           ]
+  where
+    -- A spawn that named no model ran on its harness's default.
+    modelsOf models = case Set.toAscList models of
+        [] -> ["the default model"]
+        named -> named
+
+-- | Whole seconds, as @1h 2m 3s@: the hours and minutes from the first not zero.
+durationText :: NominalDiffTime -> Text
+durationText span' =
+    Text.unwords
+        [ tshow n <> unit
+        | (n, unit) <-
+            dropWhile ((== 0) . fst) [(hours, "h"), (minutes, "m")] <> [(seconds, "s")]
+        ]
+  where
+    (minutesTotal, seconds) = (floor span' :: Integer) `divMod` 60
+    (hours, minutes) = minutesTotal `divMod` 60
 
 -- | Each value that occurs, in its order, with how often it occurs.
 tally :: (Ord a) => [a] -> [(a, Int)]

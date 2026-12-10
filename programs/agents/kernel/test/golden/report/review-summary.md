@@ -76,7 +76,9 @@ Fix the parser first.
 
 <details><summary>How this review ran</summary>
 
-Round 2 · Fuel Balanced · 3 reviewers
+Round 2 · Fuel Balanced · 0s
+
+3 reviewers: 3 on the default model
 
 </details>
 

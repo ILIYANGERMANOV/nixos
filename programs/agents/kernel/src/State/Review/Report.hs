@@ -9,6 +9,7 @@ module State.Review.Report (
     Outcome (..),
     Unfinished (..),
     reviewReport,
+    runFacts,
     statusOf,
     Format (..),
     printed,
@@ -23,12 +24,15 @@ module State.Review.Report (
 
 import Data.Aeson (Value, object, (.=))
 import Data.Aeson qualified as Aeson
+import Data.Foldable (toList)
+import Data.List.NonEmpty (NonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Time (diffUTCTime)
 import State.Requirement.Id (RequirementId, requirementIdText)
 import State.Review.Finding (
     Category (..),
@@ -77,12 +81,23 @@ import State.Review.Render (
     Placement (..),
     RenderedReview (..),
     ReviewView (..),
+    RunFacts (..),
+    Tokens (..),
     markdownText,
     placement,
     render,
     verdictOf,
  )
 import State.Review.Reviewer (ReviewerId, aspectText, reviewerIdText, ruleText)
+import State.Review.Slot (Slot (..))
+import State.Run.Event (
+    Envelope (..),
+    Event (SpanEnded),
+    Model (..),
+    SpanStart (..),
+    Usage (..),
+    spansOf,
+ )
 import State.Run.Fold (RunState (..), Standing (..), fuelOf, standingOf)
 import State.Run.Id (RunId, runIdText)
 import State.Run.Lifecycle (StatusCase (..), statusName)
@@ -126,8 +141,9 @@ when a finished run holds a finding or concern with no decision, which its
 hand-back rules out: only @handback.done@ finishes a review, an override
 never does, and a void that reopens one breaks the replay.
 -}
-reviewReport :: Url -> RunState -> Either Log.Refusal ReviewReport
-reviewReport pr state =
+reviewReport ::
+    Url -> NonEmpty Envelope -> RunState -> Either Log.Refusal ReviewReport
+reviewReport pr events state =
     ReviewReport
         state.run
         pr
@@ -141,6 +157,7 @@ reviewReport pr state =
                     <$> Log.reviewView
                         pr
                         (fuelOf state)
+                        (runFacts events)
                         state.assessment
                         verdicts
                         Log.Staffing
@@ -163,6 +180,38 @@ reviewReport pr state =
             | Just picks <- [state.judgement]
             , (Keyed rid _, judgement) <- Map.toList picks.verdicts
             ]
+
+{- | How the run went, from its whole log. A reviewer span is one whose
+brief names a slot ('Reviewer.briefSlot'). Its tokens are known when its
+end reported both counts; the sum is known when every reviewer span's is,
+and there is one.
+-}
+runFacts :: NonEmpty Envelope -> RunFacts
+runFacts events =
+    RunFacts
+        { reviewers =
+            Map.fromListWith
+                Set.union
+                [ (slot.reviewer, foldMap (Set.singleton . (.name)) start.model)
+                | (_, start, slot) <- spans
+                ]
+        , wallTime = diffUTCTime (maximum stamps) (minimum stamps)
+        , reviewerTokens =
+            traverse (\(span', _, _) -> tokensOf =<< Map.lookup span' usages) spans >>= \case
+                [] -> Nothing
+                counts -> Just (Tokens (sum (map (.input) counts)) (sum (map (.output) counts)))
+        }
+  where
+    spans =
+        [ (span', start, slot)
+        | (span', start) <- spansOf events
+        , Just slot <- [Reviewer.briefSlot start.family start.brief]
+        ]
+    usages =
+        Map.fromList
+            [(ended, usage) | SpanEnded ended _ usage <- map (.event) (toList events)]
+    tokensOf usage = Tokens <$> usage.inputTokens <*> usage.outputTokens
+    stamps = fmap (.ts) events
 
 -- | The run's status, as the store's @run_states.status@ spells it.
 statusOf :: Outcome -> StatusCase
@@ -217,7 +266,8 @@ schemaName = "review-report.v" <> tshow reportVersion <> ".schema.json"
 
 {- | The report as 'schemaName' states it. A finished run adds its review:
 the verdict, or why it has none, the lead's assessment, the requirements,
-the files read and left unread, what the review posts and each finding.
+the files read and left unread, what the review posts, the summary alone
+it posts when GitHub refuses the review's anchors, and each finding.
 -}
 json :: ReviewReport -> Value
 json report =
@@ -249,6 +299,7 @@ reviewJson hunks view =
         .= object
             [ "summary" .= markdownText rendered.summary
             , "inline" .= map inlineJson rendered.inline
+            , "fallback" .= markdownText (render Map.empty view).summary
             ]
     , "findings"
         .= [ findingJson finding (reported hunks view.round (finding, decision))

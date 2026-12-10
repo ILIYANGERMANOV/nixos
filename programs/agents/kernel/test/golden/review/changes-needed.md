@@ -84,7 +84,11 @@ This PR adds rate limiting to the API. One problem: the limit resets when the se
 
 <details><summary>How this review ran</summary>
 
-Round 2 · Fuel Max · 14 reviewers
+Round 2 · Fuel Max · 12m 34s
+
+4 reviewers: 2 on claude-opus-4-5 · 1 on claude-sonnet-4-5 · 1 on the default model
+
+Reviewer tokens: 182400 in · 9310 out
 
 </details>
 

@@ -46,7 +46,11 @@ This PR adds rate limiting to the API.
 
 <details><summary>How this review ran</summary>
 
-Round 3 · Fuel Max · 6 reviewers
+Round 3 · Fuel Max · 12m 34s
+
+4 reviewers: 2 on claude-opus-4-5 · 1 on claude-sonnet-4-5 · 1 on the default model
+
+Reviewer tokens: 182400 in · 9310 out
 
 </details>
 
