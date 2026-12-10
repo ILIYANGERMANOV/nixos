@@ -322,6 +322,7 @@ import State.Protocol.Relay qualified as Relay
 import State.Requirement (Requirements)
 import State.Requirement qualified as Requirement
 import State.Review.Finding (ConcernId, concernIdText)
+import State.Review.Finding qualified as Finding
 import State.Review.Gather qualified as Gather
 import State.Review.Handback (exampleBlock, findingBlocks, renderBlock)
 import State.Review.Log qualified as ReviewLog
@@ -470,7 +471,7 @@ import State.Step.Fuel (Outcome (LevelSet))
 import State.Step.ReviewRun qualified as ReviewRun
 import State.Table (Steps, familyOf, parseRoles, parseSteps)
 import System.Exit (ExitCode (..), exitWith)
-import System.FilePath (equalFilePath, takeDirectory)
+import System.FilePath (equalFilePath, takeDirectory, (</>))
 import System.IO (hSetEncoding, mkTextEncoding, stderr, stdout)
 import System.IO qualified as IO
 import System.IO.Error (isDoesNotExistError)
@@ -1756,8 +1757,8 @@ runAnswer steps call found want = case want of
                         (Nothing, Nothing, Left refusal) -> spanAlone refusal
                         (Nothing, Nothing, Right (written, after)) ->
                             let opened = take (length opening) written
-                                (new, action, out) = adviceOf steps facts told Nothing tool stamp after
-                                warning = case (action, spawned) of
+                                (new, advice, out) = adviceOf steps facts told Nothing tool stamp after
+                                warning = case (advice.action, spawned) of
                                     (Advice.Spawn advised _, Just role) -> offAdvice steps after.state.at advised role
                                     _ -> Nothing
                                 -- A recorded spawn tells its child's budget instead: parallel spawns would each repeat the advice.
@@ -2150,9 +2151,13 @@ execute steps = \case
                                 Left refusal -> (eventsOnly [], Left (explainIn run.g run.state refusal))
                                 Right (written, after) -> case format of
                                     NextLines ->
-                                        let (new, _, out) = adviceOf steps facts told top tool stamp after
+                                        let (new, advice, out) = adviceOf steps facts told top tool stamp after
                                          in ( eventsOnly (map (.envelope) written <> new)
-                                            , Right (printed (recordedLines written) <> out)
+                                            , Right
+                                                ( printed (recordedLines written)
+                                                    <> out
+                                                    <> printed (gatheredText advice.gathered)
+                                                )
                                             )
                                     ReadyList ->
                                         let (new, ready) = readyOf steps facts stamp after
@@ -2227,6 +2232,7 @@ execute steps = \case
                     -- And the file the command names, and the run's files.
                     file <- traverse readAt (fileOf command)
                     unknown <- Monad.filterM unstored (evidenceOf command)
+                    absent <- portsAbsent command
                     again <- rereadable
                     handingBack
                         steps
@@ -2246,6 +2252,7 @@ execute steps = \case
                                                 file
                                                 atHead
                                                 unknown
+                                                absent
                                                 reviewing
                                                 judged
                                                 asked.g
@@ -2443,6 +2450,21 @@ wholeLog run =
         Left unread -> Left (unreadRefusal run unread)
         Right Log.Logged {events = []} -> Left (noSuchRun run)
         Right Log.Logged {events = first : rest} -> Right (first :| rest)
+
+{- | The paths a shard the command plans ports from that are not in the
+checkout, read before the lock: each, with no checkout here.
+-}
+portsAbsent ::
+    (Git :> es, RoFileSystem :> es) => RunCommand -> Eff es [Finding.Path]
+portsAbsent command = case [port | Record (Plain (ShardPlanned shard)) <- [command], port <- shard.ports] of
+    [] -> pure []
+    ports ->
+        Git.toplevel >>= \case
+            Left _ -> pure ports
+            Right top ->
+                Monad.filterM
+                    (fmap not . FileSystem.exists . (top </>) . Text.unpack . Finding.pathText)
+                    ports
 
 -- | The lines a gap's evidence names: each must be stored, in any run.
 evidenceOf :: RunCommand -> [EventRef]
@@ -3668,15 +3690,21 @@ raisedFrom review cid input = case findingBlocks diffPaths input of
     diffPaths = Set.fromList (map (.path) (ReviewLog.diffFiles review))
 
 {- | Why a @review_plan.done@ planting these reviewers is refused: its plan
-of shards breaks a law ('ReviewLog.planHolds'), or its plants leave more
-live reviewers than the cap at the run's Fuel.
+of shards breaks a law ('ReviewLog.planHolds'), a review with no parent
+has no live requirement to judge, or its plants leave more live reviewers
+than the cap at the run's Fuel.
 -}
-planRefusal :: RunState -> [Event] -> Maybe CommandRefusal
-planRefusal state planted = case ReviewLog.planHolds state.review of
+planRefusal ::
+    RequirementsAt a -> RunState -> Fold.Plants -> Maybe CommandRefusal
+planRefusal reviewing state plants = case ReviewLog.planHolds state.review of
     Left broken -> Just (FoldRefused (Fold.ReviewRefused broken))
-    Right () ->
-        ReviewersPastCap
-            <$> Reviewer.pastCap (Fold.fuelOf state) planted state.reviewers
+    Right ()
+        | OwnLog <- reviewing
+        , null (Requirement.live state.requirements) ->
+            Just NoRequirement
+        | otherwise ->
+            (`ReviewersPastCap` plants.shardsFit)
+                <$> Reviewer.pastCap (Fold.fuelOf state) plants.events state.reviewers
 
 -- | A slice's move as @state slice@ spells it, its version after a spawn.
 sliceMoveText :: SliceMove -> Text
@@ -3697,6 +3725,8 @@ planOf ::
     -- | A triage's false positives, each beside its file at the reviewed head.
     [ReviewLog.LineAtHead] ->
     [EventRef] ->
+    -- | The paths a shard the command plans ports from that the checkout lacks ('portsAbsent').
+    [Finding.Path] ->
     -- | Where the run keeps the requirements its review is checked against.
     RequirementsAt Requirements ->
     -- | For a pick, the latest child review run's judgement.
@@ -3710,7 +3740,7 @@ planOf ::
     QId ->
     RunCommand ->
     Either Unplanned Plan
-planOf steps worktreeHead file atHead unstoredEvidence reviewing judged g state kept mode next = \case
+planOf steps worktreeHead file atHead unstoredEvidence absent reviewing judged g state kept mode next = \case
     -- A strict run moves by its hooks and edges alone: no hatch, whatever the hook logged before.
     command
         | Just hatch <- strictHatch state.start (OnRun command) ->
@@ -3734,13 +3764,18 @@ planOf steps worktreeHead file atHead unstoredEvidence reviewing judged g state 
     Record (Plain (ShardPlanned _))
         | not (atStepOf reviewPlanDone state.at) -> Left (Refusing ShardOutsidePlan)
     Record (Plain (ShardPlanned shard))
-        | Left refusal <- ReviewLog.plannable shard state.review ->
+        | Left refusal <- ReviewLog.plannable (`notElem` absent) shard state.review ->
             Left (Refusing (FoldRefused (Fold.ReviewRefused refusal)))
     Record (Plain (ShardDropped _))
         | not (atStepOf reviewPlanDone state.at) -> Left (Refusing ShardOutsidePlan)
     Record (Plain (ShardDropped shard))
         | Map.notMember shard state.review.plan ->
             Right (heldAlready ("shard " <> shardIdText shard <> " dropped"))
+    Record (Plain (FileDeferred _ _))
+        | not (atStepOf reviewPlanDone state.at) -> Left (Refusing ShardOutsidePlan)
+    Record (Plain (FileDeferred path _))
+        | Left refusal <- ReviewLog.deferrable path state.review ->
+            Left (Refusing (FoldRefused (Fold.ReviewRefused refusal)))
     -- The same merge again: its goal holds, so nothing is logged and voiding the merge undoes it.
     Record (MovesTask task moved)
         | Fold.holdsAlready state task moved ->
@@ -3816,9 +3851,9 @@ planOf steps worktreeHead file atHead unstoredEvidence reviewing judged g state 
             (Right (), []) -> Right ()
             (Left _, _) -> Right ()
         let plants = Fold.plantedBy g state n event
-            planted = fromMaybe [] plants
+            planted = maybe [] (.events) plants
         -- The plan's laws and cap are the command's: the fold takes any plan, so every log replays.
-        maybe (Right ()) (Left . Refusing) (planRefusal state =<< plants)
+        maybe (Right ()) (Left . Refusing) (planRefusal reviewing state =<< plants)
         {- The file registered first, then the reviewers the outcome plants,
         then the outcome that names the file: the reviewers' await it leads
         to finds them, or it would pass at once. Only @review_plan.done@
@@ -4475,8 +4510,8 @@ adviceOf ::
     Maybe SpawnerTool ->
     Stamp ->
     Loaded ->
-    ([Envelope], Action, Output)
-adviceOf steps facts told top tool stamp run = (map (.envelope) new, advice.action, out)
+    ([Envelope], Advice, Output)
+adviceOf steps facts told top tool stamp run = (map (.envelope) new, advice, out)
   where
     (new, settled, unsynced, advice) = settledAdvice steps facts stamp run
     out =
@@ -4539,6 +4574,15 @@ readyOf steps facts stamp run =
             ("the ready list's " <> roleText role)
             ("the kernel lists a spawn it cannot brief: " <> tshow refusal)
             (pure "state next")
+
+{- | The sources the advice carries ('Advice.gathered'), after a blank line:
+@state next@ prints them last, below its prompt. A hook never does: a
+harness caps what a hook prints.
+-}
+gatheredText :: [Text] -> Text
+gatheredText = \case
+    [] -> ""
+    lines' -> Text.unlines ("" : lines')
 
 {- | The stall report of a live run as it was loaded, before this command
 wrote: one line per run, open span or running child run quiet past
@@ -6131,25 +6175,33 @@ worktreeHere =
         )
         <$> Git.toplevel
 
-{- | The PR the worktree's run reads, by its start ('prRef'): a round or a
-review of a PR reads it by URL. No run, or a log that does not replay, reads
-the branch's PR, as before rounds.
--}
+-- | The PR the worktree's run reads ('prRefHere').
 runPrRef :: (Shell es) => Eff es PrRef
-runPrRef =
-    onRun
-        (\_ run -> ([], Right (prRef run.state.start.flow (Fold.shape run.state))))
+runPrRef = prRefHere <$> runFlowHere
+
+{- | The PR a run reads, by its start ('prRef'): a round or a review of a PR
+reads it by URL. No run, or a log that does not replay, reads the branch's
+PR, as before rounds.
+-}
+prRefHere :: Maybe (RunFlow, Shape) -> PrRef
+prRefHere = maybe BranchPr (uncurry prRef)
+
+-- | The worktree's run's flow and shape: 'Nothing' with no run, or a log that does not replay.
+runFlowHere :: (Shell es) => Eff es (Maybe (RunFlow, Shape))
+runFlowHere =
+    onRun (\_ run -> ([], Right (run.state.start.flow, Fold.shape run.state)))
         <&> \case
-            Ran (Right ref) -> ref
-            Ran (Left _) -> BranchPr
-            NoRun -> BranchPr
+            Ran (Right here) -> Just here
+            Ran (Left _) -> Nothing
+            NoRun -> Nothing
 
 {- | The run's PR on GitHub and the lines it changes, each 'Nothing' when
 it cannot be read, with a line saying why, and its running children's logs.
 -}
 readFacts :: (Shell es) => Eff es (Facts, [Text])
 readFacts = do
-    reply <- Gh.prView =<< runPrRef
+    here <- runFlowHere
+    reply <- Gh.prView (prRefHere here)
     (ended, lastLogged) <- partitionEithers <$> childLogs
     launcher <- relayLauncher
     let facts changed pr = Facts changed pr ended lastLogged launcher
@@ -6157,9 +6209,23 @@ readFacts = do
         Left why -> pure (facts Nothing Nothing, ["PR sync skipped - " <> why])
         Right Nothing -> pure (facts Nothing Nothing, [])
         Right (Just pr) ->
-            Git.numstat pr.draft.base >>= \case
+            Git.numstat (changedSince (fst <$> here) pr) >>= \case
                 Right out -> pure (facts (Just (changedLinesOf out)) (Just pr), [])
                 Left why -> pure (facts Nothing (Just pr), ["changed lines unknown - " <> why])
+
+{- | What a run's changed lines count from. A review of a PR counts from
+the PR's base commit, as GitHub's PR diff does: its base branch may be
+gone, as a stacked PR's is once the PR under it merges. Any other run
+counts from its base branch on origin.
+-}
+changedSince :: Maybe RunFlow -> PullRequest -> Git.Since
+changedSince flow pr = case flow of
+    Just (Reviews (ReviewsPr _)) -> Git.BaseCommit pr.baseOid
+    Just (Reviews (ReviewsFrom _)) -> onOrigin
+    Just (Leads _) -> onOrigin
+    Nothing -> onOrigin
+  where
+    onOrigin = Git.OriginBranch pr.draft.base
 
 {- | The write @state next@ logs at a review's @gather@, read before the
 lock, as GitHub may take its whole timeout: none when the run here stands

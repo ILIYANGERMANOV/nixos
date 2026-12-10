@@ -104,6 +104,7 @@ module State.Run.Fold (
     currentFan,
     inScope,
     plantedBy,
+    Plants (..),
     gatheredBy,
     inheritedSources,
     qualifies,
@@ -201,7 +202,7 @@ import State.Requirement qualified as Requirement
 import State.Review.Finding qualified as Finding
 import State.Review.Handback (Concern)
 import State.Review.Log qualified as Log
-import State.Review.Reviewer (Lane, Reviewer (..), laneOf)
+import State.Review.Reviewer (Lane, LockedReviewer, Reviewer (..), laneOf)
 import State.Review.Seed (
     GroupCount (..),
     Tiered (..),
@@ -913,6 +914,7 @@ runStart = \case
     ReviewGathered _ _ -> Nothing
     ShardPlanned _ -> Nothing
     ShardDropped _ -> Nothing
+    FileDeferred _ _ -> Nothing
     FileReviewed {} -> Nothing
     FindingRaised {} -> Nothing
     FindingTriaged _ _ -> Nothing
@@ -985,6 +987,7 @@ outcomeOf = \case
     ReviewGathered _ _ -> Nothing
     ShardPlanned _ -> Nothing
     ShardDropped _ -> Nothing
+    FileDeferred _ _ -> Nothing
     FileReviewed {} -> Nothing
     FindingRaised {} -> Nothing
     FindingTriaged _ _ -> Nothing
@@ -1313,6 +1316,7 @@ applyArm g state n = \case
     ShardPlanned shard -> going (inReview (Log.planned shard))
     ShardDropped shard ->
         going (inReview (Log.shardDropped (Reviewer.liveSlots state.reviewers) shard))
+    FileDeferred path reason -> going (inReview (Log.deferred path reason))
     FileReviewed reviewer shard path -> going (inReview (Log.reviewed reviewer shard path))
     FindingRaised raise finding -> going (inReview (Log.raisedBy raise finding))
     FindingTriaged fid decision -> going (inReview (Log.triaged fid decision))
@@ -2212,10 +2216,19 @@ carry, and a shard planned since gets no locked reviewer (known gaps).
 Nothing for any other event, or one the fold refuses: a @review_plan.done@'s
 plants are 'Just', none too.
 -}
-plantedBy :: OpenGraph -> RunState -> Natural -> Event -> Maybe [Event]
+plantedBy :: OpenGraph -> RunState -> Natural -> Event -> Maybe Plants
 plantedBy g state n event = case (outcomeOf event, applyEvent g state n event) of
     (Just (scope, outcome), Right _) -> case (effects n scope outcome).reviewing of
-        Just (Partitions tiered groups) -> Just (planting tiered state groups)
+        Just (Partitions tiered groups) ->
+            Just
+                Plants
+                    { events = planting tiered state groups
+                    , shardsFit =
+                        Reviewer.shardsFit
+                            (fuelOf state)
+                            (toList (seedAt tiered state groups))
+                            groups
+                    }
         Just StillPartitions -> Nothing
         Nothing -> Nothing
     (Just _, Left _) -> Nothing
@@ -2455,6 +2468,13 @@ notesDone = \case
     DeriskInterviewAsked -> Nothing
     DiscussAsked -> Nothing
 
+{- | A @review_plan.done@'s plants, and the most shards a fresh plan of its
+lanes and groups may have within the cap ('Reviewer.shardsFit'), which a
+refusal past the cap tells.
+-}
+data Plants = Plants {events :: [Event], shardsFit :: Natural}
+    deriving stock (Eq, Show)
+
 {- | The events that plant the reviewers of these groups at this tier on the
 review's shards, as 'plantedBy' says.
 -}
@@ -2463,19 +2483,22 @@ planting tiered state groups =
     Reviewer.planting (Log.shardOrder state.review) seeded groups state.reviewers
   where
     seeded
-        | firstGrouping =
-            toList
-                ( lockedReviewers
-                    (fuelOf state)
-                    tiered.tier
-                    tiered.facts
-                    (GroupCount (genericLength groups))
-                )
+        | firstGrouping = toList (seedAt tiered state groups)
         | otherwise = []
     -- No reviewer planted before, live or dropped.
     firstGrouping =
         null (Work.nodesOf Reviewer.kind state.reviewers)
             && Set.null state.reviewers.dropped
+
+-- | The locked reviewers the seed rule picks at this tier for these groups.
+seedAt ::
+    Tiered -> RunState -> [NonEmpty RequirementId] -> NonEmpty LockedReviewer
+seedAt tiered state groups =
+    lockedReviewers
+        (fuelOf state)
+        tiered.tier
+        tiered.facts
+        (GroupCount (genericLength groups))
 
 -- | The draft PR a draft names.
 built :: Outcome (s :: BuildStep) l -> Maybe DraftPr
@@ -2639,6 +2662,7 @@ reviewerRefused state = \case
     ReviewGathered _ _ -> Right ()
     ShardPlanned _ -> Right ()
     ShardDropped _ -> Right ()
+    FileDeferred _ _ -> Right ()
     FileReviewed {} -> Right ()
     FindingRaised _ _ -> Right ()
     FindingTriaged _ _ -> Right ()

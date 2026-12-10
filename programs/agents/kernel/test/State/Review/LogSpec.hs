@@ -7,7 +7,7 @@ import Data.List (nubBy)
 import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust, mapMaybe)
+import Data.Maybe (isJust, isNothing, mapMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -56,10 +56,11 @@ import State.Review.Log (
     Logged (..),
     Raise (..),
     RaisedIn (..),
+    ReadOf (..),
     Refusal (..),
     Remaining (..),
     ReviewLog (..),
-    Shard (Shard),
+    Shard (Shard, ports),
     ShardRef (..),
     SlotStanding (..),
     Source (..),
@@ -72,6 +73,8 @@ import State.Review.Log (
     covers,
     currentRound,
     decided,
+    deferrable,
+    deferred,
     empty,
     freshFindingIds,
     gatherComplete,
@@ -94,21 +97,43 @@ import State.Review.Log (
     shardOrder,
     shardPath,
     shortfalls,
+    skip,
+    toCover,
+    toPlan,
     triaged,
     unassigned,
     uncovered,
  )
 import State.Review.Render (Hunk (..), ReviewView (..))
-import State.Review.Reviewer (Lane (..), ReviewerId (..))
+import State.Review.Reviewer (
+    Depth (..),
+    Lane (..),
+    LockedReviewer (..),
+    ReviewerId (..),
+ )
+import State.Review.Reviewer qualified as Locked
 import State.Review.Seed (
     DiffFacts (..),
+    Reach (..),
     Tier (..),
     Tiered (..),
     Triviality (..),
+    shardsPerReviewer,
  )
-import State.Review.Slot (Slot (..))
-import State.Run.EventGen (Split (..), genSplitRef, shardId, splitPlan, titled)
-import State.Step.Artifact (Judgement (..))
+import State.Review.Skip (Filter (..), Skip (..))
+import State.Review.Slot (Slot (..), placedSlot)
+import State.Run.Event (Event (ReviewerPlanted))
+import State.Run.EventGen (
+    Split (..),
+    genNonBlank,
+    genSplitRef,
+    shardId,
+    splitPlan,
+    titled,
+ )
+import State.Run.Work qualified as Work
+import State.Run.Work.Reviewer qualified as Reviewer
+import State.Step.Artifact (Judgement (..), NonBlank)
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
 
@@ -185,16 +210,20 @@ spec = describe "State.Review.Log" $ do
         let onApi = Slot (LaneId TestsLane) (Planned (shardId "api"))
             apiPlan = plannedAll [planShard "api" ["src"] []]
         it
-            "leaves each file its shard assigns, none generated nor deleted, less those an attempt read"
+            "leaves each file its shard assigns, none filtered, deferred nor deleted, less those an attempt read"
             $ let log' =
                     apiPlan
                         `withIndex` [ changed "src/Api.hs"
                                     , changed "src/Db.hs"
                                     , changed "docs/Guide.md"
-                                    , DiffFile (path "src/Gen.hs") Modified True []
-                                    , DiffFile (path "src/Old.hs") Deleted False []
+                                    , changed "src/Fixture.hs"
+                                    , DiffFile (path "src/Gen.hs") Modified (Just Generated) []
+                                    , DiffFile (path "src/Old.hs") Deleted Nothing []
                                     ]
-               in remaining onApi <$> reviewed onApi.reviewer onApi.shard (path "src/Api.hs") log'
+               in remaining onApi
+                    <$> ( deferred (path "src/Fixture.hs") (titled "test data") log'
+                            >>= reviewed onApi.reviewer onApi.shard (path "src/Api.hs")
+                        )
                     `shouldBe` Right (Remaining (Set.fromList [path "src/Db.hs"]))
 
         it
@@ -218,7 +247,7 @@ spec = describe "State.Review.Log" $ do
                             ( \name ->
                                 DiffFile (path ("src/" <> name))
                                     <$> Gen.element [Added, Modified, Deleted]
-                                    <*> Gen.bool
+                                    <*> genFiltered
                                     <*> pure []
                             )
                             (Set.toList names)
@@ -240,6 +269,32 @@ spec = describe "State.Review.Log" $ do
                     (or (zipWith (/=) (map left logs) (drop 1 (map left logs))))
                 assert (and (zipWith Set.isSubsetOf (drop 1 (map left logs)) (map left logs)))
                 assert (all (\log' -> Set.disjoint (left log') (read' log')) logs)
+
+        it
+            "law: each lane's slots, as planting plants them, leave every file to plan to exactly one slot"
+            . hedgehog
+            $ do
+                count <- forAll (Gen.int (Range.linear 0 7))
+                lane <- forAll Gen.enumBounded
+                let ids = ["s" <> Text.pack (show n) | n <- [1 .. count]]
+                    fileOf id' = "src/" <> id' <> ".hs"
+                    log' =
+                        plannedAll
+                            ( [planShard id' [fileOf id'] [] | id' <- ids]
+                                <> [planShard "seams" [fileOf "seams"] []]
+                            )
+                            `withIndex` map (changed . fileOf) ("seams" : ids)
+                    slots =
+                        [ placedSlot placed
+                        | ReviewerPlanted placed <-
+                            Reviewer.planting (shardOrder log') [lockedOf lane] [] Work.empty
+                        ]
+                    lefts = [files | slot <- slots, Remaining files <- [remaining slot log']]
+                cover 10 "a paired lane" (shardsPerReviewer lane == Paired)
+                cover 10 "an odd count of named shards" (odd count)
+                length lefts === length slots
+                sum (map Set.size lefts) === length (toPlan log')
+                Set.unions lefts === Set.fromList (toPlan log')
 
     describe "the ids a reviewer's findings take" $ do
         it
@@ -507,6 +562,94 @@ spec = describe "State.Review.Log" $ do
             (Map.keysSet . (.found) <$> logged)
                 === Right (Set.fromList (map (.id) earlier <> map ((.id) . snd) ours))
 
+    describe "a deferral" $ do
+        let index =
+                [ changed "src/Api.hs"
+                , changed "src/Db.hs"
+                , DiffFile (path "gen/Api.hs") Modified (Just Generated) []
+                , DiffFile (path "src/Old.hs") Deleted Nothing []
+                ]
+            log' = empty `withIndex` index
+        it "is taken for a file or directory covering a file a reviewer would read" $
+            map (`deferrable` log') [path "src/Api.hs", path "src"]
+                `shouldBe` [Right (), Right ()]
+
+        it
+            "is refused for a path covering only filtered, deleted or no files of the diff"
+            $ map
+                (`deferrable` log')
+                [path "gen", path "src/Old.hs", path "docs", path "sr"]
+                `shouldBe` map
+                    (Left . NothingToDefer . path)
+                    ["gen", "src/Old.hs", "docs", "sr"]
+
+        it "is logged once: the same again is a no-op, another reason refused" $
+            let once = deferred (path "src") (titled "a reason") log'
+             in ( (once >>= deferred (path "src") (titled "a reason")) == once
+                , once >>= deferred (path "src") (titled "another reason")
+                )
+                    `shouldBe` (True, Left (DeferredTwice (path "src")))
+
+        it
+            "skips each file under a deferred directory, for the longest deferred path over it"
+            $ let files =
+                    [ DiffFile (path p) Modified Nothing [Hunk 1 1]
+                    | p <- ["src/Api.hs", "src/db/Pool.hs", "docs/a.md"]
+                    ]
+                  later =
+                    either (error . show) id $
+                        deferred (path "src/db") (titled "the pool") (empty `withIndex` files)
+                            >>= deferred (path "src") (titled "the sources")
+               in map (skip later.deferred) files
+                    `shouldBe` [ Just (Deferred (titled "the sources"))
+                               , Just (Deferred (titled "the pool"))
+                               , Nothing
+                               ]
+
+        it "leaves the plan but stays in the coverage count" $
+            let later =
+                    either (error . show) id (deferred (path "src/Db.hs") (titled "a fixture") log')
+             in ((toPlan log', toCover log'), (toPlan later, toCover later))
+                    `shouldBe` ( ([path "src/Api.hs", path "src/Db.hs"], [path "src/Api.hs", path "src/Db.hs"])
+                               , ([path "src/Api.hs"], [path "src/Api.hs", path "src/Db.hs"])
+                               )
+
+        it
+            "law: a file's skip is the same in any order of the deferrals, a filter's first, else its own path's reason"
+            . hedgehog
+            $ do
+                files <- forAll genSkipFiles
+                deferrals <- forAll (genDeferrals files)
+                orders <- forAll (traverse (const (Gen.shuffle deferrals)) [1 .. 3 :: Int])
+                let skips order =
+                        (\l -> map (skip l.deferred) files)
+                            <$> foldM (\l (p, why) -> deferred p why l) (empty `withIndex` files) order
+                cover 10 "a filtered file deferred too" $
+                    or
+                        [isJust file.filtered && any ((== file.path) . fst) deferrals | file <- files]
+                cover 10 "a file under a deferred directory" $
+                    or
+                        [ any (\(p, _) -> p /= file.path && covers p file.path) deferrals | file <- files
+                        ]
+                for_ orders $ \order -> skips order === skips deferrals
+                for_ (skips deferrals) $ \skipped ->
+                    for_ (zip files skipped) $ \(file, got) -> case (file.filtered, lookup file.path deferrals) of
+                        (Just kind, _) -> got === Just (Filtered kind)
+                        (Nothing, Just why) -> got === Just (Deferred why)
+                        (Nothing, Nothing) ->
+                            isJust got === any (\(p, _) -> covers p file.path) deferrals
+
+        it "law: deferring never changes the coverage, so it never raises it" . hedgehog $ do
+            files <- forAll genSkipFiles
+            deferrals <- forAll (genDeferrals files)
+            reads' <- forAll (Gen.subsequence (map (.path) files))
+            let read' l = foldM (flip (reviewed (LaneId BlockersLane) WholeDiff)) l reads'
+                before = read' (empty `withIndex` files)
+                after' = before >>= \l -> foldM (\acc (p, why) -> deferred p why acc) l deferrals
+                coverage l = (.filesRead) <$> (view =<< l)
+            cover 10 "a deferral" (not (null deferrals))
+            coverage after' === coverage before
+
     describe "a plan's shards" $ do
         it "plans a shard only after shards planned already" $
             planned (planShard "api" ["src/Api.hs"] ["ui"]) empty
@@ -548,15 +691,16 @@ spec = describe "State.Review.Log" $ do
                         [ file.path
                         | area <- areas
                         , file <- area.files
-                        , not file.generated
+                        , isNothing file.filtered
                         , not (isAssigned area.assignment file.path)
                         ]
                     shards = shardsOf overlap entries
+                    log' = plannedAll shards `withIndex` files
                 cover 10 "a file left out" (not (null left))
                 cover 10 "every file in a shard" (null left)
                 cover 5 "a left area's name extends an assigned one" (prefixTrap areas)
-                unassigned files shards === left
-                planHolds (plannedAll shards `withIndex` files)
+                unassigned (toPlan log') shards === left
+                planHolds log'
                     === maybe (Right ()) (Left . Unassigned) (nonEmpty left)
 
         it "refuses an assigned path that covers no file of the diff" $
@@ -566,11 +710,30 @@ spec = describe "State.Review.Log" $ do
                 )
                 `shouldBe` Left (Unmatched (path "src/Gone.hs" :| []))
 
-        it "holds with no shard, or with no diff index to cover" $
-            ( planHolds (empty `withIndex` [changed "src/Api.hs"])
-            , planHolds (plannedAll [planShard "api" ["src/Gone.hs"] []])
-            )
+        it
+            "holds with no shard over a diff one reviewer reads whole, or with no diff index to cover"
+            $ ( planHolds (empty `withIndex` [changed "src/Api.hs"])
+              , planHolds (plannedAll [planShard "api" ["src/Gone.hs"] []])
+              )
                 `shouldBe` (Right (), Right ())
+
+        it
+            "refuses no shard over more files to plan than one reviewer reads, naming them"
+            $ let index =
+                    [ changed ("src/F" <> Text.pack (show n) <> ".hs") | n <- [1 .. maxShardFiles + 1]
+                    ]
+                  filtered' = case index of
+                    file : rest -> file {filtered = Just Vendored} : rest
+                    [] -> []
+               in ( planHolds (empty `withIndex` index)
+                  , planHolds (empty `withIndex` filtered')
+                  , planHolds
+                        =<< deferred (path "src/F1.hs") (titled "a fixture") (empty `withIndex` index)
+                  )
+                    `shouldBe` ( Left (ShardTooLarge ReadWhole (NonEmpty.fromList (map (.path) index)))
+                               , Right ()
+                               , Right ()
+                               )
 
         it
             "law Seams: two or more shards hold seams, planned anywhere and with any after an older kernel stored"
@@ -624,29 +787,52 @@ spec = describe "State.Review.Log" $ do
                         { plan = (plannedAll [planShard "api" ["lib"] []]).plan
                         }
             it "refuses seams after named shards: it starts with the first reviewers" $
-                plannable (planShard "seams" ["src/F1.hs"] ["api"]) many'
+                plannable onDisk (planShard "seams" ["src/F1.hs"] ["api"]) many'
                     `shouldBe` Left (SeamsAfter (planShard "seams" ["src/F1.hs"] ["api"]))
 
             it "refuses a shard after seams, which reviews alongside every shard" $
-                plannable (planShard "ui" ["src/F1.hs"] ["api", "seams"]) many'
+                plannable onDisk (planShard "ui" ["src/F1.hs"] ["api", "seams"]) many'
                     `shouldBe` Left (AfterSeams (planShard "ui" ["src/F1.hs"] ["api", "seams"]))
 
             it "refuses a shard covering more files of the diff than its cap, naming them" $
-                plannable (planShard "ui" ["src"] []) many'
+                plannable onDisk (planShard "ui" ["src"] []) many'
                     `shouldBe` Left
                         ( ShardTooLarge
-                            (planShard "ui" ["src"] [])
+                            (ReadShard (planShard "ui" ["src"] []))
                             (NonEmpty.fromList (map (.path) index))
                         )
 
-            it "takes a shard at its cap, a generated file left out of the count" $
-                let generated = case index of
-                        file : rest -> file {generated = True} : rest
+            it
+                "takes a shard at its cap, a filtered, deferred or deleted file left out of the count"
+                $ let marked change' = case index of
+                        file : rest -> change' file : rest
                         [] -> []
-                 in ( plannable (planShard "ui" ["src"] []) (empty `withIndex` generated)
-                    , plannable (planShard "ui" ["src"] []) empty
-                    )
-                        `shouldBe` (Right (), Right ())
+                      ui = plannable onDisk (planShard "ui" ["src"] [])
+                   in ( ui (empty `withIndex` marked (\file -> file {filtered = Just Generated}))
+                      , ui (empty `withIndex` marked (\file -> file {change = Deleted}))
+                      , ui
+                            =<< deferred (path "src/F1.hs") (titled "a fixture") (empty `withIndex` index)
+                      , ui empty
+                      )
+                        `shouldBe` (Right (), Right (), Right (), Right ())
+
+            it
+                "refuses a shard porting from a path neither on disk nor deleted, naming it, and takes the others"
+                $ let porting from = (planShard "ui" ["src/F1.hs"] []) {ports = map path from}
+                      gone =
+                        empty
+                            `withIndex` [changed "src/F1.hs", (changed "old/Gone.hs") {change = Deleted}]
+                      onDisk' = (`elem` [path "lib/Kept.hs"])
+                   in ( plannable onDisk' (porting ["lib/Kept.hs", "old/Gone.hs", "old"]) gone
+                      , plannable onDisk' (porting ["lib/Kept.hs", "lib/Lost.hs"]) gone
+                      )
+                        `shouldBe` ( Right ()
+                                   , Left
+                                        ( PortsMissing
+                                            (porting ["lib/Kept.hs", "lib/Lost.hs"])
+                                            (path "lib/Lost.hs" :| [])
+                                        )
+                                   )
 
         it
             "law: a path normalises a trailing slash and refuses an empty, . or .. segment"
@@ -726,7 +912,7 @@ spec = describe "State.Review.Log" $ do
                                 , (GroupId 1, Set.singleton limiter)
                                 ]
                         , uncovered = Map.empty
-                        , skipped = [lockfile]
+                        , skipped = [(lockfile, Filtered Generated)]
                         , filesRead = Coverage {read = 1, total = 1}
                         , shortfalls = []
                         }
@@ -887,8 +1073,8 @@ spec = describe "State.Review.Log" $ do
                                     , lastPosted = Nothing
                                     , files =
                                         limiterDiff.files
-                                            <> [ DiffFile (path "src/Old.hs") Deleted False []
-                                               , DiffFile (path "src/Pool.hs") Added False [Hunk 1 9]
+                                            <> [ DiffFile (path "src/Old.hs") Deleted Nothing []
+                                               , DiffFile (path "src/Pool.hs") Added Nothing [Hunk 1 9]
                                                ]
                                     }
                             )
@@ -1047,6 +1233,20 @@ genNewDecision =
 distinct :: [Finding FindingId] -> [Finding FindingId]
 distinct = nubBy (\a b -> a.id == b.id)
 
+-- | The locked reviewer of a lane, a standard one for blockers.
+lockedOf :: Lane -> LockedReviewer
+lockedOf = \case
+    BlockersLane -> Blockers Standard
+    RegressionsLane -> Regressions
+    HouseRulesLane -> HouseRules
+    DataModelLane -> DataModel
+    ScreamLane -> Scream
+    TestsLane -> Locked.Tests
+
+-- | A checkout holding every path a shard ports from.
+onDisk :: Path -> Bool
+onDisk = const True
+
 -- | A shard planned under this id, assigning these paths, after these shards.
 planShard :: Text -> [Text] -> [Text] -> Shard
 planShard id' assigned = shardOver id' (path <$> NonEmpty.fromList assigned)
@@ -1058,6 +1258,7 @@ shardOver id' assigned after =
         (titled "a part of the diff")
         (titled "its files change together")
         assigned
+        []
         []
         (map shardId after)
 
@@ -1077,7 +1278,7 @@ withIndex log' files =
         )
 
 changed :: Text -> DiffFile
-changed file = DiffFile (path file) Modified False []
+changed file = DiffFile (path file) Modified Nothing []
 
 {- | A directory of the diff and what the plan assigns of it: the directory,
 some of its files, or nothing.
@@ -1089,7 +1290,7 @@ data Assignment = WholeDir | SomeFiles [Path] | Left'
     deriving stock (Show)
 
 {- | One to four areas under distinct names, some a prefix of another
-(@src@, @src2@), each of one to three files, some generated: the first area
+(@src@, @src2@), each of one to three files, some filtered: the first area
 is always assigned whole, so every plan has a shard.
 -}
 genAreas :: Gen [Area]
@@ -1103,7 +1304,7 @@ genAreas = do
             traverse
                 ( \n ->
                     DiffFile (path (name <> "/f" <> Text.pack (show n) <> ".hs")) Modified
-                        <$> Gen.bool
+                        <$> genFiltered
                         <*> pure []
                 )
                 [1 .. count]
@@ -1187,11 +1388,21 @@ limiterDiff =
             [ DiffFile
                 { path = limiter
                 , change = Modified
-                , generated = False
+                , filtered = Nothing
                 , hunks = [Hunk 30 20]
                 }
-            , DiffFile {path = api, change = Added, generated = True, hunks = [Hunk 1 40]}
-            , DiffFile {path = lockfile, change = Modified, generated = True, hunks = []}
+            , DiffFile
+                { path = api
+                , change = Added
+                , filtered = Just Generated
+                , hunks = [Hunk 1 40]
+                }
+            , DiffFile
+                { path = lockfile
+                , change = Modified
+                , filtered = Just Generated
+                , hunks = []
+                }
             ]
         }
 
@@ -1199,3 +1410,29 @@ limiter, api, lockfile :: Path
 limiter = path "src/Limiter.hs"
 api = path "src/Api.hs"
 lockfile = path "package-lock.json"
+
+{- | Files under two directories, some filtered, some deleted, by distinct
+paths.
+-}
+genSkipFiles :: Gen [DiffFile]
+genSkipFiles = do
+    names <-
+        Gen.set (Range.linear 1 8) ((,) <$> Gen.element ["src", "lib"] <*> genSegment)
+    traverse
+        ( \(dir, name) ->
+            DiffFile (path (dir <> "/" <> name))
+                <$> Gen.element [Added, Modified, Deleted]
+                <*> genFiltered
+                <*> pure []
+        )
+        (Set.toList names)
+
+-- | Deferrals of some of these files and of their directories, each path once.
+genDeferrals :: [DiffFile] -> Gen [(Path, NonBlank)]
+genDeferrals files = do
+    paths <- Gen.subsequence (map (.path) files <> [path "src", path "lib"])
+    traverse (\p -> (,) p <$> genNonBlank) paths
+
+-- | A file's filter: none as often as one, as a reviewer reads half the diff.
+genFiltered :: Gen (Maybe Filter)
+genFiltered = Gen.choice [pure Nothing, Just <$> Gen.enumBounded]

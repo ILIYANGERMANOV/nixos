@@ -571,6 +571,19 @@ goingOn =
             fixedAfter world code ["shard", "drop", "api"]
         )
     ,
+        ( "nothing_to_defer"
+        , \code world -> do
+            atPlanWithDiff "balanced" world []
+            fixedAfter world code ["shard", "defer", "docs", "--why", "no such files"]
+        )
+    ,
+        ( "deferred_twice"
+        , \code world -> do
+            atPlanWithDiff "balanced" world ["src/Api.hs"]
+            _ <- succeeded =<< state world ["shard", "defer", "src", "--why", "a fixture"]
+            fixedAfter world code ["shard", "defer", "src", "--why", "another reason"]
+        )
+    ,
         ( "unknown_finding"
         , \code world -> do
             judging world

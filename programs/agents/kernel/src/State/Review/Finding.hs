@@ -717,8 +717,9 @@ data Shortfall
       LowCoverage Coverage
     deriving stock (Eq, Ord, Show)
 
-{- | How many of the diff's files to review the reviewers read: neither
-generated nor deleted, which no reviewer reads.
+{- | How many of the diff's files to review the reviewers read: none a
+filter marked nor deleted, which no reviewer reads. A file the lead
+deferred counts.
 -}
 data Coverage = Coverage {read :: Natural, total :: Natural}
     deriving stock (Eq, Ord, Show)

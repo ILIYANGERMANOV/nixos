@@ -24,6 +24,10 @@ module State.Cli.Shell.World (
     startedRun,
     startedIn,
     addRequirements,
+    atPlanAt,
+    atPlanOf,
+    atPlanWithDiff,
+    withChanges,
     putFile,
     putBytes,
     removeFile,
@@ -64,6 +68,7 @@ module State.Cli.Shell.World (
     prOn,
     onGitHub,
     prDiff,
+    prReplyOf,
     prReplyWith,
     prHead,
     editLog,
@@ -205,6 +210,7 @@ import Effectful (Eff, runPureEff)
 import Effectful.Error.Static (runErrorNoCallStack)
 import Effectful.State.Static.Local (runState)
 import Effects.Ctx (CtxDiff (..))
+import Effects.Git (Since (..))
 import Effects.Store.Connection (OpenRefusal)
 import Numeric.Natural (Natural)
 import State.Category.Flow (roleText)
@@ -213,8 +219,11 @@ import State.Cli.Shell qualified as Shell
 import State.Protocol.Advice (PrView (..), PullRequest (..), Readiness (..))
 import State.Protocol.Record (Slot, fillWith)
 import State.Protocol.SlotFill (filler)
+import State.Review.Finding (Path, pathText)
+import State.Review.Fixtures qualified as Fixtures
 import State.Review.Gather (DiffFolder (..), GraphQl, gatherQuery)
 import State.Review.Log qualified as Log
+import State.Review.Render (Hunk (..))
 import State.Review.Slot qualified as Review
 import State.Run.Codec (eventType)
 import State.Run.Event (
@@ -404,10 +413,10 @@ worktreeOf w =
         , head = Just (headOf w.commits)
         , branch = w.branch
         , numstats =
-            [
-                ( Branch "main"
-                , if w.commits == 0 then "" else Text.pack (show w.commits) <> "\t0\tchange.txt\n"
-                )
+            [ ( since
+              , if w.commits == 0 then "" else Text.pack (show w.commits) <> "\t0\tchange.txt\n"
+              )
+            | since <- [OriginBranch (Branch "main"), BaseCommit (headOf 0)]
             ]
         , origin = w.origin
         , history = map headOf [0 .. w.commits - 1]
@@ -530,6 +539,68 @@ addRequirements world = do
     _ <- succeeded =<< state world ["requirement", "add", "--source", "plan", "One"]
     _ <- succeeded =<< state world ["requirement", "add", "--source", "plan", "Two"]
     pure ()
+
+{- | A review run of this target at this Fuel, in the world 'onGitHub'
+gives, ctx giving the same diff of the branch from @main@; @state next@'s
+advice at @review_plan@ ('atPlanOf').
+-}
+atPlanAt :: Text -> IORef World -> [Text] -> IO [Text]
+atPlanAt = atPlanOf id
+
+{- | 'atPlanAt' in the world 'onGitHub' gives, ctx giving the same diff of
+the branch from @main@, then changed by this: @state next@ gathers, then the
+context and risk loops each take a researcher's READY with facts and end by
+their records.
+-}
+atPlanOf :: (World -> World) -> Text -> IORef World -> [Text] -> IO [Text]
+atPlanOf edit fuel world target = do
+    modifyIORef' world (edit . fromMain . onGitHub)
+    _ <- startedIn world (["--flow", "review"] <> target)
+    _ <- succeeded =<< state world ["record", "fuel.set", fuel]
+    _ <- succeeded =<< state world ["next"]
+    _ <- researchedLoops world
+    succeeded =<< state world ["next"]
+  where
+    fromMain w = w {ctxDiffs = ((Branch "main", headOf w.commits), prDiff) : w.ctxDiffs}
+
+-- | A review of 'prUrl' at @review_plan@ at this Fuel with R1 and R2 and a gathered diff of these files, each modified.
+atPlanWithDiff :: Text -> IORef World -> [Text] -> IO ()
+atPlanWithDiff fuel world files = do
+    _ <-
+        atPlanOf
+            (withChanges [(Fixtures.path file, Hunk 1 1) | file <- files])
+            fuel
+            world
+            ["--pr", prUrl]
+    addRequirements world
+
+-- | ctx giving a diff of these files, each modified in this one hunk.
+withChanges :: [(Path, Hunk)] -> World -> World
+withChanges files w =
+    w
+        { ctxDiffs = [(pair, diff {folder = changed files}) | (pair, diff) <- w.ctxDiffs]
+        }
+
+{- | ctx's folder for a diff of these files, each modified in this one hunk:
+per file an index row over two diff lines, its header and its hunk header.
+-}
+changed :: [(Path, Hunk)] -> DiffFolder
+changed files =
+    DiffFolder
+        { index = Text.unlines (zipWith row [1 :: Int, 3 ..] paths)
+        , status = Text.unlines (map ("M\t" <>) paths)
+        , diff = Text.unlines (concatMap fileLines files)
+        , filtered = Map.empty
+        }
+  where
+    paths = map (pathText . fst) files
+    row first path = Text.unwords [path, tshow first, tshow (first + 1)]
+    fileLines (path, hunk) =
+        [ "diff --git a/" <> pathText path <> " b/" <> pathText path
+        , "@@ -1 +" <> tshow hunk.start <> "," <> tshow hunk.count <> " @@"
+        ]
+    tshow :: (Show a) => a -> Text
+    tshow = Text.pack . show
 
 notes :: FilePath
 notes = "/notes"
@@ -881,9 +952,11 @@ prUrl = "https://github.com/o/r/pull/1"
 draftPr :: Readiness -> PrView
 draftPr = prOn "main"
 
--- | What @gh pr view@ prints for the branch's PR into this base.
+-- | What @gh pr view@ prints for the branch's PR into this base, at @main@'s first commit.
 prOn :: Text -> Readiness -> PrView
-prOn base = printedPr . PullRequest (DraftPr (Url prUrl) (Branch base) (Branch "feat"))
+prOn base =
+    printedPr
+        . PullRequest (DraftPr (Url prUrl) (Branch base) (Branch "feat")) (headOf 0)
 
 -- | GitHub holding the PR at 'prUrl', origin both its commits, and ctx their diff, 'prDiff'.
 onGitHub :: World -> World
@@ -900,19 +973,25 @@ onGitHub w =
 
 -- | ctx's folder for a diff of no file, under one rule file, with no earlier commit.
 prDiff :: CtxDiff
-prDiff = CtxDiff (DiffFolder "" "" "" "") "CLAUDE.md\n" ""
+prDiff = CtxDiff (DiffFolder "" "" "" Map.empty) "CLAUDE.md\n" ""
 
--- | GitHub's Gather reply for the PR at 'prUrl': its body and refs, these reviews, no issue or thread.
+-- | GitHub's Gather reply for the PR at 'prUrl': its title, body and refs, these reviews, no issue or thread.
 prReplyWith :: [Value] -> Value
-prReplyWith reviews =
+prReplyWith = prReplyOf "Fixes the parser."
+
+-- | 'prReplyWith', with this body.
+prReplyOf :: Text -> [Value] -> Value
+prReplyOf body reviews =
     object
         [ "data"
             .= object
                 [ "repository"
                     .= object
-                        [ "pullRequest"
+                        [ "nameWithOwner" .= ("o/r" :: Text)
+                        , "pullRequest"
                             .= object
-                                [ "body" .= ("Fixes the parser." :: Text)
+                                [ "title" .= ("Parse the config" :: Text)
+                                , "body" .= body
                                 , "baseRefOid" .= hexBase
                                 , "headRefOid" .= hexHead
                                 , "comments" .= none

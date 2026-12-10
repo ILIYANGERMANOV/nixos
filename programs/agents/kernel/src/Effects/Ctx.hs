@@ -13,6 +13,7 @@ module Effects.Ctx (
 
 import Control.Exception (Exception)
 import Data.ByteString qualified as ByteString
+import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient)
@@ -28,8 +29,10 @@ import Effectful (
 import Effectful.Dispatch.Dynamic (interpret, send)
 import Effectful.Exception (throwIO)
 import State.Review.Gather (DiffFolder (..))
+import State.Review.Skip (filterName)
 import State.Run.Event (Branch (..))
 import State.Step.Artifact (Sha, shaText)
+import System.Directory (doesFileExist)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import System.Process (readProcessWithExitCode)
@@ -84,9 +87,14 @@ readFolder dir =
                 <$> file "index"
                 <*> file "status"
                 <*> file "diff"
-                <*> file "generated"
+                <*> (Map.fromList <$> traverse filtered [minBound .. maxBound])
             )
         <*> file "rules"
         <*> file "similar"
   where
     file name = decodeUtf8Lenient <$> ByteString.readFile (dir </> name)
+    -- An older ctx on PATH writes no file of a newer filter: none marked.
+    filtered kind = do
+        let name = Text.unpack (filterName kind)
+        exists <- doesFileExist (dir </> name)
+        (,) kind <$> if exists then file name else pure ""

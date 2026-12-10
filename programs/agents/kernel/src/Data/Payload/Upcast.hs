@@ -47,6 +47,10 @@ data Upcaster
       the word as the dispute. @fixed@ and @refuted@ stay.
       -}
       TriagedWithCategory
+    | {- | @gathered@ v1 to v2: a diff file's @generated@ flag is its
+      @filtered@ filter, @generated@ when true, none when false.
+      -}
+      FilesFiltered
     deriving stock (Eq, Show)
 
 {- | What this kernel ships: @context_warned@ read as @hard_stop_crossed@,
@@ -55,7 +59,7 @@ retired, as the reviewers' await now goes on by itself and its row carried
 nothing; @focused@, @suspended@ and @target@ retired with the chief flow, the
 only one that wrote them; @tier.done@, @group.done@ and @judge.done@ retired
 with the review run's steps that wrote them, which @review_plan@ and
-@triage@ replace; the picks' and @triaged@'s upcasters.
+@triage@ replace; the picks', @triaged@'s and the gathered diff's upcasters.
 -}
 shipped :: Upcasts
 shipped =
@@ -73,7 +77,8 @@ shipped =
                 ]
         , upcasters =
             Map.fromList
-                [ ("pick.final", [PickVerdictsByText])
+                [ ("gathered", [FilesFiltered])
+                , ("pick.final", [PickVerdictsByText])
                 , ("pick.loop", [PickVerdictsByText])
                 , ("triaged", [TriagedWithCategory])
                 ]
@@ -127,6 +132,9 @@ upcast = \case
                         (KeyMap.insert "reason" (String "disputed") payload)
                 | otherwise -> payload
         _ -> payload
+    FilesFiltered -> \payload -> case KeyMap.lookup "files" payload of
+        Just files -> KeyMap.insert "files" (overArray filtered files) payload
+        Nothing -> payload
   where
     overArray f = \case
         Array verdicts -> Array (fmap (overObject f) verdicts)
@@ -140,3 +148,9 @@ upcast = \case
                 . KeyMap.insert "text" text
                 $ KeyMap.delete "requirement" verdict
         Nothing -> verdict
+    filtered file =
+        ( case KeyMap.lookup "generated" file of
+            Just (Bool True) -> KeyMap.insert "filtered" (String "generated")
+            _ -> id
+        )
+            (KeyMap.delete "generated" file)

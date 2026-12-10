@@ -30,6 +30,13 @@ on:
         description: The reviewers' model. Its provider must match the lead's, as one key serves both.
         type: string
         default: deepseek/deepseek-flash
+      noise:
+        description: >-
+          Globs of files the review skips, one gitattributes pattern per line,
+          on top of the defaults and your .gitattributes; a dir/ means the
+          files under it. A line with a space or a leading ! is refused.
+        type: string
+        default: ""
       extra-nix-config:
         description: Lines added to nix.conf, such as your own binary caches.
         type: string
@@ -237,6 +244,8 @@ jobs:
           KATEGORY_LEAD_MODEL: ${{ inputs.lead-model }}
           KATEGORY_WORKER_MODEL: ${{ inputs.worker-model }}
           FUEL: ${{ inputs.fuel }}
+          # Through env only, never spliced into the script: ctx reads it.
+          REVIEW_NOISE: ${{ inputs.noise }}
           PR_URL: ${{ steps.gate.outputs.url }}
           NOTES: ${{ steps.gate.outputs.notes }}
           TOOL_REPO: ${{ steps.tool.outputs.repo }}

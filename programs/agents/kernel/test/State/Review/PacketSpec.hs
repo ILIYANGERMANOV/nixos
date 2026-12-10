@@ -1,6 +1,6 @@
 module State.Review.PacketSpec (spec) where
 
-import Control.Monad ((>=>))
+import Control.Monad (when, (>=>))
 import Data.Char (isSpace, toUpper)
 import Data.Either (isRight)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -9,6 +9,7 @@ import Data.Maybe (mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Hedgehog (Gen, cover, forAll, (===))
+import Hedgehog qualified
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Golden (golden)
@@ -26,11 +27,14 @@ import State.Review.Log (
     Shard (..),
     ShardRef (..),
     Source (..),
+    SourceKind (..),
     SourceOrigin (..),
  )
 import State.Review.Packet (fenced, packet)
+import State.Review.Packet qualified as Packet
 import State.Review.Render (Hunk (..))
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
+import State.Review.Skip (Filter (..))
 import State.Review.Slot (Slot (..))
 import State.Run.Event (Event (..))
 import State.Run.EventGen (logOf, shardId, started, titled)
@@ -87,6 +91,45 @@ spec = describe "State.Review.Packet" $ do
                 , "Files still to read, the others read already: src/Ui.hs"
                 ]
 
+    it
+        "tells a bug lane its shard's ports with the input-parity ask, and a paired lane or a group none"
+        $ let ported = logged (shardedPorting ["src/Old.hs"])
+              portLines slot = filter ("Ports: " `Text.isPrefixOf`) . Text.lines <$> packet ported slot
+           in map
+                portLines
+                [ blockersOn (Planned api)
+                , houseRulesOn (Planned api)
+                , Slot (GroupId 1) (Planned api)
+                ]
+                `shouldBe` [ Right
+                                [ "Ports: src/Old.hs. Its code moves or rewrites theirs: check it takes every input the old code took, and treats each the same."
+                                ]
+                           , Right []
+                           , Right []
+                           ]
+
+    it
+        "gives a paired lane's slot both its shards, maps only the others, and leaves the files of both to read, waiting on neither"
+        $ let read' =
+                logged
+                    ( sharded
+                        <> [FileReviewed (LaneId HouseRulesLane) (Planned api) (path "src/Ui.hs")]
+                    )
+              headings =
+                filter (\l -> any (`Text.isPrefixOf` l) ["## ", "### ", "- ", "Files still"])
+                    . Text.lines
+           in takeWhile (/= "## Gathered sources") . headings
+                <$> packet read' (houseRulesOn (Planned api))
+                `shouldBe` Right
+                    [ "## Your slot's earlier attempts"
+                    , "Files still to read, the others read already: src/Api.hs"
+                    , "## Your shards: api, ui"
+                    , "### api"
+                    , "### ui"
+                    , "## The other shards"
+                    , "- seams: the seams. Why: the API and the UI meet here. Assigned: src/Api.hs, src/Ui.hs"
+                    ]
+
     it "tells a slot's next attempt why the kernel rejected its last hand-back" $
         earlierOf
             ( packet
@@ -111,9 +154,39 @@ spec = describe "State.Review.Packet" $ do
         cover 30 "the text holds a closing tag" (any isRight pieces)
         closingTags (fenced "pr_body" (foldMap (either id id) pieces)) === 1
 
+    it
+        "fits the sources it frames in the characters given, each fence closed once, and cuts only what does not fit"
+        . hedgehog
+        $ do
+            budget <- forAll (Gen.int (Range.linear 0 1500))
+            texts <-
+                forAll
+                    ( traverse
+                        (const (foldMap (either id id) <$> Gen.list (Range.linear 0 15) genPiece))
+                        kinds
+                    )
+            let gathered = logged [ReviewGathered Gathered (Body kind t) | (kind, t) <- zip kinds texts]
+                (lines', cut) = Packet.framedSources budget (map BodyOf kinds) gathered
+                (whole, _) = Packet.framedSources maxBound (map BodyOf kinds) gathered
+                shown = Text.unlines lines'
+            cover 20 "a source is cut" (not (null cut))
+            cover 20 "every source fits" (null cut)
+            Hedgehog.assert (Text.length shown <= budget)
+            closingTags shown === length (fencedSources shown)
+            null cut === (Text.length (Text.unlines whole) <= budget)
+            when (null cut) (lines' === whole)
+
+-- | The sources the lead reads at review_plan.
+kinds :: [BodyKind]
+kinds = [PrBody, LinkedIssue, RepoRules]
+
 -- | The blockers lane's slot on this shard.
 blockersOn :: ShardRef -> Slot
 blockersOn = Slot (LaneId BlockersLane)
+
+-- | The house-rules lane's slot on this shard: a paired lane's.
+houseRulesOn :: ShardRef -> Slot
+houseRulesOn = Slot (LaneId HouseRulesLane)
 
 -- | A packet's lines before its first blank line after a heading's: its opening section.
 earlierOf :: Either Refusal Text -> Either Refusal [Text]
@@ -136,7 +209,11 @@ logged events = either (error . show) (.review) (replay g (logOf (started :| eve
 finding raised on each of the two.
 -}
 sharded :: [Event]
-sharded =
+sharded = shardedPorting []
+
+-- | 'sharded', its api shard porting from these paths.
+shardedPorting :: [Text] -> [Event]
+shardedPorting from =
     gathers
         <> [ ShardPlanned
                 ( shard
@@ -147,6 +224,8 @@ sharded =
                     ["src/Types.hs"]
                     []
                 )
+                    { ports = map path from
+                    }
            , ShardPlanned
                 ( shard
                     ui
@@ -180,6 +259,7 @@ sharded =
             (titled why)
             (path assigned :| map path more)
             (map path context)
+            []
             after
     shard _ _ _ [] _ _ = error "a test's shard assigns a file"
 
@@ -194,9 +274,9 @@ gathers =
                 , headSha = Nothing
                 , lastPosted = Nothing
                 , files =
-                    [ DiffFile (path "src/Api.hs") Modified False [Hunk 3 5, Hunk 20 1]
-                    , DiffFile (path "src/Ui.hs") (Renamed (path "src/View.hs")) False [Hunk 1 4]
-                    , DiffFile (path "src/Ui/Store.hs") Added True [Hunk 1 40]
+                    [ DiffFile (path "src/Api.hs") Modified Nothing [Hunk 3 5, Hunk 20 1]
+                    , DiffFile (path "src/Ui.hs") (Renamed (path "src/View.hs")) Nothing [Hunk 1 4]
+                    , DiffFile (path "src/Ui/Store.hs") Added (Just Generated) [Hunk 1 40]
                     ]
                 }
         , Body

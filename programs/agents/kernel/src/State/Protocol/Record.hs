@@ -34,6 +34,8 @@ module State.Protocol.Record (
     sliceAddUsage,
     shardAddUsage,
     shardDropUsage,
+    shardDeferUsage,
+    shardDeferCommand,
     concernRaiseCommand,
     concernDropFlag,
     shardDropCommand,
@@ -522,10 +524,17 @@ sliceAddUsage = "state slice add <id> [--after <id>,...] \"<brief>\""
 -- | @state shard add@ as the advice and a fix name it.
 shardAddUsage :: Text
 shardAddUsage =
-    "state shard add <id> --title \"<title>\" --why \"<why>\" --assign <path>... [--context <path>]... [--after <id>,...]"
+    "state shard add <id> --title \"<title>\" --why \"<why>\" --assign <path>... [--context <path>]... [--port <path>]... [--after <id>,...]"
 
 shardDropUsage :: Text
 shardDropUsage = shardDropCommand "<id>"
+
+shardDeferUsage :: Text
+shardDeferUsage = shardDeferCommand "<path>"
+
+-- | @state shard defer@ of a path, already a shell word or a slot, for a reason the agent gives.
+shardDeferCommand :: Text -> Text
+shardDeferCommand path = "state shard defer " <> path <> " --why " <> slot WhySlot
 
 -- | @state shard drop@ of one shard, its id already a shell word or a slot.
 shardDropCommand :: Text -> Text

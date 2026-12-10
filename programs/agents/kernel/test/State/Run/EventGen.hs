@@ -367,6 +367,7 @@ genEvent =
         , ReviewGathered <$> Gen.enumBounded <*> genSource
         , ShardPlanned <$> genShard
         , ShardDropped <$> genShardId
+        , FileDeferred <$> Review.genPath <*> genNonBlank
         , FileReviewed <$> Review.genReviewerId <*> genShardRef <*> Review.genPath
         , FindingRaised
             <$> genRaise
@@ -750,6 +751,7 @@ plannedShard shard =
         (ReviewFixture.path "src/Main.hs" :| [])
         []
         []
+        []
 
 shardId :: Text -> ShardId
 shardId = either (error . show) id . newShardId
@@ -779,7 +781,7 @@ genSplitRef = \case
     Whole -> pure Log.WholeDiff
     Sharded -> Log.Planned <$> genShardId
 
--- | A shard of one to three files, reading a few more, after none to a few others.
+-- | A shard of one to three files, reading a few more, porting from none to a few, after none to a few others.
 genShard :: Gen Log.Shard
 genShard =
     Log.Shard
@@ -787,6 +789,7 @@ genShard =
         <*> genNonBlank
         <*> genNonBlank
         <*> Gen.nonEmpty (Range.linear 1 3) Review.genPath
+        <*> Gen.list (Range.linear 0 2) Review.genPath
         <*> Gen.list (Range.linear 0 2) Review.genPath
         <*> Gen.list (Range.linear 0 2) genShardId
 
@@ -819,7 +822,7 @@ genDiffFile =
             , Log.Copied <$> Review.genPath
             , pure Log.TypeChanged
             ]
-        <*> Gen.bool
+        <*> Gen.maybe Gen.enumBounded
         <*> Gen.list (Range.linear 0 3) (Hunk <$> genIJsonNatural <*> genIJsonNatural)
 
 -- | The slice of this id waiting on these, briefed to build it.

@@ -3,6 +3,7 @@ shell specs run on failing as ctx does.
 -}
 module Effects.CtxSpec (spec) where
 
+import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Doubles.Ctx (runCtxScripted)
@@ -21,6 +22,7 @@ import State.Review.Gather (
     SimilarCommit (..),
     parseSimilarCommits,
  )
+import State.Review.Skip (Filter (..))
 import State.Run.Event (Sha (..))
 import State.Run.Event qualified as Event
 import System.FilePath ((</>))
@@ -39,6 +41,12 @@ spec = describe "Effects.Ctx" $ around withBranch $ do
                 , map (.subject) <$> parseSimilarCommits diff.similar
                 )
                 `shouldBe` ("M\ta.txt\nA\tb.txt\n", "CLAUDE.md\n", Right ["base" :: Text])
+
+    it "reads each filter's paths, as the base tree's attributes mark them" $ \branch -> do
+        diff <- inRepo branch (branchDiff (baseRef branch) branch.head)
+
+        diff.folder.filtered
+            `shouldBe` Map.fromList [(Generated, ""), (Vendored, "b.txt\n"), (Noise, "")]
 
     it
         "answers as ctx does: a diff of two commits, a failure for a head the repo lacks"
@@ -67,14 +75,23 @@ data Outcome = Done | Failed
 outcome :: Either CtxFailed CtxDiff -> Outcome
 outcome = either (const Failed) (const Done)
 
--- | A repo whose branch edits @a.txt@ and adds @b.txt@ on @base@, which has a rule file.
+{- | A repo whose branch edits @a.txt@ and adds @b.txt@ on @base@, which has
+a rule file and marks @b.txt@ vendored.
+-}
 data Branch = Branch {work :: FilePath, base :: Sha, head :: Sha}
 
 withBranch :: (Branch -> IO ()) -> IO ()
 withBranch test = withSystemTempDirectory "state-ctx" $ \root -> do
     let work = root </> "work"
     _ <- gitIn root ["init", "--quiet", work]
-    base <- commitIn work [("a.txt", "one\n"), ("CLAUDE.md", "rules\n")] "base"
+    base <-
+        commitIn
+            work
+            [ ("a.txt", "one\n")
+            , ("CLAUDE.md", "rules\n")
+            , (".gitattributes", "b.txt linguist-vendored\n")
+            ]
+            "base"
     head' <- commitIn work [("a.txt", "two\n"), ("b.txt", "new\n")] "branch"
     test Branch {work, base, head = head'}
 

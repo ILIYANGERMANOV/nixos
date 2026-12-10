@@ -46,8 +46,14 @@ review_group:  lane@api     lane@ui     lane@seams    <- in parallel
     it waits on none, so it starts with the first reviewers.
 - **`seams` is a plain shard with a reserved id**
   ([`Run/Id.hs`](../../programs/agents/kernel/src/State/Run/Id.hs)).
-  Every locked lane reviews every shard. Requirement groups go on `seams`,
-  or on the only shard. A slot's packet holds its shard, the shard
+  Every locked lane reviews every shard. A bug lane's slot reads one; a
+  house-rules or tests slot reads two named ones adjacent in the plan's
+  order, `seams` between them aside, sitting on the first, so slot ids and
+  the store stay
+  ([`Review/Seed.hs`](../../programs/agents/kernel/src/State/Review/Seed.hs)
+  `shardsPerReviewer`). `seams` stays single, and so does a named shard
+  left without a partner. Requirement groups go on `seams`,
+  or on the only shard. A slot's packet holds its shards, the shard
   map and the findings of the slots it waits on, none for seams
   ([`Review/Packet.hs`](../../programs/agents/kernel/src/State/Review/Packet.hs)).
 - **Caps by Fuel bound the cost.** The reviewer kind caps the slots
@@ -90,7 +96,7 @@ review_group:  lane@api     lane@ui     lane@seams    <- in parallel
 |---|---|---|
 | Partition | a plan is refused exactly when a file is in no shard, naming each one | `test/State/Review/LogSpec.hs` |
 | Seams | two or more shards hold `seams`, which waits on none however the plan is built; dropping any other shard keeps a plan that holds | `LogSpec.hs`, `test/State/Cli/Shell/ReviewRunSpec.hs` |
-| Shard size | `state shard add` refuses a shard covering more than 12 files of the diff, generated ones aside | `LogSpec.hs`, `ReviewRunSpec.hs` |
+| Shard size | `state shard add` refuses a shard covering more than 12 files of the diff, filtered and deferred ones aside, or porting from a path neither in the checkout nor deleted by the diff | `LogSpec.hs`, `ReviewRunSpec.hs` |
 | Bounded | a plan past the cap at a Fuel is past it at every lower Fuel | `test/State/Run/Work/ReviewerSpec.hs` |
 | In flight | never more workers in flight than the in-flight cap | `ReviewerSpec.hs` |
 | Locked | no sequence of operations drops a locked reviewer once planted | `ReviewerSpec.hs` |

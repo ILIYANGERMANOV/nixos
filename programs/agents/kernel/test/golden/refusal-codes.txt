@@ -79,6 +79,9 @@ seams_missing
 seams_after
 after_seams
 shard_too_large
+ports_missing
+nothing_to_defer
+deferred_twice
 gathered_twice
 gather_incomplete
 not_this_round
@@ -113,6 +116,7 @@ sql_not_read_only
 sql_not_one_statement
 sql_error
 re_review_left
+no_requirement
 reviewers_past_cap
 shard_outside_plan
 strict_hatch

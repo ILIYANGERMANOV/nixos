@@ -359,13 +359,17 @@ repo_view() {
   print "$out"
 }
 
-# The stored PR $1 with what GitHub derives: its head commit, and mergeable,
-# always MERGEABLE since a conflict makes `pr merge` fail loudly instead. A PR
-# is from this repo's own branch unless a test seeds isCrossRepository.
+# The stored PR $1 with what GitHub derives: its head and base commits, and
+# mergeable, always MERGEABLE since a conflict makes `pr merge` fail loudly
+# instead. A PR is from this repo's own branch unless a test seeds
+# isCrossRepository.
 pr_object() {
-  local oid
+  local oid base
   oid=$(pr_head "$1")
-  jq -c --arg oid "$oid" '{isCrossRepository: false} + . + {headRefOid: $oid, mergeable: "MERGEABLE"}' "$1"
+  base=$(jq -r .baseRefName "$1")
+  base=$(head_oid "$base")
+  jq -c --arg oid "$oid" --arg base "$base" \
+    '{isCrossRepository: false} + . + {headRefOid: $oid, baseRefOid: $base, mergeable: "MERGEABLE"}' "$1"
 }
 
 # Prints a JSON answer, through --jq when it is given, compact as gh prints
@@ -672,19 +676,21 @@ field() {
 # GraphQL's shapes of a stored PR's comments and review threads, as jq
 # functions. The viewer is the owner, who posts every review a flow makes.
 # Comments are stored gh-shaped, {author: {login}, createdAt, body}; a stored
-# review has submittedAt instead, which stands for GitHub's createdAt. Review
-# threads are stored as {path, startLine, line, subjectType, diffSide,
-# isResolved, isOutdated, comments}.
+# review has submittedAt instead, which stands for GitHub's createdAt. One
+# stored with no authorAssociation is the owner's when the owner wrote it,
+# else NONE. Review threads are stored as {path, startLine, line,
+# subjectType, diffSide, isResolved, isOutdated, comments}.
 # shellcheck disable=SC2016 # jq functions, $owner is jq's
 graphql_shapes='
   def connection(f): {totalCount: length, nodes: map(f)};
   def comment: {viewerDidAuthor: (.author.login == $owner), author: {login: .author.login},
+    authorAssociation: (.authorAssociation // (if .author.login == $owner then "OWNER" else "NONE" end)),
     createdAt: (.createdAt // .submittedAt), body};
   def comments: .comments // [] | connection(comment);
   def threads: .reviewThreads // [] | connection({path, line, subjectType, diffSide, isResolved, isOutdated,
     comments: comments});'
 
-# The Gather query: PR $number's body, refs, comments, reviews and review
+# The Gather query: the repo's name, PR $number's title, body, refs, comments, reviews and review
 # threads, and the issues it closes. Issues are stored gh-shaped as
 # issues/<number>.json, {number, title, body, url, comments}; a PR's stored
 # closingIssuesReferences names them, [{number}].
@@ -709,12 +715,13 @@ gather() {
   base=$(head_oid "$base")
   oid=$(pr_head "$pr")
   issues=$(all_issues)
-  out=$(jq -c --arg owner "$owner" --arg base "$base" --arg oid "$oid" --argjson issues "$issues" "$graphql_shapes"'
-    {data: {repository: {pullRequest: {
+  out=$(jq -c --arg owner "$owner" --arg repo "$repo" --arg base "$base" --arg oid "$oid" --argjson issues "$issues" "$graphql_shapes"'
+    {data: {repository: {nameWithOwner: $repo, pullRequest: {
+      title,
       body,
       comments: comments,
       closingIssuesReferences: (.closingIssuesReferences // [] | map($issues[.number | tostring])
-        | connection({number, title, body, url, comments: comments})),
+        | connection({number, title, body, url, repository: {nameWithOwner: $repo}, comments: comments})),
       baseRefOid: $base,
       headRefOid: $oid,
       reviews: (.reviews | connection(comment)),

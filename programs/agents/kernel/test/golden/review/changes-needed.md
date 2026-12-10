@@ -9,7 +9,7 @@ I left 1 comment on the diff.
 - **Nit** - `cnt` reads better as `count`. `src/limiter.ts:12`
   <!-- review:F2.house-rules.1 round:2 -->
 
-Read 2 changed files for 6 aspects. Skipped 1 generated file.
+Read 2 changed files for 6 aspects. Skipped 2 files out of the plan.
 
 <details><summary>What I checked</summary>
 
@@ -22,9 +22,10 @@ Read 2 changed files for 6 aspects. Skipped 1 generated file.
 
 </details>
 
-<details><summary>Not checked: 1 generated file</summary>
+<details><summary>Not checked: 2 skipped files</summary>
 
-- `package-lock.json`
+- `package-lock.json` (generated)
+- `docs/guide.md` (deferred: prose only &lt;!-- no code)
 
 </details>
 

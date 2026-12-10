@@ -164,6 +164,7 @@ import State.Protocol.Record (
     recordGone,
     recordables,
     reviewPlanDone,
+    shardDeferCommand,
     shardDropCommand,
     slot,
     slotName,
@@ -236,6 +237,7 @@ import State.Run.Event (
     Child (..),
     Event (
         FedBack,
+        FileDeferred,
         RequirementChanged,
         RequirementDropped,
         Retiered,
@@ -1021,7 +1023,7 @@ commandInfo steps scope argv =
             , sub
                 "shard"
                 "Add or drop a shard of the review's plan, at review_plan"
-                (Optparse.hsubparser (shardAdd <> shardDrop))
+                (Optparse.hsubparser (shardAdd <> shardDrop <> shardDefer))
             , sub
                 "concern"
                 "Raise findings from a reviewer's concern, at triage"
@@ -1403,7 +1405,7 @@ commandInfo steps scope argv =
         sub
             "add"
             "Add a shard at review_plan: its reviewers wait on those of its --after shards"
-            $ ( \raw title why assigned context after ->
+            $ ( \raw title why assigned context ports after ->
                     OnRun . Record . Plain . ShardPlanned
                         <$> ( Log.Shard
                                 <$> shardIdOf raw
@@ -1411,6 +1413,7 @@ commandInfo steps scope argv =
                                 <*> whyOf why
                                 <*> traverse shardPathOf assigned
                                 <*> traverse shardPathOf context
+                                <*> traverse shardPathOf ports
                                 <*> maybe (Right []) (afterOf newShardId) after
                             )
               )
@@ -1428,6 +1431,12 @@ commandInfo steps scope argv =
                         "context"
                         "<path>"
                         "a file or directory its reviewers read for context, one per flag; repeatable"
+                    )
+                <*> many
+                    ( textOption
+                        "port"
+                        "<path>"
+                        "a file or directory, in the checkout or deleted by the diff, whose code the shard moves or rewrites; repeatable"
                     )
                 <*> optional
                     ( textOption
@@ -1451,6 +1460,15 @@ commandInfo steps scope argv =
         sub "drop" "Drop a shard at review_plan, while no shard waits on it" $
             fmap (OnRun . Record . Plain . ShardDropped) . shardIdOf
                 <$> textArgument "<id>"
+    shardDefer =
+        sub
+            "defer"
+            "Leave the diff's files under a path out of the plan at review_plan, for a reason: they still count as unread"
+            $ ( \raw why ->
+                    OnRun . Record . Plain <$> (FileDeferred <$> shardPathOf raw <*> whyOf why)
+              )
+                <$> textArgument "<path>"
+                <*> textOption "why" "<why>" "why no reviewer needs to read them"
     shardPathOf raw =
         parsedOr
             ("path " <> raw)
@@ -2238,6 +2256,10 @@ blockName = \case
     Gaps -> "gaps"
     ReviewHandback -> "review-handback"
 
+-- | A fix line adding a requirement the plan states.
+requirementAddFix :: Text
+requirementAddFix = "state requirement add --source plan " <> slot TextSlot
+
 -- | A log whose first line starts no run: it has no flow to explain against.
 notStarted :: Failure
 notStarted =
@@ -2268,13 +2290,19 @@ data CommandRefusal
       is left. The fold takes it, so a log that holds one still replays.
       -}
       ReReviewLeft (NonEmpty Requirement.RequirementId)
+    | {- | A @review_plan.done@ of a review run with no parent while no
+      requirement is live: its verdict would judge nothing.
+      -}
+      NoRequirement
     | {- | A @review_plan.done@ whose plants leave more live reviewers than
-      the cap at the run's Fuel. The fold takes them, so a log planted past
+      the cap at the run's Fuel, and how many shards a plan may have within
+      it ('Reviewer.shardsFit'). The fold takes them, so a log planted past
       today's cap still replays.
       -}
-      ReviewersPastCap Reviewer.PastCap
-    | {- | A shard added or dropped away from @review_plan@: its reviewers
-      are planted as that step ends, so a shard changed later has none.
+      ReviewersPastCap Reviewer.PastCap Natural
+    | {- | A shard added or dropped, or a path deferred, away from
+      @review_plan@: its reviewers are planted as that step ends, so a plan
+      changed later has none.
       -}
       ShardOutsidePlan
     | -- | An escape hatch ('hatchOf') in a strict run: its hooks and edges alone move it.
@@ -2444,6 +2472,7 @@ eventHatch = \case
     Event.ReviewGathered {} -> Nothing
     Event.ShardPlanned {} -> Nothing
     Event.ShardDropped {} -> Nothing
+    Event.FileDeferred {} -> Nothing
     Event.FileReviewed {} -> Nothing
     Event.ConcernDropped {} -> Nothing
     Event.FindingRaised {} -> Nothing
@@ -2534,7 +2563,17 @@ explainRefusal g strict fuel at = \case
                         `commented` "with the same --row flags: a fixer fixes them, then a re_review checks the fix"
                     )
                 )
-    ReviewersPastCap past ->
+    NoRequirement ->
+        Failure
+            BadInput
+            "review_plan.done"
+            "no requirement is live, and a review with no parent run judges the diff against its own"
+            ( pure
+                ( requirementAddFix
+                    `commented` "one per thing the change must do, from the PR's text and linked issue"
+                )
+            )
+    ReviewersPastCap past shardsFit ->
         Failure
             BadInput
             "review_plan.done"
@@ -2542,7 +2581,17 @@ explainRefusal g strict fuel at = \case
                 <> tshow past.slots
                 <> " live reviewers, past the cap of "
                 <> tshow past.cap
-                <> " at the run's Fuel"
+                <> " at the run's Fuel: "
+                <> case shardsFit of
+                    0 -> "no plan of shards fits it"
+                    _ ->
+                        tshow (shardsFit * fromIntegral Log.maxShardFiles)
+                            <> " files fit, in "
+                            <> case shardsFit of
+                                1 -> "1 shard"
+                                _ -> tshow shardsFit <> " shards"
+                            <> " of "
+                            <> tshow Log.maxShardFiles
             )
             ( ( atStep g at reviewPlanDone (recordPlan [])
                     `commented` "with fewer requirement groups after it, and the switches it had"
@@ -2554,9 +2603,9 @@ explainRefusal g strict fuel at = \case
     ShardOutsidePlan ->
         Failure
             BadInput
-            "a shard"
-            "a review adds and drops its shards at review_plan, before review_plan.done plants their reviewers"
-            (pure (goOn `commented` "a shard planned later gets no reviewer"))
+            "a shard or deferral"
+            "a review adds, drops and defers at review_plan, before review_plan.done plants its reviewers"
+            (pure (goOn `commented` "a plan changed later gets no reviewer"))
     UnreadyResearch loop ->
         Failure
             BadInput
@@ -3016,7 +3065,7 @@ explain g strict fuel at = \case
             refused
                 (Requirement.requirementIdText rid)
                 "the run has no requirement of this id"
-                ( requirementAdd
+                ( requirementAddFix
                     `commented` ( "only if "
                                     <> Requirement.requirementIdText rid
                                     <> " was meant as a new requirement"
@@ -3026,12 +3075,12 @@ explain g strict fuel at = \case
             refused
                 (Requirement.requirementIdText rid)
                 "it was dropped: a dropped requirement takes no change and no verdict"
-                (requirementAdd `commented` "a new requirement in its place")
+                (requirementAddFix `commented` "a new requirement in its place")
         Requirement.Taken rid ->
             refused
                 (Requirement.requirementIdText rid)
                 "a requirement of the run has this id already, live or dropped: an id is taken once"
-                (requirementAdd `commented` "it takes the next free id")
+                (requirementAddFix `commented` "it takes the next free id")
     ReviewerRefused refusal -> reviewerRefused refusal
     -- No command writes a review event yet: its steps' writers fix what they log.
     ReviewRefused refusal -> case refusal of
@@ -3086,7 +3135,7 @@ explain g strict fuel at = \case
         Log.Unassigned paths ->
             refused
                 "review_plan.done"
-                ( "every file of the diff but a generated one is in some shard, and these are in none: "
+                ( "every file of the diff but a filtered, deferred or deleted one is in some shard, and these are in none: "
                     <> pathList paths
                 )
                 ( shardAdd paths
@@ -3127,24 +3176,60 @@ explain g strict fuel at = \case
                 ( shardAddOf shard {Log.after = filter (/= seamsShard) shard.after}
                     `commented` ("without " <> shardIdText seamsShard <> " in --after")
                 )
-        Log.ShardTooLarge shard files ->
+        Log.ShardTooLarge read' files ->
+            let (subject, holding, split) = case read' of
+                    Log.ReadWhole ->
+                        ( "review_plan.done"
+                        , "no shard is planned, and the diff has "
+                        , shardAdd (firstFiles files)
+                        )
+                    Log.ReadShard shard ->
+                        ( shardIdText shard.id
+                        , "it covers "
+                        , shardAddOf shard {Log.assigned = firstFiles files}
+                        )
+             in choose
+                    subject
+                    ( holding
+                        <> tshow (length files)
+                        <> " files to plan, past the "
+                        <> tshow Log.maxShardFiles
+                        <> " a reviewer reads whole: "
+                        <> pathList files
+                    )
+                    ( ( split
+                            `commented` ( "its first "
+                                            <> tshow Log.maxShardFiles
+                                            <> "; then another shard for the rest, "
+                                            <> tshow Log.maxShardFiles
+                                            <> " files at most each"
+                                        )
+                      )
+                        :| [ shardDeferCommand (Artifact.shellWord (pathText (NonEmpty.last files)))
+                                `commented` "this or another file or directory no reviewer needs to read, so it leaves the plan"
+                           ]
+                    )
+        Log.PortsMissing shard missing ->
             refused
                 (shardIdText shard.id)
-                ( "it covers "
-                    <> tshow (length files)
-                    <> " files of the diff, past the "
-                    <> tshow Log.maxShardFiles
-                    <> " a reviewer reads whole: "
-                    <> pathList files
+                ( "it ports from paths neither in the checkout nor deleted by the diff: "
+                    <> Text.unwords (map pathText (toList missing))
                 )
-                ( shardAddOf shard {Log.assigned = firstFiles files}
-                    `commented` ( "its first "
-                                    <> tshow Log.maxShardFiles
-                                    <> "; then another shard for the rest, "
-                                    <> tshow Log.maxShardFiles
-                                    <> " files at most each"
-                                )
+                ( shardAddOf shard {Log.ports = filter (`notElem` missing) shard.ports}
+                    `commented` "each --port a path as the repository's root names it, in the checkout or deleted by the diff"
                 )
+        Log.NothingToDefer path ->
+            refused
+                (pathText path)
+                "it covers no file of the diff a reviewer would read: none, or only filtered or deleted ones"
+                ( goOn
+                    `commented` "then defer a path the diff index lists, not filtered nor deleted"
+                )
+        Log.DeferredTwice path ->
+            refused
+                (pathText path)
+                "it is deferred already for another reason: a path is deferred once"
+                (goOn `commented` "keep its first reason")
         Log.GatheredTwice kind ->
             refused
                 (Log.sourceKindText kind)
@@ -3434,7 +3519,6 @@ explain g strict fuel at = \case
     sliceAdd one = "state slice add " <> one <> " " <> slot BriefSlot
     sliceChange one = "state slice change " <> sliceIdText one <> " " <> slot BriefSlot
     sliceOnNone one = "state slice change " <> sliceIdText one <> " --after none"
-    requirementAdd = "state requirement add --source plan " <> slot TextSlot
     voidLine n = "state void " <> n <> " " <> slot WhySlot
     epicOpen name =
         Text.unwords
@@ -3476,6 +3560,7 @@ explain g strict fuel at = \case
                    | path <- toList shard.assigned
                    ]
                 <> ["--context " <> Artifact.shellWord (pathText path) | path <- shard.context]
+                <> ["--port " <> Artifact.shellWord (pathText path) | path <- shard.ports]
                 <> [ "--after " <> Text.intercalate "," (map shardIdText shard.after)
                    | not (null shard.after)
                    ]
@@ -3887,6 +3972,9 @@ refusalCode =
                 Log.SeamsAfter {} -> "seams_after"
                 Log.AfterSeams {} -> "after_seams"
                 Log.ShardTooLarge {} -> "shard_too_large"
+                Log.PortsMissing {} -> "ports_missing"
+                Log.NothingToDefer {} -> "nothing_to_defer"
+                Log.DeferredTwice {} -> "deferred_twice"
                 Log.GatheredTwice {} -> "gathered_twice"
                 Log.GatherIncomplete {} -> "gather_incomplete"
                 Log.NotThisRound {} -> "not_this_round"
@@ -3924,6 +4012,7 @@ refusalCode =
             SqlNotOneStatement -> "sql_not_one_statement"
             SqlError {} -> "sql_error"
         ReReviewLeft {} -> "re_review_left"
+        NoRequirement -> "no_requirement"
         ReviewersPastCap {} -> "reviewers_past_cap"
         ShardOutsidePlan -> "shard_outside_plan"
         StrictHatch {} -> "strict_hatch"

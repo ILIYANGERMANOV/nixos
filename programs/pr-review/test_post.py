@@ -949,11 +949,12 @@ PR_URL = "https://github.com/o/r/pull/1"
 # Each shard the review plan adds, by the one file it assigns.
 SHARDS = {"sa": "src/a.py", "sb": "src/b.py", "seams": "README.md"}
 # What review_plan.done plants for them: the code tier locks house-rules and
-# blockers, at balanced Fuel, on each shard; R1's group G1 reviews seams alone.
+# blockers, at balanced Fuel: blockers on each shard, house-rules on sb and sa
+# as a pair, its slot on sb, the first in the plan's order; R1's group G1
+# reviews seams alone.
 SLOTS = {
-    "house-rules@sa",
-    "blockers@sa",
     "house-rules@sb",
+    "blockers@sa",
     "blockers@sb",
     "house-rules@seams",
     "blockers@seams",
@@ -1080,16 +1081,19 @@ def reviewer_call(slot: str, role: str) -> JsonObject:
 
 
 def handback(slot: str) -> str:
-    """A reviewer's hand-back in the bar's shape: it covers its shard's file;
+    """A reviewer's hand-back in the bar's shape: it covers the files of the
+    shards it reads, its own and, for the paired house-rules@sb, sa's too;
     blockers@sa finds one problem there, G1 settles R1."""
     path = SHARDS[slot.split("@")[1]]
+    covered = [path, SHARDS["sa"]] if slot == "house-rules@sb" else [path]
     found = (
         f"F1 {path}:1 Major a changed its value\n   callers read 1\n   Fix: keep 1"
         if slot == "blockers@sa"
         else "none"
     )
     settled = "\n## Requirements\nR1 Met a is 2" if slot.startswith("G") else ""
-    return f"READY\n## Coverage\n{path}\n## Findings\n{found}{settled}"
+    coverage = "\n".join(covered)
+    return f"READY\n## Coverage\n{coverage}\n## Findings\n{found}{settled}"
 
 
 @needs_fake_gh

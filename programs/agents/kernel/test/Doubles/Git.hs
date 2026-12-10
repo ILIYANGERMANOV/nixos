@@ -1,5 +1,5 @@
 {- | A worktree as git reports it: its git dir, HEAD, branch, the
-@--numstat@ of HEAD against each base that origin has, the commits it
+@--numstat@ of HEAD against each base the repo has, the commits it
 has and origin can send, and the files at its commits. Or no git on the
 @PATH@ at all. A directory in one of the other worktrees ('OtherTops') is
 in that one; a worktree added or removed joins or leaves them, its
@@ -23,7 +23,14 @@ import Effectful (Eff, (:>))
 import Effectful.Dispatch.Dynamic (interpret)
 import Effectful.Exception (throwIO)
 import Effectful.State.Static.Local (State, get, gets, modify)
-import Effects.Git (Fetch (..), Git (..), fetchRef, lineCount)
+import Effects.Git (
+    Fetch (..),
+    Git (..),
+    Since,
+    fetchRef,
+    lineCount,
+    sinceRevision,
+ )
 import Numeric.Natural (Natural)
 import State.Review.Finding (FileAt (..), pathText)
 import State.Run.Event (Branch (..), Sha (..))
@@ -35,8 +42,8 @@ data Worktree = Worktree
     -- ^ Or why git found no work tree.
     , head :: Maybe Sha
     , branch :: Maybe Branch
-    , numstats :: [(Branch, Text)]
-    -- ^ By base branch; a base origin lacks fails as git does.
+    , numstats :: [(Since, Text)]
+    -- ^ By what the diff runs from; one the repo lacks fails as git does.
     , origin :: Maybe Text
     -- ^ The URL of the remote @origin@ every worktree shares, if there is one.
     , history :: [Sha]
@@ -62,16 +69,18 @@ runGitScripted worktree = interpret $ \_ -> \case
     Toplevel -> fmap takeDirectory <$> gitDirHere worktree
     HeadSha -> pure worktree.head
     HeadBranch -> pure worktree.branch
-    Numstat base@(Branch name) -> pure $ case lookup base worktree.numstats of
+    Numstat since -> pure $ case lookup since worktree.numstats of
         Just out -> Right out
         Nothing ->
             Left
-                ( "git diff --numstat origin/"
-                    <> name
-                    <> "...HEAD: fatal: ambiguous argument 'origin/"
-                    <> name
-                    <> "...HEAD': unknown revision or path not in the working tree."
+                ( "git diff --numstat "
+                    <> range
+                    <> ": fatal: ambiguous argument '"
+                    <> range
+                    <> "': unknown revision or path not in the working tree."
                 )
+      where
+        range = sinceRevision since <> "...HEAD"
     OriginUrl ->
         pure
             ( maybe

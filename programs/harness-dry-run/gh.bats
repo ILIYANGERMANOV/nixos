@@ -58,6 +58,15 @@ push_commit() {
   [ "$output" = '{"url":"https://github.com/harness-dry-run/toy/pull/1","baseRefName":"main","headRefName":"feat","isDraft":true,"state":"OPEN","headRefOid":"'"$(git rev-parse HEAD)"'"}' ]
 }
 
+@test "pr view gives the base branch's commit on origin as baseRefOid" {
+  pr_adding a
+
+  run gh pr view 1 --json baseRefOid --jq .baseRefOid
+
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(origin rev-parse main)" ]
+}
+
 @test "a created PR's refs/pull/<n>/head is its pushed head, as GitHub makes it at open" {
   gh pr create --draft --title t --body b
 
@@ -907,13 +916,13 @@ seed() {
   mv "$pr.new" "$pr"
 }
 
-@test "api graphql Gather gives the PR's body, its base and head commits, and no closing issue" {
+@test "api graphql Gather gives the repo's name, the PR's title, body, base and head commits, and no closing issue" {
   pr_adding a
 
-  run gather 1 --jq '.data.repository.pullRequest | [.body, .baseRefOid, .headRefOid, .closingIssuesReferences.totalCount] | @tsv'
+  run gather 1 --jq '.data.repository | [.nameWithOwner] + (.pullRequest | [.title, .body, .baseRefOid, .headRefOid, .closingIssuesReferences.totalCount]) | @tsv'
 
   [ "$status" -eq 0 ]
-  [ "$output" = "b"$'\t'"$(origin rev-parse main)"$'\t'"$(origin rev-parse a)"$'\t0' ]
+  [ "$output" = "harness-dry-run/toy"$'\t'"add a"$'\t'"b"$'\t'"$(origin rev-parse main)"$'\t'"$(origin rev-parse a)"$'\t0' ]
 }
 
 @test "api graphql Gather gives the reviews, the owner's as the viewer's" {
@@ -923,7 +932,7 @@ seed() {
 
   run gather 1 --jq '.data.repository.pullRequest.reviews | del(.nodes[0].createdAt)'
 
-  [ "$output" = '{"totalCount":2,"nodes":[{"viewerDidAuthor":true,"author":{"login":"harness-dry-run"},"body":""},{"viewerDidAuthor":false,"author":{"login":"someone"},"createdAt":"2026-01-02T03:04:05Z","body":"theirs"}]}' ]
+  [ "$output" = '{"totalCount":2,"nodes":[{"viewerDidAuthor":true,"author":{"login":"harness-dry-run"},"authorAssociation":"OWNER","body":""},{"viewerDidAuthor":false,"author":{"login":"someone"},"authorAssociation":"NONE","createdAt":"2026-01-02T03:04:05Z","body":"theirs"}]}' ]
 }
 
 @test "api graphql Gather stamps a review with the time it was submitted" {
@@ -937,14 +946,14 @@ seed() {
   [[ $output =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
 }
 
-@test "api graphql Gather gives the stored comments, each by its author and time" {
+@test "api graphql Gather gives the stored comments, each by its author, association and time" {
   pr_adding a
-  seed '.comments = [{author: {login: "someone"}, createdAt: "2026-01-02T03:04:05Z", body: "why?"},
+  seed '.comments = [{author: {login: "someone"}, authorAssociation: "COLLABORATOR", createdAt: "2026-01-02T03:04:05Z", body: "why?"},
     {author: {login: "harness-dry-run"}, createdAt: "2026-01-02T03:05:06Z", body: "because"}]'
 
   run gather 1 --jq .data.repository.pullRequest.comments
 
-  [ "$output" = '{"totalCount":2,"nodes":[{"viewerDidAuthor":false,"author":{"login":"someone"},"createdAt":"2026-01-02T03:04:05Z","body":"why?"},{"viewerDidAuthor":true,"author":{"login":"harness-dry-run"},"createdAt":"2026-01-02T03:05:06Z","body":"because"}]}' ]
+  [ "$output" = '{"totalCount":2,"nodes":[{"viewerDidAuthor":false,"author":{"login":"someone"},"authorAssociation":"COLLABORATOR","createdAt":"2026-01-02T03:04:05Z","body":"why?"},{"viewerDidAuthor":true,"author":{"login":"harness-dry-run"},"authorAssociation":"OWNER","createdAt":"2026-01-02T03:05:06Z","body":"because"}]}' ]
 }
 
 @test "api graphql Gather gives each stored issue the PR closes, with its comments" {
@@ -960,7 +969,7 @@ seed() {
 
   run gather 1 --jq .data.repository.pullRequest.closingIssuesReferences
 
-  [ "$output" = '{"totalCount":1,"nodes":[{"number":7,"title":"t7","body":"b7","url":"https://github.com/harness-dry-run/toy/issues/7","comments":{"totalCount":1,"nodes":[{"viewerDidAuthor":false,"author":{"login":"someone"},"createdAt":"2026-01-02T03:04:05Z","body":"me too"}]}}]}' ]
+  [ "$output" = '{"totalCount":1,"nodes":[{"number":7,"title":"t7","body":"b7","url":"https://github.com/harness-dry-run/toy/issues/7","repository":{"nameWithOwner":"harness-dry-run/toy"},"comments":{"totalCount":1,"nodes":[{"viewerDidAuthor":false,"author":{"login":"someone"},"authorAssociation":"NONE","createdAt":"2026-01-02T03:04:05Z","body":"me too"}]}}]}' ]
 }
 
 @test "api graphql Gather gives the stored review threads in GitHub's shape" {
@@ -971,7 +980,7 @@ seed() {
 
   run gather 1 --jq .data.repository.pullRequest.reviewThreads
 
-  [ "$output" = '{"totalCount":1,"nodes":[{"path":"a.txt","line":null,"subjectType":"FILE","diffSide":"RIGHT","isResolved":true,"isOutdated":false,"comments":{"totalCount":2,"nodes":[{"viewerDidAuthor":true,"author":{"login":"harness-dry-run"},"createdAt":"2026-01-02T03:04:05Z","body":"mine"},{"viewerDidAuthor":false,"author":{"login":"someone"},"createdAt":"2026-01-02T03:05:06Z","body":"reply"}]}}]}' ]
+  [ "$output" = '{"totalCount":1,"nodes":[{"path":"a.txt","line":null,"subjectType":"FILE","diffSide":"RIGHT","isResolved":true,"isOutdated":false,"comments":{"totalCount":2,"nodes":[{"viewerDidAuthor":true,"author":{"login":"harness-dry-run"},"authorAssociation":"OWNER","createdAt":"2026-01-02T03:04:05Z","body":"mine"},{"viewerDidAuthor":false,"author":{"login":"someone"},"authorAssociation":"NONE","createdAt":"2026-01-02T03:05:06Z","body":"reply"}]}}]}' ]
 }
 
 @test "api graphql Gather of a PR with no stored threads has none" {
@@ -1021,7 +1030,7 @@ seed() {
   run similar "$(origin rev-parse main)"
 
   [ "$status" -eq 0 ]
-  [ "$(jq -c '.data.repository.c0.associatedPullRequests.nodes[] | [.body, .comments, .reviewThreads.nodes[0].comments.nodes[0].createdAt]' <<<"$output")" = '["b",{"totalCount":1,"nodes":[{"viewerDidAuthor":false,"author":{"login":"someone"},"createdAt":"2026-01-02T03:04:05Z","body":"ship it"}]},"2026-01-02T03:05:06Z"]' ]
+  [ "$(jq -c '.data.repository.c0.associatedPullRequests.nodes[] | [.body, .comments, .reviewThreads.nodes[0].comments.nodes[0].createdAt]' <<<"$output")" = '["b",{"totalCount":1,"nodes":[{"viewerDidAuthor":false,"author":{"login":"someone"},"authorAssociation":"NONE","createdAt":"2026-01-02T03:04:05Z","body":"ship it"}]},"2026-01-02T03:05:06Z"]' ]
 }
 
 @test "api graphql SimilarPrs gives a commit no merge made no PR, and an unknown one null" {

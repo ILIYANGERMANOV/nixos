@@ -4,7 +4,7 @@ module State.Protocol.Printed (printed) where
 import Data.Text (Text)
 import Data.Text qualified as Text
 import State.Protocol.Advice (
-    Advice (action, facts, prompt),
+    Advice (action, facts, gathered, prompt),
     deliver,
     deliverMore,
     deliverPrompt,
@@ -25,4 +25,5 @@ printed run advice =
                    | line <- explained Nothing run.start advice <> advice.facts <> skippable run
                    ]
                 <> [deliverPrompt run.start advice | not (Text.null advice.prompt)]
+                <> concat [[""] <> advice.gathered | not (null advice.gathered)]
         )

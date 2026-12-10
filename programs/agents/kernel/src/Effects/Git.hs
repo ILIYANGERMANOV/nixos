@@ -7,6 +7,8 @@ module Effects.Git (
     toplevel,
     headSha,
     headBranch,
+    Since (..),
+    sinceRevision,
     numstat,
     originUrl,
     worktreeAdd,
@@ -58,7 +60,7 @@ data Git :: Effect where
     Toplevel :: Git m (Either Text FilePath)
     HeadSha :: Git m (Maybe Sha)
     HeadBranch :: Git m (Maybe Branch)
-    Numstat :: Branch -> Git m (Either Text Text)
+    Numstat :: Since -> Git m (Either Text Text)
     OriginUrl :: Git m (Either Text Text)
     WorktreeAdd :: FilePath -> Sha -> Git m (Either Text ())
     WorktreeRemove :: FilePath -> Git m (Either Text ())
@@ -88,8 +90,20 @@ headSha = send HeadSha
 headBranch :: (Git :> es) => Eff es (Maybe Branch)
 headBranch = send HeadBranch
 
--- | @git diff --numstat@ of HEAD against its merge base with the base on origin, or why it failed.
-numstat :: (Git :> es) => Branch -> Eff es (Either Text Text)
+-- | What a diff runs from: a branch on origin, or a commit.
+data Since = OriginBranch Branch | BaseCommit Sha
+    deriving stock (Eq, Show)
+
+-- | The revision git reads for a 'Since'.
+sinceRevision :: Since -> Text
+sinceRevision = \case
+    OriginBranch (Branch base) -> "origin/" <> base
+    BaseCommit sha -> shaText sha
+
+{- | @git diff --numstat@ of HEAD against its merge base with what it runs
+from, as GitHub's three-dot PR diff counts, or why it failed.
+-}
+numstat :: (Git :> es) => Since -> Eff es (Either Text Text)
 numstat = send . Numstat
 
 {- | The URL of the remote @origin@, as git expands it (@insteadOf@ applied),
@@ -149,7 +163,7 @@ runGitIO = interpret $ \_ -> \case
     HeadBranch ->
         either (const Nothing) (Just . Branch . Text.strip)
             <$> git ["symbolic-ref", "--short", "--quiet", "HEAD"]
-    Numstat (Branch base) -> git ["diff", "--numstat", "origin/" <> base <> "...HEAD"]
+    Numstat since -> git ["diff", "--numstat", sinceRevision since <> "...HEAD"]
     OriginUrl -> fmap Text.strip <$> git ["remote", "get-url", "origin"]
     WorktreeAdd path (Sha sha) ->
         void <$> git ["worktree", "add", "--detach", Text.pack path, sha]

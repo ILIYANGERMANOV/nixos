@@ -167,6 +167,7 @@ eventType = \case
     ReviewGathered _ _ -> "gathered"
     ShardPlanned _ -> "shard"
     ShardDropped _ -> "shard_dropped"
+    FileDeferred _ _ -> "file_deferred"
     FileReviewed {} -> "file_reviewed"
     FindingRaised {} -> "finding"
     FindingTriaged _ _ -> "triaged"

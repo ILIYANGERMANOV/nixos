@@ -163,6 +163,7 @@ import State.Protocol.Record (
     recordCommand,
     recordOption,
     shardAddUsage,
+    shardDeferUsage,
     shardDropUsage,
     sliceAddUsage,
     slotName,
@@ -172,11 +173,15 @@ import State.Protocol.Record (
 import State.Protocol.Relay (childLeadRoom)
 import State.Protocol.Relay qualified as Relay
 import State.Requirement.Id (requirementIdText)
-import State.Review.BodyKind (bodyKindText)
+import State.Review.BodyKind (
+    BodyKind (LinkedIssue, PrBody, RepoRules),
+    bodyKindText,
+ )
 import State.Review.Finding (concernIdText, findingIdText)
 import State.Review.Handback (concernItems, renderFinding)
 import State.Review.Log (ReviewLog)
 import State.Review.Log qualified as Log
+import State.Review.Packet (framedSources)
 import State.Review.Seed (
     Tier (Code),
     Triviality (Trivial),
@@ -314,8 +319,11 @@ import State.Show (firstLine, tshow)
 import State.Step.Artifact (
     Label (..),
     Picks (..),
+    Sha,
     VerdictKey (..),
     judgementText,
+    named,
+    parseSha,
     shaText,
     verdictKeyText,
  )
@@ -462,7 +470,12 @@ changedLinesOf = sum . map counted . Text.lines
                 || ".lock" `Text.isSuffixOf` name
         [] -> False
 
-data PullRequest = PullRequest {draft :: DraftPr, readiness :: Readiness}
+data PullRequest = PullRequest
+    { draft :: DraftPr
+    , baseOid :: Sha
+    -- ^ The commit the PR's base branch points at: it outlives a deleted branch.
+    , readiness :: Readiness
+    }
     deriving stock (Eq, Show)
 
 -- | Where the PR stands on GitHub: open as a draft or ready for review, or over.
@@ -498,7 +511,7 @@ prRef flow runShape = case flow of
 
 -- | The fields 'pullRequestOf' reads, as @gh pr view --json@ takes them.
 prViewFields :: Text
-prViewFields = "url,baseRefName,headRefName,isDraft,state"
+prViewFields = "url,baseRefName,baseRefOid,headRefName,isDraft,state"
 
 -- | The branch's PR, 'Nothing' when it has none, or why GitHub was not read.
 pullRequestOf :: PrView -> Either Text (Maybe PullRequest)
@@ -517,9 +530,10 @@ pullRequestOf = \case
                     <$> o .: "url"
                     <*> (Branch <$> o .: "baseRefName")
                     <*> (Branch <$> o .: "headRefName")
+            baseOid <- o .: "baseRefOid" >>= named "commit sha" parseSha
             isDraft <- o .: "isDraft"
             prState <- o .: "state"
-            PullRequest draft <$> case (prState :: Text, isDraft) of
+            PullRequest draft baseOid <$> case (prState :: Text, isDraft) of
                 ("OPEN", True) -> pure IsDraft
                 ("OPEN", False) -> pure IsReady
                 ("MERGED", _) -> pure IsMerged
@@ -545,6 +559,11 @@ data Advice = Advice
     , facts :: [Text]
     , prompt :: Text
     , notify :: Bool
+    , gathered :: [Text]
+    {- ^ At @review_plan@, the PR's text and the repo's rule files the review
+    gathered, fenced as untrusted data ('planSources'). Only @state next@
+    prints them, after the prompt; no slot in them is filled.
+    -}
     }
     deriving stock (Eq, Show)
 
@@ -743,6 +762,7 @@ advise steps g facts state =
             (factLines g facts state)
             prompt
             notify
+            (planSources state)
   where
     (at, missed) = atLine steps g state action more
     plain next = (next, "")
@@ -2176,9 +2196,9 @@ deliver tool start = \case
         above
             ("STOP " <> stopText stop <> " - the run is over: say why in one line")
             (stopLine stop)
-    Done end -> above ("DONE" <> named) (tokenWordText ReadyWord <> named)
+    Done end -> above ("DONE" <> refs) (tokenWordText ReadyWord <> refs)
       where
-        named = foldMap (" " <>) (endRefs end)
+        refs = foldMap (" " <>) (endRefs end)
   where
     above = upTo (Ask.deliver start.principal)
     has op = Set.member op start.interface
@@ -2670,7 +2690,10 @@ keeps ("State.Review.Log.planHolds").
 shardsLines :: [Text]
 shardsLines =
     [ "shard the diff by context: " <> shardAddUsage
-    , "no shard reviews it whole; every picked lane reviews every shard; every changed file but a generated one is in a shard"
+    , "with no shard one reviewer reads the diff whole, "
+        <> tshow Log.maxShardFiles
+        <> " files at most; every picked lane reviews every shard"
+    , "every changed file but a filtered, deferred or deleted one is in a shard"
     , "two or more shards hold shard "
         <> shardIdText seamsShard
         <> ", with no --after: it waits on no shard; at most "
@@ -2678,7 +2701,44 @@ shardsLines =
         <> " files of the diff a shard; "
         <> shardDropUsage
         <> " takes one back"
+    , shardDeferUsage
+        <> " leaves files no reviewer needs out of the plan; they still count as unread"
     ]
+
+{- | At @review_plan@, the sources the lead writes requirements and shards
+from: the PR's title, text and trusted conversation, its linked issues and
+the repo's rule files, fenced as a reviewer's packet fences them
+("State.Review.Packet"). Nothing anywhere else.
+-}
+planSources :: RunState -> [Text]
+planSources state = case (state.stopped, state.at) of
+    (Nothing, At place) | place.name == stepName ReviewPlanS -> case shown of
+        ([], []) -> []
+        (lines', cut) ->
+            "## Gathered sources"
+                : lines'
+                    <> case cut of
+                        [] -> []
+                        kinds ->
+                            [ ""
+                            , Text.intercalate ", " (map Log.sourceKindText kinds)
+                                <> " cut to fit: gh pr view holds the PR's whole text"
+                            ]
+    _ -> []
+  where
+    shown =
+        framedSources
+            planSourcesCap
+            (map Log.BodyOf [PrBody, LinkedIssue, RepoRules])
+            state.review
+
+{- | The most characters of source lines 'planSources' prints: a harness
+that cuts a long output keeps its tail (OpenCode past 50 KiB), so the
+action line above must survive, and a long conversation must not crowd out
+the rest.
+-}
+planSourcesCap :: Int
+planSourcesCap = 16000
 
 {- | The one line that says how to record by hand what a hook missed: the
 worker's spawn when the step names the command that records it, then its

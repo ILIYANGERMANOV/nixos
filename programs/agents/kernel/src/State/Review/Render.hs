@@ -78,6 +78,7 @@ import State.Review.Finding (
     verdictFrom,
  )
 import State.Review.Reviewer (ReviewerId, aspectText, reviewerIdText)
+import State.Review.Skip (Skip (..), filterName)
 import State.Show (tshow)
 import State.Step.Artifact (
     Judgement (..),
@@ -116,8 +117,8 @@ data ReviewView = ReviewView
     -- ^ The diff's files each aspect's reviewers read: none read for context alone.
     , uncovered :: Map ReviewerId (Set Path)
     -- ^ The files each aspect's reviewers were assigned and left unread: no aspect with none.
-    , skipped :: [Path]
-    -- ^ The generated files no reviewer read.
+    , skipped :: [(Path, Skip)]
+    -- ^ The files out of the plan no reviewer read, and why each is.
     , filesRead :: Coverage
     -- ^ How many of the diff's files to review the reviewers read.
     , shortfalls :: [Shortfall]
@@ -216,9 +217,11 @@ summaryOf view comments listed =
                 [ [collapsed "What I checked" (map checkedLine (Map.toList view.checked))]
                 , [ collapsed
                         ( "Not checked: "
-                            <> counted (length view.skipped) "generated file" "generated files"
+                            <> counted (length view.skipped) "skipped file" "skipped files"
                         )
-                        ["- " <> codeSpan (pathText path) | path <- view.skipped]
+                        [ "- " <> codeSpan (pathText path) <> " (" <> skipShown why <> ")"
+                        | (path, why) <- view.skipped
+                        ]
                   | not (null view.skipped)
                   ]
                 , sinceLastReview earlier
@@ -435,7 +438,8 @@ coverageLine view =
             [] -> ""
             skipped ->
                 " Skipped "
-                    <> counted (length skipped) "generated file" "generated files"
+                    <> counted (length skipped) "file" "files"
+                    <> " out of the plan"
                     <> "."
 
 -- | @Left unread: 2 files for blockers, 1 file for tests.@
@@ -560,6 +564,12 @@ as hex digits alone.
 -}
 codeSpan :: Text -> Text
 codeSpan text = "`" <> text <> "`"
+
+-- | Why a file is out of the plan, the lead's reason made safe to post.
+skipShown :: Skip -> Text
+skipShown = \case
+    Filtered kind -> filterName kind
+    Deferred why -> "deferred: " <> reviewerText why
 
 {- | Reviewer or lead text, made safe to post: it can neither open a comment
 nor close one, so it cannot forge or hide a marker, nor open or close a

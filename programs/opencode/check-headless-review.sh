@@ -63,9 +63,9 @@ turns=(
   "$(spawn_turn '[{"role": "researcher", "prompt": "Topic: what hello.txt says."}]')"
   "$(bash_turn "state next && state record context.enough && state next && state record context/notes.done && state next && state record risk.research && state next")"
   "$(spawn_turn '[{"role": "skeptic", "prompt": "Topic: the risk in hello.txt."}]')"
-  "$(bash_turn "state next && state record risk.enough && state next && state record risk/notes.done && state next && state record review_plan.done docs-only --sweep-hit && state next")"
+  "$(bash_turn "state next && state record risk.enough && state next && state record risk/notes.done && state next && state requirement add --source pr_body 'hello.txt says bye.' && state record review_plan.done docs-only R1 --sweep-hit && state next")"
   "$(spawn_turn '[]')"
-  "$(bash_turn "state next && state record triage.done && state next && state record handback.done --assessment 'The scripted review.' && state next")"
+  "$(bash_turn "state next && state record triage.done --verdict R1=met && state next && state record handback.done --assessment 'The scripted review.' && state next")"
   '{"text": "HEADLESS-REVIEW-DONE"}'
 )
 printf '%s\n' "${turns[@]}" | jq -s --arg lead "$lead_model" --arg worker "$worker_model" \
@@ -74,6 +74,7 @@ printf '%s\n' "${turns[@]}" | jq -s --arg lead "$lead_model" --arg worker "$work
     {model: $lead, match: "", turns: .},
     {model: $worker, match: $hung, turns: [{hang: true}]},
     {model: $worker, match: $failed, turns: [{fail: "the scripted reviewer fails"}]},
+    {model: $worker, match: "Reviewer: G1", turns: [{text: "READY\n## Coverage\nhello.txt\n## Findings\nnone\n## Requirements\nR1 Met hello.txt says bye"}]},
     {model: $worker, match: "", turns: [{text: "READY hello.txt says bye\n\n- hello.txt holds one line, bye."}]}
   ]}' >"$work/script.json"
 start_model "$work/script.json"
@@ -100,7 +101,7 @@ jq -e --arg hung "$hung" --arg failed "$failed" \
 spawned=$(kernel_events spawn | jq -sc '[.[] | select(.event == "beforeTool") | {origin, role: .input.subagent_type}]')
 jq -e '[.[] | select(.origin == "agent")] == [{origin: "agent", role: "researcher"}]' <<<"$spawned" >/dev/null ||
   fail "the lead's own spawn did not reach the kernel once: $spawned"
-jq -e '[.[] | select(.origin == "spawner") | .role] | unique == ["blockers-reviewer", "house-rules-reviewer", "researcher", "skeptic"]' \
+jq -e '[.[] | select(.origin == "spawner") | .role] | unique == ["blockers-reviewer", "house-rules-reviewer", "requirement-reviewer", "researcher", "skeptic"]' \
   <<<"$spawned" >/dev/null || fail "the spawner did not start each agent: $spawned"
 jq -se --arg task "$lead_task" 'all(.[]; .brief | contains($task) | not)' "$work/requests" >/dev/null ||
   fail "the lead's own spawn ran: the kernel did not deny it"

@@ -43,6 +43,11 @@ import State.Protocol.Hook (Begin (..), flowSkill, leadSkillName)
 import State.Protocol.Printed (printed)
 import State.Protocol.Record (commandOption)
 import State.Protocol.Relay (Crossing (..), crossingText)
+import State.Review.Log (
+    BodyKind (PrBody, RepoRules),
+    Source (Body),
+    SourceOrigin (Gathered),
+ )
 import State.Review.Reviewer (Depth (..), LockedReviewer (..), Reviewer (..))
 import State.Review.Seed (
     DiffFacts (..),
@@ -214,6 +219,8 @@ spec = describe "the advice at every state" $ do
                             Nothing
                         )
                         :| [ fuelSet Balanced
+                           , ReviewGathered Gathered (Body PrBody "# Limit requests\n\nAdds a limiter.")
+                           , ReviewGathered Gathered (Body RepoRules "CLAUDE.md\n")
                            , Overridden (StateName "review_plan") "the sources are gathered"
                            , ReviewerPlanted (wholeDiff (Locked HouseRules))
                            , ReviewerPlanted (wholeDiff (Locked (Blockers Standard)))
