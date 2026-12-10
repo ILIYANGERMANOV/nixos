@@ -4489,7 +4489,7 @@ adviceOf steps facts told top tool stamp run = (map (.envelope) new, advice.acti
                     <> Text.concat
                         [ "  " <> line <> "\n"
                         | line <-
-                            explained settled.state.start advice
+                            explained tool settled.state.start advice
                                 <> told
                                 <> unsynced
                                 <> advice.facts

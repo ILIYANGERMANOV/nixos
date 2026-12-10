@@ -72,6 +72,7 @@ import State.Protocol.Advice (
     missedShown,
     missedStepHook,
     nothingRead,
+    requirementsPath,
     taskLine,
  )
 import State.Protocol.Handback qualified as Handback
@@ -197,7 +198,6 @@ import State.Table (
     row,
     stepsRunBy,
  )
-import System.FilePath ((</>))
 
 {- | Where the run is and what it carries: step, mode, rounds, tasks,
 the tasks of each breakdown a later one replaced, questions, rulings, the
@@ -569,10 +569,9 @@ reviewerBrief steps g state agent slot = do
                 <> "` prints."
             ]
         _ -> []
-    -- Where the review_plan step's task has the lead write @state requirements@.
     requirementsLine = \case
         GroupId _ ->
-            [ "The requirements file: " <> Text.pack (state.start.notes </> "requirements.md")
+            [ "The requirements file: " <> Text.pack (requirementsPath state.start.notes)
             ]
         LaneId _ -> []
     dutyLine = \case

@@ -115,6 +115,7 @@ spec = describe "State.Protocol.Advice" $ do
                 (advise steps (flowGraph (runFlowName state.start.flow)) facts state).action
         explainedAt state =
             explained
+                Nothing
                 state.start
                 (advise steps (flowGraph (runFlowName state.start.flow)) noFacts state)
 
@@ -208,15 +209,31 @@ spec = describe "State.Protocol.Advice" $ do
             "says the research pick spawns a researcher in the background where the interface can"
             $ last
                 ( explained
+                    Nothing
                     start {interface = Set.insert Background start.interface}
                     (advise steps g noFacts (runAt (knobs Balanced)))
                 )
                 `shouldBe` "  state record gather.research - on to gather/research, which spawns a researcher in the background"
 
         it
+            "says the research pick spawns a researcher by the spawner tool in a run whose spawner spawns"
+            $ last
+                ( explained
+                    (Just (SpawnerTool "spawn_agents"))
+                    start
+                        { flow = Reviews (ReviewsFrom (Branch "main"))
+                        , principal = ByUser OwnPr
+                        , interface = Set.fromList [Background, Spawner]
+                        }
+                    (advise steps g noFacts (runAt (knobs Balanced)))
+                )
+                `shouldBe` "  state record gather.research - on to gather/research, which spawns a researcher by spawn_agents"
+
+        it
             "advises a researcher's spawn at the research state, the hook recording it, as its SPAWN says"
             $ do
                 explained
+                    Nothing
                     child
                     (advise steps g noFacts (runAt (knobs Balanced <> [pickResearch])))
                     `shouldBe` [ "at gather/research: a step a researcher subagent runs"

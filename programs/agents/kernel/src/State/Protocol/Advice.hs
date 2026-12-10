@@ -7,6 +7,7 @@ module State.Protocol.Advice (
     Facts (..),
     nothingRead,
     known,
+    requirementsPath,
     changedLinesOf,
     PullRequest (..),
     Readiness (..),
@@ -371,6 +372,7 @@ until the draft names them.
 known :: Facts -> RunState -> Slot -> Maybe Text
 known facts state = \case
     NotesSlot -> Just (Text.pack state.start.notes)
+    RequirementsSlot -> Just (Text.pack (requirementsPath state.start.notes))
     RunSlot -> Just (runIdText state.run)
     FuelSlot -> fuelName <$> state.fuel
     PrSlot -> urlText <$> prUrl facts state
@@ -401,6 +403,13 @@ known facts state = \case
     DropReasonSlot -> Nothing
   where
     draft = (.draft) <$> facts.pr <|> state.drafted
+
+{- | Where in a run's notes dir its requirements file lies: the review_plan
+step's task has the lead write @state requirements@ there, and a requirement
+group's reviewer reads it.
+-}
+requirementsPath :: FilePath -> FilePath
+requirementsPath notes = notes </> "requirements.md"
 
 -- | The advice with each slot the run knows filled ('known').
 filledIn :: (Text -> Text) -> Advice -> Advice
@@ -2078,6 +2087,10 @@ it: the kernel names no harness, so it prints the name it is told.
 newtype SpawnerTool = SpawnerTool Text
     deriving stock (Eq, Show)
 
+-- | How a spawn the spawner starts runs: by its tool, by name where the harness gives it.
+bySpawner :: Maybe SpawnerTool -> Text
+bySpawner tool = " by " <> maybe "your spawner tool" (\(SpawnerTool name) -> name) tool
+
 {- | The advice as its first line, for this principal and interface: the only
 place either is read. A spawn the spawner starts ('SpawnerSpawns') names the
 spawner's tool, given when the harness names it, in place of how it runs.
@@ -2092,8 +2105,7 @@ deliver tool start = \case
                 LeadSpawns ->
                     " background: "
                         <> if has Event.Background && inBackground task then "yes" else "no"
-                SpawnerSpawns ->
-                    " by " <> maybe "your spawner tool" (\(SpawnerTool name) -> name) tool
+                SpawnerSpawns -> bySpawner tool
     Ask kind what -> "ASK " <> kindName kind <> " " <> what
     Triage question RulesOrForwards ->
         ruleLine question
@@ -2731,8 +2743,8 @@ missedShown = \case
 if a hook missed ('missedShown'), then each option to take, or where the
 step's outcomes lead, one per line.
 -}
-explained :: Start -> Advice -> [Text]
-explained start advice =
+explained :: Maybe SpawnerTool -> Start -> Advice -> [Text]
+explained tool start advice =
     NonEmpty.toList advice.at
         <> missedShown (strictness start) advice.missed
         <> listed "options:" (runOptions advice.action)
@@ -2761,24 +2773,28 @@ explained start advice =
     listed _ [] = []
     listed heading options =
         heading
-            : [ "  " <> option.command <> " - " <> optionMeans start option | option <- options
+            : [ "  " <> option.command <> " - " <> optionMeans tool start option
+              | option <- options
               ]
 
 {- | What an option means for this interface: a spawn, of an agent or of a
-child run's lead, runs in the background only where the interface can, as
-'deliver' says of a @SPAWN@.
+child run's lead, runs in the background only where the interface can, or
+by the spawner where it starts the run's spawns, as 'deliver' says of a
+@SPAWN@.
 -}
-optionMeans :: Start -> Option -> Text
-optionMeans start option = case option.starts of
+optionMeans :: Maybe SpawnerTool -> Start -> Option -> Text
+optionMeans tool start option = case option.starts of
     SpawnsAgent -> option.means <> spawnMode
     BriefsChild -> option.means <> spawnMode
     StartsNothing -> option.means
     PipesHandback -> option.means
   where
-    spawnMode =
-        if Set.member Event.Background start.interface
-            then " in the background"
-            else " in the foreground"
+    spawnMode = case spawning start of
+        LeadSpawns ->
+            if Set.member Event.Background start.interface
+                then " in the background"
+                else " in the foreground"
+        SpawnerSpawns -> bySpawner tool
 
 -- | The options a 'Run' offers.
 runOptions :: Action -> [Option]

@@ -158,6 +158,8 @@ let
           "plugin/kategory.js" = pkgs.replaceVars ./plugin/kategory.js {
             inherit userXdgVar leadFile;
             inherit (tools.delegate) spawner;
+            # The task tool's id, which the spawner's children's envelopes name.
+            taskTool = lib.head tools.delegate.tools;
             # The profile's hooks, which the plugin runs through the adapter.
             hookAdapter = lib.getExe' adapter.bin "agent-hook-opencode";
             hookTools = adapter.toolsFile;

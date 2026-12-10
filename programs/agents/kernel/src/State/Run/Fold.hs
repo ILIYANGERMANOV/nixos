@@ -115,6 +115,7 @@ module State.Run.Fold (
     spentResearch,
     respawnsLeft,
     researcherRoles,
+    loopOf,
     picksFrom,
 ) where
 
@@ -1945,7 +1946,7 @@ outcome's scope.
 effects :: Natural -> ScopePath -> AnyOutcome -> Effect
 effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
     GatherLayer ->
-        let loop = listToMaybe (reverse (scopeNames scope))
+        let loop = loopOf scope
          in none {spawnsIn = loop <* spawnOf o, notesOf = loop <* notesDone o}
     PlanLayer -> none {corrected = correctedBy o, staged = stagedBy o}
     BuildLayer -> none {draft = built o, slicing = slicingOf o}
@@ -2365,8 +2366,7 @@ review's gather may not make. A loop's first researchers are no respawn.
 spentResearch :: [Envelope] -> Event -> Maybe Natural
 spentResearch logged event = do
     loop <- researchTaking (OutcomeName "research") event
-    _ <- find missed (researchersIn logged loop)
-    mfilter (>= researchRespawnCap) (Just (respawns logged))
+    respawns logged <$ mfilter (== 0) (respawnsLeft logged loop)
 
 -- | The research loop of a review's gather whose outcome of this name the event takes.
 researchTaking :: OutcomeName -> Event -> Maybe Name
@@ -2418,6 +2418,10 @@ respawnsLeft logged loop
     | loop `elem` researchLoops && any missed (researchersIn logged loop) =
         Just (researchRespawnCap - min researchRespawnCap (respawns logged))
     | otherwise = Nothing
+
+-- | The research loop a gather step stands in: its scope's innermost name.
+loopOf :: ScopePath -> Maybe Name
+loopOf scope = listToMaybe (reverse (scopeNames scope))
 
 -- | The role of each researcher of a research loop, in the order they were spawned.
 researcherRoles :: [Envelope] -> Name -> [AgentRole]

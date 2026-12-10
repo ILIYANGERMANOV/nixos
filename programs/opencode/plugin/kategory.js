@@ -58,6 +58,7 @@
 // - The lead keeps the agent its first message ran as: a TUI switch to
 //   another agent later is not seen.
 import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -79,6 +80,10 @@ const stateCommand = "state";
 
 // The spawner tool's name, from codegen/tools.nix.
 const spawner = "@spawner@";
+
+// The task tool's id, from codegen/tools.nix: the spawner's children's
+// envelopes name it, as the task tool's own would.
+const taskTool = "@taskTool@";
 
 // The tool ids whose `command` is a shell command, from codegen/tools.nix.
 const shellTools = new Set("@shellTools@".split(" "));
@@ -175,7 +180,8 @@ export const Kategory = async ({ directory, client }) => {
   // whose call is aborted gets every child stopped and awaited first.
   const spawnAll = async (wanted, signal, lead) => {
     const children = new Map();
-    // Assignments the kernel refused: never offered again in this call.
+    // Assignments never offered again in this call: the kernel refused them,
+    // or their start broke the spawner, which the kernel may not have heard.
     const refused = new Set();
     const stops = new Set();
     const stopAll = () => stops.forEach((stop) => stop());
@@ -200,8 +206,13 @@ export const Kategory = async ({ directory, client }) => {
         for (const start of now.starts) {
           const end = (outcome) => {
             children.delete(start.key);
-            if (outcome.kind === "denied") {
-              refused.add(start.key);
+            switch (outcome.kind) {
+              case "denied":
+              case "broken":
+                refused.add(start.key);
+                break;
+              case "ended":
+                break;
             }
             ended.push([start, outcome]);
           };
@@ -225,45 +236,47 @@ export const Kategory = async ({ directory, client }) => {
       await Promise.all(children.values());
       signal.removeEventListener("abort", stopAll);
     }
-    const report = reportOf(ended, left);
     if (failure !== undefined) {
-      throw new Error([report, failure].filter(Boolean).join("\n\n"));
+      // The children that ended, then the failure: the lead's agents left
+      // were never asked about, so no line says the ready list refused them.
+      const report = ended.length > 0 ? [reportOf(ended, [])] : [];
+      throw new Error([...report, failure].join("\n\n"));
     }
-    return report;
+    return reportOf(ended, left);
   };
 
   // One child: created, its start told the hooks (and dropped if denied),
   // prompted, and its end told them whatever came of it. Its envelopes carry
   // its own session id as their call: one per attempt, so a respawn is a new
-  // span.
+  // span. A child whose session was never created still has its start and
+  // its failed end told, under an id of its own: the kernel counts it a
+  // failed attempt, so its ready list bounds the retries.
   const runChild = async (lead, start, deadline, signal, stops) => {
-    const created = await client.session.create({
-      body: {
+    const created = await client.session
+      .create({
+        body: {
+          parentID: lead,
+          agent: start.role,
+          title: `${start.description} (@${start.role} subagent)`,
+        },
+      })
+      .catch((error) => ({ error: error.message }));
+    const child = created.data?.id ?? `unstarted_${randomUUID()}`;
+    if (created.data !== undefined) {
+      sessions.set(child, {
+        ...sessions.get(child),
         parentID: lead,
         agent: start.role,
-        title: `${start.description} (@${start.role} subagent)`,
-      },
-    });
-    if (created.data === undefined) {
-      return {
-        kind: "unstarted",
-        why: `session.create failed: ${JSON.stringify(created.error)}`,
-      };
+        created: true,
+      });
     }
-    const child = created.data.id;
-    sessions.set(child, {
-      ...sessions.get(child),
-      parentID: lead,
-      agent: start.role,
-      created: true,
-    });
     const args = {
       subagent_type: start.role,
       prompt: start.brief,
       description: start.description,
     };
     const before = await ask(lead, "before", {
-      tool: "task",
+      tool: taskTool,
       args,
       callID: child,
       history: [],
@@ -281,10 +294,16 @@ export const Kategory = async ({ directory, client }) => {
     };
     let after = {};
     try {
-      result = await prompted(lead, child, sent, deadline, signal, stops);
+      result =
+        created.data === undefined
+          ? {
+              state: "error",
+              text: `session.create failed: ${JSON.stringify(created.error)}`,
+            }
+          : await prompted(lead, child, sent, deadline, signal, stops);
     } finally {
       after = await ask(lead, "after", {
-        tool: "task",
+        tool: taskTool,
         args: sent,
         callID: child,
         output: {
@@ -368,7 +387,7 @@ export const Kategory = async ({ directory, client }) => {
         description: [
           "Starts every agent `state next` lists with SPAWN ... by this tool, all at once,",
           "and returns once each has ended, with each one's hand-back. Each gets the kernel's brief.",
-          "At review, pass `agents: []`: a reviewer's brief is wholly the kernel's.",
+          "At review, pass no agents: a reviewer's brief is wholly the kernel's.",
           "At a research step, list each agent you want, with its role and its topic:",
           "it gets the step's brief and your topic, as many as the step allows.",
         ].join(" "),
@@ -376,7 +395,7 @@ export const Kategory = async ({ directory, client }) => {
           agents: {
             type: "array",
             description:
-              "The agents a research step starts, each with its role and topic; empty at review.",
+              "The agents a research step starts, each with its role and topic; none at review.",
             items: {
               type: "object",
               properties: {
@@ -597,10 +616,12 @@ function run(command, args, { input = "", ...options }) {
 // The agents the lead asked for, parsed once: each keeps its place in the
 // call, which names it.
 function wantedOf(args) {
-  if (!Array.isArray(args.agents)) {
-    throw new Error("agents must be a list, empty at review");
+  // None given is none wanted, as at review.
+  const agents = args.agents ?? [];
+  if (!Array.isArray(agents)) {
+    throw new Error("agents must be a list");
   }
-  return args.agents.map((agent, index) => {
+  return agents.map((agent, index) => {
     if (typeof agent?.role !== "string" || typeof agent?.prompt !== "string") {
       throw new Error(`agents[${index}] needs a role and a prompt`);
     }
@@ -721,8 +742,6 @@ function reportOf(ended, left) {
         return taskOutput(outcome.child, outcome.result);
       case "denied":
         return `Denied: ${start.description}: ${outcome.why}`;
-      case "unstarted":
-        return `Not started: ${start.description}: ${outcome.why}`;
       case "broken":
         return `The spawner failed on ${start.description}: ${outcome.why}`;
     }

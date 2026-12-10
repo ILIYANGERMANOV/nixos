@@ -400,6 +400,8 @@ data Slot
     | -- | The seq of a line of the run, as @state dump@ prints it.
       SeqSlot
     | NotesSlot
+    | -- | The requirements file in the notes dir ('State.Protocol.Advice.requirementsPath').
+      RequirementsSlot
     | -- | The run's own id, as @state report --run@ takes it.
       RunSlot
     | OwnerSlot
@@ -441,6 +443,7 @@ slotName = \case
     PrSlot -> "<pr-url>"
     SeqSlot -> "<seq>"
     NotesSlot -> "<notes>"
+    RequirementsSlot -> "<requirements>"
     RunSlot -> "<run>"
     OwnerSlot -> "<owner>"
     RepoSlot -> "<repo>"

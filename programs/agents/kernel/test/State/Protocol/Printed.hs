@@ -22,7 +22,7 @@ printed run advice =
         ( deliver Nothing run.start advice.action
             : deliverMore Nothing run.start advice
                 <> [ "  " <> line
-                   | line <- explained run.start advice <> advice.facts <> skippable run
+                   | line <- explained Nothing run.start advice <> advice.facts <> skippable run
                    ]
                 <> [deliverPrompt run.start advice | not (Text.null advice.prompt)]
         )

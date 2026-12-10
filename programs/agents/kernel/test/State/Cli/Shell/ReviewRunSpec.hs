@@ -1884,12 +1884,6 @@ inputClaimingSpawner = editedEvent claim
                 fields
         _ -> error "a test's spawn event has no input object"
 
-editedEvent ::
-    (Aeson.Object -> Aeson.Object) -> LBS.ByteString -> LBS.ByteString
-editedEvent edit event = case Aeson.decode event of
-    Just (Aeson.Object fields) -> Aeson.encode (Aeson.Object (edit fields))
-    _ -> error "a test's hook event is no JSON object"
-
 -- | How many of the events are of this type.
 counted :: Text -> [Text] -> Int
 counted named = length . filter (== named)

@@ -19,7 +19,6 @@ import Data.Maybe (listToMaybe)
 import Data.Text (Text)
 import Data.Time (UTCTime)
 import Numeric.Natural (Natural)
-import State.Category.Flow (Name, scopeNames)
 import State.Category.Graph (Metered (..), Node (..), OpenGraph, Place (..))
 import State.Category.Meter (Limit (..))
 import State.Category.Step (stepName)
@@ -43,6 +42,7 @@ import State.Run.Fold (
     Budget (..),
     RunState (..),
     budgets,
+    loopOf,
     researcherRoles,
     respawnsLeft,
  )
@@ -81,10 +81,12 @@ listed g logged state = map entry . spawnsOf state.start
     ofStep role = case state.at of
         At place
             | place.name == stepName DeriskResearch
-            , skeptic `notElem` foldMap (researcherRoles logged) (loopOf place) ->
+            , skeptic `notElem` foldMap (researcherRoles logged) (loopOf place.scope) ->
                 OfStep skeptic (allowance (left budget) (Just 1))
             | otherwise ->
-                OfStep role (allowance (left budget) (respawnsLeft logged =<< loopOf place))
+                OfStep
+                    role
+                    (allowance (left budget) (respawnsLeft logged =<< loopOf place.scope))
           where
             budget =
                 listToMaybe
@@ -92,9 +94,6 @@ listed g logged state = map entry . spawnsOf state.start
         -- 'advise' spawns for a step only where the run stands at one.
         Out -> OfStep role (left Nothing)
         Exit -> OfStep role (left Nothing)
-    -- A research loop's step stands in the loop's scope: its innermost name.
-    loopOf :: Place -> Maybe Name
-    loopOf place = listToMaybe (reverse (scopeNames place.scope))
 
 {- | What a step's budget leaves: one per group where the plan counts
 them, else one, as a step with no budget moves on at its spawn.
