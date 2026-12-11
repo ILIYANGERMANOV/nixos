@@ -2,6 +2,8 @@
 let
   inherit (inputs.nixpkgs) lib;
 
+  caches = import ./caches.nix;
+
   mkNixosSystem =
     hostname: system:
     {
@@ -11,7 +13,7 @@ let
     }:
     inputs.nixpkgs.lib.nixosSystem {
       inherit system;
-      specialArgs = { inherit inputs root; };
+      specialArgs = { inherit inputs root caches; };
       modules = [
         inputs.disko.nixosModules.disko
         inputs.sops-nix.nixosModules.sops
@@ -47,7 +49,7 @@ let
     { platform }:
     inputs.nixpkgs.lib.nixosSystem {
       inherit system;
-      specialArgs = { inherit inputs root; };
+      specialArgs = { inherit inputs root caches; };
       modules = [
         inputs.disko.nixosModules.disko
         inputs.sops-nix.nixosModules.sops
@@ -75,7 +77,7 @@ let
     }:
     inputs.nix-darwin.lib.darwinSystem {
       inherit system;
-      specialArgs = { inherit inputs root; };
+      specialArgs = { inherit inputs root caches; };
       modules = [
         inputs.sops-nix.darwinModules.sops
         inputs.home-manager.darwinModules.home-manager

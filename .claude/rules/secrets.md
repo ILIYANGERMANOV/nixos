@@ -38,7 +38,8 @@ does not have. `scope` is explicit rather than inferred because the module
 system merges all definitions and erases where each came from.
 
 **A declaration is a promise, and absence is a feature.** Declaring a secret
-asserts the value exists in the matching file; a missing file is a build error.
+asserts the value exists in the matching file; a missing file or a missing key
+is a build error.
 Not declaring one is how a host opts out, so anything depending on a secret must
 key off its availability and disable itself where it is absent - never assume
 every host has every secret, and never add a placeholder value to make a build
