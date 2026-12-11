@@ -37,7 +37,7 @@ import Data.Foldable (find, fold, toList)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust, listToMaybe)
+import Data.Maybe (isJust, listToMaybe, maybeToList)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -493,7 +493,8 @@ brief steps g state worktree agent task = case (leads agent <|> forkedFlowOf g s
             (stepBrief steps g state agent)
 
 {- | An implementer's brief for a slice: the slice and its live version,
-which its hand-back names on a @Brief:@ line, the slice's own brief, then
+which its hand-back names on a @Brief:@ line, its worktree once the lead cut
+one, the slice's own brief, then
 the step's where the run is. Refused for a slice the plan lacks.
 -}
 sliceBrief ::
@@ -507,6 +508,7 @@ sliceBrief steps g state agent slice =
     ( \found ->
         Text.unlines
             ( Slice.briefHead slice version
+                <> map Work.worktreeLine (maybeToList (Slice.worktreeOf state.slices slice))
                 <> [ "Hand back with the line `"
                         <> Slice.briefLine version
                         <> "`: it says which brief you built."

@@ -257,6 +257,11 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                , "  at review_agents: 2 of 3 reviewers done"
                                , "  next: the await ends by itself once every reviewer is done"
                                ]
+                drop 3 waiting
+                    `shouldSatisfy` any
+                        ( "  spawn every reviewer SPAWN names, as many per message as the harness allows"
+                            `Text.isPrefixOf`
+                        )
                 take 1 judging
                     `shouldBe` [triageAdvice]
 
@@ -907,6 +912,22 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
 
             briefs <- traverse (briefOf world) ["blockers", "G1"]
             [first, second] `shouldBe` map Just briefs
+
+        it
+            "gives a lane reviewer spawned as a member of the reviewer family its lane's brief"
+            $ \world -> do
+                joinFamily world "blockers-reviewer" "reviewer"
+                grouped world
+                _ <-
+                    hook
+                        world
+                        "spawn"
+                        (spawnedWith "blockers-reviewer" "r1" "Reviewer: blockers\nReview it.\n")
+                said <-
+                    contextOf <$> hook world "begin" (agentStartedAs "blockers-reviewer" "r1")
+
+                brief <- briefOf world "blockers"
+                said `shouldBe` Just brief
 
         it
             "gives a reviewer started while two reviewers' spans are open the line naming state brief --self"

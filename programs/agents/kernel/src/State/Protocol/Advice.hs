@@ -2474,7 +2474,9 @@ atLine steps g state action more = case state.at of
                         <> tshow (length slices)
                         <> " slices merged"
                     )
-                    :| ["next: the await ends by itself once every live slice is merged or dropped"]
+                    :| ( "next: the await ends by itself once every live slice is merged or dropped"
+                            : batchLines Slice.kind.noun
+                       )
                 , Just
                     ( missedHook
                         id
@@ -2497,14 +2499,15 @@ atLine steps g state action more = case state.at of
                     <> tshow (length reviewers)
                     <> " reviewers done"
                 )
-                :| [ "next: the await ends by itself once every reviewer is done"
-                   , "spawn every reviewer SPAWN names as its line says, all in one message, and wait for each: a background child dies when you hand back"
-                   , "each reviewer's brief holds, after the shared block, the line "
-                        <> Reviewer.briefPrefix
-                        <> " "
-                        <> slotName IdSlot
-                        <> ", the id SPAWN names: its spawn and hand-back move that reviewer"
-                   ]
+                :| ( "next: the await ends by itself once every reviewer is done"
+                        : batchLines Reviewer.kind.noun
+                            <> [ "each reviewer's brief holds, after the shared block, the line "
+                                    <> Reviewer.briefPrefix
+                                    <> " "
+                                    <> slotName IdSlot
+                                    <> ", the id SPAWN names: its spawn and hand-back move that reviewer"
+                               ]
+                   )
             , Just
                 ( missedHook
                     id
@@ -2573,6 +2576,19 @@ atLine steps g state action more = case state.at of
     reviewers = Work.nodesOf Reviewer.kind state.reviewers
     -- A slice's merge is the status that frees the slices waiting on it.
     merged slice = Work.enabled Slice.kind state.slices slice.id
+
+{- | How an await's ready units, named by the noun, are spawned: all at once,
+in as few messages as the harness's cap on concurrent agents allows. The cap
+is the harness's, so no number is named here. Only a refusal for that cap is
+respawned: a kernel refusal carries its own @fix:@ line.
+-}
+batchLines :: Text -> [Text]
+batchLines noun =
+    [ "spawn every "
+        <> noun
+        <> " SPAWN names, as many per message as the harness allows; respawn one the harness refused for its cap in the next batch"
+    , "each call takes its own SPAWN line's background; wait for each: a background child dies when you hand back"
+    ]
 
 -- | Whether the action waits on CI or a merge: the run awaits it, or hands it up.
 awaits :: Action -> Bool

@@ -996,7 +996,7 @@ spec = describe "the hooks" $ do
 
     describe "a family's member" $ do
         it
-            "opens, follows, warns on and closes its family's fan as its head does, for any member listed"
+            "opens, follows, warns on and closes its family's fan, and begins as a step runner, as its head does, for any member listed"
             . hedgehog
             $ do
                 members <-
@@ -1014,6 +1014,8 @@ spec = describe "the hooks" $ do
                     fanOf steps' (AgentRole name) === fanOf steps' (AgentRole family)
                     trackedRole steps' (agentOf name)
                         === (AgentRole name <$ trackedRole steps' (agentOf family))
+                    wants steps' BeginHook (AgentStart (called (Just (agentOf name))))
+                        === Right (Just (Begins (SpawnedWorker (AgentRole name))))
 
     describe "hook record ids" $ do
         let ids =

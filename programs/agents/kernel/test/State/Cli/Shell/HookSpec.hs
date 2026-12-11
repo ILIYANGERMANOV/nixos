@@ -661,6 +661,13 @@ spec = describe "state-hook over the doubles" $ do
 
                 (said.code, contextOf said) `shouldBe` (0, Nothing)
 
+            it "names the worktree the lead cut for a slice in its brief" $ \world -> do
+                _ <- drive world (twoSlices <> [Slicing ["worktree", "s1", "/w/s1"]])
+
+                briefs <- traverse (sliceBrief world) ["s1", "s2"]
+
+                map (elem "Worktree: /w/s1" . Text.lines) briefs `shouldBe` [True, False]
+
             it "gives each of two implementers spawned one at a time its own slice's brief" $ \world -> do
                 _ <- drive world twoSlices
                 _ <- hook world "spawn" (spawnedSliceBy "s1" "i1")

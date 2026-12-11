@@ -623,6 +623,22 @@ def test_a_denied_spawn_says_to_re_call_it_in_the_foreground() -> None:
     )
 
 
+def test_each_call_of_a_24_spawn_foreground_batch_is_allowed() -> None:
+    """The guard judges each call alone, so a subagent lead's batch of 24
+    foreground spawns passes call by call. How many run at once is the
+    harness's limit, not the guard's."""
+    batch = [
+        tool_event(
+            Tool.DELEGATE,
+            {"prompt": f"brief {n}", "run_in_background": False},
+            caller=SUBAGENT,
+        )
+        for n in range(24)
+    ]
+
+    assert [decision(judge([GUARD], event)) for event in batch] == [ALLOWED] * 24
+
+
 @guard_cases(FAIL_OPEN_CASES)
 def test_raw_input(want: Decision, given: str) -> None:
     assert decision(judge([GUARD], given)) == want
