@@ -1456,7 +1456,7 @@ word that follows, its quotes and trailing punctuation dropped.
 -}
 briefWorktree :: Text -> Maybe AbsPath
 briefWorktree prompt =
-    listToMaybe (mapMaybe pathAfter (drop 1 (Text.splitOn "Worktree:" prompt)))
+    listToMaybe (mapMaybe pathAfter (drop 1 (Text.splitOn worktreeKey prompt)))
   where
     pathAfter rest = case Text.words rest of
         word : _ ->
@@ -1471,4 +1471,8 @@ and drops trailing punctuation, so a path with a space or ending in @,.;:)@
 or a backtick does not round-trip; lead-cut worktrees have neither.
 -}
 worktreeLine :: AbsPath -> Text
-worktreeLine path = "Worktree: " <> Text.pack (absPathText path)
+worktreeLine path = worktreeKey <> " " <> Text.pack (absPathText path)
+
+-- | The key a prompt names its worker's directory by.
+worktreeKey :: Text
+worktreeKey = "Worktree:"
