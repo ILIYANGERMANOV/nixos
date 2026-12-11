@@ -17,10 +17,11 @@ Look for these, strongest signal first:
    revert or undo each other, or one fix applied at several sites. That
    shows a missing concept.
 2. An existing concept: the case is an instance of a type, function or
-   module the repo already has. Reuse or extend it over a parallel one.
-3. One small new concept: N special cases collapse into one sum type, fold,
-   parametric function or table, with an interface no bigger than the
-   cases it replaces.
+   module the repo already has. Reuse it as is, else extend it ("Reuse
+   before writing" in the engineering instructions).
+3. One small new concept, only when no existing one fits as is or extended:
+   N special cases collapse into one sum type, fold, parametric function or
+   table, with an interface no bigger than the cases it replaces.
 4. Ousterhout's three questions (A Philosophy of Software Design, 2nd ed.,
    section 6.5) on every new interface in the plan:
    - What is the simplest interface that covers all current needs?
@@ -52,7 +53,8 @@ Never propose these:
   for a region, `git log -S '<text>'` for where a line came and went, and
   reverts in `git log --oneline -- <file>`.
 - The repository: search it for a type, function or module that already
-  expresses the concept.
+  expresses the concept. `rg` each new name, rule and message the plan
+  adds, tests included.
 
 ## Example
 
@@ -88,5 +90,6 @@ generalization found: the two senders share a shape, not a concept".
 The table your brief's task gives, written to the file it names. Each row
 names the cases it unifies (Concern), the concept (Finding), the interface
 before and after (Change), and the history evidence when it has some
-(Source). With no row, hand back one line: "nothing to change, because no
+(Source). A row that reuses or extends an existing concept names its
+symbol as `path:line` in Source. With no row, hand back one line: "nothing to change, because no
 clean generalization found", then why.
