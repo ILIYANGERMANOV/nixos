@@ -142,6 +142,7 @@ module State.Run.Work (
     linesAfter,
     workDir,
     briefWorktree,
+    worktreeLine,
 ) where
 
 import Control.Applicative ((<|>))
@@ -1463,3 +1464,11 @@ briefWorktree prompt =
                 (Text.unpack (Text.dropWhileEnd trailing (Text.dropWhile (== '`') word)))
         [] -> Nothing
     trailing c = c `elem` (",.;:)`" :: String)
+
+{- | The @Worktree:@ line a brief names its worker's directory by, which
+'briefWorktree' reads back. Skipped edge: that parser takes the first word
+and drops trailing punctuation, so a path with a space or ending in @,.;:)@
+or a backtick does not round-trip; lead-cut worktrees have neither.
+-}
+worktreeLine :: AbsPath -> Text
+worktreeLine path = "Worktree: " <> Text.pack (absPathText path)

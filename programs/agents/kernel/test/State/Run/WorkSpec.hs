@@ -2,6 +2,7 @@ module State.Run.WorkSpec (spec) where
 
 import Control.Monad (foldM)
 import Data.Bifunctor (first)
+import Data.Char (isAlphaNum, isSpace)
 import Data.Either (fromRight, isLeft)
 import Data.Foldable (toList)
 import Data.Function ((&))
@@ -26,7 +27,7 @@ import State.Run.Event (
     Stop (..),
     StopReason (Blocked),
  )
-import State.Run.EventGen (oneLine, runId)
+import State.Run.EventGen (genAbsPath, oneLine, runId)
 import State.Run.Id (TaskId (..), TaskRef (..))
 import State.Run.Work hiding (Standing (..))
 import Test.Hspec (Spec, describe, it, shouldBe)
@@ -297,6 +298,8 @@ spec = describe "State.Run.Work" $ do
 
     describe "a worker's directory" $ do
         let sliceTree = absPath "/work/p3-slice"
+            -- The paths 'worktreeLine' round-trips: one word, not ending in punctuation.
+            roundTrips p = not (any isSpace p) && all isAlphaNum (take 1 (reverse p))
         it "is its slice's worktree over the one its prompt names, else the run's" $
             [ workDir sliceTree "Worktree: /work/p3-prompt" "/run"
             , workDir Nothing "Worktree: /work/p3-prompt" "/run"
@@ -312,6 +315,21 @@ spec = describe "State.Run.Work" $ do
                 , "Worktree: /work/c. Then Worktree: /work/d"
                 ]
                 `shouldBe` map Just ["/work/a", "/work/b", "/work/c"]
+        it
+            "reads back the worktree its line names, alone or among a brief's lines, for a path with no space and no trailing punctuation"
+            . hedgehog
+            $ do
+                path <- forAll (Gen.filter (roundTrips . absPathText) genAbsPath)
+                -- Prose lines: no colon, so none names a worktree.
+                let prose =
+                        Gen.list
+                            (Range.linear 0 3)
+                            (Gen.text (Range.linear 0 30) (Gen.frequency [(5, Gen.alphaNum), (1, pure ' ')]))
+                above <- forAll prose
+                below <- forAll prose
+                briefWorktree (worktreeLine path) === Just path
+                briefWorktree (Text.unlines (above <> [worktreeLine path] <> below))
+                    === Just path
         it "reads no worktree from a prompt naming none or a relative one" $
             map briefWorktree ["Build it.", "Worktree: work/a", "Worktree:"]
                 `shouldBe` [Nothing, Nothing, Nothing]
