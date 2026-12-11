@@ -5,7 +5,7 @@ RUN state slice add <id> [--after <id>,...] "<brief>"
   options:
     state slice add <id> [--after <id>,...] "<brief>" - one implementer's brief joins the plan; it justifies each --after edge: the merged work it needs
   fuel: max
-Build: cut the plan into slices, each one implementer's brief: `state slice add <id> [--after <id>,..] "<brief>"`. A slice waits only on the slices whose merged work it needs: justify each edge, and leave independent slices unlinked so they run in parallel.
+Build: cut the plan into slices, each one implementer's brief: `state slice add <id> [--after <id>,..] "<brief>"`. A slice waits only on the slices whose merged work it needs: justify each edge, and leave independent slices unlinked so they run in parallel. Each slice is one concern with its tests, at most about 300 changed lines and 10 files, goldens aside; its brief says exactly what the slice does.
 
 == slice, four drawn
 RUN one option below
@@ -19,7 +19,7 @@ RUN one option below
   slice S2: waits on S1 to merge
   slice S3: starts at once
   slice S4: waits on S2 and S3 to merge
-Build: cut the plan into slices, each one implementer's brief: `state slice add <id> [--after <id>,..] "<brief>"`. A slice waits only on the slices whose merged work it needs: justify each edge, and leave independent slices unlinked so they run in parallel.
+Build: cut the plan into slices, each one implementer's brief: `state slice add <id> [--after <id>,..] "<brief>"`. A slice waits only on the slices whose merged work it needs: justify each edge, and leave independent slices unlinked so they run in parallel. Each slice is one concern with its tests, at most about 300 changed lines and 10 files, goldens aside; its brief says exactly what the slice does.
 
 == implementers, one merged, one ready, one running on a changed brief, one waiting
 SPAWN implementer --slice S2 background: no

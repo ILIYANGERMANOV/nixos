@@ -99,7 +99,7 @@ kind =
         , runsAs =
             AsSpan
                 { respawns = PerVersion {retries, successors}
-                , perPlan = PerFuel {low = 8, balanced = 20, max = Work.perPlanAtMax}
+                , perPlan = PerFuel {low = 36, balanced = 48, max = Work.perPlanAtMax}
                 , inFlight = Unbounded
                 }
         , key = (.id)
