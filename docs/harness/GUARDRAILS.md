@@ -71,7 +71,7 @@ The caps by Fuel:
 
 | Cap | Low | Balanced | Max | Past it |
 |---|---|---|---|---|
-| Slices per plan | 8 | 20 | 100 | one more add is refused |
+| Slices per plan | 36 | 48 | 150 | one more add is refused |
 | Retries per slice | 1 | 2 | 5 | a new spawn after a failed or stopped worker is refused |
 | Successors per slice | 3 | 6 | 20 | a new spawn after an unfinished hand-back is refused |
 | Reviewers per plan | 8 | 24 | 80 | a `review_plan.done` planting more slots (reviewer x shard, a house-rules or tests slot reading two shards) is refused, saying how many files fit; replay never refuses an old log |
@@ -313,6 +313,7 @@ writes a short note to its notes dir and tells the user how to resume.
 |---|---|---|
 | top-level session | 300k | 600k |
 | engineer subagent | 260k | 350k |
+| implementer subagent | 120k | 160k |
 | any other role | 220k | 300k |
 
 ## Hooks fail open; they are not a security boundary
