@@ -2501,12 +2501,12 @@ atLine steps g state action more = case state.at of
                 )
                 :| ( "next: the await ends by itself once every reviewer is done"
                         : batchLines Reviewer.kind.noun
-                        <> [ "each reviewer's brief holds, after the shared block, the line "
-                                <> Reviewer.briefPrefix
-                                <> " "
-                                <> slotName IdSlot
-                                <> ", the id SPAWN names: its spawn and hand-back move that reviewer"
-                           ]
+                            <> [ "each reviewer's brief holds, after the shared block, the line "
+                                    <> Reviewer.briefPrefix
+                                    <> " "
+                                    <> slotName IdSlot
+                                    <> ", the id SPAWN names: its spawn and hand-back move that reviewer"
+                               ]
                    )
             , Just
                 ( missedHook

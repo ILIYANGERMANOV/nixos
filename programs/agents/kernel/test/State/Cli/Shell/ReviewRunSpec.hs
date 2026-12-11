@@ -259,7 +259,9 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                ]
                 drop 3 waiting
                     `shouldSatisfy` any
-                        ("  spawn every reviewer SPAWN names, as many per message as the harness allows" `Text.isPrefixOf`)
+                        ( "  spawn every reviewer SPAWN names, as many per message as the harness allows"
+                            `Text.isPrefixOf`
+                        )
                 take 1 judging
                     `shouldBe` [triageAdvice]
 
@@ -911,7 +913,8 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             briefs <- traverse (briefOf world) ["blockers", "G1"]
             [first, second] `shouldBe` map Just briefs
 
-        it "gives a lane reviewer spawned as a member of the reviewer family its lane's brief" $ \world -> do
+        it
+            "gives a lane reviewer spawned as a member of the reviewer family its lane's brief" $ \world -> do
             joinFamily world "blockers-reviewer" "reviewer"
             grouped world
             _ <-
@@ -919,7 +922,8 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     world
                     "spawn"
                     (spawnedWith "blockers-reviewer" "r1" "Reviewer: blockers\nReview it.\n")
-            said <- contextOf <$> hook world "begin" (agentStartedAs "blockers-reviewer" "r1")
+            said <-
+                contextOf <$> hook world "begin" (agentStartedAs "blockers-reviewer" "r1")
 
             brief <- briefOf world "blockers"
             said `shouldBe` Just brief

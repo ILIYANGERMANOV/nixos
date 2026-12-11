@@ -1491,10 +1491,13 @@ spec = describe "State.Protocol.Advice" $ do
                 (AwaitWorker (Worker (AgentRole "fixer") (AgentRole "fixer") 7 OnNoNode))
                 `shouldBe` "AWAIT worker fixer (spawned at event 7) - end your turn; its hand-back wakes you"
 
-    it "tells the lead at the slices' await to spawn every ready slice in as few messages as the harness allows" $
+    it
+        "tells the lead at the slices' await to spawn every ready slice in as few messages as the harness allows" $
         explainedAt atImplement
             `shouldSatisfy` any
-                ("spawn every slice SPAWN names, as many per message as the harness allows" `Text.isPrefixOf`)
+                ( "spawn every slice SPAWN names, as many per message as the harness allows"
+                    `Text.isPrefixOf`
+                )
 
     describe "ownAsk" $ do
         it "forwards a Design question to the user before the plan is confirmed" $
