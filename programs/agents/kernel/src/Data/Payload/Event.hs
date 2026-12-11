@@ -1585,11 +1585,9 @@ bothOrNeither oneKey otherKey = \case
 -- | A child's task, copied from its @spawned@: @task@ and @breakdown@ both, or neither for an untasked child.
 childTaskRefOf :: Object -> Parser (Maybe TaskRef)
 childTaskRefOf obj =
-    (,) <$> obj .:? "task" <*> obj .:? "breakdown" >>= \case
-        (Just task, Just n) -> Just . TaskRef (TaskId task) <$> ijsonNatural n
-        (Nothing, Nothing) -> pure Nothing
-        (Just _, Nothing) -> fail "a task with no breakdown"
-        (Nothing, Just _) -> fail "a breakdown with no task"
+    (,) <$> obj .:? "task" <*> obj .:? "breakdown"
+        >>= bothOrNeither "task" "breakdown"
+        >>= traverse (\(task, n) -> TaskRef (TaskId task) <$> ijsonNatural n)
 
 -- | The event is the union: @kind: tasked@ names the child's task, @untasked@ none.
 spawnedData :: Child -> Series

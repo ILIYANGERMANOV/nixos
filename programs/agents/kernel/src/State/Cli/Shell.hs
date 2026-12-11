@@ -987,15 +987,16 @@ checkoutAt dir =
             )
 
 {- | Where a spawned agent works ('Work.workDir'), read before its span is
-logged: its slice's worktree off the run's log, else the @Worktree:@ its
+logged: its slice's worktree in the run replayed, else the @Worktree:@ its
 prompt names, else the run's own, the directory 'atRun' runs a hook in.
 -}
 spawnCheckout :: (Shell es) => Steps -> RunId -> Spawn -> Eff es Checkout
 spawnCheckout steps run spawn = do
-    logged <- either (const []) (.events) <$> Log.readUntil run Nothing
-    let sliceTree =
-            Slice.briefSlice (familyOf steps spawn.role) spawn.brief
-                >>= (`Slice.worktreeIn` logged)
+    replayedState <- replayedRun run
+    let sliceTree = case (replayedState, Slice.briefSlice (familyOf steps spawn.role) spawn.brief) of
+            (Right state, Just slice) -> Slice.worktreeOf state.slices slice
+            (Left _, _) -> Nothing
+            (_, Nothing) -> Nothing
     checkoutAt (Work.workDir sliceTree spawn.brief ".")
 
 {- | The commit the span's checkout is at now, read before its end is

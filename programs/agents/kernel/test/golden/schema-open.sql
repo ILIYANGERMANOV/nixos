@@ -732,7 +732,8 @@ CREATE TABLE spans (
   CONSTRAINT spans_handback_token_only_when_ended CHECK (handback_token IS NULL OR ended_at IS NOT NULL),
   CONSTRAINT spans_handback_only_when_ended CHECK (handback IS NULL OR ended_at IS NOT NULL),
   CONSTRAINT spans_worktree_iff_base CHECK ((worktree IS NULL) = (base_revision IS NULL)),
-  CONSTRAINT spans_head_only_when_ended CHECK (head_revision IS NULL OR ended_at IS NOT NULL)
+  CONSTRAINT spans_head_only_when_ended CHECK (head_revision IS NULL OR ended_at IS NOT NULL),
+  CONSTRAINT spans_head_only_with_base CHECK (head_revision IS NULL OR base_revision IS NOT NULL)
 ) STRICT;
 CREATE TABLE feedback (
   -- What the user said of a run's work, and where the run stood when they said it.
@@ -812,6 +813,7 @@ CREATE TABLE findings (
   -- What is wrong, in a line.
   title           TEXT    NOT NULL,
   PRIMARY KEY (run_id, finding_id),
+  FOREIGN KEY (run_id, span_id) REFERENCES spans (run_id, id),
   CONSTRAINT findings_shard_xor_posted CHECK ((shard IS NULL) = (posted IS NOT NULL)),
   CONSTRAINT findings_span_only_shard CHECK (span_id IS NULL OR shard IS NOT NULL),
   CONSTRAINT findings_triage_severity_iff_kept CHECK ((triage_severity IS NOT NULL) = (decision IS 'kept')),

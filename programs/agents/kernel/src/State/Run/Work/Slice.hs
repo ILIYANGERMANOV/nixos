@@ -34,7 +34,7 @@ module State.Run.Work.Slice (
     briefSlice,
     briefVersion,
     parseVersion,
-    worktreeIn,
+    worktreeOf,
     revisionsIn,
     Standing (..),
     Sending (..),
@@ -61,7 +61,7 @@ import State.Run.Event (
     Checkout (..),
     ChildTask (..),
     Envelope (..),
-    Event (SliceMoved, SpanEnded),
+    Event (SpanEnded),
     Sha,
     Slice (..),
     SliceEnding (..),
@@ -260,19 +260,9 @@ parseVersion raw = case Text.Read.decimal <$> Text.stripPrefix "v" (Text.strip r
     Just (Right (version, "")) | version > 0 -> Just version
     _ -> Nothing
 
-{- | The slice's worktree as the lead last cut it in these lines: what the
-fold keeps in its notes ('moved'), read from the log before its lock.
--}
-worktreeIn :: (Foldable t) => SliceId -> t Envelope -> Maybe AbsPath
-worktreeIn slice logged =
-    listToMaybe
-        ( reverse
-            [ worktree
-            | line <- toList logged
-            , SliceMoved cut (WorktreeCut worktree) <- [line.event]
-            , cut == slice
-            ]
-        )
+-- | The slice's worktree as the lead last cut it ('moved').
+worktreeOf :: SliceWork -> SliceId -> Maybe AbsPath
+worktreeOf work slice = Map.lookup slice work.notes
 
 {- | The commits the slice's workers worked from and to, in these lines: its
 first worker's base and the head its last ended worker left. None until

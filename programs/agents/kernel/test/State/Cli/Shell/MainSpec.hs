@@ -389,12 +389,16 @@ spec = describe "state over the doubles" $ do
             it "says the changed lines are unknown when origin lacks the PR's base" $ \world -> do
                 _ <- drive world [Record ["fuel.set", "balanced"]]
                 modifyIORef' world (\w -> w {pr = prOn "gone" IsDraft})
+                Sha head' <- headOf . (.commits) <$> readIORef world
 
                 advice <- succeeded =<< state world ["next"]
 
                 advice
                     `shouldSatisfy` any
-                        ( "  changed lines unknown - git diff --numstat -M origin/gone..."
+                        ( ( "  changed lines unknown - git diff --numstat -M origin/gone..."
+                                <> head'
+                                <> ": "
+                          )
                             `Text.isPrefixOf`
                         )
 

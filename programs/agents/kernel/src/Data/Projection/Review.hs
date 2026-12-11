@@ -67,7 +67,7 @@ projection :: Projection
 projection =
     Projection
         { name = "review"
-        , version = 2
+        , version = 3
         , tables = filesReviewed :| [findings]
         }
 
@@ -205,6 +205,7 @@ findings =
         , "  -- What is wrong, in a line."
         , "  title           TEXT    NOT NULL,"
         , "  PRIMARY KEY (run_id, finding_id),"
+        , "  FOREIGN KEY (run_id, span_id) REFERENCES spans (run_id, id),"
         , "  CONSTRAINT findings_shard_xor_posted CHECK ((shard IS NULL) = (posted IS NOT NULL)),"
         , "  CONSTRAINT findings_span_only_shard CHECK (span_id IS NULL OR shard IS NOT NULL),"
         , "  CONSTRAINT findings_triage_severity_iff_kept CHECK ((triage_severity IS NOT NULL) = (decision IS "

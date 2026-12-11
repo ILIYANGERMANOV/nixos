@@ -148,7 +148,7 @@ spec = describe "State.Run.Work.Slice" $ do
                 `shouldBe` [Left (OutOfRetries (s "s1") (Revision 1)), Right ()]
 
     describe "a slice's checkouts" $ do
-        let cut slice path = SliceMoved (s slice) (WorktreeCut (absolutePath path))
+        let cut slice path = Slice.moved Low (Stamp 1) (s slice) (WorktreeCut (absolutePath path))
             revision c = Sha (Text.replicate 40 c)
             spawned slice version base =
                 SpanStarted
@@ -164,12 +164,16 @@ spec = describe "State.Run.Work.Slice" $ do
                     )
             endedAt seq' = SpanEnded (SpanId seq') (NoHandback Nothing) unreported
         it "is the worktree the lead cut last for the slice" $
-            map
-                ( `Slice.worktreeIn`
-                    logOf (cut "s1" "/work/a" :| [cut "s2" "/work/b", cut "s1" "/work/c"])
-                )
-                [s "s1", s "s2", s "s3"]
-                `shouldBe` [Just (absolutePath "/work/c"), Just (absolutePath "/work/b"), Nothing]
+            (\work -> map (Slice.worktreeOf work) [s "s1", s "s2", s "s3"])
+                <$> planned
+                    [ add "s1" []
+                    , add "s2" []
+                    , add "s3" []
+                    , cut "s1" "/work/a"
+                    , cut "s2" "/work/b"
+                    , cut "s1" "/work/c"
+                    ]
+                `shouldBe` Right [Just (absolutePath "/work/c"), Just (absolutePath "/work/b"), Nothing]
         it "runs from its first worker's base to the head its last ended worker left" $
             let logged =
                     logOf

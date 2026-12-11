@@ -117,7 +117,7 @@ import State.Artifact qualified as Artifact
 import State.Category.Fuel (Fuel (Balanced))
 import State.Category.Step (StateName (..))
 import State.Golden (golden)
-import State.LineCounts (Lines (..))
+import State.LineCounts (LineCounts (LineCounts), Lines (..))
 import State.Review.Finding qualified as Review
 import State.Review.FindingGen qualified as FindingGen
 import State.Review.Fixtures qualified as Review
@@ -169,6 +169,9 @@ import State.Run.Event (
         ReviewGathered,
         RuledOn,
         ShardPlanned,
+        SliceAdded,
+        SliceMoved,
+        SpanEnded,
         SpanStarted,
         Spawned,
         Started,
@@ -186,6 +189,7 @@ import State.Run.Event (
     RunId,
     Said (Ended),
     SessionId (..),
+    SliceMove (SliceMerged),
     Source (..),
     SpanEnding (..),
     SpanStart (..),
@@ -206,6 +210,7 @@ import State.Run.Event (
 import State.Run.Event qualified as Event
 import State.Run.Event qualified as Started (Start (..))
 import State.Run.EventGen (
+    absolutePath,
     bareGap,
     epicNamed,
     fuelSet,
@@ -219,6 +224,8 @@ import State.Run.EventGen (
     run,
     runId,
     shardId,
+    sliceId,
+    sliceOf,
     splitPlan,
     start,
     started,
@@ -239,6 +246,7 @@ import State.Run.Id (Digest (..), EventId (..), EventRef (..), SpanId (..))
 import State.Run.RunGen (g, genAccepted, happyPath, plainTask, sha, toSlice)
 import State.Run.Stopgap (Stopgap (..), StopgapAt (..))
 import State.Run.Tier (Tier (..))
+import State.Step.Artifact (Sha (..), shaText)
 import State.Step.Fan (Outcome (BreakdownDone), engineers)
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec (
@@ -618,6 +626,75 @@ spec = describe "Effects.Store.Projection" $ do
                                    , Nothing :: Maybe Int
                                    , Nothing :: Maybe Int
                                    )
+                               ]
+
+    describe "a worker's commits and a slice's size" $ do
+        let viewedAfter events sql = withSystemTempDirectory "state-store" $ \dir ->
+                opened dir shippedProjections $ \store -> do
+                    appendedAll store (numbered (Started start :| events))
+                    query_ store.connection sql
+            base = Sha (Text.replicate 40 "a")
+            moved = Sha (Text.replicate 40 "b")
+            worker =
+                SpanStarted
+                    ( SpanStart
+                        (AgentRole "implementer")
+                        (AgentRole "implementer")
+                        (Harness "claude-code")
+                        "a brief"
+                        Nothing
+                        (Just (Model "a-model" Nothing))
+                        (Just (StateName "implementers"))
+                        (InRepo (absolutePath "/work/s1") base)
+                    )
+            endedAt seq' model =
+                SpanEnded
+                    (SpanId seq')
+                    (WithHandback (Told ReadyWord) "READY")
+                    (Response (Usage Nothing Nothing Nothing Nothing Nothing) model)
+        it
+            "v_spans: a worker's step, models and commits, a no-op only when it ended where it started"
+            $ viewedAfter
+                [ worker
+                , endedAt 2 (Just (ModelId "a-model-1")) (Just moved)
+                , worker
+                , endedAt 4 Nothing (Just base)
+                ]
+                "SELECT step, response_model, worktree, base_revision, head_revision, no_op FROM v_spans ORDER BY id"
+                `shouldReturn` [
+                                   ( Just ("implementers" :: Text)
+                                   , Just ("a-model-1" :: Text)
+                                   , Just ("/work/s1" :: Text)
+                                   , Just (shaText base)
+                                   , Just (shaText moved)
+                                   , Just False
+                                   )
+                               ,
+                                   ( Just "implementers"
+                                   , Nothing
+                                   , Just "/work/s1"
+                                   , Just (shaText base)
+                                   , Just (shaText base)
+                                   , Just True
+                                   )
+                               ]
+        it
+            "v_slice_merges: a slice's files and lines, none when git could not count them"
+            $ viewedAfter
+                [ SliceAdded (sliceOf "s1" [])
+                , SliceAdded (sliceOf "s2" [])
+                , SliceMoved (sliceId "s1") (SliceMerged moved (Just (LineCounts 3 (Lines 40 7))))
+                , SliceMoved (sliceId "s2") (SliceMerged moved Nothing)
+                ]
+                "SELECT slice, head_sha, files, lines_added, lines_removed FROM v_slice_merges ORDER BY seq"
+                `shouldReturn` [
+                                   ( "s1" :: Text
+                                   , shaText moved
+                                   , Just (3 :: Int)
+                                   , Just (40 :: Int)
+                                   , Just (7 :: Int)
+                                   )
+                               , ("s2", shaText moved, Nothing, Nothing, Nothing)
                                ]
 
     describe "a run's review" $ do
@@ -1300,6 +1377,20 @@ refusals =
         ( "spans_handback_only_when_ended"
         , with "handback" "READY" (spanInsert openSpan)
         )
+    , ("spans_worktree_iff_base", with "worktree" "/work" (spanInsert openSpan))
+    , ("spans_worktree_iff_base", with "base_revision" revision (spanInsert openSpan))
+    ,
+        ( "spans_head_only_when_ended"
+        , inRepo (with "head_revision" revision (spanInsert openSpan))
+        )
+    , ("spans_head_only_with_base", with "head_revision" revision (spanInsert okSpan))
+    ,
+        ( "findings_span_only_shard"
+        , withValue
+            "posted"
+            (SqlInteger 2)
+            (withValue "shard" SqlNull (findingOf Log.Untriaged))
+        )
     ,
         ( "findings_line_positive"
         , withValue "line" (SqlInteger 0) (findingOf Log.Untriaged)
@@ -1383,6 +1474,8 @@ refusals =
             (StopgapAt Nothing (stopgapKey "a.b"))
             (Stopgap 1 (ijson "1") (titled "r"))
     openSpan = spanRow 1 Nothing Nothing
+    revision = Text.replicate 40 "a"
+    inRepo = with "worktree" "/work" . with "base_revision" revision
     okSpan =
         spanRow
             1
