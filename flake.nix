@@ -181,6 +181,10 @@
               touch "$out"
             '';
 
+          # That a host declaring a secret its sops file lacks fails
+          # evaluation, against a fixture sops file.
+          secrets-missing-key = import ./modules/secrets-check { inherit pkgs; };
+
           # That the GHCi scope and slice names agree across three files that
           # build apart: ghcid.sh starts a ghcid-<escaped dir> scope in
           # ghci.slice, the factory's ctl/memory.sh finds and stops it, and the
