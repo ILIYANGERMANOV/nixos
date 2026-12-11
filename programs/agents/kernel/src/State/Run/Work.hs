@@ -839,8 +839,8 @@ ended kind node version ending work = do
   where
     tried = attemptsOf work node
 
-{- | A real hand-back replaced the closing message the node's last attempt
-ended on, which failed it: that attempt ends so instead, counted toward the
+{- | A real hand-back replaced the hand-back-less end of the node's last
+attempt, which failed it: that attempt ends so instead, counted toward the
 same version. Any other last attempt holds: a retry sent since runs, or
 ended, by its own worker.
 -}

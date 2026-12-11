@@ -196,6 +196,7 @@ import State.Run.Gap (
     gapTextText,
     parseGapText,
  )
+import State.Run.HandbackRefusal qualified as HandbackRefusal
 import State.Run.IJson (IJson, ijsonOf, parseIJson)
 import State.Run.Id (
     EventRef (..),
@@ -401,7 +402,7 @@ genObservation :: Gen Observation
 genObservation =
     Gen.choice
         [ AgentErrored
-            <$> Gen.choice [pure Main, AgentKey . AgentId <$> genText]
+            <$> genKey
             <*> Gen.enumBounded
             <*> genText
         , SessionEnded <$> Gen.enumBounded <*> Gen.maybe genIJsonNatural
@@ -411,6 +412,27 @@ genObservation =
         , HandoverContext <$> genTokens
         , ResumeContext <$> genTokens
         , ItemLoaded <$> genIJsonNatural <*> genTokens
+        , HandbackRefused
+            <$> genKey
+            <*> genAgentRole
+            <*> Gen.maybe (SpanId <$> genIJsonNatural)
+            <*> genHandbackRefusal
+            <*> genText
+        ]
+
+-- | The main agent or a subagent.
+genKey :: Gen Key
+genKey = Gen.choice [pure Main, AgentKey . AgentId <$> genText]
+
+-- | Any hand-back refusal, of every case.
+genHandbackRefusal :: Gen HandbackRefusal.Refusal
+genHandbackRefusal =
+    Gen.choice
+        [ pure HandbackRefusal.NoToken
+        , HandbackRefusal.NoArea <$> genText
+        , HandbackRefusal.NoSimplified <$> Gen.maybe genSha
+        , HandbackRefusal.NotAwaitable <$> genText <*> Gen.maybe genRunId
+        , HandbackRefusal.Why <$> genText
         ]
 
 -- | Any wake decision, of every case.
@@ -590,13 +612,13 @@ genGapMove =
         , Close . WontFix <$> genOneLine
         ]
 
--- | Each way a span ends: a hand-back of any token, none, or a closing message alone.
+-- | Each way a span ends: a hand-back of any token, or none with or without a closing message.
 genSpanEnding :: Gen SpanEnding
 genSpanEnding =
     Gen.choice
         [ WithHandback <$> genTold <*> genText
-        , pure NoHandback
-        , FinalMessage <$> genText
+        , pure (NoHandback Nothing)
+        , NoHandback . Just <$> genText
         ]
 
 -- | A hand-back as told: by any token, or rejected with a reason.

@@ -600,11 +600,11 @@ data SpanStart = SpanStart
 {- | How a span ended: its agent handed back, with the token line 1 opened
 with and the hand-back in full, or it ended with none. A blocked or failed
 hand-back is still one: the token says how it went, not whether it ran. An
-agent that stopped with no hand-back but with a closing message ends on
-that message: no hand-back still, so no step moves on it, but a real
-hand-back that follows replaces it ('State.Run.Fold.endSpan').
+agent that stopped with no hand-back ends with its closing message, if it
+left one: no step moves on it, but a real hand-back that follows replaces it
+('State.Run.Fold.endSpan').
 -}
-data SpanEnding = WithHandback Told Text | NoHandback | FinalMessage Text
+data SpanEnding = WithHandback Told Text | NoHandback (Maybe Text)
     deriving stock (Eq, Show)
 
 {- | What a hand-back's end event tells of it: the token its line 1 opened

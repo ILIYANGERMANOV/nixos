@@ -420,10 +420,10 @@ data RunState = RunState
     closing message, if it left one: @state next@ asks the lead to pipe the
     hand-back in.
     -}
-    , messageEnded :: [Worker]
-    {- ^ The workers whose span ended on a closing message alone, oldest
-    first: a real hand-back may still replace that end ('endSpan'). None
-    once the lead's session restarts.
+    , endedNoHandback :: [Worker]
+    {- ^ The workers whose span ended with no hand-back, oldest first: a
+    real hand-back may still replace that end ('endSpan'), with a closing
+    message or without one. None once the lead's session restarts.
     -}
     , ticket :: Maybe Url
     -- ^ The ticket @ticket@ recorded last: the url an architect run names at its end.
@@ -839,7 +839,7 @@ begin g envelope = case runStart envelope.event of
                 , assessment = Nothing
                 , review = Log.empty
                 , endedUnreported = Map.empty
-                , messageEnded = []
+                , endedNoHandback = []
                 , ticket = Nothing
                 , epics = Map.empty
                 , instructions = Map.empty
@@ -1176,7 +1176,7 @@ applyArm g state n = \case
                     , slices = Work.restarted state.slices
                     , reviewers = Work.restarted state.reviewers
                     , workers = []
-                    , messageEnded = []
+                    , endedNoHandback = []
                     }
             )
     WorkerHandedBack role line -> going (Right state {untriaged = state.untriaged <> [(role, line)]})
@@ -1208,15 +1208,12 @@ applyArm g state n = \case
                 moved
                     { workers = before <> after
                     , endedUnreported = case (ending, worker.node) of
-                        (NoHandback, OnSlice slice) -> Map.insert slice Nothing state.endedUnreported
-                        (FinalMessage message, OnSlice slice) -> Map.insert slice (Just message) state.endedUnreported
-                        (NoHandback, _) -> state.endedUnreported
-                        (FinalMessage _, _) -> state.endedUnreported
+                        (NoHandback message, OnSlice slice) -> Map.insert slice message state.endedUnreported
+                        (NoHandback _, _) -> state.endedUnreported
                         (WithHandback _ _, _) -> state.endedUnreported
-                    , messageEnded = case ending of
-                        FinalMessage _ -> state.messageEnded <> [worker]
-                        NoHandback -> state.messageEnded
-                        WithHandback _ _ -> state.messageEnded
+                    , endedNoHandback = case ending of
+                        NoHandback _ -> state.endedNoHandback <> [worker]
+                        WithHandback _ _ -> state.endedNoHandback
                     }
             )
                 <$> case worker.node of
@@ -1227,20 +1224,19 @@ applyArm g state n = \case
                             WithHandback told _
                                 | moved.reviewers /= state.reviewers -> handedBack reviewer told moved
                                 | otherwise -> endedWith reviewer (rejection told) moved
-                            NoHandback -> endedWith reviewer Nothing moved
-                            FinalMessage _ -> endedWith reviewer Nothing moved
+                            NoHandback _ -> endedWith reviewer Nothing moved
                         )
                             <$> inReviewers (Reviewer.ended reviewer ending)
                     OnSlice _ -> Right state
                     OnNoNode -> Right state
-        (_, []) -> case (ending, break (isSpan ended) state.messageEnded) of
-            {- A real hand-back replaces the closing message the span ended on.
+        (_, []) -> case (ending, break (isSpan ended) state.endedNoHandback) of
+            {- A real hand-back replaces the hand-back-less end of the span.
             Its step moves by the hand-back's own events, never by this end;
-            a reviewer, which the message failed, ends as the hand-back says. -}
+            a reviewer, which that end failed, ends as the hand-back says. -}
             (WithHandback told _, (before, worker : after)) ->
                 let unparked =
                         state
-                            { messageEnded = before <> after
+                            { endedNoHandback = before <> after
                             , endedUnreported = maybe id Map.delete (workerSlice worker) state.endedUnreported
                             }
                  in Right $ case worker.node of
@@ -1252,8 +1248,7 @@ applyArm g state n = \case
                         OnSlice _ -> unparked
                         OnNoNode -> unparked
             (WithHandback _ _, (_, [])) -> Left (SpanNotOpen ended)
-            (NoHandback, _) -> Left (SpanNotOpen ended)
-            (FinalMessage _, _) -> Left (SpanNotOpen ended)
+            (NoHandback _, _) -> Left (SpanNotOpen ended)
     EpicMoved epic move ->
         going
             ( (\epics -> state {epics})
@@ -1469,14 +1464,15 @@ returnOf state role agent slice ending = case agent of
 while the span is open, or a hand-back may still replace its end.
 -}
 spanSlice :: RunState -> SpanId -> Maybe SliceId
-spanSlice state span' = workerSlice =<< find (isSpan span') (state.workers <> state.messageEnded)
+spanSlice state span' = workerSlice =<< find (isSpan span') (state.workers <> state.endedNoHandback)
 
 -- | The reviewer the span's worker works, if its brief names one: as 'spanSlice' finds a slice.
 spanReviewer :: RunState -> SpanId -> Maybe Slot
-spanReviewer state span' = workerReviewer =<< find (isSpan span') (state.workers <> state.messageEnded)
+spanReviewer state span' =
+    workerReviewer =<< find (isSpan span') (state.workers <> state.endedNoHandback)
 
 {- | The event ending this span so, when it is open, or a real hand-back
-replacing the closing message it ended on (a harness may re-prompt an agent
+replacing the hand-back-less end it had (a harness may re-prompt an agent
 that stopped with no hand-back, so its report often follows): none for any other
 span that ended already, never started or was lost to a restart. Every
 writer of a span's end asks here, the rule the fold refuses by
@@ -1487,9 +1483,8 @@ endSpan state ended ending usage =
     SpanEnded ended ending usage <$ find (isSpan ended) (endable ending)
   where
     endable = \case
-        WithHandback _ _ -> state.workers <> state.messageEnded
-        NoHandback -> state.workers
-        FinalMessage _ -> state.workers
+        WithHandback _ _ -> state.workers <> state.endedNoHandback
+        NoHandback _ -> state.workers
 
 -- | The span is open: its worker has yet to end it.
 spanOpen :: RunState -> SpanId -> Bool
@@ -2295,7 +2290,7 @@ data Researcher = Researcher
 {- | Each researcher of a research loop, in the order they were spawned. A
 researcher is the loop's by the spawn logged with its span, on the line
 before it, as the spawn hook writes both. The last end counts: a real
-hand-back replaces a closing message.
+hand-back replaces an end with none.
 -}
 researchersIn :: [Envelope] -> Name -> [Researcher]
 researchersIn logged loop =
@@ -2325,8 +2320,7 @@ qualifies = \case
     WithHandback told text ->
         toldWord told == ReadyWord
             && not (Text.null (Text.strip (Text.drop 1 (Text.dropWhile (/= '\n') text))))
-    NoHandback -> False
-    FinalMessage _ -> False
+    NoHandback _ -> False
 
 -- | The researcher ended in a hand-back the review plans on ('qualifies').
 qualified :: Researcher -> Bool

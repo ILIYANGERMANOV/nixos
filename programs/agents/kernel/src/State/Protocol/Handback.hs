@@ -133,11 +133,12 @@ import State.Run.Fold (
     returnOf,
  )
 import State.Run.Gap (GapArea (..), GapLine, gapLineText, lineGap, parseGapLine)
+import State.Run.HandbackRefusal (Refusal (..))
 import State.Run.Work (Kind (..))
 import State.Run.Work qualified as Work
 import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork, childRef, lookupTask, saidPr)
-import State.Step.Artifact (parseNamesOrNone)
+import State.Step.Artifact (nonNone, parseNamesOrNone)
 import State.Step.Build (Outcome (..))
 import State.Step.Build qualified as Build
 import State.Step.Catalog (AnyStep (..), KnownLayer, Layer (..), stepNamed)
@@ -168,7 +169,8 @@ data Handback = Handback
     -- ^ The version of its brief an implementer hands back for, its @Brief: v<n>@ line.
     , remaining :: Maybe Text
     {- ^ What an implementer left undone, its @Remaining:@ line as its commit
-    has it: a successor takes it on.
+    has it: a successor takes it on. A line that says none ('nonNone') is
+    no line: nothing is left.
     -}
     , gaps :: [GapLine]
     -- ^ Every @Gap:@ line, in order: unlike the other trailers, each one counts.
@@ -191,20 +193,7 @@ data Token
     | Failed OneLine
     deriving stock (Eq, Show)
 
-{- | Why a hand-back records nothing: line 1 opens with no 'TokenWord', a
-@Touches:@ name is no 'Area', a Simplify's hand-back has no @Simplified:@
-line below line 1 (with the worktree's head, if known, for its fix), an
-@AWAIT@ names what no parent waits on (with the run its @Run:@ line names,
-if any), or another reason.
--}
-data Refusal
-    = NoToken
-    | NoArea Text
-    | NoSimplified (Maybe Sha)
-    | NotAwaitable Text (Maybe RunId)
-    | Why Text
-    deriving stock (Eq, Show)
-
+-- | A refusal as the worker reads it.
 refusalText :: Refusal -> Text
 refusalText = \case
     NoToken -> "line 1 is no token: one of " <> Text.intercalate ", " tokenWords
@@ -249,7 +238,7 @@ parseHandback message = do
     simplified <- traverse (sha "Simplified:") (trailer SimplifiedLine)
     touches <- traverse parseTouches (trailer TouchesLine)
     brief <- traverse parseBrief (trailer BriefLine)
-    let remaining = Text.strip <$> trailer RemainingLine
+    let remaining = nonNone . Text.strip =<< trailer RemainingLine
         gaps = gapLines rest
         important = values (rulingPrefix Important)
     Right

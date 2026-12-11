@@ -278,6 +278,7 @@ import State.Protocol.Hook (
     encodeReply,
     flowSkill,
     followedAt,
+    handbackRefusedSource,
     hookName,
     hookSources,
     initSession,
@@ -384,7 +385,7 @@ import State.Run.Event (
     SliceId,
     SliceMove (..),
     Source (..),
-    SpanEnding (FinalMessage, NoHandback, WithHandback),
+    SpanEnding (NoHandback, WithHandback),
     SpanId (..),
     Start (..),
     Task (..),
@@ -467,6 +468,7 @@ import State.Step.Artifact (
  )
 import State.Step.Artifact qualified as Artifact
 import State.Step.Catalog (outcome)
+import State.Step.Fan (fanNamed)
 import State.Step.Fuel (Outcome (LevelSet))
 import State.Step.ReviewRun qualified as ReviewRun
 import State.Table (Steps, familyOf, parseRoles, parseSteps)
@@ -1141,7 +1143,7 @@ endLinkedWith also session spanEnding usage link =
 
 {- | The span's end so, with its id, when 'Fold.endSpan' takes it: logged
 once ('spanEndedSource'), and once more for a real hand-back replacing the
-closing message it ended on ('spanReplacedSource').
+hand-back-less end it had ('spanReplacedSource').
 -}
 spanEnd ::
     RunState -> SpanId -> SpanEnding -> Event.Usage -> Maybe (Source, Event)
@@ -1370,7 +1372,7 @@ agentsEnded steps input call = \case
             Nothing -> pure ""
             Just at ->
                 slotSpan (Just at) >>= \case
-                    Just link -> endLinked call.session (stopEnding message) usage link
+                    Just link -> endLinked call.session (NoHandback message) usage link
                     Nothing -> do
                         writeWhole (stopFile at) (decodeUtf8Lenient input)
                         slotSpan (Just at) >>= maybe (pure "") (const (replayStash steps StopHook at))
@@ -1415,12 +1417,6 @@ sessionRuns session = do
     Set.toList . Set.fromList . catMaybes
         <$> traverse (readBinding . bindingFile) slots
 
-{- | How an agent's own stop ends its span: on its closing message, if it
-left one, else with none. A hand-back it made first ended the span already.
--}
-stopEnding :: Maybe Text -> SpanEnding
-stopEnding = maybe NoHandback FinalMessage
-
 {- | The agent's span ended with no hand-back, when it is linked to one in a
 run this takes and still open, with what else its end records
 ('endLinkedWith'). Seen from another agent's hook, its tokens are unknown.
@@ -1434,7 +1430,9 @@ spanStopped ::
     Eff es Text
 spanStopped also session under agent =
     (slotSpan =<< slotFor session (AgentKey agent)) >>= \case
-        Just link | under link.run -> endLinkedWith also session NoHandback Event.unreported link
+        Just link
+            | under link.run ->
+                endLinkedWith also session (NoHandback Nothing) Event.unreported link
         _ -> pure ""
 
 -- | The subagents with a slot in the session's bindings.
@@ -1540,11 +1538,15 @@ replayStash steps name slot = do
     stoppedSo <- replayFile (stopFile slot) (told "stop") $ \case
         Hook.AgentStop call _ usage message _ ->
             Just
-                (maybe (pure "") (endLinked call.session (stopEnding message) usage) linked)
+                (maybe (pure "") (endLinked call.session (NoHandback message) usage) linked)
         -- A failed agent's stashed error ends its span as a stop with no message.
         Hook.AgentError call _ _ ->
             Just
-                (maybe (pure "") (endLinked call.session NoHandback Event.unreported) linked)
+                ( maybe
+                    (pure "")
+                    (endLinked call.session (NoHandback Nothing) Event.unreported)
+                    linked
+                )
         _ -> Nothing
     pure (handedBack <> stoppedSo)
 
@@ -1761,14 +1763,16 @@ runAnswer steps call found want = case want of
                                 warning = case (advice.action, spawned) of
                                     (Advice.Spawn advised _, Just role) -> offAdvice steps after.state.at advised role
                                     _ -> Nothing
-                                -- A recorded spawn tells its child's budget instead: parallel spawns would each repeat the advice.
-                                adviceText = case opened of
-                                    [] -> out.text
-                                    _ : _ -> ""
+                                {- A recorded spawn tells its child's budget, and a spawn at a
+                                fan-out's await what it recorded, instead of the advice:
+                                parallel spawns would each repeat it. Its events are still written. -}
+                                shown = case (opened, atFanOut after.state.at) of
+                                    ([], False) -> out.text
+                                    ([], True) -> recordedLines written
+                                    (_ : _, _) ->
+                                        (childrenTold after.g (const (printed . recordedLines)) after.state opened).text
                              in ( map (.envelope) written <> new
-                                , (childrenTold after.g (const (printed . recordedLines)) after.state opened).text
-                                    <> adviceText
-                                    <> foldMap (<> "\n") warning
+                                , shown <> foldMap (<> "\n") warning
                                 )
             {- The ready list before this spawn admits it, read under the lock its span
             is logged under, so two starts of one slot never both pass. A hook fired
@@ -1856,7 +1860,7 @@ runAnswer steps call found want = case want of
                 hand-back still ends its span, rejected, through 'reviewerTold' above. -}
                 handedBackOf child =
                     either
-                        (\failure -> ([], failureText "handback" failure))
+                        (refusedWith child)
                         (fmap said . told)
                         ( handbackPlan
                             steps
@@ -1870,6 +1874,25 @@ runAnswer steps call found want = case want of
                             slice
                             message
                         )
+                {- A refused hand-back records nothing the flow reads: an observation keeps
+                it, so @state sql@ shows what the stop then ends with no hand-back. -}
+                refusedWith child refusal =
+                    let failure = failureText "handback" (handbackFailure run.state role child refusal)
+                        seen =
+                            Observation.HandbackRefused
+                                (maybe Main AgentKey agent.agentId)
+                                role
+                                ((.spanId) <$> ownLink)
+                                refusal
+                                message
+                     in case commit
+                            stamp
+                            run
+                            [ (handbackRefusedSource run.state.run agent.agentId role message, Observed seen)
+                            ] of
+                            Right (written, _) -> (map (.envelope) written, failure)
+                            Left refusal' ->
+                                ([], failure <> failureText "handback" (explainIn run.g run.state refusal'))
              in case ( loggedAlready run.logged sources || pipedFirst
                      , Fold.childRunsAwaited run.g run.state (familyOf steps role)
                      , followedAt steps run.g run.state role
@@ -2011,6 +2034,13 @@ runAnswer steps call found want = case want of
         pure (either (aboutKnown (Just found) . failureText "hook") id result)
     -- GitHub unread is no PR: the hook speaks.
     runPr = fromRight Nothing . pullRequestOf <$> (Gh.prView =<< runPrRef)
+
+-- | Whether the run waits at a fan-out's await, such as the 10x's @engineers@.
+atFanOut :: Node -> Bool
+atFanOut = \case
+    At place -> isJust (fanNamed place.name)
+    Out -> False
+    Exit -> False
 
 -- | A store that is not this kernel's, or a newer kernel's, is bad input: the user moves or upgrades.
 refusalAware ::
@@ -2174,17 +2204,20 @@ execute steps = \case
                 appendingOn
                     ( endedBy $ \stamp run ->
                         let workerHandback slice =
-                                handbackPlan
-                                    steps
-                                    stamp.head
-                                    run.g
-                                    run.state
-                                    (nextAsk run)
-                                    role
-                                    Nothing
-                                    child
-                                    slice
-                                    message
+                                Bifunctor.first
+                                    (handbackFailure run.state role child)
+                                    ( handbackPlan
+                                        steps
+                                        stamp.head
+                                        run.g
+                                        run.state
+                                        (nextAsk run)
+                                        role
+                                        Nothing
+                                        child
+                                        slice
+                                        message
+                                    )
                          in ending
                                 again
                                 []
@@ -4383,8 +4416,9 @@ namedEvent g state reviewed judged worktreeHead n = \case
     refusedAs :: Either Fold.Refusal a -> Either Failure a
     refusedAs = Bifunctor.first (explainIn g state)
 
-{- | A worker's hand-back as the run records it. One with no kind on its
-question, or a worker's BLOCKED or FAILED, is the run's to triage.
+{- | A worker's hand-back as the run records it, or why it records nothing
+('handbackFailure' tells it). One with no kind on its question, or a
+worker's BLOCKED or FAILED, is the run's to triage.
 -}
 handbackPlan ::
     Steps ->
@@ -4397,7 +4431,7 @@ handbackPlan ::
     Maybe RunId ->
     Maybe SliceId ->
     Text ->
-    Either Failure Plan
+    Either Handback.Refusal Plan
 -- A tasked child's AWAIT of its own handover, which already told this run its agent is gone.
 handbackPlan _ _ _ state _ _ _ child _ message
     | Right parsed <- parseHandback message
@@ -4405,23 +4439,20 @@ handbackPlan _ _ _ state _ _ _ child _ message
     , Just gone <- find (Handback.childGone state) (parsed.run <|> child) =
         Right (heldAlready ("child " <> runIdText gone <> "'s agent gone"))
 handbackPlan steps worktreeHead g state next role agent child slice message = do
-    parsed <- Bifunctor.first refused (parseHandback message)
+    parsed <- parseHandback message
     let run = parsed.run <|> child
     typed <-
-        Bifunctor.first
-            refused
-            ( typeHandback
-                steps
-                g
-                state
-                worktreeHead
-                next
-                role
-                agent
-                slice
-                message
-                parsed {Handback.run = run}
-            )
+        typeHandback
+            steps
+            g
+            state
+            worktreeHead
+            next
+            role
+            agent
+            slice
+            message
+            parsed {Handback.run = run}
     let from = maybe (roleText role) runIdText run
         triage line =
             "triage: "
@@ -4461,10 +4492,13 @@ handbackPlan steps worktreeHead g state next role agent child slice message = do
                     printed
                         (recordedLines new <> foldMap triage typed.untriaged <> Text.concat untyped)
                 )
+
+-- | Why this role's hand-back records nothing, with its fix: the hook and @state handback@ both tell it.
+handbackFailure ::
+    RunState -> AgentRole -> Maybe RunId -> Handback.Refusal -> Failure
+handbackFailure state role child refusal =
+    Failure BadInput "the hand-back" (refusalText refusal) (pure (fixOf refusal))
   where
-    unread :: Text -> Text -> Failure
-    unread fix why = Failure BadInput "the hand-back" why (pure fix)
-    refused refusal = unread (fixOf refusal) (refusalText refusal)
     fixOf = \case
         NoToken -> again "a token added as line 1"
         NoArea _ -> again ("its Touches: line bare names only, comma-separated: " <> areaNames)
@@ -5115,17 +5149,20 @@ handedUp steps up =
             <> "\nfix: hand back as printed; the parent's state next catches it\n"
     planned stamp run = case up.parent.link of
         InFan _ ->
-            handbackPlan
-                steps
-                stamp.head
-                run.g
-                run.state
-                (nextAsk run)
-                up.role
-                Nothing
-                (Just up.child)
-                Nothing
-                up.text
+            Bifunctor.first
+                (handbackFailure run.state up.role (Just up.child))
+                ( handbackPlan
+                    steps
+                    stamp.head
+                    run.g
+                    run.state
+                    (nextAsk run)
+                    up.role
+                    Nothing
+                    (Just up.child)
+                    Nothing
+                    up.text
+                )
         Direct -> directPlan run.state up.child up.text
 
 -- | A direct child's hand-back as its parent records it: its question, if it asks one.

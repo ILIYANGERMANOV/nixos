@@ -23,23 +23,29 @@ import State.Category.Flow (scopePath)
 import State.Cli.Shell.World
 import State.Protocol.Advice (Readiness (..))
 import State.Run.Event (
+    AgentId (..),
     AgentRole (..),
     Branch (..),
     Envelope (..),
-    Event (Instructed, SessionStarted, SpanEnded, SpanStarted),
+    Event (Instructed, Observed, SessionStarted, SpanEnded, SpanStarted),
     Harness (..),
     Instruction (..),
     InstructionKind (GoalInstruction),
     Model (..),
     Provider (..),
     Session (..),
+    SpanId (..),
     SpanStart (..),
     Usage (..),
     tookIn,
     verbatimText,
  )
+import State.Run.HandbackRefusal (Refusal (NoArea))
+import State.Run.Id (Key (AgentKey))
+import State.Run.Observation (Observation (HandbackRefused))
 import State.Run.RunGen (plainTask, resumeTail)
 import State.Run.Trigger (StartSource (Startup), Trigger (..))
+import State.Show (tshow)
 import State.Step.Gather (Outcome (ResearchSpawned))
 import Test.Hspec (
     Spec,
@@ -204,6 +210,45 @@ spec = describe "state-hook over the doubles" $ do
                 first.out `shouldSatisfy` not . any (Text.isInfixOf "updatedInput")
                 length once `shouldSatisfy` (> length before')
                 (again.out, length twice) `shouldBe` ([], length once)
+
+            it
+                "logs a refused hand-back seen twice once, with its agent and span, shows it, and tells the worker why"
+                $ \world -> do
+                    _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
+                    _ <- hook world "spawn" (spawnedSlice "s1")
+                    _ <- hook world "bind" (spawnResult "implementer")
+                    let report = "READY done\nTouches: kernel src, tests\n"
+
+                    first <- hook world "handback" (handedBackBy "implementer" "a1" report)
+                    _ <- hook world "handback" (handedBackBy "implementer" "a1" report)
+                    envelopes <- logged world
+                    shown <- succeeded =<< state world ["show"]
+                    let started =
+                            take 1 (reverse [SpanId e.seq | e <- envelopes, SpanStarted _ <- [e.event]])
+
+                    Text.unlines first.out
+                        `shouldSatisfy` Text.isInfixOf "Touches: names kernel src"
+                    [seen | Observed seen@HandbackRefused {} <- map (.event) envelopes]
+                        `shouldBe` [ HandbackRefused
+                                        (AgentKey (AgentId "a1"))
+                                        (AgentRole "implementer")
+                                        (Just span')
+                                        (NoArea "kernel src")
+                                        report
+                                   | span' <- started
+                                   ]
+                    -- Each line of state show leads with its seq.
+                    let refusedLines =
+                            [ Text.unwords (drop 1 (Text.words shownLine))
+                            | shownLine <- shown
+                            , "hand-back refused" `Text.isInfixOf` shownLine
+                            ]
+                    refusedLines
+                        `shouldBe` [ "hand-back refused (implementer, subagent a1, span "
+                                        <> tshow span'.spanSeq
+                                        <> "): no_area"
+                                   | span' <- started
+                                   ]
 
             it
                 "records a simplify-plan's hand-back at the step it runs, the plan simplification"
@@ -807,6 +852,16 @@ spec = describe "state-hook over the doubles" $ do
                                         )
                                    )
 
+            it
+                "tells a 10x lead spawning an engineer at its fan-out only what it recorded, not the advice"
+                $ \world -> do
+                    tenX <- tenXAtFanOutOf world [plainTask "t1" [], plainTask "t2" []]
+
+                    said <- hook world "spawn" (spawnedAs "engineer" "e1")
+
+                    contextOf said
+                        `shouldBe` Just ("run " <> tenX <> ": recorded 7 span_started -> engineers\n")
+
             it "records_each_of_k_researchers_spawned_at_the_gather" $ \_ -> hedgehog $ do
                 k <- forAll (Gen.int (Range.linear 1 4))
                 spawns <- evalIO $ do
@@ -1042,6 +1097,28 @@ spec = describe "state-hook over the doubles" $ do
                             <> run
                             <> ": state: recorded 24 slice_handed_back -> implementers\nstate: recorded 25 span_ended -> implementers\n"
                         )
+
+            it
+                "ends a worker's span with its stashed hand-back, replayed after a stop ended the span it linked"
+                $ \world -> do
+                    _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
+                    _ <- hook world "spawn" (spawnedSlice "s1")
+                    run <- runOf world
+                    spans <-
+                        logged world <&> \envelopes ->
+                            [ Text.pack (show envelope.seq)
+                            | envelope@Envelope {event = SpanStarted _} <- envelopes
+                            ]
+                    _ <- succeeded =<< hook world "handback" (handedBack "implementer")
+                    -- The spawner's bind linked the one span, then the stop ran before it bound the worker.
+                    putFile world (bindings <> "/span-a1") (Text.unwords ("span" : run : spans))
+                    _ <- succeeded =<< hook world "stop" (agentStop "implementer" "a1" [])
+
+                    _ <- succeeded =<< hook world "bind" (spawnResult "implementer")
+                    said <- succeeded =<< state world ["next"]
+
+                    take 1 said `shouldBe` ["RUN state slice merged s1 <sha>"]
+                    filter ("no hand-back recorded" `Text.isInfixOf`) said `shouldBe` []
 
             it "binds no subagent no flow knows, whose hand-back stays its own" $ \world -> do
                 _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)

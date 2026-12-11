@@ -94,6 +94,7 @@ module State.Protocol.Hook (
     sliceSentSource,
     selfResumeSource,
     observedSource,
+    handbackRefusedSource,
     sliceStoppedSource,
     spanOfCall,
     spanStartOf,
@@ -1179,6 +1180,22 @@ hookSources run agent (AgentRole role) message =
     | n <- [0 :: Int ..]
     ]
 
+{- | The id of a hand-back's refusal ('State.Run.Observation.HandbackRefused'):
+logged once per message, apart from 'hookSources', so a later replay of the
+same message is never read as logged already ('loggedAlready').
+-}
+handbackRefusedSource :: RunId -> Maybe AgentId -> AgentRole -> Text -> Source
+handbackRefusedSource run agent (AgentRole role) message =
+    Hook
+        ( digestOf
+            [ runIdText run
+            , maybe "" (.agentIdText) agent
+            , role
+            , message
+            , "handback_refused"
+            ]
+        )
+
 {- | The id of a span's start: a hash of the run and the call that spawned
 it, so a spawn hook fired twice logs once and calls spawned in one message
 log one each.
@@ -1192,8 +1209,8 @@ spanEndedSource :: RunId -> SpanId -> Source
 spanEndedSource run ended =
     Hook (digestOf [runIdText run, Text.pack (show ended.spanSeq), "span_ended"])
 
-{- | The id of a real hand-back's end replacing the closing message a span
-ended on ('State.Run.Fold.endSpan'): logged once, as the first end is.
+{- | The id of a real hand-back's end replacing the hand-back-less end a
+span had ('State.Run.Fold.endSpan'): logged once, as the first end is.
 -}
 spanReplacedSource :: RunId -> SpanId -> Source
 spanReplacedSource run ended =

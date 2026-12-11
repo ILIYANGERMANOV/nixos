@@ -268,7 +268,7 @@ spec = describe "State.Protocol.Advice" $ do
                         <> [ stepTook ResearchHandedBack
                            , SpanEnded
                                 (SpanId (fromIntegral (length (knobs Balanced <> researched))))
-                                NoHandback
+                                (NoHandback Nothing)
                                 unreported
                            ]
                     )

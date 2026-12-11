@@ -223,16 +223,22 @@ import State.Run.Gap (
     severityText,
  )
 import State.Run.Gap qualified as Gap
+import State.Run.HandbackRefusal (
+    RefusalCase (..),
+    refusalCase,
+    refusalCaseText,
+ )
+import State.Run.HandbackRefusal qualified as HandbackRefusal
 import State.Run.IJson (ijsonOf, ijsonValue)
 import State.Run.Id (
     Key (..),
     ShardId,
     eventIdText,
     eventRefText,
-    newShardId,
-    newSliceId,
     parseEventId,
     parseEventRef,
+    parseShardId,
+    parseSliceId,
     shardIdText,
     sliceIdText,
  )
@@ -905,6 +911,14 @@ eventOf kind obj = case kind of
             ItemLoaded
                 <$> (obj .: "seq" >>= ijsonNatural)
                 <*> tokensAt
+    "handback_refused" ->
+        fmap Observed $
+            HandbackRefused . maybe Main (AgentKey . AgentId)
+                <$> obj .:? "agent"
+                <*> (AgentRole <$> obj .: "role")
+                <*> (obj .:? "span" >>= traverse spanIdOf)
+                <*> handbackRefusalOf obj
+                <*> obj .: "handback"
     "hard_stop_crossed" -> SelfResumed . HardStopCrossed <$> tokensAt
     "drain_started" -> SelfResumed . DrainStarted <$> tokensAt
     "spawn_refused" ->
@@ -973,10 +987,10 @@ endingData = \case
         "status_code" .= ("ok" :: Text)
             <> toldData told
             <> "handback" .= handback
-    NoHandback -> noHandback
-    FinalMessage message -> noHandback <> "final_message" .= message
-  where
-    noHandback = "status_code" .= ("error" :: Text) <> "error_type" .= ("no_handback" :: Text)
+    NoHandback message ->
+        "status_code" .= ("error" :: Text)
+            <> "error_type" .= ("no_handback" :: Text)
+            <> foldMap ("final_message" .=) message
 
 endingOf :: Object -> Parser SpanEnding
 endingOf obj =
@@ -990,7 +1004,7 @@ endingOf obj =
                 *> absent "handback_error"
                 *> absent "handback"
                 *> ( obj .: "error_type" >>= \case
-                        "no_handback" -> maybe NoHandback FinalMessage <$> obj .:? "final_message"
+                        "no_handback" -> NoHandback <$> obj .:? "final_message"
                         other -> unknownCase "error type" other
                    )
         other -> unknownCase "status code" other
@@ -1093,10 +1107,44 @@ observationData = \case
     HandoverContext tokens -> "input_tokens" .= tokens.tokenCount
     ResumeContext tokens -> "input_tokens" .= tokens.tokenCount
     ItemLoaded item tokens -> "seq" .= item <> "tokens" .= tokens.tokenCount
+    HandbackRefused agent (AgentRole role) refusedSpan refusal handback ->
+        agentData agent
+            <> "role" .= role
+            <> foldMap (("span" .=) . (.spanSeq)) refusedSpan
+            <> handbackRefusalData refusal
+            <> "handback" .= handback
   where
     agentData = \case
         Main -> mempty
         AgentKey agent -> "agent" .= agent.agentIdText
+
+{- | Why a hand-back was refused: its stable code as OpenTelemetry's
+@error.type@, and the case's own fields.
+-}
+handbackRefusalData :: HandbackRefusal.Refusal -> Series
+handbackRefusalData refusal =
+    "error_type" .= refusalCaseText (refusalCase refusal) <> case refusal of
+        HandbackRefusal.NoToken -> mempty
+        HandbackRefusal.NoArea name -> "name" .= name
+        HandbackRefusal.NoSimplified head' ->
+            foldMap (("head_sha" .=) . Field.encode Field.sha) head'
+        HandbackRefusal.NotAwaitable awaited ofRun ->
+            "awaited" .= awaited <> foldMap (("run" .=) . runIdText) ofRun
+        HandbackRefusal.Why why -> "detail" .= why
+
+handbackRefusalOf :: Object -> Parser HandbackRefusal.Refusal
+handbackRefusalOf obj =
+    obj .: "error_type" >>= named "handback refusal" (parseByName refusalCaseText) >>= \case
+        NoTokenCase -> pure HandbackRefusal.NoToken
+        NoAreaCase -> HandbackRefusal.NoArea <$> obj .: "name"
+        NoSimplifiedCase ->
+            HandbackRefusal.NoSimplified
+                <$> (obj .:? "head_sha" >>= traverse (named "head sha" (Field.decode Field.sha)))
+        NotAwaitableCase ->
+            HandbackRefusal.NotAwaitable
+                <$> obj .: "awaited"
+                <*> (obj .:? "run" >>= traverse runIdOf)
+        WhyCase -> HandbackRefusal.Why <$> obj .: "detail"
 
 -- | A self-resume step's payload ('State.Run.SelfResume').
 selfResumeData :: SelfResume -> Series
@@ -1390,7 +1438,7 @@ roundOf n =
         >>= maybe (fail "a posted round counts from 1") pure . Review.roundFrom
 
 shardIdNamed :: Text -> Parser ShardId
-shardIdNamed = either (fail . Text.unpack) pure . newShardId
+shardIdNamed = either (fail . Text.unpack) pure . parseShardId
 
 pathNamed :: Text -> Parser Review.Path
 pathNamed = named "path, no space or colon" Review.parsePath
@@ -1439,7 +1487,7 @@ sliceIdAt :: Object -> Parser SliceId
 sliceIdAt obj = obj .: "slice" >>= sliceIdNamed
 
 sliceIdNamed :: Text -> Parser SliceId
-sliceIdNamed = either (fail . Text.unpack) pure . newSliceId
+sliceIdNamed = either (fail . Text.unpack) pure . parseSliceId
 
 breakdownSeqOf :: Object -> Parser Natural
 breakdownSeqOf obj = obj .: "breakdown" >>= ijsonNatural

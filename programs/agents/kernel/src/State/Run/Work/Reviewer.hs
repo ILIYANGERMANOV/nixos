@@ -361,8 +361,8 @@ spanned :: Fuel -> Slot -> ReviewerWork -> ReviewerWork
 spanned fuel reviewer work = fromRight work (sent fuel reviewer work)
 
 {- | A reviewer's worker's span ended: @READY@ does the reviewer, @FAILED@
-or @BLOCKED@ or no hand-back, a closing message too, fails it, so a retry
-may follow, and a question or an @AWAIT@ hands it over. A reviewer the plan no longer holds
+or @BLOCKED@ or no hand-back fails it, so a retry may follow, and a
+question or an @AWAIT@ hands it over. A reviewer the plan no longer holds
 moves none, nor one no worker of runs: the lead recorded its hand-back
 first.
 -}
@@ -383,12 +383,11 @@ ended reviewer ending work = case (Work.lookupNode kind work reviewer, Work.span
   where
     spanEndingOf = \case
         WithHandback told _ -> endingOf told
-        NoHandback -> Work.Failed
-        FinalMessage _ -> Work.Failed
+        NoHandback _ -> Work.Failed
 
-{- | A reviewer's worker handed back so after its span ended on a closing
-message: the failure that message counted ('ended') ends as the hand-back
-says, so a @READY@ does the reviewer.
+{- | A reviewer's worker handed back so after its span ended with none: the
+failure that end counted ('ended') ends as the hand-back says, so a
+@READY@ does the reviewer.
 -}
 replaced :: Slot -> Told -> ReviewerWork -> ReviewerWork
 replaced reviewer told = Work.amended reviewer (endingOf told)

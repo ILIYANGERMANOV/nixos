@@ -943,7 +943,7 @@ spec = describe "State.Run.Fold" $ do
                   )
                     `shouldBe` (Right True, Right (Just (StateName "review_agents")))
         it
-            "leaves the review agents' await at a real hand-back that replaces a closing message"
+            "leaves the review agents' await at a real hand-back that replaces an end with none"
             $ let reviewer = AgentRole "reviewer"
                   briefed =
                     SpanStarted
@@ -955,20 +955,24 @@ spec = describe "State.Run.Fold" $ do
                             Nothing
                             Nothing
                         )
-                  closed =
+                  closed message =
                     planted
                         <> reviewed g1
-                        <> [briefed, SpanEnded (SpanId 5) (FinalMessage "Looks fine.") unreported]
+                        <> [briefed, SpanEnded (SpanId 5) (NoHandback message) unreported]
                   reviewing events =
                     atName <$> replay (awaitingBy reviewer reviewAgents) (logOf (started :| events))
-               in ( reviewing closed
-                  , reviewing
-                        ( closed
+               in [ ( reviewing (closed message)
+                    , reviewing
+                        ( closed message
                             <> [ SpanEnded (SpanId 5) (WithHandback (Told ReadyWord) "READY reviewed") unreported
                                ]
                         )
-                  )
-                    `shouldBe` (Right (Just (StateName "review_agents")), Right (Just (StateName "refactor")))
+                    )
+                  | message <- [Nothing, Just "Looks fine."]
+                  ]
+                    `shouldBe` replicate
+                        2
+                        (Right (Just (StateName "review_agents")), Right (Just (StateName "refactor")))
         it "leaves an agents' await at a reopen when its spans all ended while stopped" $
             let briefed =
                     SpanStarted
@@ -1026,7 +1030,8 @@ spec = describe "State.Run.Fold" $ do
                 SpanStarted
                     (SpanStart role role (Harness "claude-code") "fix it" Nothing Nothing)
             ended n = SpanEnded (SpanId n) (WithHandback (Told ReadyWord) "READY fixed") unreported
-            closed n = SpanEnded (SpanId n) (FinalMessage "Done, all green.") unreported
+            closed n = SpanEnded (SpanId n) (NoHandback (Just "Done, all green.")) unreported
+            bare n = SpanEnded (SpanId n) (NoHandback Nothing) unreported
             afterLog events = replay g (logOf (Started (startOf Engineer (ByUser OwnPr)) :| events))
             open events =
                 map (\worker -> (worker.role, worker.spawnedAt)) . (.workers)
@@ -1047,11 +1052,12 @@ spec = describe "State.Run.Fold" $ do
             open [started' fixer, started' fixer, Voided 1 "lost at a crash"]
                 `shouldBe` Right [(fixer, 2)]
         it "ends by role the oldest span open since the restart, never one before it" $
-            (\state -> returnOf state fixer Nothing Nothing NoHandback)
+            (\state -> returnOf state fixer Nothing Nothing (NoHandback Nothing))
                 <$> afterLog [started' fixer, Restarted, started' fixer]
-                `shouldBe` Right (Just (SpanEnded (SpanId 3) NoHandback unreported))
+                `shouldBe` Right (Just (SpanEnded (SpanId 3) (NoHandback Nothing) unreported))
         it "ends no span by role for a hand-back naming its agent" $
-            (\state -> returnOf state fixer (Just (AgentId "a1")) Nothing NoHandback)
+            ( \state -> returnOf state fixer (Just (AgentId "a1")) Nothing (NoHandback Nothing)
+            )
                 <$> afterLog [started' fixer]
                 `shouldBe` Right Nothing
         it "ends the span of the slice a hand-back by hand names, not an older one's" $
@@ -1066,21 +1072,23 @@ spec = describe "State.Run.Fold" $ do
                             Nothing
                             Nothing
                         )
-             in (\state -> returnOf state implementer Nothing (Just (sliceId "s2")) NoHandback)
+             in ( \state ->
+                    returnOf state implementer Nothing (Just (sliceId "s2")) (NoHandback Nothing)
+                )
                     <$> afterLog [briefed "s1", briefed "s2"]
-                    `shouldBe` Right (Just (SpanEnded (SpanId 2) NoHandback unreported))
+                    `shouldBe` Right (Just (SpanEnded (SpanId 2) (NoHandback Nothing) unreported))
         it "ends no span for a role not at work" $
-            (\state -> returnOf state explorer Nothing Nothing NoHandback)
+            (\state -> returnOf state explorer Nothing Nothing (NoHandback Nothing))
                 <$> afterLog [started' fixer]
                 `shouldBe` Right Nothing
         it "ends an open span when asked, and none it does not hold" $
             ( \state ->
-                ( endSpan state (SpanId 1) NoHandback unreported
-                , endSpan state (SpanId 2) NoHandback unreported
+                ( endSpan state (SpanId 1) (NoHandback Nothing) unreported
+                , endSpan state (SpanId 2) (NoHandback Nothing) unreported
                 )
             )
                 <$> afterLog [started' fixer, started' fixer, ended 2]
-                `shouldBe` Right (Just (SpanEnded (SpanId 1) NoHandback unreported), Nothing)
+                `shouldBe` Right (Just (SpanEnded (SpanId 1) (NoHandback Nothing) unreported), Nothing)
         it "a_span_is_running_or_ended_never_ended_twice" . hedgehog $ do
             starts <- forAll (Gen.int (Range.linear 1 5))
             ends <-
@@ -1100,6 +1108,9 @@ spec = describe "State.Run.Fold" $ do
                         === Right [(fixer, n) | n <- [1 .. fromIntegral starts], n `notElem` ends]
         it "ends a span on its agent's closing message, which a real hand-back replaces" $
             open [started' fixer, closed 1, ended 1] `shouldBe` Right []
+        it
+            "ends a span with no hand-back and no message, which a real hand-back replaces"
+            $ open [started' fixer, bare 1, ended 1] `shouldBe` Right []
         it "refuses any end after a real hand-back replaced the closing message" $
             open [started' fixer, closed 1, ended 1, ended 1]
                 `shouldBe` Left (SpanNotOpen (SpanId 1))
@@ -1107,20 +1118,24 @@ spec = describe "State.Run.Fold" $ do
             open [started' fixer, closed 1, Restarted, ended 1]
                 `shouldBe` Left (SpanNotOpen (SpanId 1))
         it
-            "ends a span on a closing message for a real hand-back alone, never for no hand-back"
-            $ ( \state ->
-                    ( endSpan
-                        state
-                        (SpanId 1)
-                        (WithHandback (Told ReadyWord) "READY fixed")
-                        unreported
-                    , endSpan state (SpanId 1) NoHandback unreported
-                    , endSpan state (SpanId 1) (FinalMessage "again") unreported
+            "ends a span with no hand-back again for a real hand-back alone, never for no hand-back"
+            $ map
+                ( fmap
+                    ( \state ->
+                        ( endSpan
+                            state
+                            (SpanId 1)
+                            (WithHandback (Told ReadyWord) "READY fixed")
+                            unreported
+                        , endSpan state (SpanId 1) (NoHandback Nothing) unreported
+                        , endSpan state (SpanId 1) (NoHandback (Just "again")) unreported
+                        )
                     )
-              )
-                <$> afterLog [started' fixer, closed 1]
-                `shouldBe` Right (Just (ended 1), Nothing, Nothing)
-        it "a_span_ends_once_but_a_closing_message_once_more_by_a_real_hand_back"
+                    . afterLog
+                )
+                [[started' fixer, closed 1], [started' fixer, bare 1]]
+                `shouldBe` replicate 2 (Right (Just (ended 1), Nothing, Nothing))
+        it "a_span_ends_once_but_an_end_with_no_handback_once_more_by_a_real_hand_back"
             . hedgehog
             $ do
                 endings <- forAll (Gen.list (Range.linear 1 3) genSpanEnding)
@@ -1129,11 +1144,44 @@ spec = describe "State.Run.Fold" $ do
                             (started' fixer : [SpanEnded (SpanId 1) ending unreported | ending <- endings])
                     taken = case endings of
                         [_] -> True
-                        [FinalMessage _, WithHandback _ _] -> True
+                        [NoHandback _, WithHandback _ _] -> True
                         _ -> False
-                cover 5 "a closing message replaced" (taken && length endings == 2)
+                cover 5 "an end with no hand-back replaced" (taken && length endings == 2)
                 cover 20 "an end refused" (not taken)
                 result === if taken then Right [] else Left (SpanNotOpen (SpanId 1))
+        it
+            "a_late_handback_lands_as_if_the_span_had_no_end_before_it_and_ends_it_for_good"
+            . hedgehog
+            $ do
+                message <- forAll (Gen.choice [pure Nothing, Just <$> genText])
+                text <- forAll genText
+                let briefed =
+                        SpanStarted
+                            ( SpanStart
+                                (AgentRole "implementer")
+                                (AgentRole "implementer")
+                                (Harness "claude-code")
+                                "Slice: s1\nBrief: v1\n"
+                                Nothing
+                                Nothing
+                            )
+                    handedBack = SpanEnded (SpanId 1) (WithHandback (Told ReadyWord) text) unreported
+                    after events =
+                        ( \state ->
+                            ( state.workers
+                            , state.endedNoHandback
+                            , state.endedUnreported
+                            , [ endSpan state (SpanId 1) ending unreported
+                              | ending <- [NoHandback message, WithHandback (Told ReadyWord) text]
+                              ]
+                            )
+                        )
+                            <$> afterLog events
+                cover 20 "with a closing message" (isJust message)
+                cover 20 "with none" (isNothing message)
+                after
+                    [briefed, SpanEnded (SpanId 1) (NoHandback message) unreported, handedBack]
+                    === after [briefed, handedBack]
         it "holds a slice's worker's closing message until a real hand-back replaces it" $
             let briefed =
                     SpanStarted
@@ -1148,12 +1196,14 @@ spec = describe "State.Run.Fold" $ do
                 unreportedAfter events = (.endedUnreported) <$> afterLog events
              in map
                     unreportedAfter
-                    [ [briefed, SpanEnded (SpanId 1) NoHandback unreported]
+                    [ [briefed, SpanEnded (SpanId 1) (NoHandback Nothing) unreported]
                     , [briefed, closed 1]
                     , [briefed, closed 1, ended 1]
+                    , [briefed, bare 1, ended 1]
                     ]
                     `shouldBe` [ Right (Map.singleton (sliceId "s1") Nothing)
                                , Right (Map.singleton (sliceId "s1") (Just "Done, all green."))
+                               , Right Map.empty
                                , Right Map.empty
                                ]
 
@@ -1906,7 +1956,7 @@ spec = describe "State.Run.Fold" $ do
                     ( started :| fuelSet Balanced
                         : spanOf "review-lead"
                         : happyPath
-                            <> [SpanEnded (SpanId 2) NoHandback unreported]
+                            <> [SpanEnded (SpanId 2) (NoHandback Nothing) unreported]
                     )
                 )
             `shouldBe` Right (Out, [])
@@ -1919,7 +1969,7 @@ spec = describe "State.Run.Fold" $ do
                     ( started :| fuelSet Balanced
                         : [ Stopped stop
                           , spanOf "fixer"
-                          , SpanEnded (SpanId 3) NoHandback unreported
+                          , SpanEnded (SpanId 3) (NoHandback Nothing) unreported
                           ]
                     )
                 )
@@ -2272,7 +2322,7 @@ gatherBudgets = describe "the gather's choice" $ do
             after <-
                 forAll
                     ( merged
-                        ( [[SpanEnded (SpanId at) NoHandback unreported] | (at, _) <- spans]
+                        ( [[SpanEnded (SpanId at) (NoHandback Nothing) unreported] | (at, _) <- spans]
                             <> [[stepTook ResearchHandedBack] | _ <- [1 .. n]]
                         )
                     )
@@ -2418,7 +2468,7 @@ gatherBudgets = describe "the gather's choice" $ do
     once the lines are numbered, so it names seq 0, the run's start, which
     no span has, and 'logged' names the span.
     -}
-    handedBack = SpanEnded (SpanId 0) NoHandback unreported
+    handedBack = SpanEnded (SpanId 0) (NoHandback Nothing) unreported
     -- The run's lines after its Fuel, each return ending the oldest researcher span open.
     logged fuel events = logOf (started :| fuelSet fuel : returned [] 2 events)
     returned :: [Natural] -> Natural -> [Event] -> [Event]

@@ -80,10 +80,15 @@ import State.Review.Handback (Concern (..))
 import State.Review.Log (changeCaseText, sourceKindText, sourceOriginText)
 import State.Review.Log qualified as Log
 import State.Review.Render (Hunk (..))
-import State.Review.Reviewer (Lane (..), ReviewerId (..))
+import State.Review.Reviewer (
+    Lane (..),
+    LockedReviewer (..),
+    Reviewer (..),
+    ReviewerId (..),
+ )
 import State.Review.Seed (Tier (..), Tiered (..), Triviality (..), noFacts)
 import State.Review.Skip (Filter (..))
-import State.Review.Slot (Slot (..))
+import State.Review.Slot (Placed (..), Slot (..))
 import State.Run.Ask (
     Above (..),
     Basis (..),
@@ -197,6 +202,7 @@ import State.Run.EventGen (
     runId,
     runLabels,
     shardId,
+    sliceId,
     stopgapKey,
     titled,
     unlabelled,
@@ -218,8 +224,9 @@ import State.Run.Gap (
     severityText,
  )
 import State.Run.Gap qualified as Gap
+import State.Run.HandbackRefusal (Refusal (..), refusalCaseText)
 import State.Run.IJson (repeatedKeys)
-import State.Run.Id (EventRef (..), Key (..))
+import State.Run.Id (EventRef (..), Key (..), parseShardId, parseSliceId)
 import State.Run.Observation (
     ErrorKind (..),
     Observation (..),
@@ -419,7 +426,7 @@ spec = describe "Data.Payload.Event" $ do
     describe "span_ended" $ do
         let ended =
                 eventRow
-                    (line 2 (SpanEnded (SpanId 1) NoHandback unreported))
+                    (line 2 (SpanEnded (SpanId 1) (NoHandback Nothing) unreported))
             reads' payload =
                 either
                     (const False)
@@ -532,7 +539,8 @@ spec = describe "Data.Payload.Event" $ do
                         , ("context_peak_tokens", usage.contextPeakTokens)
                         ]
                     ]
-            case payloadValue (eventRow (line 2 (SpanEnded (SpanId 1) NoHandback usage))).payload of
+            case payloadValue
+                (eventRow (line 2 (SpanEnded (SpanId 1) (NoHandback Nothing) usage))).payload of
                 Object obj ->
                     Set.fromList (map Key.toText (KeyMap.keys obj))
                         === Set.fromList (["span", "status_code", "error_type"] <> counts)
@@ -612,6 +620,47 @@ spec = describe "Data.Payload.Event" $ do
                     <> ",\"end_line\":44}"
                 ]
                 `shouldBe` [False, False, False]
+
+    it
+        "reads a slice or shard id that reads as none, alone or in an after slot, as a kernel logged before refusing it"
+        $ do
+            let ids = ["none", "Nothing", "none.1"]
+                decodedAs payload event =
+                    (.event)
+                        <$> known
+                            (decodeRow shipped (eventRow (line 2 event)) {Row.payload = payload})
+                decoded event key raw = decodedAs ("{\"" <> key <> "\":\"" <> raw <> "\"}") event
+                waitingOn shard =
+                    ReviewerPlanted
+                        ( Placed
+                            (Locked Scream)
+                            Log.WholeDiff
+                            [Slot (LaneId BlockersLane) (Log.Planned shard)]
+                        )
+                planted raw =
+                    decodedAs
+                        ( Text.replace
+                            "blockers@api"
+                            ("blockers@" <> raw)
+                            (eventRow (line 2 (waitingOn (shardId "api")))).payload
+                        )
+                        (waitingOn (shardId "api"))
+            concat
+                [ [ decoded (SliceDropped (sliceId "s1")) "slice" raw
+                  , decoded (ShardDropped (shardId "api")) "shard" raw
+                  , planted raw
+                  ]
+                | raw <- ids
+                ]
+                `shouldBe` concat
+                    [ [ Right (SliceDropped slice)
+                      , Right (ShardDropped shard)
+                      , Right (waitingOn shard)
+                      ]
+                    | raw <- ids
+                    , Right slice <- [parseSliceId raw]
+                    , Right shard <- [parseShardId raw]
+                    ]
 
     it "reads a row of a newer payload version as unknown" $
         decodeRow shipped (eventRow refused) {Row.schemaVersion = 2}
@@ -1229,6 +1278,7 @@ enumSpellings =
         , map sessionEndReasonText [minBound ..]
         , map spawnRefusalText [minBound ..]
         , map relayRefusalText [minBound ..]
+        , map refusalCaseText [minBound ..]
         , map sourceOriginText [minBound ..]
         , map sourceKindText [minBound ..]
         , map changeCaseText [minBound ..]
@@ -1557,10 +1607,10 @@ eventGoldens =
                     "BLOCKED no access\nNo shell."
                 )
                 unreported
-           , SpanEnded (SpanId 6) NoHandback unreported
+           , SpanEnded (SpanId 6) (NoHandback Nothing) unreported
            , SpanEnded
                 (SpanId 7)
-                (FinalMessage "Built it.\nAll green.")
+                (NoHandback (Just "Built it.\nAll green."))
                 (Usage (Just 50) Nothing Nothing Nothing Nothing)
            ]
     , EpicMoved payments (Opens (Repo "o" "r") (Branch "epic/payments")) :| []
@@ -1628,6 +1678,25 @@ eventGoldens =
     , Observed (HandoverContext (Tokens 312480)) :| []
     , Observed (ResumeContext (Tokens 41210)) :| []
     , Observed (ItemLoaded 17 (Tokens 2304)) :| []
+    , Observed
+        ( HandbackRefused
+            (AgentKey agent)
+            implementer
+            (Just (SpanId 191))
+            (NoArea "kernel src")
+            "READY fixed"
+        )
+        :| map
+            ( Observed
+                . (\refusal -> HandbackRefused Main implementer Nothing refusal "AWAIT a review")
+            )
+            [ NoToken
+            , NoSimplified Nothing
+            , NoSimplified (Just (Sha "0123456789abcdef0123456789abcdef01234567"))
+            , NotAwaitable "a review" Nothing
+            , NotAwaitable "a review" (Just child)
+            , Why "the run stopped"
+            ]
     , SelfResumed (HardStopCrossed (Tokens 300000)) :| []
     , SelfResumed (DrainStarted (Tokens 400123)) :| []
     , SelfResumed (SpawnRefused (Just (AgentRole "engineer")) Draining)
