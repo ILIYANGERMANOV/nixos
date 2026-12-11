@@ -618,7 +618,10 @@ spec = describe "State.Run.Fold" $ do
                     )
         it "a_FAILED_or_AWAIT_hand-back_never_qualifies,_whatever_its_text" . hedgehog $ do
             told <- forAll (Gen.filter (not . research) genTold)
-            text <- forAll genText
+            withFacts <- forAll Gen.bool
+            line1 <- forAll genText
+            let text = if withFacts then Text.takeWhile (/= '\n') line1 <> "\nThe facts." else line1
+            cover 30 "facts after line 1" withFacts
             assert (not (qualifies (WithHandback told text)))
         it "qualifies a NEEDS_DECISION or BLOCKED hand-back with facts after its line 1" $
             map
