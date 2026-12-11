@@ -5,9 +5,10 @@
 # - opencode-kategory-headless: the same plus the headless profile, for a run
 #   with nobody there, such as a CI job. Its lead answers every question
 #   itself, and OpenCode's question tool is off;
-# - opencode-kategory-review: headless without the qa profile, for a PR review
-#   in CI. It never runs /qa, so it leaves out the ~2.3 GiB of browser tooling,
-#   and it ignores the reviewed repo's own OpenCode config.
+# - opencode-kategory-review: headless without the qa and local profiles, for
+#   a PR review in CI. It never runs /qa, so it leaves out the ~2.3 GiB of
+#   browser tooling. It leaves out the local profile, made for a person's
+#   machine, and it ignores the reviewed repo's own OpenCode config.
 {
   pkgs,
   lib ? pkgs.lib,
@@ -53,7 +54,6 @@ let
     name = "opencode-kategory-review";
     profiles = [
       agents.profiles.base
-      agents.profiles.local
       agents.profiles.headless
     ];
     permission = headlessPermission;
@@ -127,8 +127,9 @@ in
       '';
 
   # checks.opencode-review-closure: the review flavor's closure holds no browser
-  # QA. Its output links the wrapper, so Nix fails the build when anything it
-  # reaches is one of these.
+  # QA, and its config holds none of the local profile's skills. Its output
+  # links the wrapper, so Nix fails the build when anything it reaches is one
+  # of the disallowed requisites.
   checkReviewClosure =
     pkgs.runCommand "opencode-review-closure"
       {
@@ -138,6 +139,12 @@ in
         ];
       }
       ''
+        for skill in ${lib.escapeShellArgs agents.profiles.local.skills}; do
+          if test -e ${review.kategory.configDir}/skills/"$skill"; then
+            echo "review flavor ships local skill $skill"
+            exit 1
+          fi
+        done
         ln -s ${review.kategory} "$out"
       '';
 }
