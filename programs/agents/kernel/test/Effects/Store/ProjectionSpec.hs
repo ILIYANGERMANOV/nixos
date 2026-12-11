@@ -999,7 +999,10 @@ genReview = do
                 (Range.linear 1 4)
                 ( (\raisedIn finding -> (finding.id, FindingRaised (Log.At raisedIn) finding))
                     <$> Gen.choice
-                        [Log.ThisRound <$> genSplitRef split, Log.PostedIn <$> FindingGen.genRound]
+                        -- No span: the log starts none, and findings.span_id references one.
+                        [ (`Log.ThisRound` Nothing) <$> genSplitRef split
+                        , Log.PostedIn <$> FindingGen.genRound
+                        ]
                     <*> FindingGen.genFinding FindingGen.genFindingId FindingGen.genLocation
                 )
     let triage = FindingTriaged <$> Gen.element (Map.keys raises) <*> FindingGen.genDecision
@@ -1119,7 +1122,7 @@ reviewRun =
     libHs = Review.path "src/Lib.hs"
     raised shard fid location severity =
         FindingRaised
-            (Log.At (Log.ThisRound shard))
+            (Log.At (Log.ThisRound shard Nothing))
             (Review.findingAt fid location severity)
 
 {- | Blockers' finding at the location, raised this round or posted by an
@@ -1130,9 +1133,9 @@ loggedFindings =
     [ Log.Logged (aFinding location) raisedIn triage
     | location <- [Review.InFile mainHs, Review.atLine mainHs (Review.line 3)]
     , raisedIn <-
-        [ Log.RaisedHere Log.WholeDiff Nothing
-        , Log.RaisedHere Log.WholeDiff (Just (SpanId 3))
-        , Log.PostedEarlier (Review.round' 2)
+        [ Log.ThisRound Log.WholeDiff Nothing
+        , Log.ThisRound Log.WholeDiff (Just (SpanId 3))
+        , Log.PostedIn (Review.round' 2)
         ]
     , triage <-
         [ Log.Untriaged
@@ -1436,7 +1439,7 @@ refusals =
         findingInsert run
             . Log.Logged
                 (aFinding (Review.atLine mainHs (Review.line 3)))
-                (Log.RaisedHere Log.WholeDiff (Just (SpanId 1)))
+                (Log.ThisRound Log.WholeDiff (Just (SpanId 1)))
     kept = Log.Triaged (Review.Kept Review.Minor Review.Other)
     dropped = Log.Triaged (Review.Dropped Review.Fixed)
     openGap = GapRow run 1 (Tracked (bareGap "a gap") Gap.Open)

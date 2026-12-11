@@ -1115,20 +1115,28 @@ reviewerHandback stamp run role reviewer message
             (added <> [ReviewerMoved reviewer move])
             (\_ new -> printed (recordedLines new))
   where
-    (added, told') = reviewerTold stamp run role reviewer message
+    -- Piped in by hand, it names no span: its findings name none ('Log.RaisedIn').
+    (added, told') = reviewerTold stamp run role reviewer Nothing message
     move = ReviewerHandedBack told' (Just message)
 
 {- | What a reviewer's hand-back tells, and the events it adds, which the run
-takes ('Attempt.settleAttempt'): its block's as far as it reads, the told
-keeping what did not read as its concern; none when the run refuses its
+takes ('Attempt.settleAttempt'), raised by its worker's span when known:
+its block's as far as it reads, the told keeping what did not read as its
+concern; none when the run refuses its
 events, so rejected. Its @Gap:@ lines log however it settles,
 met at the step the run is at. A slot the plan lacks is told by its token,
 as any hand-back is: the work graph refuses or ignores its end.
 -}
 reviewerTold ::
-    Stamp -> Loaded -> AgentRole -> Review.Slot -> Text -> ([Event], Event.Told)
-reviewerTold stamp run role reviewer message =
-    case Attempt.attemptCtx run.state.review run.state.reviewers reviewer of
+    Stamp ->
+    Loaded ->
+    AgentRole ->
+    Review.Slot ->
+    Maybe SpanId ->
+    Text ->
+    ([Event], Event.Told)
+reviewerTold stamp run role reviewer by message =
+    case Attempt.attemptCtx run.state.review run.state.reviewers reviewer by of
         Nothing -> ([], Event.Told (handbackWord (tokenOf message)))
         Just ctx -> case Attempt.settleAttempt ctx here role refusal message of
             (gaps, Attempt.Accepted added word concern) ->
@@ -1884,9 +1892,12 @@ runAnswer steps call found want = case want of
                 ownLink = Monad.mfilter (\link -> link.run == run.state.run) linked
                 slice = ownLink >>= Fold.spanSlice run.state . (.spanId)
                 -- A reviewer's hand-back is settled first ('reviewerTold'), any other's told by its token.
-                (added, spanEnding) = case ownLink >>= Fold.spanReviewer run.state . (.spanId) of
-                    Just slot ->
-                        (`WithHandback` message) <$> reviewerTold stamp run role slot message
+                reviewing =
+                    (\link -> (link.spanId,) <$> Fold.spanReviewer run.state link.spanId)
+                        =<< ownLink
+                (added, spanEnding) = case reviewing of
+                    Just (by, slot) ->
+                        (`WithHandback` message) <$> reviewerTold stamp run role slot (Just by) message
                     Nothing -> ([], endingOf message)
                 -- Its span ends with its hand-back, in one write: a refused hand-back ends none.
                 ended =

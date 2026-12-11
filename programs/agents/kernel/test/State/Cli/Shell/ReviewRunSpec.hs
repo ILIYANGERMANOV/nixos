@@ -380,7 +380,9 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 succeeded =<< state world (["record", "triage.done"] <> decisions <> verdicts)
             editLog
                 world
-                (appendEvent (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff)) raisedLate))
+                ( appendEvent
+                    (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff Nothing)) raisedLate)
+                )
             _ <-
                 succeeded =<< state world ["override", "triage", "a finding was raised late"]
             ran <-
@@ -487,7 +489,9 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     succeeded =<< state world (["record", "triage.done"] <> decisions <> verdicts)
                 editLog
                     world
-                    (appendEvent (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff)) raisedLate))
+                    ( appendEvent
+                        (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff Nothing)) raisedLate)
+                    )
                 refused <- state world ["record", "handback.done"]
 
                 (refused.code, take 1 refused.err) `shouldBe` (2, [unsettledLine "2.G1.1"])
@@ -1004,22 +1008,30 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     =<< hook world "handback" (handedBackBy "blockers-reviewer" "a1" withFinding)
             events <- logged world
 
-            let findings = case NonEmpty.nonEmpty events of
-                    Just log' ->
-                        [ (lookup "finding_id" columns, lookup "span_id" columns)
-                        | insert <- Registry.rows log'
-                        , insert.table == "findings"
-                        , let columns = toList insert.values
-                        ]
-                    Nothing -> []
-                reviewerSpans =
-                    [ SqlInteger (fromIntegral line.seq)
-                    | line <- events
-                    , SpanStarted start <- [line.event]
-                    , start.role == AgentRole "blockers-reviewer"
-                    ]
-            (length reviewerSpans, findings)
+            let reviewerSpans = blockersSpans events
+            (length reviewerSpans, findingSpans events)
                 `shouldBe` (1, [(Just (SqlText "1.blockers.1"), Just span') | span' <- reviewerSpans])
+
+        it "names the span that raised a finding, not the slot's newer respawn" $ \world -> do
+            grouped world
+            spawnReviewer world "a1" "blockers"
+            spawnReviewer world "a2" "blockers"
+            _ <-
+                succeeded
+                    =<< hook world "handback" (handedBackBy "blockers-reviewer" "a1" withFinding)
+            events <- logged world
+
+            let reviewerSpans = blockersSpans events
+            (length reviewerSpans, findingSpans events)
+                `shouldBe` (2, [(Just (SqlText "1.blockers.1"), Just a1) | a1 <- take 1 reviewerSpans])
+
+        it "names no span for a finding of a hand-back the lead piped in" $ \world -> do
+            groupedLenient world
+            spawnReviewer world "a1" "blockers"
+            _ <- leadHandsBack world "blockers" withFinding
+            events <- logged world
+
+            findingSpans events `shouldBe` [(Just (SqlText "1.blockers.1"), Just SqlNull)]
 
         it
             "takes a READY with no block, its end keeping what did not read as its concern"
@@ -2088,7 +2100,7 @@ atTriageIn plant world = do
         (appendEvent (FindingRaised (Log.At (Log.PostedIn (Review.round' 1))) earlier))
     editLog
         world
-        (appendEvent (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff)) found))
+        (appendEvent (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff Nothing)) found))
 
 {- | At @triage@: 'grouped', every reviewer sent and handed back clean but
 blockers, whose hand-back holds a line the kernel does not read: its
@@ -2151,7 +2163,7 @@ atReportedTriage world = do
                 ( FindingRaised
                     ( Log.At
                         ( if finding.id.round == Review.round' 2
-                            then Log.ThisRound Log.WholeDiff
+                            then Log.ThisRound Log.WholeDiff Nothing
                             else Log.PostedIn finding.id.round
                         )
                     )
@@ -2243,6 +2255,26 @@ reviewOf files slot =
         | "G1" `Text.isPrefixOf` slot =
             ["## Requirements", "R1 Met it holds", "R2 Not met the id drops"]
         | otherwise = []
+
+-- | Each finding's id and span as the projection writes them to @findings@.
+findingSpans :: [Envelope] -> [(Maybe Value, Maybe Value)]
+findingSpans events = case NonEmpty.nonEmpty events of
+    Just log' ->
+        [ (lookup "finding_id" columns, lookup "span_id" columns)
+        | insert <- Registry.rows log'
+        , insert.table == "findings"
+        , let columns = toList insert.values
+        ]
+    Nothing -> []
+
+-- | The spans of blockers' workers, oldest first, as @findings.span_id@ names them.
+blockersSpans :: [Envelope] -> [Value]
+blockersSpans events =
+    [ SqlInteger (fromIntegral line.seq)
+    | line <- events
+    , SpanStarted start <- [line.event]
+    , start.role == AgentRole "blockers-reviewer"
+    ]
 
 -- | The value under this key of a row's payload, if it has one.
 payloadAt :: KeyMap.Key -> EventRow -> Maybe Aeson.Value

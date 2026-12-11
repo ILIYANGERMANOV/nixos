@@ -661,14 +661,29 @@ spec = describe "Data.Payload.Event" $ do
                     Review.Blocker
             range = Review.spanning (Review.line 42) (Review.line 44)
             row =
-                eventRow (line 2 (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff)) raised))
+                eventRow
+                    (line 2 (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff Nothing)) raised))
             decoded payload = (.event) <$> known (decodeRow shipped row {Row.payload = payload})
             fields =
                 "\"finding\":\"1.blockers.1\",\"location\":\"src/Main.hs:42\",\"severity\":\"blocker\",\"title\":\"the limiter resets on restart\",\"why\":\"its count lives in memory\",\"fix\":\"keep the count in the store\""
         it
             "reads a finding logged before the posted and from_concern keys as raised this round by a reviewer"
             $ decoded ("{" <> fields <> "}")
-                `shouldBe` Right (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff)) raised)
+                `shouldBe` Right (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff Nothing)) raised)
+        it "reads the span of the reviewer that raised a finding this round" $
+            decoded ("{" <> fields <> ",\"shard\":\"api\",\"span\":5}")
+                `shouldBe` Right
+                    ( FindingRaised
+                        (Log.At (Log.ThisRound (Log.Planned (shardId "api")) (Just (SpanId 5))))
+                        raised
+                    )
+        it "refuses a span beside a posted round or a concern" $
+            map
+                (isRight . decoded)
+                [ "{" <> fields <> ",\"posted\":3,\"span\":5}"
+                , "{" <> fields <> ",\"from_concern\":\"1.blockers.c2\",\"span\":5}"
+                ]
+                `shouldBe` [False, False]
         it
             "reads the concern a finding was raised from, a shard beside it as the first kernel to write it logged"
             $ map
@@ -702,7 +717,7 @@ spec = describe "Data.Payload.Event" $ do
                     ( line
                         2
                         ( FindingRaised
-                            (Log.At (Log.ThisRound Log.WholeDiff))
+                            (Log.At (Log.ThisRound Log.WholeDiff Nothing))
                             raised {Review.location = AtLines (Review.path "src/Main.hs") range}
                         )
                     )
@@ -712,7 +727,7 @@ spec = describe "Data.Payload.Event" $ do
             decoded ("{" <> fields <> ",\"end_line\":44}")
                 `shouldBe` Right
                     ( FindingRaised
-                        (Log.At (Log.ThisRound Log.WholeDiff))
+                        (Log.At (Log.ThisRound Log.WholeDiff Nothing))
                         raised {Review.location = AtLines (Review.path "src/Main.hs") range}
                     )
         it "refuses an end_line not past the start, or on a whole file" $
@@ -1984,10 +1999,10 @@ eventGoldens =
                 (Review.path "src/Api.hs")
            ]
     , FindingRaised
-        (Log.At (Log.ThisRound Log.WholeDiff))
+        (Log.At (Log.ThisRound Log.WholeDiff Nothing))
         (raisedAt "1.blockers.1" (atLine (Review.path "src/Main.hs") (Review.line 42)))
         :| [ FindingRaised
-                (Log.At (Log.ThisRound Log.WholeDiff))
+                (Log.At (Log.ThisRound Log.WholeDiff Nothing))
                 ( raisedAt
                     "1.blockers.2"
                     ( AtLines
@@ -1996,7 +2011,7 @@ eventGoldens =
                     )
                 )
            , FindingRaised
-                (Log.At (Log.ThisRound (Log.Planned (shardId "api"))))
+                (Log.At (Log.ThisRound (Log.Planned (shardId "api")) Nothing))
                 (raisedAt "2.G1.3" (InFile (Review.path "src/Api.hs")))
            , FindingRaised
                 (Log.At (Log.PostedIn (Review.round' 2)))

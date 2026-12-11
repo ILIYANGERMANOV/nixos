@@ -7,8 +7,6 @@ module State.Review.Log (
     ReviewLog (..),
     empty,
     Logged (..),
-    Place (..),
-    placeRaisedIn,
     RaisedIn (..),
     Raise (..),
     raisedConcern,
@@ -184,26 +182,17 @@ data ConcernState = Open | RaisedAs (NonEmpty FindingId) | DroppedFor Discard
     deriving stock (Eq, Show)
 
 -- | A finding as raised, where it was raised, and the lead's call on it.
-data Logged = Logged {finding :: Finding FindingId, place :: Place, triage :: Triage}
+data Logged = Logged {finding :: Finding FindingId, place :: RaisedIn, triage :: Triage}
     deriving stock (Eq, Show)
-
-{- | Where a logged finding was raised, as 'RaisedIn' says, this round's
-with the span of the reviewer's worker that raised it: none for one the
-lead raised from a concern, or a reviewer's hand-back piped in with its
-worker gone. An earlier round's names no span of this run.
--}
-data Place = RaisedHere ShardRef (Maybe SpanId) | PostedEarlier Round
-    deriving stock (Eq, Show)
-
-placeRaisedIn :: Place -> RaisedIn
-placeRaisedIn = \case
-    RaisedHere shard _ -> ThisRound shard
-    PostedEarlier posted -> PostedIn posted
 
 {- | Where a finding was raised: in a shard this round, or by an earlier
 round, the latest that posted it, as gather reads it back from the PR.
+This round's names the span of the reviewer's worker that raised it, as
+the writer knew it: none for one the lead raised from a concern, a
+hand-back piped in by hand or an older log. An earlier round's names no
+span of this run.
 -}
-data RaisedIn = ThisRound ShardRef | PostedIn Round
+data RaisedIn = ThisRound ShardRef (Maybe SpanId) | PostedIn Round
     deriving stock (Eq, Show)
 
 {- | Who raised a finding: a reviewer or an earlier round, where it says
@@ -319,7 +308,10 @@ planned shard log'
   where
     readWhole =
         any ((== WholeDiff) . (.shard)) (Map.keys log'.coverage)
-            || any ((== ThisRound WholeDiff) . placeRaisedIn . (.place)) log'.found
+            || any (wholeDiff . (.place)) log'.found
+    wholeDiff = \case
+        ThisRound ref _ -> ref == WholeDiff
+        PostedIn _ -> False
 
 {- | Refused for a shard @state shard add@ must not plan: a 'seamsShard'
 after named shards, a shard after 'seamsShard', one covering more than
@@ -548,7 +540,7 @@ currentRound log' =
         firstRound
         nextRound
         ( maximumMay
-            ( [posted | Logged {place = PostedEarlier posted} <- Map.elems log'.found]
+            ( [posted | Logged {place = PostedIn posted} <- Map.elems log'.found]
                 <> [posted | Just diff <- [diffOf log'], Just posted <- [diff.lastPosted]]
             )
         )
@@ -643,53 +635,40 @@ handedBack slot rejection log' =
     log' {rejected = Map.alter (const rejection) slot log'.rejected}
 
 {- | The finding joins the log untriaged: raised by a reviewer in a shard
-this round, the whole diff while none is planned or a planned one, by the
-span given, or posted by an earlier round, which no shard of this one
-holds. The same finding again, as a retried write logs it, is a no-op: it
-keeps its decision and its first span.
+this round, the whole diff while none is planned or a planned one, or
+posted by an earlier round, which no shard of this one holds. The same
+finding raised the same way again, as a retried write logs it, is a no-op:
+it keeps its decision.
 -}
-raised ::
-    Maybe SpanId ->
-    RaisedIn ->
-    Finding FindingId ->
-    ReviewLog ->
-    Either Refusal ReviewLog
-raised span' raisedIn finding log' =
+raised :: RaisedIn -> Finding FindingId -> ReviewLog -> Either Refusal ReviewLog
+raised raisedIn finding log' =
     inThisRound
         *> ( (\found -> log' {found})
                 <$> loggedOnce
                     (FindingTaken finding.id)
-                    (\logged -> (logged.finding, placeRaisedIn logged.place))
+                    (\logged -> (logged.finding, logged.place))
                     finding.id
-                    (Logged finding place Untriaged)
+                    (Logged finding raisedIn Untriaged)
                     log'.found
            )
   where
     inThisRound = case raisedIn of
-        ThisRound shard
+        ThisRound shard _
             | finding.id.round /= currentRound log' -> Left (NotThisRound finding.id)
             | otherwise -> inPlan shard log'.plan
         PostedIn _ -> Right ()
-    place = case raisedIn of
-        ThisRound shard -> RaisedHere shard span'
-        PostedIn posted -> PostedEarlier posted
 
-{- | The finding joins the log as the raise says: as 'raised' logs it, by
-the span given, or from a concern in its slot's shard, which settles the
-concern ('raisedFrom'), by no span. Refused for a concern no hand-back left.
+{- | The finding joins the log as the raise says: as 'raised' logs it, or
+from a concern in its slot's shard, which settles the concern
+('raisedFrom'), by no span. Refused for a concern no hand-back left.
 -}
-raisedBy ::
-    Maybe SpanId ->
-    Raise ->
-    Finding FindingId ->
-    ReviewLog ->
-    Either Refusal ReviewLog
-raisedBy span' raise finding log' = case raise of
-    At raisedIn -> raised span' raisedIn finding log'
+raisedBy :: Raise -> Finding FindingId -> ReviewLog -> Either Refusal ReviewLog
+raisedBy raise finding log' = case raise of
+    At raisedIn -> raised raisedIn finding log'
     FromConcern n -> case Map.lookup cid log'.concerns of
         Nothing -> Left (UnknownConcern cid)
         Just logged ->
-            raised Nothing (ThisRound logged.slot.shard) finding log'
+            raised (ThisRound logged.slot.shard Nothing) finding log'
                 >>= raisedFrom cid finding.id
       where
         cid = raisedConcern finding.id n
@@ -791,8 +770,8 @@ triaged fid decision log' = case Map.lookup fid log'.found of
     Just logged ->
         (\call -> log' {found = Map.insert fid logged {triage = Triaged call} log'.found})
             <$> case logged.place of
-                RaisedHere _ _ -> maybe (Left (NotNew fid)) (Right . newDecision) (parseNewDecision decision)
-                PostedEarlier _ -> Right decision
+                ThisRound _ _ -> maybe (Left (NotNew fid)) (Right . newDecision) (parseNewDecision decision)
+                PostedIn _ -> Right decision
 
 {- | Why a triage's decisions do not hold, checked by the command before it
 logs them: the fold takes any, so every log replays.

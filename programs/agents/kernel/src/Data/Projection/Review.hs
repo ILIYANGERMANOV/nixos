@@ -50,7 +50,7 @@ import State.Review.Finding (
 import State.Review.Finding qualified as Review
 import State.Review.Log (
     Logged (..),
-    Place (..),
+    RaisedIn (..),
     ReviewLog (..),
     ShardRef,
     Triage (..),
@@ -121,8 +121,8 @@ findingInsert run logged =
   where
     finding = logged.finding
     (shard, posted, span') = case logged.place of
-        RaisedHere ref raiser -> (Just ref, Nothing, raiser)
-        PostedEarlier round' -> (Nothing, Just round', Nothing)
+        ThisRound ref raiser -> (Just ref, Nothing, raiser)
+        PostedIn round' -> (Nothing, Just round', Nothing)
     (path, line) = case finding.location of
         InFile p -> (p, Nothing)
         -- The start line alone: a derived store, and nothing reads a range's end from it.

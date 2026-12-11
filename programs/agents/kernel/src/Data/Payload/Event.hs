@@ -1416,11 +1416,12 @@ shardRefAt obj = maybe WholeDiff Planned <$> (obj .:? "shard" >>= traverse shard
 
 {- | A finding an earlier round posted carries the @posted@ round and no
 @shard@: a finding without the key, as every one logged before it was,
-was raised this round.
+was raised this round. One raised this round names the reviewer's @span@
+when its writer knew it: a log older than the key names none.
 -}
 raisedInData :: RaisedIn -> Series
 raisedInData = \case
-    ThisRound shard -> shardRefData shard
+    ThisRound shard by -> shardRefData shard <> foldMap (("span" .=) . (.spanSeq)) by
     PostedIn posted -> "posted" .= Review.roundNumber posted
 
 {- | A finding the lead raised from a concern names the concern as
@@ -1432,7 +1433,7 @@ raiseData fid = \case
     FromConcern n -> "from_concern" .= Review.concernIdText (raisedConcern fid n)
 
 {- | A @from_concern@ is refused unless of the finding's own round and
-reviewer, or beside a @posted@ round. A @shard@ beside it, as the kernel that
+reviewer, or beside a @posted@ round or a @span@. A @shard@ beside it, as the kernel that
 first wrote the key logged its concern's, is not read: the concern's slot
 places the finding.
 -}
@@ -1445,6 +1446,8 @@ raiseAt fid obj =
     fromConcern cid
         | KeyMap.member "posted" obj =
             fail "a finding raised from a concern names no posted round"
+        | KeyMap.member "span" obj =
+            fail "a finding the lead raised from a concern names no span"
         | raisedConcern fid cid.n /= cid =
             fail "a finding raised from a concern is of the concern's round and reviewer"
         | otherwise = pure (FromConcern cid.n)
@@ -1452,10 +1455,12 @@ raiseAt fid obj =
 raisedInAt :: Object -> Parser RaisedIn
 raisedInAt obj =
     obj .:? "posted" >>= \case
-        Nothing -> ThisRound <$> shardRefAt obj
+        Nothing -> ThisRound <$> shardRefAt obj <*> (obj .:? "span" >>= traverse spanIdOf)
         Just n
             | KeyMap.member "shard" obj ->
                 fail "a finding posted by an earlier round names no shard"
+            | KeyMap.member "span" obj ->
+                fail "a finding posted by an earlier round names no span"
             | otherwise -> PostedIn <$> roundOf n
 
 roundOf :: Natural -> Parser Review.Round

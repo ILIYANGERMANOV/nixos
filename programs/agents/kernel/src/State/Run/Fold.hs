@@ -209,7 +209,7 @@ import State.Review.Seed (
     lockedReviewers,
     takesNoGroup,
  )
-import State.Review.Slot (Placed (..), Slot (..))
+import State.Review.Slot (Placed (..), Slot)
 import State.Role qualified as Role
 import State.Run.Ask (
     Above,
@@ -1313,8 +1313,7 @@ applyArm g state n = \case
         going (inReview (Log.shardDropped (Reviewer.liveSlots state.reviewers) shard))
     FileDeferred path reason -> going (inReview (Log.deferred path reason))
     FileReviewed reviewer shard path -> going (inReview (Log.reviewed reviewer shard path))
-    FindingRaised raise finding ->
-        going (inReview (Log.raisedBy (raiserSpan raise finding.id) raise finding))
+    FindingRaised raise finding -> going (inReview (Log.raisedBy raise finding))
     FindingTriaged fid decision -> going (inReview (Log.triaged fid decision))
     ConcernDropped cid reason -> going (inReview (Log.concernDropped cid reason))
     RequirementJudged slot rid judgement reason ->
@@ -1322,12 +1321,6 @@ applyArm g state n = \case
     -- A replay drops every void, so only an 'append' that is no 'appendTo' meets one.
     Voided target _ -> Left (NotVoidable target)
   where
-    {- A reviewer's raise this round is its slot's worker's, still open as
-    its hand-back's findings come before its span's end. -}
-    raiserSpan raise fid = case raise of
-        Log.At (Log.ThisRound shard) -> reviewerSpan state (Slot fid.reviewer shard)
-        Log.At (Log.PostedIn _) -> Nothing
-        Log.FromConcern _ -> Nothing
     working after = after {agentEnded = Nothing}
     inRequirements change =
         (\requirements -> state {requirements})
@@ -1477,18 +1470,6 @@ spanSlice state span' = workerSlice =<< find (isSpan span') (state.workers <> st
 spanReviewer :: RunState -> SpanId -> Maybe Slot
 spanReviewer state span' =
     workerReviewer =<< find (isSpan span') (state.workers <> state.endedNoHandback)
-
-{- | The span of the slot's latest worker while its end may still change:
-open, or ended with no hand-back.
--}
-reviewerSpan :: RunState -> Slot -> Maybe SpanId
-reviewerSpan state slot =
-    SpanId . maximum
-        <$> NonEmpty.nonEmpty
-            [ worker.spawnedAt
-            | worker <- state.workers <> state.endedNoHandback
-            , workerReviewer worker == Just slot
-            ]
 
 {- | The event ending this span so, when it is open, or a real hand-back
 replacing the hand-back-less end it had (a harness may re-prompt an agent

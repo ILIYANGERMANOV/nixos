@@ -798,7 +798,11 @@ genShardRef :: Gen Log.ShardRef
 genShardRef = Gen.choice [pure Log.WholeDiff, Log.Planned <$> genShardId]
 
 genRaisedIn :: Gen Log.RaisedIn
-genRaisedIn = Gen.choice [Log.ThisRound <$> genShardRef, Log.PostedIn <$> Review.genRound]
+genRaisedIn =
+    Gen.choice
+        [ Log.ThisRound <$> genShardRef <*> Gen.maybe (SpanId <$> genIJsonNatural)
+        , Log.PostedIn <$> Review.genRound
+        ]
 
 genRaise :: Gen Log.Raise
 genRaise = Gen.choice [Log.At <$> genRaisedIn, Log.FromConcern <$> Review.genFindingNo]

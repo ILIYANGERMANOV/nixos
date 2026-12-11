@@ -270,7 +270,7 @@ spec = describe "State.Run.Fold" $ do
             fid = Review.findingId "1.blockers.1"
             raisedAt location =
                 FindingRaised
-                    (Log.At (Log.ThisRound Log.WholeDiff))
+                    (Log.At (Log.ThisRound Log.WholeDiff Nothing))
                     (Review.findingAt "1.blockers.1" location Review.Major)
             raised = raisedAt (Review.InFile (Review.path "src/Main.hs"))
         it "refuses a decision on a finding the review never raised" $
@@ -305,7 +305,7 @@ spec = describe "State.Run.Fold" $ do
         let readIn shard = FileReviewed (GroupId 1) shard (Review.path "src/Api.hs")
             raisedIn shard =
                 FindingRaised
-                    (Log.At (Log.ThisRound shard))
+                    (Log.At (Log.ThisRound shard Nothing))
                     ( Review.findingAt
                         "1.blockers.1"
                         (Review.InFile (Review.path "src/Api.hs"))
@@ -339,7 +339,7 @@ spec = describe "State.Run.Fold" $ do
                 -- Raised in the round past the earlier one's.
                 raisedIn' shard =
                     FindingRaised
-                        (Log.At (Log.ThisRound shard))
+                        (Log.At (Log.ThisRound shard Nothing))
                         ( Review.findingAt
                             "2.blockers.1"
                             (Review.InFile (Review.path "src/Api.hs"))
@@ -392,7 +392,7 @@ spec = describe "State.Run.Fold" $ do
             settledBy findings decisions =
                 either (error . show) id $
                     foldM
-                        (flip (Log.raised Nothing (Log.PostedIn (Review.round' 1))))
+                        (flip (Log.raised (Log.PostedIn (Review.round' 1))))
                         Log.empty
                         findings
                         >>= \log' ->
