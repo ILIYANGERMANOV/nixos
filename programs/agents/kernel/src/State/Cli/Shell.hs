@@ -190,7 +190,7 @@ import State.Cli.View (
  )
 import State.Cli.View qualified as View
 import State.FlowName (defaultLed, fixedFuel, ledOf)
-import State.LineCounts (LineCounts (..), Lines (..), changed)
+import State.LineCounts (LineCounts (..), changed)
 import State.Protocol.Advice (
     Action (AwaitAnswer, AwaitOn, Triage),
     Advice (..),
@@ -3810,19 +3810,8 @@ sliceMoveText = \case
     WorkerStopped -> "stopped"
     WorkerEnded version end ->
         "handed back v" <> tshow version <> " " <> Codec.sliceEndingText end
-    SliceMerged sha counted -> "merged " <> Codec.shaText sha <> foldMap sizeText counted
+    SliceMerged sha _ -> "merged " <> Codec.shaText sha
     WorktreeCut worktree -> "worktree " <> Text.pack (absPathText worktree)
-  where
-    sizeText counted =
-        Text.concat
-            [ " ("
-            , tshow counted.files
-            , " files, +"
-            , tshow counted.lines.added
-            , " -"
-            , tshow counted.lines.removed
-            , ")"
-            ]
 
 {- | The file a recording reads, read beforehand, which it registers as an
 artifact of its kind, and 'nextAsk', the qid of a question the plan asks.
