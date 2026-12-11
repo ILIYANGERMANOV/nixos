@@ -152,6 +152,10 @@ These are deliberate, and recorded so they are not mistaken for oversights.
   `main` decides what the server runs - which was already true when deploys
   were run by hand from `main`. The deploy token can only read and report this
   repository's deployments, and it is readable by root alone.
+- **The server pushes what it builds to the private Cachix cache.** A
+  root-owned token lets it write `nixos-personal`, which every host trusts as
+  root. So a compromised root here, or any build an agent runs, is pushed and
+  signed. See `docs/adr/0027-who-writes-the-private-cachix-cache.md`.
 
 ## Consequences
 

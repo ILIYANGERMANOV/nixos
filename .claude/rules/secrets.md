@@ -17,6 +17,8 @@ paths:
   - "modules/home/factory/claude-factory.nix"
   - "modules/nixos/user.nix"
   - "modules/nixos/server/ops.nix"
+  - "modules/nixos/server/nix.nix"
+  - "modules/nixos/server/factory-defaults.nix"
   - "modules/nixos/server/tailscale.nix"
   - "modules/nixos/server/users.nix"
 ---

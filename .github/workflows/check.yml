@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 30
     # Only main gets environment cachix and its write token; other refs read
     # with CACHIX_READ and push nothing. See
-    # docs/adr/0027-only-main-writes-the-private-cachix-cache.md. The same
+    # docs/adr/0027-who-writes-the-private-cachix-cache.md. The same
     # environment and Cachix step sit in checks-x86_64 and tech.
     environment:
       name: ${{ github.ref == 'refs/heads/main' && 'cachix' || '' }}

@@ -52,4 +52,22 @@
 
   # The boot menu offers the same two generations.
   boot.loader.grub.configurationLimit = 2;
+
+  # Push every new store path to the private cache, so CI and the other hosts
+  # substitute what a factory already built. Agent builds are pushed too and
+  # signed with a key every host trusts: an accepted risk, see
+  # docs/adr/0027-who-writes-the-private-cachix-cache.md.
+  services.cachix-watch-store = {
+    enable = true;
+    cacheName = "nixos-personal";
+    cachixTokenFile = config.sops.secrets.cachix-push-token.path;
+  };
+  systemd.services.cachix-watch-store-agent.serviceConfig = {
+    # Root, because allowed-users above admits no dynamic user to the daemon.
+    DynamicUser = lib.mkForce false;
+    # Upstream retries every second, forever: a bad token would spin.
+    RestartSec = lib.mkForce 60;
+  };
+  # The bare write token, one per factory so one box can be revoked alone.
+  myConfig.secrets.cachix-push-token.owner = "root";
 }
