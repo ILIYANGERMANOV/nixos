@@ -499,7 +499,7 @@ in
     };
     slice = {
       runner = "inline";
-      task = "Build: cut the plan into slices, each one implementer's brief: `state slice add <id> [--after <id>,..] \"<brief>\"`. A slice waits only on the slices whose merged work it needs: justify each edge, and leave independent slices unlinked so they run in parallel.";
+      task = "Build: add the plan's `## Slices` as they stand, one `state slice add <id> [--after <id>,..] \"<brief>\"` each.";
       tools = [ "shell" ];
       skills = [ "engineer" ];
       prose = leadProse;

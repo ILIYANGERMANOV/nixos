@@ -244,7 +244,7 @@ RUN state slice add <id> [--after <id>,...] "<brief>"
   options:
     state slice add <id> [--after <id>,...] "<brief>" - one implementer's brief joins the plan; it justifies each --after edge: the merged work it needs
   fuel: low
-Build: cut the plan into slices, each one implementer's brief: `state slice add <id> [--after <id>,..] "<brief>"`. A slice waits only on the slices whose merged work it needs: justify each edge, and leave independent slices unlinked so they run in parallel.
+Build: add the plan's `## Slices` as they stand, one `state slice add <id> [--after <id>,..] "<brief>"` each.
 
 == implementers
 RUN state slice add <id> [--after <id>,...] "<brief>"
@@ -649,7 +649,7 @@ RUN state slice add <id> [--after <id>,...] "<brief>"
   options:
     state slice add <id> [--after <id>,...] "<brief>" - one implementer's brief joins the plan; it justifies each --after edge: the merged work it needs
   fuel: balanced
-Build: cut the plan into slices, each one implementer's brief: `state slice add <id> [--after <id>,..] "<brief>"`. A slice waits only on the slices whose merged work it needs: justify each edge, and leave independent slices unlinked so they run in parallel.
+Build: add the plan's `## Slices` as they stand, one `state slice add <id> [--after <id>,..] "<brief>"` each.
 
 == implementers
 RUN state slice add <id> [--after <id>,...] "<brief>"
@@ -1054,7 +1054,7 @@ RUN state slice add <id> [--after <id>,...] "<brief>"
   options:
     state slice add <id> [--after <id>,...] "<brief>" - one implementer's brief joins the plan; it justifies each --after edge: the merged work it needs
   fuel: max
-Build: cut the plan into slices, each one implementer's brief: `state slice add <id> [--after <id>,..] "<brief>"`. A slice waits only on the slices whose merged work it needs: justify each edge, and leave independent slices unlinked so they run in parallel.
+Build: add the plan's `## Slices` as they stand, one `state slice add <id> [--after <id>,..] "<brief>"` each.
 
 == implementers
 RUN state slice add <id> [--after <id>,...] "<brief>"

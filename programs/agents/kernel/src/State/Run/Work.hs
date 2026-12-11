@@ -229,7 +229,7 @@ data Respawns
 
 -- | The live nodes a plan of spans holds at most at Max.
 perPlanAtMax :: Natural
-perPlanAtMax = 100
+perPlanAtMax = 150
 
 {- | How many of a span kind's nodes the advice sends workers to at once,
 whatever the Fuel. A worker spawned past it by hand is still recorded.
