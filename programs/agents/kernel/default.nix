@@ -147,8 +147,7 @@ let
         pkgs.git
         ctx
       ];
-      # No doCheck: the Haskell builder runs the suite by default, which the
-      # dev shell's test deps and `tooling.test` need. `built` turns it off.
+      # The suite stays on for the dev shell and `tooling.test`; `built` drops it.
       inherit testFlags;
       # ctx's store in the build's own dir: a darwin build shares the host's
       # /tmp, where /tmp/ctx would end up a build user's.
