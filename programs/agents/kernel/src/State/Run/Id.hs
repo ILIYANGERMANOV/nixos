@@ -41,7 +41,7 @@ import Data.Text.Read (decimal)
 import Data.Word (Word64, Word8)
 import Numeric (showHex)
 import Numeric.Natural (Natural)
-import State.Step.Artifact (TaskId (..), breaksLine)
+import State.Step.Artifact (TaskId (..), breaksLine, nonNone)
 
 {- | Short and random, set by @init@; one log holds one run. Built only by
 'parseRunId'.
@@ -87,16 +87,18 @@ seamsShard :: ShardId
 seamsShard = ShardId "seams"
 
 {- | The id of a plan's part, the noun naming the part, or why it is none:
-one word with no comma, as @--after@ lists ids comma-separated, and not
-@none@ (@--after none@).
+one word with no comma, as @--after@ lists ids comma-separated, and none
+that reads as none ('nonNone', as @--after none@ does).
 -}
 planWord :: Text -> Text -> Either Text Text
 planWord noun raw
     | Text.null raw || Text.any (\c -> isSpace c || c == ',') raw =
         Left ("a " <> noun <> " id is one word with no comma")
-    | raw == "none" =
+    | Nothing <- nonNone raw =
         Left
-            ( "the word none stands for no "
+            ( "the word "
+                <> raw
+                <> " stands for no "
                 <> noun
                 <> " in --after: name the "
                 <> noun

@@ -25,7 +25,7 @@ import Data.List (find, partition)
 import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
+import Data.Maybe (fromMaybe, isNothing, listToMaybe, mapMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -63,6 +63,7 @@ import State.Step.Artifact (
     judgementLabel,
     knownNonBlank,
     nonBlankText,
+    nonNone,
     parseNonBlank,
  )
 
@@ -244,7 +245,8 @@ findingsIn :: Set Path -> [Text] -> [Either BlockError (Finding FindingNo)]
 findingsIn known = \case
     [] -> []
     line : rest
-        | Text.null line || isNone line -> findingsIn known rest
+        | Text.null line -> findingsIn known rest
+        | Nothing <- nonNone line -> findingsIn known rest
         | otherwise ->
             let (body, after) = span (\l -> Text.null l || indented l) rest
                 read' =
@@ -388,7 +390,7 @@ requirementsIn listed lines' =
     (errors, verdicts) = partitionEithers (map verdictOf (filter read' lines'))
     read' line =
         not (Text.null line)
-            && (not (Set.null listed) || not (numbered 'R' line || isNone line))
+            && (not (Set.null listed) || not (numbered 'R' line || isNothing (nonNone line)))
     (onListed, others) = partition ((`Set.member` listed) . fst) verdicts
     counts = Map.fromListWith (+) [(rid, 1) | (rid, _) <- onListed]
     missing = Set.difference listed (Map.keysSet counts)
@@ -439,9 +441,6 @@ indented = maybe False (isSpace . fst) . Text.uncons
 -- | A CommonMark code fence line, opening or closing: three backticks or tildes.
 fence :: Text -> Bool
 fence line = any (`Text.isPrefixOf` line) ["```", "~~~"]
-
-isNone :: Text -> Bool
-isNone line = Text.toLower line == "none"
 
 -- | A part the block left out, as opposed to text it wrote that does not read.
 omission :: BlockError -> Bool

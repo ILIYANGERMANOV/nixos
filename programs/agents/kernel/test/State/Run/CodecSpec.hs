@@ -4,10 +4,12 @@ module State.Run.CodecSpec (spec) where
 import Data.Aeson (Value, eitherDecodeStrictText)
 import Data.Aeson.Types (Parser, parseEither)
 import Data.Bifunctor (first)
+import Data.Char (toLower, toUpper)
+import Data.Foldable (fold, for_)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Hedgehog (forAll, (===))
+import Hedgehog (Gen, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Run.Codec (
@@ -28,8 +30,17 @@ import State.Run.Event (
     taskList,
  )
 import State.Run.EventGen (epicNamed, genTaskState, replacing, titled)
+import State.Run.Id (newSliceId, sliceIdText)
 import State.Run.RunGen (breakdownJson, plainTask, roundTask, taskJson)
-import State.Step.Artifact (breakdownOf, parseNamesOrNone, shellPath, taskOf)
+import State.Step.Artifact (
+    breakdownOf,
+    newTaskId,
+    nonNone,
+    parseNamesOrNone,
+    shellPath,
+    taskIdText,
+    taskOf,
+ )
 import State.Step.Artifact qualified as Artifact (Task (..))
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
@@ -150,6 +161,34 @@ spec = describe "State.Run.Codec" $ do
         it "reads none as no name, and refuses by the first name its parse refuses" $
             map names [" none ", "t1,bad", "t1,,t2"]
                 `shouldBe` [Right Set.empty, Left "bad", Right (Set.fromList ["", "t1", "t2"])]
+        it
+            "reads any value that says none as no name, as --after nothing and Touches: None."
+            $ map names ["nothing", "None."]
+                `shouldBe` [Right Set.empty, Right Set.empty]
+        it "accepts_no_task_or_slice_id_that_reads_as_none" . hedgehog $ do
+            raw <- forAll (Gen.choice [saysNone, genWord])
+            let accepted =
+                    [taskIdText task | Right task <- [newTaskId raw]]
+                        <> [sliceIdText slice | Right slice <- [newSliceId raw]]
+            for_ accepted $ \name -> names name === Right (Set.singleton name)
+
+    describe "nonNone, a line that says none" $ do
+        it "reads_none_or_nothing_in_any_case_and_trailing_prose_as_none" . hedgehog $ do
+            raw <- forAll saysNone
+            nonNone raw === Nothing
+        it "keeps_a_value_whose_first_sentence_has_another_word" . hedgehog $ do
+            first' <-
+                forAll
+                    ( Gen.choice
+                        [ genWord
+                        , (<>)
+                            <$> Gen.element ["none", "None", "nothing"]
+                            <*> Gen.element [" of the tests", ", interface", "x"]
+                        ]
+                    )
+            rest <- forAll (Gen.maybe ((<>) <$> Gen.element [".", ";"] <*> genProse))
+            let raw = first' <> fold rest
+            nonNone raw === Just raw
 
     describe "a task's title and base" $ do
         it "reads the title and each base form" $ do
@@ -228,3 +267,26 @@ decodeTask = decodedBy taskOf
 
 decodedBy :: (Value -> Parser a) -> Text -> Either Text a
 decodedBy parser raw = first Text.pack (eitherDecodeStrictText raw >>= parseEither parser)
+
+-- | A line that says none: @none@ or @nothing@ in any case, maybe spaced, maybe a sentence on.
+saysNone :: Gen Text
+saysNone = do
+    word' <- Gen.element ["none", "nothing"] >>= traverse' anyCase
+    spaced <- (\l r -> l <> word' <> r) <$> spaces <*> spaces
+    rest <- Gen.maybe ((<>) <$> Gen.element [".", ";"] <*> genProse)
+    pure (spaced <> fold rest)
+  where
+    spaces = Gen.element ["", " ", "  "]
+    traverse' f = fmap Text.pack . traverse f . Text.unpack
+    anyCase c = Gen.element [toLower c, toUpper c]
+
+-- | One word that is neither none nor nothing, in any case.
+genWord :: Gen Text
+genWord =
+    Gen.filter
+        ((`notElem` ["none", "nothing"]) . Text.toLower)
+        (Gen.text (Range.linear 1 8) Gen.alphaNum)
+
+-- | Any prose after a first sentence, stops and commas included.
+genProse :: Gen Text
+genProse = Gen.text (Range.linear 0 20) (Gen.element ("ab N.;, " :: String))

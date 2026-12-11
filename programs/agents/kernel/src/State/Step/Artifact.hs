@@ -21,6 +21,7 @@ module State.Step.Artifact (
     parseTaskId,
     newTaskId,
     parseNamesOrNone,
+    nonNone,
     Task (..),
     Base (..),
     builtOn,
@@ -329,29 +330,47 @@ parseTaskId raw
 
 {- | The id of a task @state task add@ adds, or why it is none: not blank,
 no comma or space, as @--after@ lists ids comma-separated, and neither
-@head@ (@state record task head@ takes its place) nor @none@ (@--after none@).
+@head@ (@state record task head@ takes its place) nor one that reads as none
+('nonNone', as @--after none@ does).
 The log reads any id but @head@ ('taskOf'), so every id this gives reads back.
 -}
 newTaskId :: Text -> Either Text TaskId
 newTaskId raw
     | Text.null raw || Text.any (\c -> isSpace c || c == ',') raw =
         Left "a task id is one word with no comma"
-    | raw `elem` ["head", "none"] =
+    | raw == "head" = reserved
+    | Nothing <- nonNone raw = reserved
+    | otherwise = Right (TaskId raw)
+  where
+    reserved =
         Left
             ( "the word "
                 <> raw
                 <> " stands for no task id in a command: name the task otherwise"
             )
-    | otherwise = Right (TaskId raw)
 
 {- | A list a flag or a trailer gives: names comma-separated, as POSIX
-guideline 8 has it, or @none@ for no name. Each name is stripped, then
-parsed; a repeat counts once. So a name @none@ is never alone in a list.
+guideline 8 has it, or none ('nonNone') for no name. Each name is stripped,
+then parsed; a repeat counts once. So a name @none@ is never alone in a list.
 -}
 parseNamesOrNone :: (Ord a) => (Text -> Either e a) -> Text -> Either e (Set a)
-parseNamesOrNone parse raw = case Text.strip raw of
-    "none" -> Right Set.empty
-    names -> Set.fromList <$> traverse (parse . Text.strip) (Text.splitOn "," names)
+parseNamesOrNone parse raw = case nonNone (Text.strip raw) of
+    Nothing -> Right Set.empty
+    Just names -> Set.fromList <$> traverse (parse . Text.strip) (Text.splitOn "," names)
+
+{- | One line's value, or 'Nothing' when it says there is none: its first
+sentence, the text before the first @.@ or @;@, stripped and in any case, is
+exactly @none@ or @nothing@. So @None.@ and @nothing; all done@ read as none,
+while @none, interface@ and @None of the tests run@ do not.
+
+A house rule, no standard: git trailers, whose syntax @Remaining:@ and
+@Touches:@ follow, have no convention for none.
+-}
+nonNone :: Text -> Maybe Text
+nonNone raw = case Text.toLower (Text.strip (Text.takeWhile (`notElem` (".;" :: String)) raw)) of
+    "none" -> Nothing
+    "nothing" -> Nothing
+    _ -> Just raw
 
 {- | Text a person writes and reads as one line, such as a task's title: a
 character at least that is no space, and no line break. Built by

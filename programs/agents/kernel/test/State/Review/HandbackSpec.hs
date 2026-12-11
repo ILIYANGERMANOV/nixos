@@ -78,10 +78,21 @@ spec = describe "State.Review.Handback" $ do
                     . (coverage <>)
                     . (<> ["## Requirements", "R1 Met Done."])
                 )
-                [["## Findings", "none"], ["## Findings", "None"], ["## Findings"]]
+                [ ["## Findings", "none"]
+                , ["## Findings", "None"]
+                , ["## Findings", "None."]
+                , ["## Findings"]
+                ]
                 `shouldBe` replicate
-                    3
+                    4
                     (ok (clean []) {requirements = Map.fromList [(rid "R1", (Met, text "Done."))]})
+
+        it "keeps a line under Findings that only starts with none as an error" $
+            parseBlock
+                diff
+                none
+                (handback (coverage <> ["## Findings", "None of the tests run."]))
+                `shouldBe` (clean [], [MalformedLine Findings "None of the tests run."])
 
         it "reads the severity and the verdict in any case" $
             parseBlock

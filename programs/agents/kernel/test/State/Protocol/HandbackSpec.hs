@@ -78,6 +78,7 @@ import State.Run.RunGen (
     sha,
     tenXAt,
  )
+import State.Step.Artifact (nonNone)
 import State.Step.Build (Outcome (..))
 import State.Step.Catalog (outcome)
 import State.Step.Gather (Outcome (..))
@@ -153,6 +154,10 @@ spec = describe "State.Protocol.Handback" $ do
                        , Left (Why "Brief: v0 is no brief version: v<n>, as its brief names it")
                        ]
 
+    it "reads a Touches line that says none as no area" $
+        (.touches) <$> parseHandback "READY\nTouches: None."
+            `shouldBe` Right (Just Set.empty)
+
     it "refuses a Touches line naming no area" $
         parseHandback "READY\nTouches: auth, the parser"
             `shouldBe` Left (NoArea "the parser")
@@ -198,6 +203,20 @@ typing = describe "typeHandback" $ do
             (fmap (.events) . typed atImplement "implementer")
             ["READY half of it\nRemaining: the parser", "AWAIT ci https://pr/1"]
             `shouldBe` replicate 2 (Right [slicesEnd 1 BriefHandedOver])
+
+    it "reads a READY whose Remaining: line says none as the version done" $
+        map
+            (fmap (.events) . typed atImplement "implementer")
+            ["READY done\nRemaining: none.", "READY done\nRemaining: Nothing; all built"]
+            `shouldBe` replicate 2 (Right [slicesEnd 1 BriefDone])
+
+    it "reads an empty Remaining: line with a list below as handed over unfinished" $
+        (.events)
+            <$> typed
+                atImplement
+                "implementer"
+                "READY half\nRemaining:\n- the parser\n- its test"
+            `shouldBe` Right [slicesEnd 1 BriefHandedOver]
 
     it "reads FAILED as the version failed" $
         (.events) <$> typed atImplement "implementer" "FAILED tests red"
@@ -652,9 +671,11 @@ genHandback =
         <*> Gen.maybe genSha
         <*> Gen.maybe (Set.fromList <$> Gen.subsequence [minBound .. maxBound])
         <*> Gen.maybe (Gen.integral (Range.linear 1 9))
+        -- A Remaining: line that says none parses as no line.
         <*> Gen.maybe
-            ( Text.unwords
-                <$> Gen.list (Range.linear 1 4) (Gen.text (Range.linear 1 8) Gen.alphaNum)
+            ( Gen.mapMaybe nonNone $
+                Text.unwords
+                    <$> Gen.list (Range.linear 1 4) (Gen.text (Range.linear 1 8) Gen.alphaNum)
             )
         <*> Gen.list (Range.linear 0 3) genGapLine
         <*> Gen.list
