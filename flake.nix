@@ -333,7 +333,6 @@
               root = self;
             })
             guards
-            kernel
             kernelDev
             state
             ;
@@ -417,23 +416,16 @@
               root = self;
             }).kategoryHeadless;
           # The headless harness for a PR review in CI: no browser QA, and the
-          # reviewed repo's own OpenCode config ignored. Its kernel skips its
-          # test suite, as does `review-state`'s, so the review job compiles
-          # it once and quickly; `haskell-tests` runs the suite in this
-          # repo's CI. checks.opencode-* build the tested flavor.
+          # reviewed repo's own OpenCode config ignored. Its kernel, like
+          # every installed one, skips the test suite: `haskell-tests` runs it.
           review =
             (import ./adapters/opencode.nix {
               inherit inputs pkgs;
               root = self;
-              kernelTests = false;
             }).kategoryReview;
-          # The `state` of `review`'s kernel, for pr-review.yml's report.
-          review-state =
-            (import ./adapters/agents.nix {
-              inherit inputs pkgs;
-              root = self;
-              kernelTests = false;
-            }).state;
+          # The `state` of `review`'s kernel, for pr-review.yml's report: the
+          # same package as `state`, under the name the workflow builds.
+          review-state = state;
         }
       );
 
