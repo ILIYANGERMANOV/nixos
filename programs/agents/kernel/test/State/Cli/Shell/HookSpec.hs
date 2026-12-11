@@ -23,6 +23,7 @@ import State.Category.Flow (scopePath)
 import State.Cli.Shell.World
 import State.Protocol.Advice (Readiness (..))
 import State.Run.Event (
+    AgentId (..),
     AgentRole (..),
     Branch (..),
     Envelope (..),
@@ -40,9 +41,11 @@ import State.Run.Event (
     verbatimText,
  )
 import State.Run.HandbackRefusal (Refusal (NoArea))
+import State.Run.Id (Key (AgentKey))
 import State.Run.Observation (Observation (HandbackRefused))
 import State.Run.RunGen (plainTask, resumeTail)
 import State.Run.Trigger (StartSource (Startup), Trigger (..))
+import State.Show (tshow)
 import State.Step.Gather (Outcome (ResearchSpawned))
 import Test.Hspec (
     Spec,
@@ -209,7 +212,7 @@ spec = describe "state-hook over the doubles" $ do
                 (again.out, length twice) `shouldBe` ([], length once)
 
             it
-                "logs a refused hand-back seen twice once, with its span, and tells the worker why"
+                "logs a refused hand-back seen twice once, with its agent and span, shows it, and tells the worker why"
                 $ \world -> do
                     _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
                     _ <- hook world "spawn" (spawnedSlice "s1")
@@ -219,17 +222,32 @@ spec = describe "state-hook over the doubles" $ do
                     first <- hook world "handback" (handedBackBy "implementer" "a1" report)
                     _ <- hook world "handback" (handedBackBy "implementer" "a1" report)
                     envelopes <- logged world
+                    shown <- succeeded =<< state world ["show"]
+                    let started =
+                            take 1 (reverse [SpanId e.seq | e <- envelopes, SpanStarted _ <- [e.event]])
 
                     Text.unlines first.out
                         `shouldSatisfy` Text.isInfixOf "Touches: names kernel src"
                     [seen | Observed seen@HandbackRefused {} <- map (.event) envelopes]
                         `shouldBe` [ HandbackRefused
+                                        (AgentKey (AgentId "a1"))
                                         (AgentRole "implementer")
-                                        (Just started)
+                                        (Just span')
                                         (NoArea "kernel src")
                                         report
-                                   | started <-
-                                        take 1 (reverse [SpanId e.seq | e <- envelopes, SpanStarted _ <- [e.event]])
+                                   | span' <- started
+                                   ]
+                    -- Each line of state show leads with its seq.
+                    let refusedLines =
+                            [ Text.unwords (drop 1 (Text.words shownLine))
+                            | shownLine <- shown
+                            , "hand-back refused" `Text.isInfixOf` shownLine
+                            ]
+                    refusedLines
+                        `shouldBe` [ "hand-back refused (implementer, subagent a1, span "
+                                        <> tshow span'.spanSeq
+                                        <> "): no_area"
+                                   | span' <- started
                                    ]
 
             it

@@ -85,12 +85,12 @@ data Observation
       stored; it joins on the seq.
       -}
       ItemLoaded Natural Tokens
-    | {- | A worker of this role handed back what the run refused, so it
-      recorded nothing: its span when the hand-back was linked to one, why,
-      and the hand-back as sent. The refusal's text is derived
+    | {- | This agent, a worker of this role, handed back what the run refused,
+      so it recorded nothing: its span when the hand-back was linked to one,
+      why, and the hand-back as sent. The refusal's text is derived
       ('State.Protocol.Handback.refusalText'), never stored.
       -}
-      HandbackRefused AgentRole (Maybe SpanId) Refusal Text
+      HandbackRefused Key AgentRole (Maybe SpanId) Refusal Text
     deriving stock (Eq, Show)
 
 -- | An observation's event type, as the log and @state sql@'s @events.type@ spell it.
@@ -144,9 +144,11 @@ observationLine = \case
             <> ", ~"
             <> tshow tokens.tokenCount
             <> " tokens"
-    HandbackRefused (AgentRole role) refusedSpan refusal _ ->
+    HandbackRefused agent (AgentRole role) refusedSpan refusal _ ->
         "hand-back refused ("
             <> role
+            <> ", "
+            <> agentKeyText agent
             <> foldMap ((", span " <>) . tshow . (.spanSeq)) refusedSpan
             <> "): "
             <> refusalCaseText (refusalCase refusal)

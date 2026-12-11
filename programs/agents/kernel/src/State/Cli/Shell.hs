@@ -1879,7 +1879,12 @@ runAnswer steps call found want = case want of
                 refusedWith child refusal =
                     let failure = failureText "handback" (handbackFailure run.state role child refusal)
                         seen =
-                            Observation.HandbackRefused role ((.spanId) <$> ownLink) refusal message
+                            Observation.HandbackRefused
+                                (maybe Main AgentKey agent.agentId)
+                                role
+                                ((.spanId) <$> ownLink)
+                                refusal
+                                message
                      in case commit
                             stamp
                             run

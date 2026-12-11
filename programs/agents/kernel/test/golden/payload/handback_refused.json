@@ -1,5 +1,5 @@
 [
-{"role":"implementer","span":191,"error_type":"no_area","name":"kernel src","handback":"READY fixed"},
+{"agent":"a1b2","role":"implementer","span":191,"error_type":"no_area","name":"kernel src","handback":"READY fixed"},
 {"role":"implementer","error_type":"no_token","handback":"AWAIT a review"},
 {"role":"implementer","error_type":"no_simplified","handback":"AWAIT a review"},
 {"role":"implementer","error_type":"no_simplified","head_sha":"0123456789abcdef0123456789abcdef01234567","handback":"AWAIT a review"},

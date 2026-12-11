@@ -197,6 +197,7 @@ import State.Run.EventGen (
     runId,
     runLabels,
     shardId,
+    sliceId,
     stopgapKey,
     titled,
     unlabelled,
@@ -220,7 +221,7 @@ import State.Run.Gap (
 import State.Run.Gap qualified as Gap
 import State.Run.HandbackRefusal (Refusal (..), refusalCaseText)
 import State.Run.IJson (repeatedKeys)
-import State.Run.Id (EventRef (..), Key (..))
+import State.Run.Id (EventRef (..), Key (..), parseShardId, parseSliceId)
 import State.Run.Observation (
     ErrorKind (..),
     Observation (..),
@@ -614,6 +615,32 @@ spec = describe "Data.Payload.Event" $ do
                     <> ",\"end_line\":44}"
                 ]
                 `shouldBe` [False, False, False]
+
+    it
+        "reads a slice or shard id that reads as none, as a kernel logged before refusing it"
+        $ do
+            let ids = ["none", "Nothing", "none.1"]
+                decoded event key raw =
+                    (.event)
+                        <$> known
+                            ( decodeRow
+                                shipped
+                                (eventRow (line 2 event))
+                                    { Row.payload = "{\"" <> key <> "\":\"" <> raw <> "\"}"
+                                    }
+                            )
+            concat
+                [ [ decoded (SliceDropped (sliceId "s1")) "slice" raw
+                  , decoded (ShardDropped (shardId "api")) "shard" raw
+                  ]
+                | raw <- ids
+                ]
+                `shouldBe` concat
+                    [ [Right (SliceDropped slice), Right (ShardDropped shard)]
+                    | raw <- ids
+                    , Right slice <- [parseSliceId raw]
+                    , Right shard <- [parseShardId raw]
+                    ]
 
     it "reads a row of a newer payload version as unknown" $
         decodeRow shipped (eventRow refused) {Row.schemaVersion = 2}
@@ -1633,6 +1660,7 @@ eventGoldens =
     , Observed (ItemLoaded 17 (Tokens 2304)) :| []
     , Observed
         ( HandbackRefused
+            (AgentKey agent)
             implementer
             (Just (SpanId 191))
             (NoArea "kernel src")
@@ -1640,7 +1668,7 @@ eventGoldens =
         )
         :| map
             ( Observed
-                . (\refusal -> HandbackRefused implementer Nothing refusal "AWAIT a review")
+                . (\refusal -> HandbackRefused Main implementer Nothing refusal "AWAIT a review")
             )
             [ NoToken
             , NoSimplified Nothing

@@ -8,9 +8,11 @@ module State.Run.Id (
     SliceId,
     sliceIdText,
     newSliceId,
+    parseSliceId,
     ShardId,
     shardIdText,
     newShardId,
+    parseShardId,
     seamsShard,
     AgentId (..),
     Key (..),
@@ -56,8 +58,8 @@ A new breakdown may reuse an id.
 data TaskRef = TaskRef {task :: TaskId, breakdown :: Natural}
     deriving stock (Eq, Ord, Show)
 
-{- | A slice of an engineer's plan, by the id the lead gives it. Built only
-by 'newSliceId'.
+{- | A slice of an engineer's plan, by the id the lead gives it. Built by
+'newSliceId' from the lead's input, or by 'parseSliceId' from the log.
 -}
 newtype SliceId = SliceId Text
     deriving stock (Eq, Ord, Show)
@@ -66,10 +68,13 @@ sliceIdText :: SliceId -> Text
 sliceIdText (SliceId slice) = slice
 
 newSliceId :: Text -> Either Text SliceId
-newSliceId = fmap SliceId . planWord "slice"
+newSliceId = fmap SliceId . newPlanWord "slice"
+
+parseSliceId :: Text -> Either Text SliceId
+parseSliceId = fmap SliceId . planWord "slice"
 
 {- | A review's shard, by the id the lead gives it when it splits the diff.
-Built only by 'newShardId', by a slice id's rule.
+Built by 'newShardId' or 'parseShardId', by a slice id's rules.
 -}
 newtype ShardId = ShardId Text
     deriving stock (Eq, Ord, Show)
@@ -78,7 +83,10 @@ shardIdText :: ShardId -> Text
 shardIdText (ShardId shard) = shard
 
 newShardId :: Text -> Either Text ShardId
-newShardId = fmap ShardId . planWord "shard"
+newShardId = fmap ShardId . newPlanWord "shard"
+
+parseShardId :: Text -> Either Text ShardId
+parseShardId = fmap ShardId . planWord "shard"
 
 {- | The shard a plan of two or more holds: its reviewers review where the
 other shards meet, starting with the first reviewers.
@@ -86,24 +94,33 @@ other shards meet, starting with the first reviewers.
 seamsShard :: ShardId
 seamsShard = ShardId "seams"
 
+{- | The id of a new plan part, the noun naming the part, or why it is none:
+a 'planWord' that does not read as none ('nonNone', as @--after none@ does).
+The log reads such an id back ('planWord'): one an older kernel logged, before
+this rule, still decodes.
+-}
+newPlanWord :: Text -> Text -> Either Text Text
+newPlanWord noun raw =
+    planWord noun raw >>= \word -> case nonNone word of
+        Nothing ->
+            Left
+                ( "the word "
+                    <> word
+                    <> " stands for no "
+                    <> noun
+                    <> " in --after: name the "
+                    <> noun
+                    <> " otherwise"
+                )
+        Just _ -> Right word
+
 {- | The id of a plan's part, the noun naming the part, or why it is none:
-one word with no comma, as @--after@ lists ids comma-separated, and none
-that reads as none ('nonNone', as @--after none@ does).
+one word with no comma, as @--after@ lists ids comma-separated.
 -}
 planWord :: Text -> Text -> Either Text Text
 planWord noun raw
     | Text.null raw || Text.any (\c -> isSpace c || c == ',') raw =
         Left ("a " <> noun <> " id is one word with no comma")
-    | Nothing <- nonNone raw =
-        Left
-            ( "the word "
-                <> raw
-                <> " stands for no "
-                <> noun
-                <> " in --after: name the "
-                <> noun
-                <> " otherwise"
-            )
     | otherwise = Right raw
 
 -- | A subagent's id, as its agent gives it: Claude Code's are hex.

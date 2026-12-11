@@ -402,7 +402,7 @@ genObservation :: Gen Observation
 genObservation =
     Gen.choice
         [ AgentErrored
-            <$> Gen.choice [pure Main, AgentKey . AgentId <$> genText]
+            <$> genKey
             <*> Gen.enumBounded
             <*> genText
         , SessionEnded <$> Gen.enumBounded <*> Gen.maybe genIJsonNatural
@@ -413,11 +413,16 @@ genObservation =
         , ResumeContext <$> genTokens
         , ItemLoaded <$> genIJsonNatural <*> genTokens
         , HandbackRefused
-            <$> genAgentRole
+            <$> genKey
+            <*> genAgentRole
             <*> Gen.maybe (SpanId <$> genIJsonNatural)
             <*> genHandbackRefusal
             <*> genText
         ]
+
+-- | The main agent or a subagent.
+genKey :: Gen Key
+genKey = Gen.choice [pure Main, AgentKey . AgentId <$> genText]
 
 -- | Any hand-back refusal, of every case.
 genHandbackRefusal :: Gen HandbackRefusal.Refusal

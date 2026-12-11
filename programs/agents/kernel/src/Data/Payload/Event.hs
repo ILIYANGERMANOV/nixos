@@ -235,10 +235,10 @@ import State.Run.Id (
     ShardId,
     eventIdText,
     eventRefText,
-    newShardId,
-    newSliceId,
     parseEventId,
     parseEventRef,
+    parseShardId,
+    parseSliceId,
     shardIdText,
     sliceIdText,
  )
@@ -913,8 +913,9 @@ eventOf kind obj = case kind of
                 <*> tokensAt
     "handback_refused" ->
         fmap Observed $
-            HandbackRefused . AgentRole
-                <$> obj .: "role"
+            HandbackRefused . maybe Main (AgentKey . AgentId)
+                <$> obj .:? "agent"
+                <*> (AgentRole <$> obj .: "role")
                 <*> (obj .:? "span" >>= traverse spanIdOf)
                 <*> handbackRefusalOf obj
                 <*> obj .: "handback"
@@ -1106,8 +1107,9 @@ observationData = \case
     HandoverContext tokens -> "input_tokens" .= tokens.tokenCount
     ResumeContext tokens -> "input_tokens" .= tokens.tokenCount
     ItemLoaded item tokens -> "seq" .= item <> "tokens" .= tokens.tokenCount
-    HandbackRefused (AgentRole role) refusedSpan refusal handback ->
-        "role" .= role
+    HandbackRefused agent (AgentRole role) refusedSpan refusal handback ->
+        agentData agent
+            <> "role" .= role
             <> foldMap (("span" .=) . (.spanSeq)) refusedSpan
             <> handbackRefusalData refusal
             <> "handback" .= handback
@@ -1436,7 +1438,7 @@ roundOf n =
         >>= maybe (fail "a posted round counts from 1") pure . Review.roundFrom
 
 shardIdNamed :: Text -> Parser ShardId
-shardIdNamed = either (fail . Text.unpack) pure . newShardId
+shardIdNamed = either (fail . Text.unpack) pure . parseShardId
 
 pathNamed :: Text -> Parser Review.Path
 pathNamed = named "path, no space or colon" Review.parsePath
@@ -1485,7 +1487,7 @@ sliceIdAt :: Object -> Parser SliceId
 sliceIdAt obj = obj .: "slice" >>= sliceIdNamed
 
 sliceIdNamed :: Text -> Parser SliceId
-sliceIdNamed = either (fail . Text.unpack) pure . newSliceId
+sliceIdNamed = either (fail . Text.unpack) pure . parseSliceId
 
 breakdownSeqOf :: Object -> Parser Natural
 breakdownSeqOf obj = obj .: "breakdown" >>= ijsonNatural
