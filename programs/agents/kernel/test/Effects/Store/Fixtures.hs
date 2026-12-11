@@ -53,6 +53,7 @@ import State.Run.Ask (Above (..), QId (..), Question (..))
 import State.Run.Event (
     Asker (..),
     Asking (..),
+    Checkout (..),
     Envelope (..),
     Event (
         Answered,
@@ -99,6 +100,7 @@ import State.Run.EventGen (
     absolutePath,
     fuelSet,
     genArtifact,
+    genCheckout,
     genGap,
     genGapMove,
     genIJson,
@@ -108,10 +110,11 @@ import State.Run.EventGen (
     genOneLine,
     genProposal,
     genReply,
+    genResponse,
     genRunLabels,
+    genSha,
     genSpanEnding,
     genText,
-    genUsage,
     genVerbatim,
     ijson,
     line,
@@ -215,6 +218,8 @@ asking events = do
                             <$> genText
                             <*> Gen.maybe (SpanId <$> Gen.element (dangling : spans'))
                             <*> Gen.maybe genModel
+                            <*> Gen.maybe (StateName <$> genText)
+                            <*> genCheckout
                         )
               , Gapped <$> genGap
               , StopgapSet
@@ -222,7 +227,7 @@ asking events = do
                     <*> genIJson
                     <*> genNonBlank
               ]
-                <> [ SpanEnded (SpanId open) <$> genSpanEnding <*> genUsage
+                <> [ SpanEnded (SpanId open) <$> genSpanEnding <*> genResponse <*> Gen.maybe genSha
                    | open <- take 1 [w.spawnedAt | w <- state.workers]
                    ]
                 <> [ GapMoved gap <$> genGapMove
@@ -319,9 +324,9 @@ contextRun =
                    )
                ,
                    ( Nothing
-                   , SpanEnded (SpanId 3) (WithHandback (Told ReadyWord) "READY") unreported
+                   , SpanEnded (SpanId 3) (WithHandback (Told ReadyWord) "READY") unreported Nothing
                    )
-               , (Nothing, SpanEnded (SpanId 4) (NoHandback Nothing) unreported)
+               , (Nothing, SpanEnded (SpanId 4) (NoHandback Nothing) unreported Nothing)
                ,
                    ( s1
                    , SessionStarted
@@ -383,6 +388,8 @@ contextRun =
             "a brief"
             parent
             (Just (Model "deepseek-v4" provider))
+            (Just (StateName "research"))
+            NoRepo
 
 -- | The file the fixtures' plan artifact registers.
 fileRef :: FileRef

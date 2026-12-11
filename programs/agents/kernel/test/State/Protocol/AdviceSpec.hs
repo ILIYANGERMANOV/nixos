@@ -270,6 +270,7 @@ spec = describe "State.Protocol.Advice" $ do
                                 (SpanId (fromIntegral (length (knobs Balanced <> researched))))
                                 (NoHandback Nothing)
                                 unreported
+                                Nothing
                            ]
                     )
                 )
@@ -1627,6 +1628,8 @@ spec = describe "State.Protocol.Advice" $ do
                         "research"
                         Nothing
                         Nothing
+                        Nothing
+                        NoRepo
                     )
                ]
     pickResearch = Took mempty (pickOf "gather" "research")

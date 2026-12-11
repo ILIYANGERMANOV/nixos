@@ -190,6 +190,7 @@ import State.Cli.View (
  )
 import State.Cli.View qualified as View
 import State.FlowName (defaultLed, fixedFuel, ledOf)
+import State.LineCounts (LineCounts (..), changed)
 import State.Protocol.Advice (
     Action (AwaitAnswer, AwaitOn, Triage),
     Advice (..),
@@ -199,7 +200,6 @@ import State.Protocol.Advice (
     PullRequest (..),
     SpawnerTool (..),
     advise,
-    changedLinesOf,
     deliver,
     deliverMore,
     deliverPrompt,
@@ -359,6 +359,7 @@ import State.Run.Event (
     Asker (..),
     Asking (..),
     Base (OnEpic),
+    Checkout (..),
     Child (..),
     DraftPr (..),
     Envelope (..),
@@ -950,22 +951,65 @@ standingRun run =
         Nothing -> pure Nothing
         Just top -> (top <$) <$> toplevelAt top
 
-{- | The top of the git worktree a directory is in; none for one in no
-worktree, or no directory. Only entering the directory may fail as gone: git
-failing to start throws too, a missing binary as does-not-exist, so it is
-caught apart and rethrown, a fault to tell, never a removed worktree.
--}
+-- | The top of the git worktree a directory is in, as 'gitAt' reads it.
 toplevelAt ::
     (Git :> es, RoFileSystem :> es) => FilePath -> Eff es (Maybe FilePath)
-toplevelAt dir =
+toplevelAt dir = gitAt dir (either (const Nothing) Just <$> Git.toplevel)
+
+{- | What git reads in a directory; none for one in no worktree, or no
+directory. Only entering the directory may fail as gone: git failing to
+start throws too, a missing binary as does-not-exist, so it is caught apart
+and rethrown, a fault to tell, never a removed worktree.
+-}
+gitAt ::
+    (Git :> es, RoFileSystem :> es) =>
+    FilePath -> Eff es (Maybe a) -> Eff es (Maybe a)
+gitAt dir read' =
     tryJust
         (Monad.guard . isDoesNotExistError)
-        (FileSystem.inDirectory dir (try Git.toplevel))
+        (FileSystem.inDirectory dir (try read'))
         >>= \case
-            Right (Right (Right top)) -> pure (Just top)
-            Right (Right (Left _)) -> pure Nothing
+            Right (Right found) -> pure found
             Right (Left (e :: IOException)) -> throwIO e
             Left () -> pure Nothing
+
+{- | The checkout a directory is in, as 'gitAt' reads it: its worktree's top
+and HEAD, or none in no worktree, or one with no commit yet.
+-}
+checkoutAt :: (Git :> es, RoFileSystem :> es) => FilePath -> Eff es Checkout
+checkoutAt dir =
+    fromMaybe NoRepo
+        <$> gitAt
+            dir
+            ( (\top head' -> InRepo <$> either (const Nothing) absPath top <*> head')
+                <$> Git.toplevel
+                <*> Git.headSha
+            )
+
+{- | Where a spawned agent works ('Work.workDir'), read before its span is
+logged: its slice's worktree in the run replayed, else the @Worktree:@ its
+prompt names, else the run's own, the directory 'atRun' runs a hook in.
+-}
+spawnCheckout :: (Shell es) => Steps -> RunId -> Spawn -> Eff es Checkout
+spawnCheckout steps run spawn = do
+    replayedState <- replayedRun run
+    let sliceTree = case (replayedState, Slice.briefSlice (familyOf steps spawn.role) spawn.brief) of
+            (Right state, Just slice) -> Slice.worktreeOf state.slices slice
+            (Left _, _) -> Nothing
+            (_, Nothing) -> Nothing
+    checkoutAt (Work.workDir sliceTree spawn.brief ".")
+
+{- | The commit the span's checkout is at now, read before its end is
+logged: none for a span in no repository, or whose worktree is gone.
+-}
+spanHead :: (Shell es) => SpanLink -> Eff es (Maybe Sha)
+spanHead link =
+    Log.readUntil link.run Nothing >>= \case
+        Left _ -> pure Nothing
+        Right logged -> case (.checkout) <$> lookup link.spanId (Event.spansOf logged.events) of
+            Just (InRepo worktree _) -> gitAt (absPathText worktree) Git.headSha
+            Just NoRepo -> pure Nothing
+            Nothing -> pure Nothing
 
 {- | The worktree a directory is in, with the parent of the run the store
 places there ('runAt'); none for a directory in no worktree.
@@ -1071,20 +1115,28 @@ reviewerHandback stamp run role reviewer message
             (added <> [ReviewerMoved reviewer move])
             (\_ new -> printed (recordedLines new))
   where
-    (added, told') = reviewerTold stamp run role reviewer message
+    -- Piped in by hand, it names no span: its findings name none ('Log.RaisedIn').
+    (added, told') = reviewerTold stamp run role reviewer Nothing message
     move = ReviewerHandedBack told' (Just message)
 
 {- | What a reviewer's hand-back tells, and the events it adds, which the run
-takes ('Attempt.settleAttempt'): its block's as far as it reads, the told
-keeping what did not read as its concern; none when the run refuses its
+takes ('Attempt.settleAttempt'), raised by its worker's span when known:
+its block's as far as it reads, the told keeping what did not read as its
+concern; none when the run refuses its
 events, so rejected. Its @Gap:@ lines log however it settles,
 met at the step the run is at. A slot the plan lacks is told by its token,
 as any hand-back is: the work graph refuses or ignores its end.
 -}
 reviewerTold ::
-    Stamp -> Loaded -> AgentRole -> Review.Slot -> Text -> ([Event], Event.Told)
-reviewerTold stamp run role reviewer message =
-    case Attempt.attemptCtx run.state.review run.state.reviewers reviewer of
+    Stamp ->
+    Loaded ->
+    AgentRole ->
+    Review.Slot ->
+    Maybe SpanId ->
+    Text ->
+    ([Event], Event.Told)
+reviewerTold stamp run role reviewer by message =
+    case Attempt.attemptCtx run.state.review run.state.reviewers reviewer by of
         Nothing -> ([], Event.Told (handbackWord (tokenOf message)))
         Just ctx -> case Attempt.settleAttempt ctx here role refusal message of
             (gaps, Attempt.Accepted added word concern) ->
@@ -1102,14 +1154,14 @@ reviewerTold stamp run role reviewer message =
 endedWithHandback :: [Envelope] -> SpanId -> Bool
 endedWithHandback logged span' =
     or
-        [ended == span' | SpanEnded ended (WithHandback _ _) _ <- map (.event) logged]
+        [ended == span' | SpanEnded ended (WithHandback _ _) _ _ <- map (.event) logged]
 
 {- | Ends the span so, logged once ('spanEndedSource') and only while it is
 open ('Fold.endSpan'): what was recorded, or why not.
 -}
 endLinked ::
     (Shell es) =>
-    Maybe SessionId -> SpanEnding -> Event.Usage -> SpanLink -> Eff es Text
+    Maybe SessionId -> SpanEnding -> Event.Response -> SpanLink -> Eff es Text
 endLinked = endLinkedWith (\_ _ -> [])
 
 {- | 'endLinked', with what else its end records in the same write, given
@@ -1120,14 +1172,16 @@ endLinkedWith ::
     (RunState -> SpanLink -> [(Source, Event)]) ->
     Maybe SessionId ->
     SpanEnding ->
-    Event.Usage ->
+    Event.Response ->
     SpanLink ->
     Eff es Text
-endLinkedWith also session spanEnding usage link =
-    either (aboutRun link.run . failureText "span") (.text) <$> onLog end link.run
+endLinkedWith also session spanEnding usage link = do
+    head' <- spanHead link
+    either (aboutRun link.run . failureText "span") (.text)
+        <$> onLog (end head') link.run
   where
-    end stamp run =
-        let more = case spanEnd run.state link.spanId spanEnding usage of
+    end head' stamp run =
+        let more = case spanEnd run.state link.spanId spanEnding usage head' of
                 Just ended -> ended : also run.state link
                 Nothing -> []
          in record
@@ -1146,8 +1200,14 @@ once ('spanEndedSource'), and once more for a real hand-back replacing the
 hand-back-less end it had ('spanReplacedSource').
 -}
 spanEnd ::
-    RunState -> SpanId -> SpanEnding -> Event.Usage -> Maybe (Source, Event)
-spanEnd state span' spanEnding usage = (endSource,) <$> Fold.endSpan state span' spanEnding usage
+    RunState ->
+    SpanId ->
+    SpanEnding ->
+    Event.Response ->
+    Maybe Sha ->
+    Maybe (Source, Event)
+spanEnd state span' spanEnding usage head' =
+    (endSource,) <$> Fold.endSpan state span' spanEnding usage head'
   where
     endSource
         | Fold.spanOpen state span' = spanEndedSource state.run span'
@@ -1731,6 +1791,8 @@ runAnswer steps call found want = case want of
         parent <- callerSpan call
         (facts, told) <- readFacts
         tool <- spawnerTool
+        checked <-
+            traverse (\started -> (started,) <$> spawnCheckout steps found started) spawn
         let spawnLogged stamp run =
                 -- At a fork, or a choice with one pick into it, the spawn of its worker opens a child; elsewhere it records nothing.
                 let opening =
@@ -1742,7 +1804,7 @@ runAnswer steps call found want = case want of
                         ( either
                             (const [])
                             (map (.envelope) . fst)
-                            (commit stamp run (spanStarted run parent spawn))
+                            (commit stamp run (spanStarted run parent checked))
                         , failureText "spawn" (explainIn run.g run.state refusal)
                         )
                  in case ( reviewerSpent run spawn
@@ -1750,7 +1812,7 @@ runAnswer steps call found want = case want of
                          , commit
                             stamp
                             run
-                            (opening <> spanStarted run parent spawn <> sliceSent run spawn)
+                            (opening <> spanStarted run parent checked <> sliceSent run spawn)
                          ) of
                         (Just refusal, _, _) -> ([], failureText "spawn" (explainIn run.g run.state refusal))
                         {- A refused opening (a budget used up), slice's worker or
@@ -1812,8 +1874,9 @@ runAnswer steps call found want = case want of
             Nothing -> spawnLogged stamp run
     StartsSpan spawn -> do
         parent <- callerSpan call
+        checkout <- spawnCheckout steps found spawn
         -- A subagent's spawn is no step of the flow, so GitHub is not asked.
-        onHook Nothing $ \stamp run -> case commit stamp run (spanStarted run parent (Just spawn)) of
+        onHook Nothing $ \stamp run -> case commit stamp run (spanStarted run parent (Just (spawn, checkout))) of
             Left refusal ->
                 ( []
                 , failureText "spawn" (explainIn run.g run.state refusal)
@@ -1821,6 +1884,7 @@ runAnswer steps call found want = case want of
             Right (written, _) -> (map (.envelope) written, "")
     Hook.HandedBack message agent role usage -> do
         linked <- callerSpan call
+        head' <- maybe (pure Nothing) spanHead linked
         runPr >>= \pr -> onHook pr $ \stamp run ->
             let sources = hookSources run.state.run agent role message
                 said = either (failureText "handback") (.text)
@@ -1828,15 +1892,18 @@ runAnswer steps call found want = case want of
                 ownLink = Monad.mfilter (\link -> link.run == run.state.run) linked
                 slice = ownLink >>= Fold.spanSlice run.state . (.spanId)
                 -- A reviewer's hand-back is settled first ('reviewerTold'), any other's told by its token.
-                (added, spanEnding) = case ownLink >>= Fold.spanReviewer run.state . (.spanId) of
-                    Just slot ->
-                        (`WithHandback` message) <$> reviewerTold stamp run role slot message
+                reviewing =
+                    (\link -> (link.spanId,) <$> Fold.spanReviewer run.state link.spanId)
+                        =<< ownLink
+                (added, spanEnding) = case reviewing of
+                    Just (by, slot) ->
+                        (`WithHandback` message) <$> reviewerTold stamp run role slot (Just by) message
                     Nothing -> ([], endingOf message)
                 -- Its span ends with its hand-back, in one write: a refused hand-back ends none.
                 ended =
                     [ end
                     | Just link <- [ownLink]
-                    , Just end <- [spanEnd run.state link.spanId spanEnding usage]
+                    , Just end <- [spanEnd run.state link.spanId spanEnding usage head']
                     ]
                 -- Its block's events only when its end moves the reviewer: the lead's pipe may have logged them.
                 blockEvents = case commit stamp run ended of
@@ -2010,12 +2077,15 @@ runAnswer steps call found want = case want of
     spawnSlot spawn = do
         started <- spawn
         Reviewer.briefSlot (familyOf steps started.role) started.brief
-    -- The caller's own span is the parent only in this run: a span names none of another.
-    spanStarted run parent spawn =
+    {- The caller's own span is the parent only in this run: a span names none
+    of another. Its step is the run's before the batch: the step that
+    spawned it, not one the spawn's own events move to. -}
+    spanStarted run parent checked =
         [ ( spanStartedSource run.state.run started.toolCall
-          , SpanStarted (spanStartOf steps call.harness parentIn started)
+          , SpanStarted
+                (spanStartOf steps call.harness parentIn (askedAt run.state) checkout started)
           )
-        | Just started <- [spawn]
+        | Just (started, checkout) <- [checked]
         ]
       where
         parentIn = case parent of
@@ -2171,7 +2241,7 @@ execute steps = \case
         -- Next reads no registered file: what it decides comes from the fold.
         gatheredHere >>= \case
             Left failure -> pure (Left failure)
-            Right gathered ->
+            Right (gathered, gatherTold) ->
                 orNoRun
                     <$> handingBack
                         steps
@@ -2181,7 +2251,7 @@ execute steps = \case
                                 Left refusal -> (eventsOnly [], Left (explainIn run.g run.state refusal))
                                 Right (written, after) -> case format of
                                     NextLines ->
-                                        let (new, advice, out) = adviceOf steps facts told top tool stamp after
+                                        let (new, advice, out) = adviceOf steps facts (told <> gatherTold) top tool stamp after
                                          in ( eventsOnly (map (.envelope) written <> new)
                                             , Right
                                                 ( printed (recordedLines written)
@@ -2245,6 +2315,11 @@ execute steps = \case
         saying $
             stdinText "the findings"
                 >>= either (pure . Left) (onRunCommand . RaiseFrom cid)
+    MergeSlice slice sha ->
+        saying $ do
+            (counted, warned) <- sliceCounts slice
+            fmap (warned <>)
+                <$> onRunCommand (Record (MovesSlice slice (const (SliceMerged sha counted))))
     -- The child's reopened first, then the lead's records of it.
     OnRun command@(Retry task Reopen why) ->
         saying $
@@ -3747,7 +3822,8 @@ sliceMoveText = \case
     WorkerStopped -> "stopped"
     WorkerEnded version end ->
         "handed back v" <> tshow version <> " " <> Codec.sliceEndingText end
-    SliceMerged sha -> "merged " <> Codec.shaText sha
+    SliceMerged sha _ -> "merged " <> Codec.shaText sha
+    WorktreeCut worktree -> "worktree " <> Text.pack (absPathText worktree)
 
 {- | The file a recording reads, read beforehand, which it registers as an
 artifact of its kind, and 'nextAsk', the qid of a question the plan asks.
@@ -6242,14 +6318,41 @@ readFacts = do
     reply <- Gh.prView (prRefHere here)
     (ended, lastLogged) <- partitionEithers <$> childLogs
     launcher <- relayLauncher
-    let facts changed pr = Facts changed pr ended lastLogged launcher
+    let facts lines' pr = Facts lines' pr ended lastLogged launcher
     case pullRequestOf reply of
         Left why -> pure (facts Nothing Nothing, ["PR sync skipped - " <> why])
         Right Nothing -> pure (facts Nothing Nothing, [])
         Right (Just pr) ->
-            Git.numstat (changedSince (fst <$> here) pr) >>= \case
-                Right out -> pure (facts (Just (changedLinesOf out)) (Just pr), [])
-                Left why -> pure (facts Nothing (Just pr), ["changed lines unknown - " <> why])
+            Git.headSha >>= \case
+                Nothing -> pure (facts Nothing (Just pr), [unknownLines "HEAD has no commit"])
+                Just head' ->
+                    Git.diffCounts (changedSince (fst <$> here) pr) head' >>= \case
+                        Right counts -> pure (facts (Just (changed counts.lines)) (Just pr), [])
+                        Left why -> pure (facts Nothing (Just pr), [unknownLines why])
+
+{- | What the slice's workers changed, read from git before its merge is
+logged: from its first worker's base to its last one's head
+('Slice.revisionsIn'), as the merge commit may hold other slices' work too.
+Read here, as every worktree shares the repo's commits and the slice's may be
+gone. None with no run here or no revisions logged; a git failure warns.
+-}
+sliceCounts :: (Shell es) => SliceId -> Eff es (Maybe LineCounts, Text)
+sliceCounts slice =
+    runHere >>= \case
+        Nothing -> pure (Nothing, "")
+        Just run ->
+            Log.readUntil run Nothing >>= \case
+                Left _ -> pure (Nothing, "")
+                Right logged -> case Slice.revisionsIn slice logged.events of
+                    Nothing -> pure (Nothing, "")
+                    Just (base, head') ->
+                        Git.diffCounts (Git.BaseCommit base) head' <&> \case
+                            Right counted -> (Just counted, "")
+                            Left why -> (Nothing, unknownLines why <> "\n")
+
+-- | Why a diff's lines were not counted, as a command prints it.
+unknownLines :: Text -> Text
+unknownLines why = "changed lines unknown - " <> why
 
 {- | What a run's changed lines count from. A review of a PR counts from
 the PR's base commit, as GitHub's PR diff does: its base branch may be
@@ -6269,26 +6372,28 @@ changedSince flow pr = case flow of
 lock, as GitHub may take its whole timeout: none when the run here stands
 elsewhere, or there is no run here, which the locked read tells. A review
 started by a run inherits what that run's log holds ('Fold.inheritedSources'):
-a parent log that does not read refuses, and nothing is written.
+a parent log that does not read refuses, and nothing is written. Beside
+the write, the lines the gather tells ('gatherSources').
 -}
-gatheredHere :: (Shell es) => Eff es (Either Failure [Event])
+gatheredHere :: (Shell es) => Eff es (Either Failure ([Event], [Text]))
 gatheredHere =
     runHere >>= \case
-        Nothing -> pure (Right [])
+        Nothing -> pure (Right mempty)
         Just run ->
             startedAs run >>= \case
                 Just start@Start {flow = Reviews _} ->
                     replayedRun run >>= \case
                         Right state -> case gatherAt state of
-                            Nothing -> pure (Right [])
+                            Nothing -> pure (Right mempty)
                             Just at ->
                                 inheritedBy (parentRun start.principal) >>= \case
                                     Left failure -> pure (Left failure)
-                                    Right inherited -> fmap (inherited <>) <$> gatherSources at
+                                    Right inherited ->
+                                        fmap (Bifunctor.first (inherited <>)) <$> gatherSources at
                         -- The locked read tells a log that does not replay.
-                        Left _ -> pure (Right [])
-                Just Start {flow = Leads _} -> pure (Right [])
-                Nothing -> pure (Right [])
+                        Left _ -> pure (Right mempty)
+                Just Start {flow = Leads _} -> pure (Right mempty)
+                Nothing -> pure (Right mempty)
 
 -- | The sources a review inherits from the run that started it, read without the lock: none with no parent.
 inheritedBy :: (Log :> es) => Maybe RunId -> Eff es (Either Failure [Event])
@@ -6324,12 +6429,14 @@ PR's, and asks GitHub nothing. A read that fails is an outage, and nothing
 is logged. The one exception is an optional source GitHub refuses to show
 while the rest of its reply reads, its linked issues or its similar PRs:
 that source is an empty body with a note saying it was not readable.
+Beside the events, the lines it tells: why the diff's lines are not counted,
+when git could not count them.
 -}
 gatherSources ::
     (Gh :> es, Git :> es, Ctx :> es) =>
-    AtGather -> Eff es (Either Failure [Event])
+    AtGather -> Eff es (Either Failure ([Event], [Text]))
 gatherSources at =
-    ( Right . (<> [tookIn at.scope ReviewRun.GatherSourcesDone])
+    ( Right . Bifunctor.first (<> [tookIn at.scope ReviewRun.GatherSourcesDone])
         <$> gathering at.target
     )
         `catches` [ Handler (\(Gh.GhOutage why) -> failed why)
@@ -6355,7 +6462,7 @@ newtype GatherFailed = GatherFailed Text
 instance Exception GatherFailed
 
 gathering ::
-    (Gh :> es, Git :> es, Ctx :> es) => ReviewTarget -> Eff es [Event]
+    (Gh :> es, Git :> es, Ctx :> es) => ReviewTarget -> Eff es ([Event], [Text])
 gathering = \case
     ReviewsPr url -> do
         pr <-
@@ -6378,8 +6485,16 @@ gathering = \case
                     . Gather.parseSimilarPrs found
                     =<< Gh.graphql (Gather.similarPrsQuery pr.repo (fmap (.sha) found))
         let fromPr = Gather.fromPr reply
-        mechanical base diff reply.headOid fromPr.lastPosted similar fromPr.sources
-            <&> ( <>
+        mechanical
+            base
+            (Git.BaseCommit reply.baseOid)
+            diff
+            reply.headOid
+            fromPr.lastPosted
+            similar
+            fromPr.sources
+            <&> Bifunctor.first
+                ( <>
                     [ FindingRaised (ReviewLog.At (ReviewLog.PostedIn e.posted)) e.finding
                     | e <- fromPr.earlier
                     ]
@@ -6391,23 +6506,33 @@ gathering = \case
         commits <- readOr "ctx's similar file" (Gather.parseSimilarCommits diff.similar)
         mechanical
             base
+            (Git.NamedRef base)
             diff
             head'
             Nothing
             (Gather.similarCommitsBody commits)
             [ReviewLog.Body kind "" | kind <- Gather.prKinds]
   where
-    mechanical base diff headSha lastPosted similar fromPr = do
+    mechanical base since diff headSha lastPosted similar fromPr = do
         files <- readOr "ctx's diff folder" (Gather.diffIndex diff.folder)
-        pure
-            [ ReviewGathered ReviewLog.Gathered source
-            | source <-
-                ReviewLog.DiffIndex
-                    ReviewLog.Diff {base = Just base, headSha = Just headSha, lastPosted, files}
-                    : ReviewLog.Body ReviewLog.RepoRules diff.rules
-                    : ReviewLog.Body ReviewLog.SimilarPrs similar
-                    : fromPr
-            ]
+        let sources lines' =
+                [ ReviewGathered ReviewLog.Gathered source
+                | source <-
+                    ReviewLog.DiffIndex
+                        ReviewLog.Diff
+                            { base = Just base
+                            , headSha = Just headSha
+                            , lastPosted
+                            , files
+                            , lines = lines'
+                            }
+                        : ReviewLog.Body ReviewLog.RepoRules diff.rules
+                        : ReviewLog.Body ReviewLog.SimilarPrs similar
+                        : fromPr
+                ]
+        Git.diffCounts since headSha <&> \case
+            Right counts -> (sources (Just counts.lines), [])
+            Left why -> (sources Nothing, [unknownLines why])
     fetched sha from =
         Git.fetchCommit sha from >>= either (throwIO . GatherFailed) pure
     readOr what = either (\why -> throwIO (GatherFailed (what <> ": " <> Text.pack why))) pure

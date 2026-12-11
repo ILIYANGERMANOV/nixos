@@ -267,8 +267,11 @@ a `Round on PR:` brief) stays on the PR's branch, opens no PR:
 
 **Implement.** Each slice's prompt also names its worktree and branch, cut from
 the PR branch once all it waits on merged, and its sha before they merged.
-Once a slice is merged, remove its worktree and branch. Resolve a conflict there or in a new slice. To steer a
-running slice: `state slice change <id> "<brief>"`, then message its worker
+After `git worktree add`, run `state slice worktree <id> <path>` with its
+absolute path, before the spawn: the kernel reads its workers' commits there.
+Once a slice is merged, remove its worktree and branch. Resolve a conflict
+there or in a new slice. To steer a running slice:
+`state slice change <id> "<brief>"`, then message its worker
 the new brief and "hand back with `Brief: v<n>`". To drop one: stop its
 worker (`state slice stopped <id>` if unrecorded), `state slice change` its
 dependents' `--after`, then `state slice drop`. A respawn spends a retry,

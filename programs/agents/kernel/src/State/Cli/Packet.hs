@@ -218,7 +218,7 @@ spansIn kept =
             lastMaybe
                 [ (line.seq, ending)
                 | line <- kept
-                , SpanEnded s ending _ <- [line.event]
+                , SpanEnded s ending _ _ <- [line.event]
                 , s == spanId
                 ]
     ]

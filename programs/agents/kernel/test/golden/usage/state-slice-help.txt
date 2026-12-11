@@ -1,6 +1,6 @@
 Usage: state slice COMMAND
 
-  Add, change or drop a slice; record its worker or its merge
+  Add, change or drop a slice; record its worktree, its worker or its merge
 
 Available options:
   -h,--help                Show this help text
@@ -11,6 +11,9 @@ Available commands:
                            its brief's next version
   drop                     Drop a slice no implementer runs on and no live slice
                            waits on
+  worktree                 The slice's worktree, cut by git worktree add before
+                           its implementer is spawned: its workers' commits are
+                           read there
   merged                   The slice's branch merged into the PR branch, at this
                            commit
   spawned                  An implementer was sent to the slice, at its live

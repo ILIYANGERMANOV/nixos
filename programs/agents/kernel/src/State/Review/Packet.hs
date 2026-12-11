@@ -181,7 +181,8 @@ findingsBefore log' = \case
     raised shardId =
         [ logged.finding
         | logged <- Map.elems log'.found
-        , logged.raisedIn == ThisRound (Planned shardId)
+        , ThisRound (Planned shard) _ <- [logged.place]
+        , shard == shardId
         ]
 
 -- | Each gathered source in its kind's order; nothing before the gather.

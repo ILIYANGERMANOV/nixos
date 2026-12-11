@@ -97,6 +97,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import State.Category.Fuel (Fuel)
+import State.LineCounts (Lines)
 import State.Requirement.Id (RequirementId)
 import State.Review.BodyKind (BodyKind (..), bodyKindText)
 import State.Review.Finding (
@@ -134,7 +135,7 @@ import State.Review.Reviewer (ReviewerId (..))
 import State.Review.Seed (Tiered, reachOf)
 import State.Review.Skip (Filter, Skip (..))
 import State.Review.Slot (ShardRef (..), Slot (..), shardRefText, slotReads)
-import State.Run.Id (ShardId, seamsShard)
+import State.Run.Id (ShardId, SpanId, seamsShard)
 import State.Step.Artifact (Branch, Judgement, NonBlank, Sha, Url)
 
 -- | A review run's log of its review: empty before its first review event.
@@ -181,13 +182,17 @@ data ConcernState = Open | RaisedAs (NonEmpty FindingId) | DroppedFor Discard
     deriving stock (Eq, Show)
 
 -- | A finding as raised, where it was raised, and the lead's call on it.
-data Logged = Logged {finding :: Finding FindingId, raisedIn :: RaisedIn, triage :: Triage}
+data Logged = Logged {finding :: Finding FindingId, place :: RaisedIn, triage :: Triage}
     deriving stock (Eq, Show)
 
 {- | Where a finding was raised: in a shard this round, or by an earlier
 round, the latest that posted it, as gather reads it back from the PR.
+This round's names the span of the reviewer's worker that raised it, as
+the writer knew it: none for one the lead raised from a concern, a
+hand-back piped in by hand or an older log. An earlier round's names no
+span of this run.
 -}
-data RaisedIn = ThisRound ShardRef | PostedIn Round
+data RaisedIn = ThisRound ShardRef (Maybe SpanId) | PostedIn Round
     deriving stock (Eq, Show)
 
 {- | Who raised a finding: a reviewer or an earlier round, where it says
@@ -303,7 +308,10 @@ planned shard log'
   where
     readWhole =
         any ((== WholeDiff) . (.shard)) (Map.keys log'.coverage)
-            || any ((== ThisRound WholeDiff) . (.raisedIn)) log'.found
+            || any (wholeDiff . (.place)) log'.found
+    wholeDiff = \case
+        ThisRound ref _ -> ref == WholeDiff
+        PostedIn _ -> False
 
 {- | Refused for a shard @state shard add@ must not plan: a 'seamsShard'
 after named shards, a shard after 'seamsShard', one covering more than
@@ -532,7 +540,7 @@ currentRound log' =
         firstRound
         nextRound
         ( maximumMay
-            ( [posted | Logged {raisedIn = PostedIn posted} <- Map.elems log'.found]
+            ( [posted | Logged {place = PostedIn posted} <- Map.elems log'.found]
                 <> [posted | Just diff <- [diffOf log'], Just posted <- [diff.lastPosted]]
             )
         )
@@ -629,8 +637,8 @@ handedBack slot rejection log' =
 {- | The finding joins the log untriaged: raised by a reviewer in a shard
 this round, the whole diff while none is planned or a planned one, or
 posted by an earlier round, which no shard of this one holds. The same
-finding again, as a retried write logs it, is a no-op: it keeps its
-decision.
+finding raised the same way again, as a retried write logs it, is a no-op:
+it keeps its decision.
 -}
 raised :: RaisedIn -> Finding FindingId -> ReviewLog -> Either Refusal ReviewLog
 raised raisedIn finding log' =
@@ -638,21 +646,21 @@ raised raisedIn finding log' =
         *> ( (\found -> log' {found})
                 <$> loggedOnce
                     (FindingTaken finding.id)
-                    (\logged -> (logged.finding, logged.raisedIn))
+                    (\logged -> (logged.finding, logged.place))
                     finding.id
                     (Logged finding raisedIn Untriaged)
                     log'.found
            )
   where
     inThisRound = case raisedIn of
-        ThisRound shard
+        ThisRound shard _
             | finding.id.round /= currentRound log' -> Left (NotThisRound finding.id)
             | otherwise -> inPlan shard log'.plan
         PostedIn _ -> Right ()
 
 {- | The finding joins the log as the raise says: as 'raised' logs it, or
 from a concern in its slot's shard, which settles the concern
-('raisedFrom'). Refused for a concern no hand-back left.
+('raisedFrom'), by no span. Refused for a concern no hand-back left.
 -}
 raisedBy :: Raise -> Finding FindingId -> ReviewLog -> Either Refusal ReviewLog
 raisedBy raise finding log' = case raise of
@@ -660,7 +668,8 @@ raisedBy raise finding log' = case raise of
     FromConcern n -> case Map.lookup cid log'.concerns of
         Nothing -> Left (UnknownConcern cid)
         Just logged ->
-            raised (ThisRound logged.slot.shard) finding log' >>= raisedFrom cid finding.id
+            raised (ThisRound logged.slot.shard Nothing) finding log'
+                >>= raisedFrom cid finding.id
       where
         cid = raisedConcern finding.id n
 
@@ -760,8 +769,8 @@ triaged fid decision log' = case Map.lookup fid log'.found of
     Nothing -> Left (UnknownFinding fid)
     Just logged ->
         (\call -> log' {found = Map.insert fid logged {triage = Triaged call} log'.found})
-            <$> case logged.raisedIn of
-                ThisRound _ -> maybe (Left (NotNew fid)) (Right . newDecision) (parseNewDecision decision)
+            <$> case logged.place of
+                ThisRound _ _ -> maybe (Left (NotNew fid)) (Right . newDecision) (parseNewDecision decision)
                 PostedIn _ -> Right decision
 
 {- | Why a triage's decisions do not hold, checked by the command before it
@@ -1066,6 +1075,10 @@ data Diff = Diff
     , lastPosted :: Maybe Round
     -- ^ None before any round posted, and on a diff with no PR.
     , files :: [DiffFile]
+    , lines :: Maybe Lines
+    {- ^ From the base to the head, as @git diff --numstat@ counts them. None
+    when git could not count them, and in a log an older kernel wrote.
+    -}
     }
     deriving stock (Eq, Show)
 

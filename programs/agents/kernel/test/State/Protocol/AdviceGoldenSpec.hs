@@ -59,6 +59,7 @@ import State.Review.Slot (wholeDiff)
 import State.Run.Ask (Kind (..), Op (Spawner), QId (..), Question (..))
 import State.Run.Event (
     AgentRole (..),
+    Checkout (..),
     Event (..),
     Harness (..),
     LedFlow (..),
@@ -352,7 +353,7 @@ sliceScenes =
     sent slice version = SliceMoved (sliceId slice) (WorkerSent version)
     sentDone slice = [sent slice 1, SliceMoved (sliceId slice) (WorkerEnded 1 BriefDone)]
     failed slice = SliceMoved (sliceId slice) (WorkerEnded 1 BriefFailed)
-    merged slice = SliceMoved (sliceId slice) (SliceMerged mergeSha)
+    merged slice = SliceMoved (sliceId slice) (SliceMerged mergeSha Nothing)
     spanFor slice = implementerSpan ("Slice: " <> slice <> "\nBrief: v1\n\nBuild it.\n")
     implementerSpan brief =
         SpanStarted
@@ -363,6 +364,8 @@ sliceScenes =
                 brief
                 Nothing
                 Nothing
+                Nothing
+                NoRepo
             )
     -- The span the events end with ends with no hand-back: its seq follows the start, the Fuel and 'toSlice'.
     endedSilently events =
@@ -371,6 +374,7 @@ sliceScenes =
                     (SpanId (fromIntegral (1 + length toSlice + length events)))
                     (NoHandback Nothing)
                     unreported
+                    Nothing
                ]
 
 {- | Each line 'deliver' prints for an action, under its arm's name, its

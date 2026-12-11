@@ -3492,6 +3492,111 @@ spec = describe "the state binary" $ do
                                    , 1
                                    )
 
+            it
+                "record a worker's commits in its slice's worktree, and the slice's size at its merge"
+                $ \repo -> do
+                    _ <- drive bin repo (Record ["fuel.set", "balanced"] : atImplement)
+                    git repo ["worktree", "add", "-q", "-b", "s1", repo.root </> "s1"]
+                    tree <- canonicalizePath (repo.root </> "s1")
+                    let inTree = repo {work = tree}
+                        headOf = fmap (takeWhile (/= '\n')) (gitOut inTree ["rev-parse", "HEAD"])
+                    base <- headOf
+                    _ <- succeeded =<< state bin repo ["slice", "worktree", "s1", tree]
+                    brief <- succeeded =<< state bin repo ["brief", "implementer", "--slice", "s1"]
+                    _ <-
+                        succeeded
+                            =<< hook
+                                hookBin
+                                repo
+                                "spawn"
+                                (spawnedWith repo "implementer" "i1" (Text.unlines brief))
+                    _ <-
+                        succeeded
+                            =<< hook hookBin repo "bind" (spawnResult repo Null "implementer" "i1")
+                    commitLine inTree
+                    commitLine inTree
+                    head' <- headOf
+                    _ <- succeeded =<< hook hookBin repo "handback" (implementerBack repo)
+                    _ <- succeeded =<< state bin repo ["slice", "merged", "s1", head']
+                    spans <-
+                        succeeded
+                            =<< state
+                                bin
+                                repo
+                                [ "sql"
+                                , "SELECT step, worktree, base_revision, head_revision, no_op FROM v_spans WHERE agent_role = 'implementer'"
+                                ]
+                    merges <-
+                        succeeded
+                            =<< state
+                                bin
+                                repo
+                                ["sql", "SELECT slice, files, lines_added, lines_removed FROM v_slice_merges"]
+                    (spans, merges)
+                        `shouldBe` (
+                                       [ "step\tworktree\tbase_revision\thead_revision\tno_op"
+                                       , Text.intercalate
+                                            "\t"
+                                            ["implementers", Text.pack tree, Text.pack base, Text.pack head', "0"]
+                                       ]
+                                   , ["slice\tfiles\tlines_added\tlines_removed", "s1\t1\t2\t0"]
+                                   )
+
+            it "record no checkout for a worker whose worktree is gone" $ \repo -> do
+                _ <- drive bin repo (Record ["fuel.set", "balanced"] : atImplement)
+                _ <-
+                    succeeded =<< state bin repo ["slice", "worktree", "s1", repo.root </> "gone"]
+                brief <- succeeded =<< state bin repo ["brief", "implementer", "--slice", "s1"]
+                _ <-
+                    succeeded
+                        =<< hook
+                            hookBin
+                            repo
+                            "spawn"
+                            (spawnedWith repo "implementer" "i1" (Text.unlines brief))
+                _ <-
+                    succeeded
+                        =<< hook hookBin repo "bind" (spawnResult repo Null "implementer" "i1")
+                _ <- succeeded =<< hook hookBin repo "handback" (implementerBack repo)
+                _ <- succeeded =<< state bin repo ["slice", "merged", "s1", replicate 40 'a']
+                ( succeeded
+                        =<< state
+                            bin
+                            repo
+                            [ "sql"
+                            , "SELECT worktree, base_revision, head_revision, (SELECT files FROM v_slice_merges) AS files FROM v_spans WHERE agent_role = 'implementer'"
+                            ]
+                    )
+                    `shouldReturn` ["worktree\tbase_revision\thead_revision\tfiles", "\\N\t\\N\t\\N\t\\N"]
+
+            it "record no head for a worker whose worktree is removed before it ends" $ \repo -> do
+                _ <- drive bin repo (Record ["fuel.set", "balanced"] : atImplement)
+                git repo ["worktree", "add", "-q", "-b", "s1", repo.root </> "s1"]
+                tree <- canonicalizePath (repo.root </> "s1")
+                _ <- succeeded =<< state bin repo ["slice", "worktree", "s1", tree]
+                brief <- succeeded =<< state bin repo ["brief", "implementer", "--slice", "s1"]
+                _ <-
+                    succeeded
+                        =<< hook
+                            hookBin
+                            repo
+                            "spawn"
+                            (spawnedWith repo "implementer" "i1" (Text.unlines brief))
+                _ <-
+                    succeeded
+                        =<< hook hookBin repo "bind" (spawnResult repo Null "implementer" "i1")
+                git repo ["worktree", "remove", "--force", tree]
+                _ <- succeeded =<< hook hookBin repo "handback" (implementerBack repo)
+                ( succeeded
+                        =<< state
+                            bin
+                            repo
+                            [ "sql"
+                            , "SELECT worktree IS NOT NULL, head_revision, status_code FROM v_spans WHERE agent_role = 'implementer'"
+                            ]
+                    )
+                    `shouldReturn` ["worktree IS NOT NULL\thead_revision\tstatus_code", "1\t\\N\tok"]
+
             it "are silent off the branch the draft PR bound the run to" $ \repo -> do
                 _ <- drive bin repo (Record ["fuel.set", "balanced"] : atImplement)
                 git repo ["checkout", "-q", "-b", "other"]

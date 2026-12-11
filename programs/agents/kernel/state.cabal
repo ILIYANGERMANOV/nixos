@@ -95,6 +95,7 @@ library
     State.Flow.Role.Engineer
     State.Flow.Role.TenX
     State.FlowName
+    State.LineCounts
     State.Protocol.Advice
     State.Protocol.Attempt
     State.Protocol.Binding
@@ -270,6 +271,7 @@ test-suite state-test
     State.Flow.Role.TenXSpec
     State.Flow.Triage
     State.Golden
+    State.LineCountsSpec
     State.Protocol.AdviceGoldenSpec
     State.Protocol.AdviceLint
     State.Protocol.AdviceLintSpec

@@ -245,10 +245,10 @@ shardedPorting from =
                     []
                 )
            , FindingRaised
-                (At (ThisRound (Planned api)))
+                (At (ThisRound (Planned api) Nothing))
                 (findingAt "1.blockers.1" (atLine (path "src/Api.hs") (line 3)) Major)
            , FindingRaised
-                (At (ThisRound (Planned ui)))
+                (At (ThisRound (Planned ui) Nothing))
                 (findingAt "1.tests.1" (InFile (path "src/Ui.hs")) Minor)
            ]
   where
@@ -273,6 +273,7 @@ gathers =
                 { base = Nothing
                 , headSha = Nothing
                 , lastPosted = Nothing
+                , lines = Nothing
                 , files =
                     [ DiffFile (path "src/Api.hs") Modified Nothing [Hunk 3 5, Hunk 20 1]
                     , DiffFile (path "src/Ui.hs") (Renamed (path "src/View.hs")) Nothing [Hunk 1 4]

@@ -256,6 +256,7 @@ import State.Run.Event (
     Note,
     Picks (..),
     PlanCall (ParentDecided),
+    Response,
     RunFlow (..),
     RunId,
     Said (Ended),
@@ -273,7 +274,6 @@ import State.Run.Event (
     TaskState (Delivered, InCi, InReview, Kept, Merged, Parked),
     TokenWord (ReadyWord),
     Url,
-    Usage,
     Verbatim,
     VerdictKey (..),
     eventId,
@@ -303,7 +303,7 @@ import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
 import State.Show (tshow)
-import State.Step.Artifact (NonBlank)
+import State.Step.Artifact (NonBlank, Sha)
 import State.Step.Build (BuildStep, Outcome (..))
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..), stepNamed)
 import State.Step.Fan (
@@ -1202,7 +1202,7 @@ applyArm g state n = \case
                                 state {reviewers = Reviewer.spanned (fuelOf state) reviewer state.reviewers}
                         OnNoNode -> Right state
                 )
-    SpanEnded ended ending _ -> going $ case break (isSpan ended) state.workers of
+    SpanEnded ended ending _ _ -> going $ case break (isSpan ended) state.workers of
         (before, worker : after) ->
             ( \moved ->
                 moved
@@ -1453,7 +1453,7 @@ returnOf ::
 returnOf state role agent slice ending = case agent of
     Just _ -> Nothing
     Nothing ->
-        (\worker -> SpanEnded (SpanId worker.spawnedAt) ending unreported)
+        (\worker -> SpanEnded (SpanId worker.spawnedAt) ending unreported Nothing)
             <$> case slice of
                 Just _ -> find (\worker -> ofRole worker && workerSlice worker == slice) state.workers
                 Nothing -> find ofRole state.workers
@@ -1476,11 +1476,13 @@ replacing the hand-back-less end it had (a harness may re-prompt an agent
 that stopped with no hand-back, so its report often follows): none for any other
 span that ended already, never started or was lost to a restart. Every
 writer of a span's end asks here, the rule the fold refuses by
-('SpanNotOpen').
+('SpanNotOpen'). The head is its checkout's as the shell read it before
+the lock.
 -}
-endSpan :: RunState -> SpanId -> SpanEnding -> Usage -> Maybe Event
-endSpan state ended ending usage =
-    SpanEnded ended ending usage <$ find (isSpan ended) (endable ending)
+endSpan ::
+    RunState -> SpanId -> SpanEnding -> Response -> Maybe Sha -> Maybe Event
+endSpan state ended ending response head' =
+    SpanEnded ended ending response head' <$ find (isSpan ended) (endable ending)
   where
     endable = \case
         WithHandback _ _ -> state.workers <> state.endedNoHandback
@@ -2308,7 +2310,7 @@ researchersIn logged loop =
         listToMaybe . reverse $
             [ (line.seq, ending)
             | line <- logged
-            , SpanEnded ended ending _ <- [line.event]
+            , SpanEnded ended ending _ _ <- [line.event]
             , ended == span'
             ]
 

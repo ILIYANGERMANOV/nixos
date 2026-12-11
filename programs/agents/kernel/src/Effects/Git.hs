@@ -8,8 +8,8 @@ module Effects.Git (
     headSha,
     headBranch,
     Since (..),
-    sinceRevision,
-    numstat,
+    numstatRange,
+    diffCounts,
     originUrl,
     worktreeAdd,
     worktreeRemove,
@@ -41,6 +41,7 @@ import Effectful (
  )
 import Effectful.Dispatch.Dynamic (interpret, send)
 import Numeric.Natural (Natural)
+import State.LineCounts (LineCounts, lineCountsOf)
 import State.Review.Finding (FileAt (..), LineCount (..), Path, pathText)
 import State.Run.Event (Branch (..), Sha (..))
 import State.Show (firstLine, tshow)
@@ -60,7 +61,7 @@ data Git :: Effect where
     Toplevel :: Git m (Either Text FilePath)
     HeadSha :: Git m (Maybe Sha)
     HeadBranch :: Git m (Maybe Branch)
-    Numstat :: Since -> Git m (Either Text Text)
+    Numstat :: Since -> Sha -> Git m (Either Text Text)
     OriginUrl :: Git m (Either Text Text)
     WorktreeAdd :: FilePath -> Sha -> Git m (Either Text ())
     WorktreeRemove :: FilePath -> Git m (Either Text ())
@@ -90,8 +91,10 @@ headSha = send HeadSha
 headBranch :: (Git :> es) => Eff es (Maybe Branch)
 headBranch = send HeadBranch
 
--- | What a diff runs from: a branch on origin, or a commit.
-data Since = OriginBranch Branch | BaseCommit Sha
+{- | What a diff runs from: a branch on origin, a commit, or a ref as named,
+which git reads as a local branch or a sha.
+-}
+data Since = OriginBranch Branch | BaseCommit Sha | NamedRef Branch
     deriving stock (Eq, Show)
 
 -- | The revision git reads for a 'Since'.
@@ -99,12 +102,18 @@ sinceRevision :: Since -> Text
 sinceRevision = \case
     OriginBranch (Branch base) -> "origin/" <> base
     BaseCommit sha -> shaText sha
+    NamedRef (Branch ref) -> ref
 
-{- | @git diff --numstat@ of HEAD against its merge base with what it runs
-from, as GitHub's three-dot PR diff counts, or why it failed.
+{- | The files and lines the commit changes against its merge base with
+what the diff runs from, as GitHub's three-dot PR diff counts, or why git
+failed.
 -}
-numstat :: (Git :> es) => Since -> Eff es (Either Text Text)
-numstat = send . Numstat
+diffCounts :: (Git :> es) => Since -> Sha -> Eff es (Either Text LineCounts)
+diffCounts since = fmap (fmap lineCountsOf) . send . Numstat since
+
+-- | The range @git diff --numstat@ reads.
+numstatRange :: Since -> Sha -> Text
+numstatRange since head' = sinceRevision since <> "..." <> shaText head'
 
 {- | The URL of the remote @origin@, as git expands it (@insteadOf@ applied),
 or why git has none.
@@ -163,7 +172,8 @@ runGitIO = interpret $ \_ -> \case
     HeadBranch ->
         either (const Nothing) (Just . Branch . Text.strip)
             <$> git ["symbolic-ref", "--short", "--quiet", "HEAD"]
-    Numstat since -> git ["diff", "--numstat", sinceRevision since <> "...HEAD"]
+    -- @-M@ pins rename detection, which @diff.renames@ may turn off: a rename counts as one file on every machine.
+    Numstat since head' -> git ["diff", "--numstat", "-M", numstatRange since head']
     OriginUrl -> fmap Text.strip <$> git ["remote", "get-url", "origin"]
     WorktreeAdd path (Sha sha) ->
         void <$> git ["worktree", "add", "--detach", Text.pack path, sha]

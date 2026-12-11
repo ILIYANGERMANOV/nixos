@@ -117,10 +117,14 @@ eval error. A profile's `hooks` lists module files; `fold` turns them into each
 event's hooks in order. `agent_hook.py` is the neutral contract and the
 dispatcher a backend's adapter calls once per event: deny wins, contexts join,
 rewritten input reaches the next hook. A hook fails open and tells. A backend
-fills `history`, `context`, a subagent's `usage`, a stop's `final_message`
+fills `history`, `context`, a subagent's `usage` and `response_model` (the
+model that answered, `gen_ai.response.model`; null when only the requested
+one is known), a stop's `final_message`
 (its closing text, no hand-back) and its `waits` (the harness's retry waits
 in its last turn) from what the agent did, so a hook keeps no
-state and reads no vendor file. `call` is the harness's
+state and reads no vendor file. A backend sends no git state: the kernel
+reads a subagent's worktree and commits itself, at its spawn and its end
+(`state slice worktree`, else a `Worktree:` prompt line). `call` is the harness's
 tool call id (OpenTelemetry's `gen_ai.tool.call.id`). Besides the tool events, `agentStart` (a subagent
 starts) and `promptExpansion` (a typed `/skill`) only add context, and name no
 tools; `agentStop` (any agent stops, the lead too) names none either, and its

@@ -55,6 +55,9 @@ module State.Run.EventGen (
     genShard,
     genSource,
     genSourceOf,
+    genLines,
+    genLineCounts,
+    genCheckout,
     shardId,
     shardIds,
     plannedShard,
@@ -96,6 +99,7 @@ module State.Run.EventGen (
     genArtifact,
     genSpanEnding,
     genUsage,
+    genResponse,
     genModel,
     genObservation,
     genWakeDecision,
@@ -149,6 +153,7 @@ import State.Artifact qualified as Registry (Artifact (Url))
 import State.Category.FlowGen (genScopePath)
 import State.Category.Fuel (Fuel (..))
 import State.Category.Step (EventName, Outcome, SomeOutcome (..))
+import State.LineCounts (LineCounts (..), Lines (..))
 import State.Protocol.Advice (Action, Assignment (..), End (..))
 import State.Protocol.Advice qualified as Advice
 import State.Protocol.Record (Option, commandOption)
@@ -323,8 +328,14 @@ genEvent =
                         <*> genText
                         <*> Gen.maybe (SpanId <$> genIJsonNatural)
                         <*> Gen.maybe genModel
+                        <*> Gen.maybe (StateName <$> genText)
+                        <*> genCheckout
                     )
-        , SpanEnded . SpanId <$> genIJsonNatural <*> genSpanEnding <*> genUsage
+        , SpanEnded . SpanId
+            <$> genIJsonNatural
+            <*> genSpanEnding
+            <*> genResponse
+            <*> Gen.maybe genSha
         , EpicMoved <$> genEpicName <*> genEpicMove
         , TaskHead <$> genTaskRef <*> genSha
         , TaskDropped <$> genTaskRef
@@ -351,7 +362,8 @@ genEvent =
                 [ WorkerSent <$> genIJsonNatural
                 , pure WorkerStopped
                 , WorkerEnded <$> genIJsonNatural <*> Gen.enumBounded
-                , SliceMerged <$> genSha
+                , SliceMerged <$> genSha <*> Gen.maybe genLineCounts
+                , WorktreeCut <$> genAbsPath
                 ]
         , RequirementAdded <$> genRequirementId <*> genRequirement
         , RequirementChanged <$> genRequirementId <*> genNonBlank
@@ -642,6 +654,10 @@ genUsage =
         <*> Gen.maybe genIJsonNatural
         <*> Gen.maybe genIJsonNatural
 
+-- | Token counts and the model that answered, each reported or not.
+genResponse :: Gen Response
+genResponse = Response <$> genUsage <*> Gen.maybe (Gen.mapMaybe parseModelId genText)
+
 -- | A model, its provider told or not.
 genModel :: Gen Model
 genModel = Model <$> genText <*> Gen.maybe (Provider <$> genText)
@@ -782,7 +798,11 @@ genShardRef :: Gen Log.ShardRef
 genShardRef = Gen.choice [pure Log.WholeDiff, Log.Planned <$> genShardId]
 
 genRaisedIn :: Gen Log.RaisedIn
-genRaisedIn = Gen.choice [Log.ThisRound <$> genShardRef, Log.PostedIn <$> Review.genRound]
+genRaisedIn =
+    Gen.choice
+        [ Log.ThisRound <$> genShardRef <*> Gen.maybe (SpanId <$> genIJsonNatural)
+        , Log.PostedIn <$> Review.genRound
+        ]
 
 genRaise :: Gen Log.Raise
 genRaise = Gen.choice [Log.At <$> genRaisedIn, Log.FromConcern <$> Review.genFindingNo]
@@ -829,8 +849,20 @@ genSourceOf = \case
                     <*> Gen.maybe genSha
                     <*> Gen.maybe Review.genRound
                     <*> Gen.list (Range.linear 0 3) genDiffFile
+                    <*> Gen.maybe genLines
                 )
     Log.BodyOf kind -> Log.Body kind <$> genText
+
+genLineCounts :: Gen LineCounts
+genLineCounts = LineCounts <$> Gen.integral (Range.linear 0 50) <*> genLines
+
+genCheckout :: Gen Checkout
+genCheckout = Gen.choice [pure NoRepo, InRepo <$> genAbsPath <*> genSha]
+
+genLines :: Gen Lines
+genLines = Lines <$> count <*> count
+  where
+    count = Gen.integral (Range.linear 0 5000)
 
 genDiffFile :: Gen Log.DiffFile
 genDiffFile =

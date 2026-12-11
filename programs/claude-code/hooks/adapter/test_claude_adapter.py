@@ -60,10 +60,12 @@ from claude_adapter import (
     TAIL_BYTES,
     ReadLines,
     Reads,
+    answering_model,
     launched_in,
     lines_backwards,
     note_to_claude,
     parse_claude,
+    parse_model_line,
     parse_tools,
     session_export,
     turn_waits,
@@ -71,7 +73,7 @@ from claude_adapter import (
 )
 from hypothesis import given
 from hypothesis import strategies as st
-from recorded_events import recorded, recorded_all
+from recorded_events import recorded, recorded_all, recorded_transcripts
 from transcript_fixtures import (
     THINKING,
     WATCHDOG_TURN,
@@ -985,6 +987,75 @@ def test_a_subagents_stop_carries_its_usage_and_the_leads_none() -> None:
     assert usage_of(LEAD_STOP, disk) is None
 
 
+def answered(model: str, lines: list[JsonObject]) -> list[JsonObject]:
+    """These lines, each naming `model` as the one that answered."""
+    return [answered_line(model, line) for line in lines]
+
+
+def answered_line(model: str, line: JsonObject) -> JsonObject:
+    message: JsonObject = cast("JsonObject", line["message"]) | {"model": model}
+    return {**line, "message": message}
+
+
+def response_model_of(payload: JsonObject, disk: Reads) -> ModelId | None:
+    match parse_claude(payload, TOOLS, disk):
+        case BeforeTool(response_model=model) | AgentStop(response_model=model):
+            return model
+        case other:
+            pytest.fail(f"no event with a response model: {other!r}")
+
+
+def test_a_hand_back_and_a_stop_name_the_last_model_that_answered() -> None:
+    disk = transcripts(
+        {
+            WORKER_TRANSCRIPT: answered("claude-opus-4-5", model_call("m1", 1_000))
+            + answered("claude-haiku-4-5", model_call("m2", 2_000)),
+            MAIN_TRANSCRIPT: answered("claude-opus-4-5", model_call("l1", 9_000)),
+        }
+    )
+
+    assert response_model_of(HANDBACK, disk) == ModelId("claude-haiku-4-5")
+    assert response_model_of(SUBAGENT_STOP, disk) == ModelId("claude-haiku-4-5")
+    assert response_model_of(LEAD_STOP, disk) is None
+    assert response_model_of(SHELL_CALL, disk) is None
+
+
+def test_a_line_claude_wrote_itself_names_no_model_that_answered() -> None:
+    disk = transcripts(
+        {
+            WORKER_TRANSCRIPT: answered("claude-opus-4-5", model_call("m1", 1_000))
+            + answered("<synthetic>", model_call("m2", 2_000))
+        }
+    )
+
+    assert response_model_of(SUBAGENT_STOP, disk) == ModelId("claude-opus-4-5")
+
+
+def test_a_transcript_naming_no_model_or_unread_names_none() -> None:
+    assert (
+        response_model_of(
+            SUBAGENT_STOP, transcripts({WORKER_TRANSCRIPT: model_call("m1", 1_000)})
+        )
+        is None
+    )
+    assert response_model_of(SUBAGENT_STOP, NO_TRANSCRIPT) is None
+
+
+def test_a_real_transcript_names_the_model_that_answered() -> None:
+    lead = next(
+        text
+        for path, text in recorded_transcripts().items()
+        if "/subagents/" not in path
+    )
+    lines = [
+        line
+        for raw in lead.encode().splitlines()
+        if (line := parse_model_line(raw)) is not None
+    ]
+
+    assert answering_model(lines) == ModelId("claude-haiku-5-5")
+
+
 # A subagent that ended on text, as Claude Code 2.1.332 stops it: the field
 # holds that text. Claude then re-prompts it to hand back and stops it again,
 # with no field.
@@ -1491,6 +1562,7 @@ def test_the_built_adapter_runs_an_agent_stops_hook_and_lets_the_agent_stop(
         "launch_dir": None,
         "running": ["b1"],
         "usage": None,
+        "response_model": None,
         "final_message": None,
         "waits": [],
     }

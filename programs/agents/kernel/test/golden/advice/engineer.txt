@@ -252,7 +252,7 @@ RUN state slice add <id> [--after <id>,...] "<brief>"
   options:
     state slice add <id> [--after <id>,...] "<brief>" - a slice joins the plan
   fuel: low
-Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, its prompt naming the slice on a `Slice: <id>` line. Merge each done slice into the PR branch and push it, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
+Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, its prompt naming the slice on a `Slice: <id>` line. Record each worktree's absolute path before its spawn: `state slice worktree <id> <path>`. Merge each done slice into the PR branch and push it, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
 
 == cleanup
 SPAWN cleaner background: no
@@ -657,7 +657,7 @@ RUN state slice add <id> [--after <id>,...] "<brief>"
   options:
     state slice add <id> [--after <id>,...] "<brief>" - a slice joins the plan
   fuel: balanced
-Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, its prompt naming the slice on a `Slice: <id>` line. Merge each done slice into the PR branch and push it, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
+Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, its prompt naming the slice on a `Slice: <id>` line. Record each worktree's absolute path before its spawn: `state slice worktree <id> <path>`. Merge each done slice into the PR branch and push it, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
 
 == cleanup
 SPAWN cleaner background: no
@@ -1062,7 +1062,7 @@ RUN state slice add <id> [--after <id>,...] "<brief>"
   options:
     state slice add <id> [--after <id>,...] "<brief>" - a slice joins the plan
   fuel: max
-Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, its prompt naming the slice on a `Slice: <id>` line. Merge each done slice into the PR branch and push it, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
+Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, its prompt naming the slice on a `Slice: <id>` line. Record each worktree's absolute path before its spawn: `state slice worktree <id> <path>`. Merge each done slice into the PR branch and push it, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
 
 == cleanup
 SPAWN cleaner background: no

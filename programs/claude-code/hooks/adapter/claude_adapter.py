@@ -11,7 +11,8 @@ name is `other`, which only hooks naming no tools see.
 
 A shell call's `history` and a tool result's `context` come from the calling
 agent's own transcript, its last TAIL_BYTES only. A subagent's hand-back and
-its stop carry the `usage` of its whole transcript, and a session's end the
+its stop carry the `usage` of its whole transcript and its `response_model`,
+the last `message.model` there but `<synthetic>`, and a session's end the
 context peak of the lead's. A stop's `final_message`
 is Claude's `last_assistant_message`, else the last text in that tail. The
 lead's stop carries the watchdog's `waits` in its last turn, read back from
@@ -227,6 +228,11 @@ def parse_claude(  # noqa: C901, PLR0911, PLR0912 - one case per Claude event
         }:
             caller = parse_caller(payload)
             tool = vendor_free(tools, name)
+            handed_back = (
+                subagent_transcript(payload.get("transcript_path"), caller, read.whole)
+                if tool == Tool.HANDBACK
+                else []
+            )
             return BeforeTool(
                 SessionId(session),
                 Path(cwd),
@@ -243,9 +249,8 @@ def parse_claude(  # noqa: C901, PLR0911, PLR0912 - one case per Claude event
                 harness=HARNESS,
                 transcript=session_transcript,
                 call=parse_call(payload.get("tool_use_id")),
-                usage=subagent_usage(payload.get("transcript_path"), caller, read.whole)
-                if tool == Tool.HANDBACK
-                else None,
+                usage=agent_usage(handed_back),
+                response_model=answering_model(handed_back),
             )
         case {
             "hook_event_name": "PostToolUse",
@@ -307,6 +312,9 @@ def parse_claude(  # noqa: C901, PLR0911, PLR0912 - one case per Claude event
             "cwd": str(cwd),
         }:
             caller = parse_caller(payload)
+            stopped = subagent_transcript(
+                payload.get("transcript_path"), caller, read.whole
+            )
             return AgentStop(
                 SessionId(session),
                 Path(cwd),
@@ -314,9 +322,8 @@ def parse_claude(  # noqa: C901, PLR0911, PLR0912 - one case per Claude event
                 running_agents(payload.get("background_tasks")),
                 harness=HARNESS,
                 transcript=session_transcript,
-                usage=subagent_usage(
-                    payload.get("transcript_path"), caller, read.whole
-                ),
+                usage=agent_usage(stopped),
+                response_model=answering_model(stopped),
                 final_message=closing_message(payload, caller, read.tail),
                 waits=lead_waits(
                     payload.get("transcript_path"), caller, read.backwards
@@ -509,13 +516,15 @@ class ModelLine:
     """One content block of a model call: the transcript writes each block as
     its own line, every one with the call's usage: each count it reports.
     `context` is the context it sent from the counts it reports, 0 with none;
-    `texts` the text it wrote, none blank."""
+    `texts` the text it wrote, none blank; `model` the model that answered,
+    None when the line names none or Claude wrote the line itself."""
 
     message_id: str | None
     usage: Usage
     context: int
     tool_uses: list[ToolUse]
     texts: list[str]
+    model: ModelId | None
 
 
 def transcript(path: Json, caller: Caller, read: ReadLines) -> list[ModelLine]:
@@ -582,14 +591,22 @@ def whole_lines(path: Path) -> list[bytes]:
         return []
 
 
-def subagent_usage(path: Json, caller: Caller, read: ReadLines) -> Usage | None:
-    """The tokens a subagent's own requests used, from its whole transcript:
-    its subagents write their own. The lead runs no span, so it has none."""
+def subagent_transcript(path: Json, caller: Caller, read: ReadLines) -> list[ModelLine]:
+    """A subagent's own model calls, from its whole transcript: its
+    subagents write their own. The lead runs no span, so it has none."""
     match caller:
         case Root():
-            return None
+            return []
         case Spawned():
-            return agent_usage(transcript(path, caller, read))
+            return transcript(path, caller, read)
+
+
+def answering_model(lines: list[ModelLine]) -> ModelId | None:
+    """The model that answered the agent's requests: the last one a call
+    names, None when none does."""
+    return next(
+        (line.model for line in reversed(lines) if line.model is not None), None
+    )
 
 
 def closing_message(payload: JsonObject, caller: Caller, read: ReadLines) -> str | None:
@@ -734,7 +751,21 @@ def parse_model_line(line: bytes) -> ModelLine | None:
                     for block in as_blocks(message.get("content"))
                     for text in text_of(block)
                 ],
+                answered_by(message.get("model")),
             )
+        case _:
+            return None
+
+
+# The model Claude Code names on a line it wrote itself, such as an API
+# error's: no model answered it.
+SYNTHETIC_MODEL = "<synthetic>"
+
+
+def answered_by(model: Json) -> ModelId | None:
+    match model:
+        case str() if model and model != SYNTHETIC_MODEL:
+            return ModelId(model)
         case _:
             return None
 

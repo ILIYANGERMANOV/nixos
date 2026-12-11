@@ -6,7 +6,7 @@ module State.Cli.Shell.GatherSpec (spec) where
 import Control.Monad ((<=<))
 import Data.Aeson (Value (Object), object, toJSON, (.=))
 import Data.Aeson.KeyMap qualified as KeyMap
-import Data.Bifunctor (first)
+import Data.Bifunctor (bimap, first)
 import Data.Either (isLeft)
 import Data.Foldable (for_)
 import Data.IORef (modifyIORef')
@@ -21,6 +21,7 @@ import State.Cli.Shell qualified as Shell
 import State.Cli.Shell.World (World (..), headOf, inWorld, newWorld, onGitHub)
 import State.Cli.Shell.World qualified as World
 import State.Flow.Block qualified as Block
+import State.LineCounts (Lines (..))
 import State.Protocol.Advice (Readiness (IsReady))
 import State.Review.Finding (Finding (..), findingIdText)
 import State.Review.Gather (similarPrsQuery)
@@ -35,7 +36,7 @@ import State.Run.Event (
  )
 import State.Run.EventGen (logOf, start, started)
 import State.Run.Fold (RunState (..), replay)
-import State.Step.Artifact (ReviewTarget (..), parseRepo)
+import State.Step.Artifact (ReviewTarget (..), parseRepo, shaText)
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
 
 spec :: Spec
@@ -44,7 +45,7 @@ spec = describe "State.Cli.Shell gather" $ do
         world <- newWorld
         modifyIORef' world onGitHub
         gathered <- inWorld world (Shell.gatherSources (atGather (ReviewsPr pr)))
-        fmap sourcesOf gathered
+        fmap (sourcesOf . fst) gathered
             `shouldBe` Right
                 [ ("diff_index", "")
                 , ("repo_rules", "CLAUDE.md\n")
@@ -57,7 +58,7 @@ spec = describe "State.Cli.Shell gather" $ do
         world <- newWorld
         modifyIORef' world (withSimilar . onGitHub)
         gathered <- inWorld world (Shell.gatherSources (atGather (ReviewsPr pr)))
-        fmap (lookup "similar_prs" . sourcesOf) gathered
+        fmap (lookup "similar_prs" . sourcesOf . fst) gathered
             `shouldSatisfy` \case
                 Right (Just body) ->
                     all
@@ -74,7 +75,7 @@ spec = describe "State.Cli.Shell gather" $ do
             (\w -> w {ctxDiffs = [((Branch "main", headOf 0), World.prDiff)]})
         gathered <-
             inWorld world (Shell.gatherSources (atGather (ReviewsFrom (Branch "main"))))
-        fmap sourcesOf gathered
+        fmap (sourcesOf . fst) gathered
             `shouldBe` Right
                 [ ("diff_index", "")
                 , ("repo_rules", "CLAUDE.md\n")
@@ -83,10 +84,30 @@ spec = describe "State.Cli.Shell gather" $ do
                 , ("linked_issue", "")
                 , ("earlier_threads", "")
                 ]
+    it
+        "logs the PR's lines added and removed from its base to its head, as git counts them"
+        $ do
+            world <- newWorld
+            modifyIORef' world onGitHub
+            gathered <- inWorld world (Shell.gatherSources (atGather (ReviewsPr pr)))
+            fmap (first diffLines) gathered
+                `shouldBe` Right ([Just (Lines 12 3)], [])
+    it "logs a diff git cannot count with no lines, and says why" $ do
+        world <- newWorld
+        modifyIORef'
+            world
+            (\w -> w {ctxDiffs = [((Branch "gone", headOf 0), World.prDiff)]})
+        gathered <-
+            inWorld world (Shell.gatherSources (atGather (ReviewsFrom (Branch "gone"))))
+        fmap (bimap diffLines (map (Text.takeWhile (/= ':')))) gathered
+            `shouldBe` Right
+                ( [Nothing]
+                , ["changed lines unknown - git diff --numstat -M gone..." <> shaText (headOf 0)]
+                )
     it "logs linked issues GitHub would not show as an empty body with a note" $ do
         gathered <-
             gatherWith (refusing ["repository", "pullRequest", "closingIssuesReferences"])
-        fmap (lookup "linked_issue" . sourcesOf) gathered
+        fmap (lookup "linked_issue" . sourcesOf . fst) gathered
             `shouldBe` Right (Just "not readable: FORBIDDEN")
     it "fails, logging nothing, when GitHub refuses a source that is not optional" $
         gatherWith (refusing ["repository", "pullRequest", "reviews"])
@@ -197,7 +218,7 @@ spec = describe "State.Cli.Shell gather" $ do
             let after =
                     either
                         (Left . show)
-                        (first show . replay gatherGraph . logOf . (started :|))
+                        (first show . replay gatherGraph . logOf . (started :|) . fst)
                         written
             fmap
                 ( \state ->
@@ -217,7 +238,7 @@ spec = describe "State.Cli.Shell gather" $ do
                     <$> replay gatherGraph (logOf (first' :| events))
             review = Started start {flow = Reviews (ReviewsPr pr)}
         fmap
-            ( \events -> (targetAfter review [], targetAfter started [], targetAfter review events)
+            ( \(events, _) -> (targetAfter review [], targetAfter started [], targetAfter review events)
             )
             written
             `shouldBe` Right (Right (Just (ReviewsPr pr)), Right Nothing, Right Nothing)
@@ -350,6 +371,10 @@ injection =
 -- | GitHub's Gather reply with this PR body.
 withBody :: Text -> World -> World
 withBody body w = w {graphql = [(query, World.prReplyOf body []) | (query, _) <- w.graphql]}
+
+-- | Each diff index's lines, in order.
+diffLines :: [Event] -> [Maybe Lines]
+diffLines events = [diff.lines | ReviewGathered _ (Log.DiffIndex diff) <- events]
 
 -- | Each gathered source's kind and body, in order: a diff index shows none.
 sourcesOf :: [Event] -> [(Text, Text)]

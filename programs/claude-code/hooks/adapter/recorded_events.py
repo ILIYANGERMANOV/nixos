@@ -1,5 +1,6 @@
 """What the adapter tests share: the hook payloads one real live probe run
-(contract/live.py) recorded, as Claude Code sent them."""
+(contract/live.py) recorded, as Claude Code sent them, and the transcripts
+they name."""
 
 import json
 from pathlib import Path
@@ -7,14 +8,15 @@ from typing import cast
 
 from agent_hook import JsonObject
 
-_LIVE_RUN = cast(
-    "list[JsonObject]",
+_RECORDED = cast(
+    "JsonObject",
     json.loads(
         (
             Path(__file__).parents[1] / "contract" / "fixtures" / "live-run.json"
         ).read_text()
-    )["events"],
+    ),
 )
+_LIVE_RUN = cast("list[JsonObject]", _RECORDED["events"])
 
 
 def recorded_all(event: str) -> list[JsonObject]:
@@ -25,3 +27,8 @@ def recorded_all(event: str) -> list[JsonObject]:
 def recorded(event: str) -> JsonObject:
     """The first `event` the live probe recorded."""
     return recorded_all(event)[0]
+
+
+def recorded_transcripts() -> dict[str, str]:
+    """The live probe's transcripts by path, cut to the lines it checks."""
+    return cast("dict[str, str]", _RECORDED["transcripts"])

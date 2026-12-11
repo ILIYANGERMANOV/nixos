@@ -229,6 +229,7 @@ import State.Run.Codec (eventType)
 import State.Run.Event (
     AgentRole (..),
     Branch (..),
+    Checkout (..),
     DraftPr (..),
     Envelope (..),
     Event (..),
@@ -413,11 +414,13 @@ worktreeOf w =
         , head = Just (headOf w.commits)
         , branch = w.branch
         , numstats =
-            [ ( since
-              , if w.commits == 0 then "" else Text.pack (show w.commits) <> "\t0\tchange.txt\n"
-              )
-            | since <- [OriginBranch (Branch "main"), BaseCommit (headOf 0)]
-            ]
+            ((BaseCommit prBase, prHead), prNumstat)
+                : [ ( (since, headOf w.commits)
+                    , if w.commits == 0 then "" else Text.pack (show w.commits) <> "\t0\tchange.txt\n"
+                    )
+                  | since <-
+                        [OriginBranch (Branch "main"), BaseCommit (headOf 0), NamedRef (Branch "main")]
+                  ]
         , origin = w.origin
         , history = map headOf [0 .. w.commits - 1]
         , onOrigin = w.originShas
@@ -1016,6 +1019,10 @@ prBase = Sha hexBase
 prHead :: Sha
 prHead = Sha hexHead
 
+-- | @git diff --numstat@ of the PR's head against its base: a binary file and a lockfile change no line.
+prNumstat :: Text
+prNumstat = "12\t3\tsrc/Config.hs\n-\t-\tlogo.png\n40\t40\tflake.lock\n"
+
 -- | Edit the log of the worktree's notes' run by hand, row by row, as a store's rows are.
 editLog :: IORef World -> ([EventRow] -> [EventRow]) -> IO ()
 editLog world = editLogIn world notes
@@ -1055,6 +1062,8 @@ appendSpan role =
                 ("brief of " <> role)
                 Nothing
                 Nothing
+                Nothing
+                NoRepo
             )
         )
 
@@ -1427,27 +1436,28 @@ typedSkill skill args =
 
 -- | A subagent of this role and id stops, these agents running in the session.
 agentStop :: Text -> Text -> [Text] -> LBS.ByteString
-agentStop role agent = agentStopUsing role agent Null
+agentStop role agent = agentStopUsing role agent Null Null
 
--- | 'agentStop', having used these tokens (@Null@: unknown).
-agentStopUsing :: Text -> Text -> Value -> [Text] -> LBS.ByteString
-agentStopUsing role agent usage = stopOf (subagentOf role agent) usage Null
+-- | 'agentStop', having used these tokens, answered by this model (@Null@: unknown).
+agentStopUsing :: Text -> Text -> Value -> Value -> [Text] -> LBS.ByteString
+agentStopUsing role agent usage model = stopOf (subagentOf role agent) usage model Null
 
 -- | 'agentStop', none running, its agent leaving this closing message.
 agentStopSaying :: Text -> Text -> Text -> LBS.ByteString
-agentStopSaying role agent message = stopOf (subagentOf role agent) Null (String message) []
+agentStopSaying role agent message = stopOf (subagentOf role agent) Null Null (String message) []
 
 -- | The lead stops, these agents running in the session.
 leadStop :: [Text] -> LBS.ByteString
-leadStop = stopOf Null Null Null
+leadStop = stopOf Null Null Null Null
 
-stopOf :: Value -> Value -> Value -> [Text] -> LBS.ByteString
-stopOf agent usage message running =
+stopOf :: Value -> Value -> Value -> Value -> [Text] -> LBS.ByteString
+stopOf agent usage model message running =
     hookEvent
         agent
         [ "event" .= String "agentStop"
         , "running" .= running
         , "usage" .= usage
+        , "response_model" .= model
         , "final_message" .= message
         , "waits" .= ([] :: [Value])
         ]

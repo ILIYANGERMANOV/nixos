@@ -420,7 +420,7 @@ oneSliceMerged =
     , Took mempty (outcome SliceDone)
     , SliceMoved (sliceId "s1") (WorkerSent 1)
     , SliceMoved (sliceId "s1") (WorkerEnded 1 BriefDone)
-    , SliceMoved (sliceId "s1") (SliceMerged mergeSha)
+    , SliceMoved (sliceId "s1") (SliceMerged mergeSha Nothing)
     ]
 
 -- | A plan's refine passes run, then its presentation: from @plan@'s done to @confirm@.
