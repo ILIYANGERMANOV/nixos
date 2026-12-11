@@ -50,7 +50,7 @@ who owns each decision.
 
   | Line | You |
   |---|---|
-  | `SPAWN <role> background: yes\|no` | spawn `subagent_type: <role>`, in the background or not as it says; its prompt is the step's own part below, plus a `Slice: <id>` line for `--slice <id>`; the worker gets its `state brief` at its start, so the prompt never repeats it |
+  | `SPAWN <role> background: yes\|no` | spawn `subagent_type: <role>`, in the background or not as it says: `background: no` is `run_in_background: false` on every call in the batch. Its prompt is the step's own part below; for `--slice <id>` add a `Slice: <id>` line and paste `state brief implementer --slice <id>` with its `Worktree:` line, as a reviewer gets its brief. The brief at its start and `state brief --self` are extras. Respawn a refused spawn in the next batch, even when the refusal says not to retry |
   | `ASK <Kind> <what>` | the Ask rule above |
   | `ASK <Kind> <qid>: <q>` | asked and the user's: the `ASK user` rule |
   | `RUN <command>` | do the step, then run the command, placeholders filled |
