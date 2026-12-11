@@ -437,6 +437,7 @@ leadSpawn role =
             , brief = "Work."
             , parent = Nothing
             , model = Nothing
+            , step = Nothing
             }
 
 genHandover :: Gen Event

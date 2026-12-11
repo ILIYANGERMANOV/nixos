@@ -97,6 +97,7 @@ module State.Run.EventGen (
     genArtifact,
     genSpanEnding,
     genUsage,
+    genResponse,
     genModel,
     genObservation,
     genWakeDecision,
@@ -325,8 +326,9 @@ genEvent =
                         <*> genText
                         <*> Gen.maybe (SpanId <$> genIJsonNatural)
                         <*> Gen.maybe genModel
+                        <*> Gen.maybe (StateName <$> genText)
                     )
-        , SpanEnded . SpanId <$> genIJsonNatural <*> genSpanEnding <*> genUsage
+        , SpanEnded . SpanId <$> genIJsonNatural <*> genSpanEnding <*> genResponse
         , EpicMoved <$> genEpicName <*> genEpicMove
         , TaskHead <$> genTaskRef <*> genSha
         , TaskDropped <$> genTaskRef
@@ -643,6 +645,10 @@ genUsage =
         <*> Gen.maybe genIJsonNatural
         <*> Gen.maybe genIJsonNatural
         <*> Gen.maybe genIJsonNatural
+
+-- | Token counts and the model that answered, each reported or not.
+genResponse :: Gen Response
+genResponse = Response <$> genUsage <*> Gen.maybe (Gen.mapMaybe parseModelId genText)
 
 -- | A model, its provider told or not.
 genModel :: Gen Model

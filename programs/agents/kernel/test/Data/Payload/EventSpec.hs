@@ -17,6 +17,7 @@ import Data.Foldable (for_, toList)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
+import Data.Maybe (isJust)
 import Data.Payload.Event (
     Decoded (..),
     RetiredEvent (..),
@@ -141,6 +142,7 @@ import State.Run.Event (
     Label (..),
     LedFlow (..),
     Model (..),
+    ModelId (..),
     Need (..),
     Note (..),
     Op (..),
@@ -150,6 +152,7 @@ import State.Run.Event (
     RefusalCode (..),
     Reply (..),
     Repo (..),
+    Response (..),
     ReviewTarget (..),
     ReviewerMove (..),
     RunFlow (..),
@@ -191,9 +194,9 @@ import State.Run.EventGen (
     genItem,
     genJson,
     genObject,
+    genResponse,
     genTaskState,
     genText,
-    genUsage,
     ijson,
     line,
     listedOf,
@@ -528,26 +531,73 @@ spec = describe "Data.Payload.Event" $ do
                         ] -> True
                     _ -> False
 
-        it "a_count_not_reported_is_left_out_never_0" . hedgehog $ do
-            usage <- forAll genUsage
-            let counts =
+        it
+            "reads the model that answered, a line from before it none, an empty one refused"
+            $ map
+                endedAs
+                [ "{\"span\":1,\"status_code\":\"error\",\"error_type\":\"no_handback\",\"response_model\":\"claude-opus-4-5\"}"
+                , "{\"span\":1,\"status_code\":\"error\",\"error_type\":\"no_handback\"}"
+                , "{\"span\":1,\"status_code\":\"error\",\"error_type\":\"no_handback\",\"response_model\":\"\"}"
+                ]
+                `shouldSatisfy` \case
+                    [ Right
+                            (SpanEnded _ _ Response {responseModel = Just (ModelId "claude-opus-4-5")})
+                        , Right (SpanEnded _ _ Response {responseModel = Nothing})
+                        , Left _
+                        ] -> True
+                    _ -> False
+
+        it "a_count_or_model_not_reported_is_left_out_never_0" . hedgehog $ do
+            response <- forAll genResponse
+            let usage = response.usage
+                counts =
                     [ key
-                    | (key, Just _) <-
-                        [ ("input_tokens", usage.inputTokens)
-                        , ("output_tokens", usage.outputTokens)
-                        , ("cache_read_input_tokens", usage.cacheReadTokens)
-                        , ("cache_write_input_tokens", usage.cacheWriteTokens)
-                        , ("context_peak_tokens", usage.contextPeakTokens)
+                    | (key, True) <-
+                        [ ("input_tokens", isJust usage.inputTokens)
+                        , ("output_tokens", isJust usage.outputTokens)
+                        , ("cache_read_input_tokens", isJust usage.cacheReadTokens)
+                        , ("cache_write_input_tokens", isJust usage.cacheWriteTokens)
+                        , ("context_peak_tokens", isJust usage.contextPeakTokens)
+                        , ("response_model", isJust response.responseModel)
                         ]
                     ]
             case payloadValue
-                (eventRow (line 2 (SpanEnded (SpanId 1) (NoHandback Nothing) usage))).payload of
+                (eventRow (line 2 (SpanEnded (SpanId 1) (NoHandback Nothing) response))).payload of
                 Object obj ->
                     Set.fromList (map Key.toText (KeyMap.keys obj))
                         === Set.fromList (["span", "status_code", "error_type"] <> counts)
                 other -> do
                     annotate ("a payload that is no object: " <> show other)
                     failure
+
+    describe "span_started" $ do
+        let spawnedAt step =
+                SpanStarted
+                    ( SpanStart
+                        (AgentRole "implementer")
+                        (AgentRole "implementer")
+                        (Harness "claude-code")
+                        "build"
+                        Nothing
+                        Nothing
+                        step
+                    )
+            startedAs payload =
+                (.event)
+                    <$> known
+                        ( decodeRow
+                            shipped
+                            (eventRow (line 1 (spawnedAt Nothing))) {Row.payload = payload}
+                        )
+        it "reads the step the run was at, and a line from before steps as none" $
+            map
+                startedAs
+                [ "{\"agent_role\":\"implementer\",\"harness\":\"claude-code\",\"brief\":\"build\",\"step\":\"build/implement\"}"
+                , "{\"agent_role\":\"implementer\",\"harness\":\"claude-code\",\"brief\":\"build\"}"
+                ]
+                `shouldBe` [ Right (spawnedAt (Just (StateName "build/implement")))
+                           , Right (spawnedAt Nothing)
+                           ]
 
     describe "finding" $ do
         let raised =
@@ -1595,6 +1645,7 @@ eventGoldens =
             "Build slice A.\nFuel: Max."
             (Just (SpanId 3))
             (Just (Model "opus" (Just (Provider "anthropic"))))
+            (Just (StateName "build/implement"))
         )
         :| [ SpanStarted
                 ( SpanStart
@@ -1602,6 +1653,7 @@ eventGoldens =
                     (AgentRole "Explore")
                     (Harness "opencode")
                     "find the codec"
+                    Nothing
                     Nothing
                     Nothing
                 )
@@ -1613,16 +1665,20 @@ eventGoldens =
                     "find the codec"
                     Nothing
                     (Just (Model "deepseek-v4" Nothing))
+                    Nothing
                 )
            ]
     , SpanEnded
         (SpanId 5)
         (WithHandback (Told ReadyWord) "READY built\nTouches: none")
-        (Usage (Just 1200) (Just 300) (Just 800) (Just 100) (Just 900))
+        ( Response
+            (Usage (Just 1200) (Just 300) (Just 800) (Just 100) (Just 900))
+            (Just (ModelId "claude-opus-4-5"))
+        )
         :| [ SpanEnded
                 (SpanId 5)
                 (WithHandback (Told BlockedWord) "BLOCKED no access")
-                (Usage (Just 10) Nothing Nothing Nothing Nothing)
+                (Response (Usage (Just 10) Nothing Nothing Nothing Nothing) Nothing)
            , SpanEnded
                 (SpanId 8)
                 (WithHandback (Rejected (titled "no ## Coverage section")) "READY\nOk.")
@@ -1648,7 +1704,7 @@ eventGoldens =
            , SpanEnded
                 (SpanId 7)
                 (NoHandback (Just "Built it.\nAll green."))
-                (Usage (Just 50) Nothing Nothing Nothing Nothing)
+                (Response (Usage (Just 50) Nothing Nothing Nothing Nothing) Nothing)
            ]
     , EpicMoved payments (Opens (Repo "o" "r") (Branch "epic/payments")) :| []
     , EpicMoved payments (Readies pr) :| []

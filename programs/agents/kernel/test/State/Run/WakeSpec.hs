@@ -245,6 +245,7 @@ spawnedLog parents events =
                 "build"
                 parent
                 Nothing
+                Nothing
             )
 
 now :: UTCTime

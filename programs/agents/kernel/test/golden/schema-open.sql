@@ -669,6 +669,9 @@ CREATE TABLE spans (
                            CONSTRAINT spans_operation_name_enum CHECK (operation_name IN ('invoke_agent')),
   -- The subagent's role, such as researcher or fixer. gen_ai.agent.name.
   agent_role               TEXT    NOT NULL,
+  -- The step the run was at when it was spawned, inside its scopes, as step_visits.step spells it.
+  -- NULL: logged before spans recorded their step.
+  step                     TEXT,
   -- The harness that ran the agent, such as claude-code or opencode.
   harness                  TEXT    NOT NULL,
   -- The id the harness gave this agent. Not unique: a continued agent keeps it in a new span.
@@ -679,6 +682,9 @@ CREATE TABLE spans (
   provider_name            TEXT,
   -- gen_ai.request.model: the model asked for.
   request_model            TEXT,
+  -- gen_ai.response.model: the model that answered, the last the agent's requests name.
+  -- NULL: the harness did not report it.
+  response_model           TEXT,
   -- The time of the span_started event.
   started_at               TEXT    NOT NULL,
   -- The time of the span_ended event. NULL: still running, or its end was never seen.

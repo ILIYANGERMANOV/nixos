@@ -1061,6 +1061,7 @@ appendSpan role =
                 ("brief of " <> role)
                 Nothing
                 Nothing
+                Nothing
             )
         )
 
@@ -1433,27 +1434,28 @@ typedSkill skill args =
 
 -- | A subagent of this role and id stops, these agents running in the session.
 agentStop :: Text -> Text -> [Text] -> LBS.ByteString
-agentStop role agent = agentStopUsing role agent Null
+agentStop role agent = agentStopUsing role agent Null Null
 
--- | 'agentStop', having used these tokens (@Null@: unknown).
-agentStopUsing :: Text -> Text -> Value -> [Text] -> LBS.ByteString
-agentStopUsing role agent usage = stopOf (subagentOf role agent) usage Null
+-- | 'agentStop', having used these tokens, answered by this model (@Null@: unknown).
+agentStopUsing :: Text -> Text -> Value -> Value -> [Text] -> LBS.ByteString
+agentStopUsing role agent usage model = stopOf (subagentOf role agent) usage model Null
 
 -- | 'agentStop', none running, its agent leaving this closing message.
 agentStopSaying :: Text -> Text -> Text -> LBS.ByteString
-agentStopSaying role agent message = stopOf (subagentOf role agent) Null (String message) []
+agentStopSaying role agent message = stopOf (subagentOf role agent) Null Null (String message) []
 
 -- | The lead stops, these agents running in the session.
 leadStop :: [Text] -> LBS.ByteString
-leadStop = stopOf Null Null Null
+leadStop = stopOf Null Null Null Null
 
-stopOf :: Value -> Value -> Value -> [Text] -> LBS.ByteString
-stopOf agent usage message running =
+stopOf :: Value -> Value -> Value -> Value -> [Text] -> LBS.ByteString
+stopOf agent usage model message running =
     hookEvent
         agent
         [ "event" .= String "agentStop"
         , "running" .= running
         , "usage" .= usage
+        , "response_model" .= model
         , "final_message" .= message
         , "waits" .= ([] :: [Value])
         ]

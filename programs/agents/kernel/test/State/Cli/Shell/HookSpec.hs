@@ -20,6 +20,7 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Artifact (absPath)
 import State.Category.Flow (scopePath)
+import State.Category.Step (StateName (..))
 import State.Cli.Shell.World
 import State.Protocol.Advice (Readiness (..))
 import State.Run.Event (
@@ -32,7 +33,9 @@ import State.Run.Event (
     Instruction (..),
     InstructionKind (GoalInstruction),
     Model (..),
+    ModelId (..),
     Provider (..),
+    Response (..),
     Session (..),
     SpanId (..),
     SpanStart (..),
@@ -354,7 +357,7 @@ spec = describe "state-hook over the doubles" $ do
                         shown `shouldContain` ["step: pick"]
 
                 it
-                    "ends its lead's span with the lead's usage at its own stop hook, after the child handed back"
+                    "ends its lead's span with the lead's usage and model at its own stop hook, after the child handed back"
                     $ \world -> do
                         engineer <- reviewSpawned world
                         _ <-
@@ -370,11 +373,19 @@ spec = describe "state-hook over the doubles" $ do
                                 =<< hook
                                     world
                                     "stop"
-                                    (agentStopUsing "review-lead" "a1" (object ["input_tokens" .= (1200 :: Int)]) [])
+                                    ( agentStopUsing
+                                        "review-lead"
+                                        "a1"
+                                        (object ["input_tokens" .= (1200 :: Int)])
+                                        "claude-opus-4-5"
+                                        []
+                                    )
 
                         events <- logged world
-                        [usage.inputTokens | SpanEnded _ _ usage <- map (.event) events]
-                            `shouldBe` [Just 1200]
+                        [ (response.usage.inputTokens, response.responseModel)
+                          | SpanEnded _ _ response <- map (.event) events
+                          ]
+                            `shouldBe` [(Just 1200, Just (ModelId "claude-opus-4-5"))]
 
                 it
                     "ends the await, and no lead's span, with a child's hand-back while two leads of its role are at work"
@@ -443,11 +454,19 @@ spec = describe "state-hook over the doubles" $ do
                         hook
                             world
                             "stop"
-                            (agentStopUsing "review-lead" "a2" (object ["input_tokens" .= (1200 :: Int)]) [])
+                            ( agentStopUsing
+                                "review-lead"
+                                "a2"
+                                (object ["input_tokens" .= (1200 :: Int)])
+                                Null
+                                []
+                            )
 
                     events <- drop (length finished) <$> logged world
                     -- a2's own end keeps its tokens; a1, no longer running, ends with none.
-                    (stopped.code, [usage.inputTokens | SpanEnded _ _ usage <- map (.event) events])
+                    ( stopped.code
+                        , [response.usage.inputTokens | SpanEnded _ _ response <- map (.event) events]
+                        )
                         `shouldBe` (0, [Just 1200, Nothing])
 
                 it
@@ -790,7 +809,7 @@ spec = describe "state-hook over the doubles" $ do
                             _ -> False
 
             it
-                "records a researcher family member's spawn and hand-back as a researcher's, under its own role, and the gather moves on to its notes"
+                "records a researcher family member's spawn and hand-back as a researcher's, under its own role at the step it was spawned at, and the gather moves on to its notes"
                 $ \world -> do
                     joinFamily world "spike" "researcher"
                     _ <- drive world atResearch
@@ -801,7 +820,9 @@ spec = describe "state-hook over the doubles" $ do
                     back <- hook world "handback" (handedBack "spike")
                     spans <-
                         logged world <&> \envelopes ->
-                            [(start.role, start.family) | Envelope {event = SpanStarted start} <- envelopes]
+                            [ (start.role, start.family, start.step)
+                            | Envelope {event = SpanStarted start} <- envelopes
+                            ]
 
                     (contextOf spawn, enough.code, contextOf back)
                         `shouldSatisfy` \case
@@ -811,7 +832,9 @@ spec = describe "state-hook over the doubles" $ do
                                         `Text.isInfixOf` closed
                                     && "recorded 8 span_ended -> gather/notes" `Text.isInfixOf` closed
                             _ -> False
-                    spans `shouldBe` [(AgentRole "spike", AgentRole "researcher")]
+                    spans
+                        `shouldBe` [ (AgentRole "spike", AgentRole "researcher", Just (StateName "gather/research"))
+                                   ]
 
             it
                 "gives a researcher whose spawn led back to the gather's pick the research section of its brief alone"

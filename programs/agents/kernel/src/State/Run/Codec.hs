@@ -32,6 +32,9 @@ module State.Run.Codec (
     instructionKindText,
     usageData,
     usageOf,
+    responseData,
+    responseOf,
+    responseModelOf,
     modelData,
     modelOf,
     watchdogWaitData,
@@ -54,7 +57,9 @@ import State.Run.Event (
     HandoverReason (..),
     InstructionKind (..),
     Model (..),
+    ModelId (..),
     Provider (..),
+    Response (..),
     ReviewerMove (..),
     SliceEnding (..),
     SliceMove (..),
@@ -66,6 +71,7 @@ import State.Run.Event (
     Usage (..),
     Waiting (..),
     namedModel,
+    parseModelId,
     tookEvent,
  )
 import State.Run.Gap (Closure (..), GapMove (..))
@@ -348,6 +354,28 @@ usageOf obj =
         <*> count "context_peak_tokens"
   where
     count key = obj .:? key >>= traverse ijsonNatural
+
+{- | What a span's requests got back, flat in the log's payload: its token
+counts and @response_model@ (GenAI's @gen_ai.response.model@), each left
+out when not reported.
+-}
+responseData :: Response -> Series
+responseData response =
+    usageData response.usage
+        <> foldMap (\(ModelId name) -> "response_model" .= name) response.responseModel
+
+-- | 'responseData' read back: a line from before models were recorded names none.
+responseOf :: Object -> Parser Response
+responseOf obj = Response <$> usageOf obj <*> responseModelOf obj
+
+{- | The model that answered, the hook's or the log's @response_model@:
+left out or null is none, empty is refused. Optional on the hook too, so an
+adapter older than the key still reads.
+-}
+responseModelOf :: Object -> Parser (Maybe ModelId)
+responseModelOf obj =
+    obj .:? "response_model"
+        >>= traverse (maybe (fail "response_model: empty") pure . parseModelId)
 
 {- | A model by OpenTelemetry's GenAI keys, each left out when unknown:
 @request_model@ (@gen_ai.request.model@) and @provider_name@

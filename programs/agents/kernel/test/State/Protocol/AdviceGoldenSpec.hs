@@ -363,6 +363,7 @@ sliceScenes =
                 brief
                 Nothing
                 Nothing
+                Nothing
             )
     -- The span the events end with ends with no hand-back: its seq follows the start, the Fuel and 'toSlice'.
     endedSilently events =

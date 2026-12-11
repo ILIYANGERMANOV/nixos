@@ -31,13 +31,16 @@ import Data.Text (Text)
 import Data.Time (UTCTime)
 import Numeric.Natural (Natural)
 import State.Category.Flow (roleText)
+import State.Category.Step (stateNameText)
 import State.Run.Codec (tokenWordName)
 import State.Run.Event (
     Envelope (..),
     Event (..),
     Harness (..),
     Model (..),
+    ModelId (..),
     Provider (..),
+    Response (..),
     RunId,
     SpanEnding (..),
     SpanStart (..),
@@ -51,7 +54,7 @@ projection :: Projection
 projection =
     Projection
         { name = "spans"
-        , version = 3
+        , version = 4
         , tables = spans :| []
         }
 
@@ -78,9 +81,9 @@ rows trace =
     started = Set.fromList [e.seq | e <- lines', SpanStarted _ <- [e.event]]
     ends =
         Map.fromList
-            [ (ended, SpanEnd e.ts ending usage)
+            [ (ended, SpanEnd e.ts ending response)
             | e <- lines'
-            , SpanEnded ended ending usage <- [e.event]
+            , SpanEnded ended ending response <- [e.event]
             ]
 
 -- | A span, by the seq of its @span_started@ line, and its end once seen.
@@ -93,8 +96,8 @@ data SpanRow = SpanRow
     }
     deriving stock (Eq, Show)
 
--- | How and when a span ended, and the tokens its agent's own requests used.
-data SpanEnd = SpanEnd {endedAt :: UTCTime, ending :: SpanEnding, usage :: Usage}
+-- | How and when a span ended, and what its agent's own requests got back.
+data SpanEnd = SpanEnd {endedAt :: UTCTime, ending :: SpanEnding, response :: Response}
     deriving stock (Eq, Show)
 
 -- | OpenTelemetry's span status, as its row spells it.
@@ -126,6 +129,7 @@ spanInsert row =
                , ("parent_span_id", nullable (integer . (.spanSeq)) row.start.parent)
                , ("operation_name", SqlText (operationName InvokeAgent))
                , ("agent_role", SqlText (roleText row.start.role))
+               , ("step", nullable (SqlText . stateNameText) row.start.step)
                , ("harness", SqlText harness)
                , ("harness_agent_id", SqlNull)
                ,
@@ -133,6 +137,12 @@ spanInsert row =
                    , nullable (\(Provider name) -> SqlText name) ((.provider) =<< row.start.model)
                    )
                , ("request_model", nullable (SqlText . (.name)) row.start.model)
+               ,
+                   ( "response_model"
+                   , nullable
+                        (\(ModelId name) -> SqlText name)
+                        ((.responseModel) . (.response) =<< row.end)
+                   )
                , ("started_at", timeValue row.startedAt)
                , ("ended_at", nullable (timeValue . (.endedAt)) row.end)
                , ("status_code", nullable (SqlText . statusCodeName) status)
@@ -149,7 +159,7 @@ spanInsert row =
         )
   where
     Harness harness = row.start.harness
-    count field = nullable integer (field . (.usage) =<< row.end)
+    count field = nullable integer (field . (.usage) . (.response) =<< row.end)
     (status, token, errorType, handback) = case (.ending) <$> row.end of
         Nothing -> (Nothing, Nothing, Nothing, Nothing)
         Just (WithHandback told text) -> (Just Ok, Just (toldWord told), Nothing, Just text)
@@ -178,6 +188,9 @@ spans =
             <> "),"
         , "  -- The subagent's role, such as researcher or fixer. gen_ai.agent.name."
         , "  agent_role               TEXT    NOT NULL,"
+        , "  -- The step the run was at when it was spawned, inside its scopes, as step_visits.step spells it."
+        , "  -- NULL: logged before spans recorded their step."
+        , "  step                     TEXT,"
         , "  -- The harness that ran the agent, such as claude-code or opencode."
         , "  harness                  TEXT    NOT NULL,"
         , "  -- The id the harness gave this agent. Not unique: a continued agent keeps it in a new span."
@@ -188,6 +201,9 @@ spans =
         , "  provider_name            TEXT,"
         , "  -- gen_ai.request.model: the model asked for."
         , "  request_model            TEXT,"
+        , "  -- gen_ai.response.model: the model that answered, the last the agent's requests name."
+        , "  -- NULL: the harness did not report it."
+        , "  response_model           TEXT,"
         , "  -- The time of the span_started event."
         , "  started_at               TEXT    NOT NULL,"
         , "  -- The time of the span_ended event. NULL: still running, or its end was never seen."

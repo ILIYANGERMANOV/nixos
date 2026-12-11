@@ -1109,7 +1109,7 @@ open ('Fold.endSpan'): what was recorded, or why not.
 -}
 endLinked ::
     (Shell es) =>
-    Maybe SessionId -> SpanEnding -> Event.Usage -> SpanLink -> Eff es Text
+    Maybe SessionId -> SpanEnding -> Event.Response -> SpanLink -> Eff es Text
 endLinked = endLinkedWith (\_ _ -> [])
 
 {- | 'endLinked', with what else its end records in the same write, given
@@ -1120,7 +1120,7 @@ endLinkedWith ::
     (RunState -> SpanLink -> [(Source, Event)]) ->
     Maybe SessionId ->
     SpanEnding ->
-    Event.Usage ->
+    Event.Response ->
     SpanLink ->
     Eff es Text
 endLinkedWith also session spanEnding usage link =
@@ -1146,7 +1146,7 @@ once ('spanEndedSource'), and once more for a real hand-back replacing the
 hand-back-less end it had ('spanReplacedSource').
 -}
 spanEnd ::
-    RunState -> SpanId -> SpanEnding -> Event.Usage -> Maybe (Source, Event)
+    RunState -> SpanId -> SpanEnding -> Event.Response -> Maybe (Source, Event)
 spanEnd state span' spanEnding usage = (endSource,) <$> Fold.endSpan state span' spanEnding usage
   where
     endSource
@@ -2010,10 +2010,13 @@ runAnswer steps call found want = case want of
     spawnSlot spawn = do
         started <- spawn
         Reviewer.briefSlot (familyOf steps started.role) started.brief
-    -- The caller's own span is the parent only in this run: a span names none of another.
+    {- The caller's own span is the parent only in this run: a span names none
+    of another. Its step is the run's before the batch: the step that
+    spawned it, not one the spawn's own events move to. -}
     spanStarted run parent spawn =
         [ ( spanStartedSource run.state.run started.toolCall
-          , SpanStarted (spanStartOf steps call.harness parentIn started)
+          , SpanStarted
+                (spanStartOf steps call.harness parentIn (askedAt run.state) started)
           )
         | Just started <- [spawn]
         ]

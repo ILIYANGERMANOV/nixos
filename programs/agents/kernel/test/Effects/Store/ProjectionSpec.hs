@@ -178,8 +178,10 @@ import State.Run.Event (
     HandoverReason (Context),
     Harness (..),
     Model (..),
+    ModelId (..),
     Need (..),
     Repo (..),
+    Response (..),
     RunId,
     Said (Ended),
     SessionId (..),
@@ -1551,7 +1553,12 @@ spanRows =
                 (Just (SpanEnd epoch (WithHandback told "said") usage))
           | told <-
                 Rejected (Review.text "no Coverage section") : map Told [minBound .. maxBound]
-          , usage <- [unreported, Usage (Just 10) (Just 2) (Just 3) (Just 4) (Just 8)]
+          , usage <-
+                [ unreported
+                , Response
+                    (Usage (Just 10) (Just 2) (Just 3) (Just 4) (Just 8))
+                    (Just (ModelId "a-model-1"))
+                ]
           ]
 
 -- | The span of this seq, under this parent, and its end.
@@ -1567,6 +1574,7 @@ spanRow n parent =
             "a brief"
             parent
             (Just (Model "a-model" Nothing))
+            (Just (StateName "research"))
         )
         epoch
 

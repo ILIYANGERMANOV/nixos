@@ -473,6 +473,7 @@ spec = describe "State.Run.Fold" $ do
                         "Read it."
                         Nothing
                         Nothing
+                        Nothing
                     )
                 , SpanEnded (SpanId n) (WithHandback (Told ReadyWord) text) unreported
                 ]
@@ -960,6 +961,7 @@ spec = describe "State.Run.Fold" $ do
                             "Review it.\nReviewer: G2\n"
                             Nothing
                             Nothing
+                            Nothing
                         )
                   closed message =
                     planted
@@ -987,6 +989,7 @@ spec = describe "State.Run.Fold" $ do
                             implementer
                             (Harness "claude-code")
                             "fix it"
+                            Nothing
                             Nothing
                             Nothing
                         )
@@ -1023,6 +1026,7 @@ spec = describe "State.Run.Fold" $ do
                                         "Slice: s1\nBrief: v1\n"
                                         Nothing
                                         Nothing
+                                        Nothing
                                     )
                                ]
                         )
@@ -1034,7 +1038,7 @@ spec = describe "State.Run.Fold" $ do
             explorer = AgentRole "Explore"
             started' role =
                 SpanStarted
-                    (SpanStart role role (Harness "claude-code") "fix it" Nothing Nothing)
+                    (SpanStart role role (Harness "claude-code") "fix it" Nothing Nothing Nothing)
             ended n = SpanEnded (SpanId n) (WithHandback (Told ReadyWord) "READY fixed") unreported
             closed n = SpanEnded (SpanId n) (NoHandback (Just "Done, all green.")) unreported
             bare n = SpanEnded (SpanId n) (NoHandback Nothing) unreported
@@ -1075,6 +1079,7 @@ spec = describe "State.Run.Fold" $ do
                             implementer
                             (Harness "claude-code")
                             ("Slice: " <> slice <> "\nBrief: v1\n")
+                            Nothing
                             Nothing
                             Nothing
                         )
@@ -1170,6 +1175,7 @@ spec = describe "State.Run.Fold" $ do
                                 "Slice: s1\nBrief: v1\n"
                                 Nothing
                                 Nothing
+                                Nothing
                             )
                     handedBack = SpanEnded (SpanId 1) (WithHandback (Told ReadyWord) text) unreported
                     after events =
@@ -1196,6 +1202,7 @@ spec = describe "State.Run.Fold" $ do
                             (AgentRole "implementer")
                             (Harness "claude-code")
                             "Slice: s1\nBrief: v1\n"
+                            Nothing
                             Nothing
                             Nothing
                         )
@@ -2067,6 +2074,7 @@ spec = describe "State.Run.Fold" $ do
                 "do it"
                 Nothing
                 Nothing
+                Nothing
             )
 
 -- | The engineer's gather, past its Fuel step.
@@ -2468,7 +2476,7 @@ gatherBudgets = describe "the gather's choice" $ do
     bind = spanStart researcher
     spanStart role =
         SpanStarted
-            (SpanStart role role (Harness "claude-code") "research" Nothing Nothing)
+            (SpanStart role role (Harness "claude-code") "research" Nothing Nothing Nothing)
     {- A researcher's return ends its span: the oldest of its role, as a
     hand-back by hand names no agent id ('returnOf'). Its span is known only
     once the lines are numbered, so it names seq 0, the run's start, which

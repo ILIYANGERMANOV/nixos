@@ -139,11 +139,11 @@ import State.Run.Codec (
     modelData,
     modelOf,
     reasonText,
+    responseData,
+    responseOf,
     sliceEndingText,
     taskStateKind,
     tokenWordName,
-    usageData,
-    usageOf,
     waitingText,
     watchdogWaitData,
     watchdogWaitOf,
@@ -520,7 +520,8 @@ eventData = \case
             <> "brief" .= start.brief
             <> foldMap (("parent_span" .=) . (.spanSeq)) start.parent
             <> modelData start.model
-    SpanEnded ended ending usage -> "span" .= ended.spanSeq <> endingData ending <> usageData usage
+            <> foldMap (\(StateName step) -> "step" .= step) start.step
+    SpanEnded ended ending response -> "span" .= ended.spanSeq <> endingData ending <> responseData response
     EpicMoved epic move ->
         "epic" .= Artifact.epicNameText epic <> case move of
             Opens repo branch -> "repo" .= repoText repo <> "branch" .= Artifact.branchText branch
@@ -720,8 +721,10 @@ eventOf kind obj = case kind of
                     <*> obj .: "brief"
                     <*> (obj .:? "parent_span" >>= traverse spanIdOf)
                     <*> modelOf obj
+                    <*> (fmap StateName <$> obj .:? "step")
                 )
-    "span_ended" -> SpanEnded <$> (obj .: "span" >>= spanIdOf) <*> endingOf obj <*> usageOf obj
+    "span_ended" ->
+        SpanEnded <$> (obj .: "span" >>= spanIdOf) <*> endingOf obj <*> responseOf obj
     "epic_opened" ->
         EpicMoved
             <$> epicOf obj

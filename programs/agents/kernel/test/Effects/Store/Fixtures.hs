@@ -108,10 +108,10 @@ import State.Run.EventGen (
     genOneLine,
     genProposal,
     genReply,
+    genResponse,
     genRunLabels,
     genSpanEnding,
     genText,
-    genUsage,
     genVerbatim,
     ijson,
     line,
@@ -215,6 +215,7 @@ asking events = do
                             <$> genText
                             <*> Gen.maybe (SpanId <$> Gen.element (dangling : spans'))
                             <*> Gen.maybe genModel
+                            <*> Gen.maybe (StateName <$> genText)
                         )
               , Gapped <$> genGap
               , StopgapSet
@@ -222,7 +223,7 @@ asking events = do
                     <*> genIJson
                     <*> genNonBlank
               ]
-                <> [ SpanEnded (SpanId open) <$> genSpanEnding <*> genUsage
+                <> [ SpanEnded (SpanId open) <$> genSpanEnding <*> genResponse
                    | open <- take 1 [w.spawnedAt | w <- state.workers]
                    ]
                 <> [ GapMoved gap <$> genGapMove
@@ -383,6 +384,7 @@ contextRun =
             "a brief"
             parent
             (Just (Model "deepseek-v4" provider))
+            (Just (StateName "research"))
 
 -- | The file the fixtures' plan artifact registers.
 fileRef :: FileRef

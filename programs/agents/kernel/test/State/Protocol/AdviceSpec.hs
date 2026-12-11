@@ -1627,6 +1627,7 @@ spec = describe "State.Protocol.Advice" $ do
                         "research"
                         Nothing
                         Nothing
+                        Nothing
                     )
                ]
     pickResearch = Took mempty (pickOf "gather" "research")

@@ -256,6 +256,7 @@ import State.Run.Event (
     Note,
     Picks (..),
     PlanCall (ParentDecided),
+    Response,
     RunFlow (..),
     RunId,
     Said (Ended),
@@ -273,7 +274,6 @@ import State.Run.Event (
     TaskState (Delivered, InCi, InReview, Kept, Merged, Parked),
     TokenWord (ReadyWord),
     Url,
-    Usage,
     Verbatim,
     VerdictKey (..),
     eventId,
@@ -1478,9 +1478,9 @@ span that ended already, never started or was lost to a restart. Every
 writer of a span's end asks here, the rule the fold refuses by
 ('SpanNotOpen').
 -}
-endSpan :: RunState -> SpanId -> SpanEnding -> Usage -> Maybe Event
-endSpan state ended ending usage =
-    SpanEnded ended ending usage <$ find (isSpan ended) (endable ending)
+endSpan :: RunState -> SpanId -> SpanEnding -> Response -> Maybe Event
+endSpan state ended ending response =
+    SpanEnded ended ending response <$ find (isSpan ended) (endable ending)
   where
     endable = \case
         WithHandback _ _ -> state.workers <> state.endedNoHandback

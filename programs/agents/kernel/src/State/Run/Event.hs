@@ -41,6 +41,10 @@ module State.Run.Event (
     toldWord,
     TokenWord (..),
     Usage (..),
+    Response (..),
+    ModelId (..),
+    parseModelId,
+    noTokens,
     unreported,
     FlowName (..),
     LedFlow (..),
@@ -368,8 +372,8 @@ data Event
       seq, open until a 'SpanEnded' names it (written by the spawn hook).
       -}
       SpanStarted SpanStart
-    | -- | The subagent of this span ended, how, and the tokens its own requests used.
-      SpanEnded SpanId SpanEnding Usage
+    | -- | The subagent of this span ended, how, and what its own requests got back.
+      SpanEnded SpanId SpanEnding Response
     | -- | An epic of the run opened, made ready or merged ("State.Run.Epic").
       EpicMoved EpicName EpicMove
     | -- | The commit a task's branch is at, as the 10x saw it: its status stays.
@@ -580,9 +584,9 @@ newtype Provider = Provider Text
     deriving stock (Eq, Show)
 
 {- | A subagent as its spawn saw it: its role and that role's family, its
-harness, its brief in full, the span of the agent that spawned it, and the
-model the spawn asked for. The family is read at the spawn, so the fold
-matches the worker to its fan from the log alone.
+harness, its brief in full, the span of the agent that spawned it, the
+model the spawn asked for, and the step the run was at. The family is read
+at the spawn, so the fold matches the worker to its fan from the log alone.
 -}
 data SpanStart = SpanStart
     { role :: AgentRole
@@ -594,6 +598,11 @@ data SpanStart = SpanStart
     -- ^ None when the run's lead spawned it, which has no span.
     , model :: Maybe Model
     -- ^ The model the spawn named, when it named one.
+    , step :: Maybe StateName
+    {- ^ The step the run was at as it spawned, inside its scopes, as
+    @step_visits@ spells it. None only on a line from before steps were
+    recorded.
+    -}
     }
     deriving stock (Eq, Show)
 
@@ -648,9 +657,30 @@ data Usage = Usage
     }
     deriving stock (Eq, Show)
 
--- | No count reported: what a hand-back piped in by hand knows.
-unreported :: Usage
-unreported = Usage Nothing Nothing Nothing Nothing Nothing
+-- | No count reported.
+noTokens :: Usage
+noTokens = Usage Nothing Nothing Nothing Nothing Nothing
+
+{- | What a span's own requests got back, as its harness reported it at the
+span's end: the tokens they used (GenAI's @gen_ai.usage.*@) and the model
+that answered them (@gen_ai.response.model@), none when not reported.
+-}
+data Response = Response {usage :: Usage, responseModel :: Maybe ModelId}
+    deriving stock (Eq, Show)
+
+-- | Nothing reported: what a hand-back piped in by hand knows.
+unreported :: Response
+unreported = Response noTokens Nothing
+
+{- | A model's id as its provider's response names it, such as
+@claude-opus-4-1-20250805@: never empty. Not a 'Model': a response names
+no provider of its own.
+-}
+newtype ModelId = ModelId Text
+    deriving stock (Eq, Show)
+
+parseModelId :: Text -> Maybe ModelId
+parseModelId raw = if Text.null raw then Nothing else Just (ModelId raw)
 
 -- | A question as it reached this run, and the step the run was at.
 data Asking = Asking {question :: Question, step :: StateName, from :: Asker}
