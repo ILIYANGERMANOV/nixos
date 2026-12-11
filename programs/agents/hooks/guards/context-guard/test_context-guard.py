@@ -8,13 +8,16 @@ import os
 from pathlib import Path
 
 from agent_hook import Agent, AgentId, Caller, ContextSize, Note, Role, Root, Spawned
-from guard_harness import LEAD, SUBAGENT, Case, after_tool_event, guard_cases, observe
+from guard_harness import LEAD, Case, after_tool_event, guard_cases, observe
 
 GUARD = os.environ["CONTEXT_GUARD"]
 
 ENGINEER = Spawned(Agent(AgentId("e1"), Role("engineer")))
 NO_ROLE = Spawned(Agent(AgentId("n1"), None))
 REVIEW_LEAD = Spawned(Agent(AgentId("r1"), Role("review-lead")))
+# A role context.json does not name: it gets the "other" limits.
+OTHER = Spawned(Agent(AgentId("o1"), Role("reviewer")))
+IMPLEMENTER = Spawned(Agent(AgentId("i1"), Role("implementer")))
 WARNED = ContextSize(300_600, 298_600)
 STOPPED = ContextSize(600_600, 598_600)
 ENGINEER_WARNED = ContextSize(260_600, 258_600)
@@ -117,22 +120,22 @@ NOTICE_CASES: list[Case[tuple[Caller, ContextSize], str]] = [
     (
         "commit, push and hand back naming it",
         "any other role's warning names its long checks",
-        (SUBAGENT, ContextSize(220_600, 218_600)),
+        (OTHER, ContextSize(220_600, 218_600)),
     ),
     (
         "hand back a short note",
         "any other role's stop hands back a note",
-        (SUBAGENT, ContextSize(300_600, 298_600)),
+        (OTHER, ContextSize(300_600, 298_600)),
     ),
     (
         "Context 220k",
         "any other role warns at 220k",
-        (SUBAGENT, ContextSize(220_600, 218_600)),
+        (OTHER, ContextSize(220_600, 218_600)),
     ),
     (
         "over the 300k",
         "any other role stops at 300k",
-        (SUBAGENT, ContextSize(300_600, 298_600)),
+        (OTHER, ContextSize(300_600, 298_600)),
     ),
     (
         "Context 220k",
@@ -163,17 +166,17 @@ SILENT_CASES: list[Case[tuple[Caller, ContextSize | None], Note]] = [
     (
         SILENT,
         "staying past the warning says nothing",
-        (SUBAGENT, ContextSize(221_000, 220_000)),
+        (OTHER, ContextSize(221_000, 220_000)),
     ),
     (
         SILENT,
         "staying past the budget says nothing",
-        (SUBAGENT, ContextSize(301_000, 300_000)),
+        (OTHER, ContextSize(301_000, 300_000)),
     ),
     (
         SILENT,
         "a compacted context says nothing",
-        (SUBAGENT, ContextSize(90_000, 310_000)),
+        (OTHER, ContextSize(90_000, 310_000)),
     ),
     (
         SILENT,
@@ -266,6 +269,23 @@ GOLDEN_CASES: list[Case[tuple[Caller, ContextSize], str]] = [
         (LEAD, STOPPED),
     ),
     (
+        (
+            "Context 120k, budget 160k: stop there. Until then, never run a check "
+            "over about 4 minutes yourself: commit, push and hand back naming it."
+        ),
+        "an implementer's warning comes at 120k",
+        (IMPLEMENTER, ContextSize(120_600, 118_600)),
+    ),
+    (
+        (
+            "Context 160k, over the 160k budget: stop now. Commit, push, hand back "
+            "a short note (files, decisions, what remains, how to verify); a fresh "
+            "agent continues."
+        ),
+        "an implementer's stop comes at 160k",
+        (IMPLEMENTER, ContextSize(160_600, 158_600)),
+    ),
+    (
         OTHER_WARN_GOLDEN,
         "the review-lead's warning",
         (REVIEW_LEAD, ContextSize(220_600, 218_600)),
@@ -278,12 +298,12 @@ GOLDEN_CASES: list[Case[tuple[Caller, ContextSize], str]] = [
     (
         OTHER_WARN_GOLDEN,
         "any other role's warning",
-        (SUBAGENT, ContextSize(220_600, 218_600)),
+        (OTHER, ContextSize(220_600, 218_600)),
     ),
     (
         OTHER_STOP_GOLDEN,
         "any other role's stop",
-        (SUBAGENT, ContextSize(300_600, 298_600)),
+        (OTHER, ContextSize(300_600, 298_600)),
     ),
 ]
 
