@@ -57,6 +57,8 @@ unset XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME
 
 "$kategory" debug config >config.json
 jq -e '.subagent_depth >= 3' config.json >/dev/null || fail "subagent_depth is not set"
+# /undo and revert need snapshots: only the review flavor turns them off.
+jq -e '.snapshot != false' config.json >/dev/null || fail "snapshots are off"
 jq -e '.instructions | map(select(startswith("/") | not)) == ["CLAUDE.md"]' config.json >/dev/null ||
   fail "instructions do not name the project's CLAUDE.md"
 jq -r '.instructions[] | select(startswith("/"))' config.json >absolute
