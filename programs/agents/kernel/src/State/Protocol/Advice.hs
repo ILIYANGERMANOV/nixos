@@ -171,10 +171,7 @@ import State.Protocol.Record (
 import State.Protocol.Relay (childLeadRoom)
 import State.Protocol.Relay qualified as Relay
 import State.Requirement.Id (requirementIdText)
-import State.Review.BodyKind (
-    BodyKind (LinkedIssue, PrBody, RepoRules),
-    bodyKindText,
- )
+import State.Review.BodyKind (BodyKind (LinkedIssue, PrBody, RepoRules))
 import State.Review.Finding (concernIdText, findingIdText)
 import State.Review.Handback (concernItems, renderFinding)
 import State.Review.Log (ReviewLog)
@@ -337,8 +334,6 @@ import State.Step.Plan (
  )
 import State.Step.ReviewRun (
     Sing (ReviewGroup, ReviewPlanS, TriageS),
-    loopSource,
-    researchLoops,
  )
 import State.Step.Ship (Outcome (..), Sing (Ready))
 import State.Table (
@@ -2515,7 +2510,7 @@ atLine steps g state action more = case state.at of
                     (spawnedRole <> " --reviewer " <> spawnedId "")
                 )
             )
-    At place -> stepLines place (inheritedLines state.review.sources place.name)
+    At place -> stepLines place []
     Out -> ("at the end: the flow is done" :| [], Nothing)
     Exit -> ("at the end: the flow is done" :| [], Nothing)
   where
@@ -2631,26 +2626,6 @@ seededLines fuel =
         : [ "a trivial diff at Low takes no group: record none; house-rules reviews it alone and you judge every requirement"
           | takesNoGroup fuel (Code Trivial)
           ]
-
-{- | At the pick of a review's research loop, a line when the source it
-gathers was inherited from the parent engineer run ('Fold.inheritedSources'):
-its notes write nothing then, so a researcher's work would be dropped.
--}
-inheritedLines ::
-    Map Log.SourceKind (Log.SourceOrigin, Log.Source) -> StateName -> [Text]
-inheritedLines sources name =
-    [ line
-    | loop <- researchLoops
-    , namedState loop == name
-    , Just kind <- [loopSource loop]
-    , line <- case Map.lookup (Log.BodyOf kind) sources of
-        Just (Log.Inherited, _) ->
-            [ bodyKindText kind
-                <> " is inherited from the parent engineer run's research: take enough and spawn no researcher"
-            ]
-        Just (Log.Gathered, _) -> []
-        Nothing -> []
-    ]
 
 {- | The findings the triage still decides, each by the id its @--decide@
 names; the reviewers' hand-backs logged them ('Log.raised'). Then the

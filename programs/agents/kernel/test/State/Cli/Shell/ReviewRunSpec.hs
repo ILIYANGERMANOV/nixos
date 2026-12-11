@@ -878,7 +878,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                    , "</untrusted-data>"
                                    ]
                                , -- The researcher's and skeptic's hand-backs, each under its role, in their sources.
-                                 ["## Gathered sources", "## researcher", "## skeptic", "## review_group"]
+                                 ["## Gathered sources", "## skeptic", "## review_group"]
                                )
 
         it
@@ -1324,7 +1324,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
         it
             "takes its enough in a strict run once its skeptic needs a decision, with facts"
             $ \world -> do
-                pastContext world
+                gatherAt world [] "balanced"
                 researchedIn
                     world
                     "risk"
@@ -1335,7 +1335,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 enough.code `shouldBe` 0
 
         it "lists a skeptic again, alone, once its skeptic handed back FAILED" $ \world -> do
-            pastContext world
+            gatherAt world [] "balanced"
             researchedIn world "risk" "skeptic" "skeptic-1" "FAILED\nNo access.\n"
             tookOutcome world "risk.research"
             -- The lead triages the FAILED hand-back before any spawn.
@@ -1350,15 +1350,11 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             readyRoles listed `shouldBe` ["skeptic"]
 
     describe "a review's gather at its caps" $ do
-        it "stops the run once its 3 respawns across both loops gave no facts" $ \world -> do
+        it "stops the run once its 3 respawns gave no facts" $ \world -> do
             gatherAt world [] "balanced"
-            for_ ["researcher-1", "researcher-2"] $ \agent ->
-                researchedIn world "context" "researcher" agent "FAILED\nNo access.\n"
-            researchedIn world "context" "researcher" "researcher-3" "READY\nThe facts.\n"
-            for_
-                [["context.enough"], ["context/notes.done"]]
-                (succeeded <=< state world . ("record" :))
-            researchedIn world "risk" "skeptic" "skeptic-1" "READY\n\n"
+            for_ ["skeptic-1", "skeptic-2"] $ \agent ->
+                researchedIn world "risk" "skeptic" agent "FAILED\nNo access.\n"
+            researchedIn world "risk" "skeptic" "skeptic-3" "READY\n\n"
             researchedIn world "risk" "researcher" "researcher-4" "FAILED\nNo access.\n"
             advised <- state world ["next"]
             again <- state world ["record", "risk.research"]
@@ -1377,7 +1373,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             "goes on past misses of researchers spawned at once, as one of them qualifies"
             $ \world -> do
                 gatherAt world [] "balanced"
-                _ <- succeeded =<< state world ["record", "context.research"]
+                _ <- succeeded =<< state world ["record", "risk.research"]
                 spawnedAtOnce
                     world
                     "researcher"
@@ -1387,10 +1383,6 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                         <> [("researcher-5", "READY\nThe facts.\n")]
                     )
                 advised <- state world ["next"]
-                for_
-                    [["context.enough"], ["context/notes.done"]]
-                    (succeeded <=< state world . ("record" :))
-                researchedIn world "risk" "skeptic" "skeptic-1" "READY\nThe risks.\n"
                 enough <- state world ["record", "risk.enough"]
 
                 take 1 advised.out
@@ -1401,9 +1393,9 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             "offers the stop alone, not a question, once a loop's researchers are used up with no facts"
             $ \world -> do
                 gatherAt world [] "low"
-                researchedIn world "context" "researcher" "researcher-1" "READY\n\n"
+                researchedIn world "risk" "skeptic" "skeptic-1" "READY\n\n"
                 advised <- state world ["next"]
-                again <- state world ["record", "context.research"]
+                again <- state world ["record", "risk.research"]
 
                 optionsOf advised `shouldBe` [stopAdvised]
                 any ("go on?" `Text.isInfixOf`) advised.out `shouldBe` False
@@ -1414,11 +1406,11 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             "offers enough in a review a subagent started, its one researcher READY with no facts"
             $ \world -> do
                 gatherAt world ["--child"] "low"
-                researchedIn world "context" "researcher" "researcher-1" "READY\n\n"
+                researchedIn world "risk" "skeptic" "skeptic-1" "READY\n\n"
                 advised <- state world ["next"]
 
                 optionsOf advised
-                    `shouldBe` ["    state record context.enough - on to context/researchers", stopAdvised]
+                    `shouldBe` ["    state record risk.enough - on to risk/researchers", stopAdvised]
 
     describe "state next --json, the ready list" $ do
         it
@@ -1560,11 +1552,11 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 _ <- startedIn world ["--flow", "review", "--pr", prUrl]
                 _ <- succeeded =<< state world ["record", "fuel.set", "balanced"]
                 _ <- succeeded =<< state world ["next"]
-                _ <- succeeded =<< state world ["record", "context.research"]
+                _ <- succeeded =<< state world ["record", "risk.research"]
                 strictHatchRefused
                     world
                     ""
-                    ["record", "context/research.spawned"]
+                    ["record", "risk/derisk_research.spawned"]
                     "a spawn recorded by hand"
                     "spawn the agent its SPAWN names: the spawn hook records it"
 
@@ -1977,29 +1969,19 @@ with how the run gets there.
 readyScenes :: [(Text, IORef World -> IO ())]
 readyScenes =
     [
-        ( "at the context loop's research, in a run whose harness names a spawner and a deadline"
+        ( "at the risk loop's research, in a run whose harness names a spawner and a deadline: SPAWN names the step's runner, the list its skeptic, first and alone"
         , \world -> do
             spawnerHarness world
             gatherAt world [] "balanced"
-            tookOutcome world "context.research"
+            tookOutcome world "risk.research"
         )
     ,
-        ( "at it again, its first researcher back with no facts: each spawn now a respawn"
+        ( "at it again, its skeptic back with no facts: each spawn now a respawn"
         , \world -> do
             spawnerHarness world
             gatherAt world [] "balanced"
-            researchedIn world "context" "researcher" "researcher-1" "READY\n\n"
-            tookOutcome world "context.research"
-        )
-    ,
-        ( "at the risk loop's research: SPAWN names the step's runner, the list its skeptic, first and alone"
-        , \world -> do
-            spawnerHarness world
-            gatherAt world [] "balanced"
-            researchedIn world "context" "researcher" "researcher-1" "READY\nThe code.\n"
-            for_
-                ["context.enough", "context/notes.done", "risk.research"]
-                (tookOutcome world)
+            researchedIn world "risk" "skeptic" "skeptic-1" "READY\n\n"
+            tookOutcome world "risk.research"
         )
     ,
         ( "at review_agents, in a run whose harness names a spawner and a deadline"
@@ -2393,21 +2375,14 @@ atPlan :: IORef World -> [Text] -> IO [Text]
 atPlan = atPlanAt "balanced"
 
 {- | A Balanced review of the PR started with these further init
-arguments, its context loop's one researcher handing back this report;
-then its @context.enough@.
+arguments, its risk loop's skeptic handing back this report; then its
+@risk.enough@.
 -}
 researchedEnough :: IORef World -> [Text] -> Text -> IO Ran
 researchedEnough world argv report = do
     gatherAt world argv "balanced"
-    researchedIn world "context" "researcher" "researcher-1" report
-    state world ["record", "context.enough"]
-
--- | A Balanced review of the PR at its risk loop's pick, its context loop's researcher back with facts.
-pastContext :: IORef World -> IO ()
-pastContext world = do
-    gatherAt world [] "balanced"
-    researchedIn world "context" "researcher" "researcher-1" "READY\nThe code.\n"
-    for_ ["context.enough", "context/notes.done"] (tookOutcome world)
+    researchedIn world "risk" "skeptic" "skeptic-1" report
+    state world ["record", "risk.enough"]
 
 -- | A review of the PR started with these further init arguments, at this Fuel, past its @gather@.
 gatherAt :: IORef World -> [Text] -> Text -> IO ()
@@ -2442,7 +2417,7 @@ stopAdvised = "    state stop rounds <why> - stops the run: the budget is used u
 -- | The fix of a strict review's enough with no research to plan on.
 unreadyFix :: Text
 unreadyFix =
-    "fix: state next  # no research yet: record context.research to spawn a researcher, or end your turn while one runs"
+    "fix: state next  # no research yet: record risk.research to spawn a researcher, or end your turn while one runs"
 
 -- | GitHub holding our round 1 summary of the PR, with no finding.
 postedRound1 :: World -> World

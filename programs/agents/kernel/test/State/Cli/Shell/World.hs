@@ -810,23 +810,17 @@ researched world role agent report = do
     _ <- succeeded =<< hook world "handback" (handedBackBy role agent report)
     pure ()
 
-{- | A review's research loops, context then risk, each walked as a strict
-run plans on: its research, one researcher 'researched' with READY and
-facts, its enough and its notes.done. The output of each of those two last
-records, in order.
+{- | A review's risk loop walked as a strict run plans on: its research,
+its skeptic 'researched' with READY and facts, its enough and its
+notes.done. The output of each of those two last records, in order.
 -}
 researchedLoops :: IORef World -> IO [[Text]]
-researchedLoops world =
-    concat
-        <$> traverse
-            ( \(loop, role, agent) -> do
-                _ <- succeeded =<< state world ["record", loop <> ".research"]
-                researched world role agent "READY\nThe facts.\n"
-                traverse
-                    (succeeded <=< state world . ("record" :))
-                    [[loop <> ".enough"], [loop <> "/notes.done"]]
-            )
-            [("context", "researcher", "researcher-1"), ("risk", "skeptic", "skeptic-1")]
+researchedLoops world = do
+    _ <- succeeded =<< state world ["record", "risk.research"]
+    researched world "skeptic" "skeptic-1" "READY\nThe facts.\n"
+    traverse
+        (succeeded <=< state world . ("record" :))
+        [["risk.enough"], ["risk/notes.done"]]
 
 -- | The role a reviewer of this slot runs as, as its SPAWN names it.
 reviewerRole :: Text -> Text

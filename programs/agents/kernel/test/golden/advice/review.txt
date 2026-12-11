@@ -13,49 +13,9 @@ RUN state record gather.done
   at gather: a branch you pick
   next: take one option below, then state next
   options:
-    state record gather.done - on to context
+    state record gather.done - on to risk
   fuel: balanced
 Guess the branch from the request and say which you picked. Ask the user only when the request is ambiguous, once: state ask --kind Pick <question>, with your guess as the recommended option. Then record the branch.
-
-== context
-RUN one option below
-  at context: a branch you pick
-  next: take one option below, then state next
-  options:
-    state record context.enough - on to context/researchers
-    state record context.research - on to context/research, which spawns a researcher in the foreground
-  fuel: balanced
-  Researchers: 0 of 5 used, 5 left
-Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, merging groups to fit your Researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as your role says. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and earlier notes paths.
-
-== context/researchers
-RUN end your turn
-  at context/researchers: children at work
-  next: each runs on its own; do what each unindented line says, then state next
-  options:
-    end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
-  fuel: balanced
-  Researchers: 0 of 5 used, 5 left
-
-== context/notes
-RUN state record context/notes.done
-  at context/notes: a step you run
-  next: do the task below, run the option that fits its result, then state next
-  options:
-    state record context/notes.done - on to risk
-  fuel: balanced
-  Researchers: 0 of 5 used, 5 left
-Notes: merge every researcher's hand-back into your notes, each fact once, then run its `done` option.
-
-== context/research
-SPAWN researcher background: no
-  at context/research: a step a researcher subagent runs
-  next: spawn it with the task below, then state next
-  outcomes:
-    spawned - back to context, the context loop's next round
-  fuel: balanced
-  Researchers: 0 of 5 used, 5 left
-Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, merging groups to fit your Researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as your role says. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and earlier notes paths.
 
 == risk
 RUN one option below

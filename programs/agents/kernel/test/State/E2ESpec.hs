@@ -6014,15 +6014,15 @@ strictlyReviewed bin repo = do
     let run = succeeded <=< state bin repo
         hooked name = succeeded <=< hook hookBin repo name
     mapM_ run [["record", "fuel.set", "low"], ["next"]]
-    -- Each loop's researcher hands back READY with facts, by its hooks: a strict review plans on research.
-    for_ [("context", "researcher"), ("risk", "skeptic")] $ \(loop, role) -> do
-        let agent = "a-" <> role
-        _ <- run ["record", loop <> ".research"]
-        _ <- hooked "spawn" (spawnedWith repo role agent "Research it.\n")
-        _ <- hooked "bind" (spawnResult repo Null role agent)
-        _ <-
-            hooked "handback" (reportedBy repo (worker agent role) "READY\nThe facts.\n")
-        mapM_ run [["record", loop <> ".enough"], ["record", loop <> "/notes.done"]]
+    -- The risk loop's skeptic hands back READY with facts, by its hooks: a strict review plans on research.
+    _ <- run ["record", "risk.research"]
+    _ <- hooked "spawn" (spawnedWith repo "skeptic" "a-skeptic" "Research it.\n")
+    _ <- hooked "bind" (spawnResult repo Null "skeptic" "a-skeptic")
+    _ <-
+        hooked
+            "handback"
+            (reportedBy repo (worker "a-skeptic" "skeptic") "READY\nThe facts.\n")
+    mapM_ run [["record", "risk.enough"], ["record", "risk/notes.done"]]
     -- A review with no parent plans on a live requirement.
     _ <- run ["requirement", "add", "--source", "plan", "The change holds"]
     _ <- run ["record", "review_plan.done", "code", "R1"]

@@ -540,9 +540,9 @@ goingOn =
             modifyIORef' world onGitHub
             _ <- startedIn world ["--flow", "review", "--pr", prUrl]
             for_
-                [["record", "fuel.set", "balanced"], ["next"], ["record", "context.research"]]
+                [["record", "fuel.set", "balanced"], ["next"], ["record", "risk.research"]]
                 (succeeded <=< state world)
-            fixedAfter world code ["record", "context.enough"]
+            fixedAfter world code ["record", "risk.enough"]
         )
     ,
         ( "shard_reviewed"

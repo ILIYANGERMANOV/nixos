@@ -106,7 +106,7 @@ module State.Run.Fold (
     plantedBy,
     Plants (..),
     gatheredBy,
-    inheritedSources,
+    gatherWrite,
     qualifies,
     unreadyResearch,
     researchStops,
@@ -151,6 +151,7 @@ import State.Category.Flow (
     qualifyText,
     roleText,
     scopeNames,
+    scopePath,
  )
 import State.Category.Fuel (
     Fuel (..),
@@ -195,6 +196,7 @@ import State.Category.Step (
     stateNameText,
     stepAwaits,
  )
+import State.Category.Ty (TyOf (..))
 import State.Flow.Block (deriskName, gatherName)
 import State.FlowName (FlowName (..), LedFlow (..))
 import State.Requirement (RequirementId, Requirements)
@@ -318,6 +320,7 @@ import State.Step.Fan (
 import State.Step.Fuel (FuelStep, Outcome (..), Sing (Skip))
 import State.Step.Gather (GatherStep, Outcome (..))
 import State.Step.Pick (PickStep)
+import State.Step.Pick qualified as Pick
 import State.Step.Plan (Correction, Outcome (..), PlanStep, refineName)
 import State.Step.Review (
     Outcome (..),
@@ -327,8 +330,6 @@ import State.Step.Review (
 import State.Step.ReviewRun (
     Outcome (..),
     ReviewRunStep,
-    loopSource,
-    researchLoops,
     riskLoop,
  )
 import State.Step.Ship (Outcome (..), ShipStep, Sing (Ready))
@@ -2231,11 +2232,11 @@ plantedBy g state n event = case (outcomeOf event, applyEvent g state n event) o
     (Just _, Left _) -> Nothing
     (Nothing, _) -> Nothing
 
-{- | The source a review's research loop gathers ('loopSource'),
-logged in the write of the loop's @notes.done@, before it: its
-researchers' hand-backs ('handbacksIn'). None for any other event: the
-merged notes of another loop, or anything else. None either for a kind
-the review holds already, of either origin: an inherited one stays.
+{- | The risk a review's risk loop gathers, logged in the write of the
+loop's @notes.done@, before it: its researchers' hand-backs
+('handbacksIn'). None for any other event: the merged notes of another
+loop, or anything else. None either when the review holds a risk already,
+of either origin: an inherited one stays.
 -}
 gatheredBy ::
     Map Log.SourceKind (Log.SourceOrigin, Log.Source) ->
@@ -2245,29 +2246,42 @@ gatheredBy ::
     [Event]
 gatheredBy sources logged n event = case outcomeOf event of
     Just (scope, outcome)
-        | Just loop <- (effects n scope outcome).notesOf
-        , Just kind <- loopSource loop
-        , Map.notMember (Log.BodyOf kind) sources ->
-            [ReviewGathered Log.Gathered (Log.Body kind (handbacksIn logged loop))]
+        | (effects n scope outcome).notesOf == Just riskLoop
+        , Map.notMember (Log.BodyOf Log.Risk) sources ->
+            [ReviewGathered Log.Gathered (Log.Body Log.Risk (handbacksIn logged riskLoop))]
     _ -> []
 
-{- | The sources a review run inherits from its parent's log: an engineer
-parent's @gather@ researchers' hand-backs as its code context, and its
-@derisk@ loop's, the skeptic's among them, as its risk. None of a loop with
-no hand-back, nor from any other parent: the review's own loop gathers it.
+{- | A review's @gather@ write, at the step's scope, around the sources its
+shell read, by its parent's log (none with no parent). Under an engineer
+run it inherits that run's research: its @gather@ researchers' hand-backs
+as the code context, its @derisk@ loop's, the skeptic's among them, as the
+risk, each even when empty, as the gather's end needs every kind. The
+research is done then, so the kernel takes the risk loop's @enough@ and
+notes in the same write: the lead spends no turn on it. Under any other
+parent, or none, no research reads the code around the change: its code
+context is empty, and the risk loop is the lead's.
 -}
-inheritedSources :: [Envelope] -> [Event]
-inheritedSources parent = case runStart . (.event) =<< listToMaybe parent of
+gatherWrite :: ScopePath -> [Envelope] -> [Event] -> [Event]
+gatherWrite scope parent gathered = case runStart . (.event) =<< listToMaybe parent of
     Just Start {flow = Leads Engineer} ->
-        [ ReviewGathered Log.Inherited (Log.Body kind text)
+        [ ReviewGathered Log.Inherited (Log.Body kind (handbacksIn parent loop))
         | (kind, loop) <- [(Log.CodeContext, gatherName), (Log.Risk, deriskName)]
-        , let text = handbacksIn parent loop
-        , not (Text.null text)
         ]
-    Just Start {flow = Leads TenX} -> []
-    Just Start {flow = Leads Architect} -> []
-    Just Start {flow = Reviews _} -> []
-    Nothing -> []
+            <> gathered
+            <> [ done
+               , Event.tookIn scope (Pick.Picked @"enough" riskPick)
+               , Event.tookIn (scope <> scopePath riskLoop) NotesDone
+               ]
+    Just Start {flow = Leads TenX} -> ownResearch
+    Just Start {flow = Leads Architect} -> ownResearch
+    Just Start {flow = Reviews _} -> ownResearch
+    Nothing -> ownResearch
+  where
+    done = Event.tookIn scope GatherSourcesDone
+    ownResearch =
+        ReviewGathered Log.Gathered (Log.Body Log.CodeContext "") : gathered <> [done]
+    -- The risk loop's pick, as 'State.Flow.Block.risk' draws it with no other action.
+    riskPick = Pick.Pick @'Ctx @'[ '("enough", 'Ctx), '("research", 'Ctx)] riskLoop
 
 {- | The hand-back of each researcher of a research loop, in the order they
 were spawned, each under its role. A researcher is the loop's by the spawn
@@ -2360,12 +2374,11 @@ while none of its researchers qualifies ('qualifies'): its @enough@ is
 -}
 unreadyAt :: [Envelope] -> RunState -> Maybe Name
 unreadyAt logged state = case (state.stopped, state.at) of
-    (Nothing, At place) ->
-        find
-            ( \loop ->
-                namedState loop == place.name && not (any qualified (researchersIn logged loop))
-            )
-            researchLoops
+    (Nothing, At place)
+        | namedState riskLoop == place.name
+            && not (any qualified (researchersIn logged riskLoop)) ->
+            Just riskLoop
+        | otherwise -> Nothing
     (Nothing, Out) -> Nothing
     (Nothing, Exit) -> Nothing
     (Just _, _) -> Nothing
@@ -2398,14 +2411,13 @@ spentResearch logged event = do
 researchTaking :: OutcomeName -> Event -> Maybe Name
 researchTaking name event =
     listToMaybe
-        [ loop
+        [ riskLoop
         | Took scope outcome <- [event]
-        , loop <- researchLoops
-        , tookEvent scope outcome == EventName (namedState loop) name
+        , tookEvent scope outcome == EventName (namedState riskLoop) name
         ]
 
 {- | The respawns a review's gather makes before it stops, researcher's and
-skeptic's alike: one count across its context and risk loops.
+skeptic's alike: one count across its risk loop.
 -}
 researchRespawnCap :: Natural
 researchRespawnCap = 3
@@ -2417,16 +2429,15 @@ researchSpentText n =
         <> tshow n
         <> " respawns spent"
 
-{- | A gather's respawns across both research loops: each researcher spawned
-after another of its loop ended with no facts. Researchers spawned at once
+{- | A gather's respawns in its risk loop: each researcher spawned after
+another of the loop ended with no facts. Researchers spawned at once
 are none, so a loop's first wave is never charged.
 -}
 respawns :: [Envelope] -> Natural
 respawns logged =
     genericLength
         [ ()
-        | loop <- researchLoops
-        , let researchers = researchersIn logged loop
+        | let researchers = researchersIn logged riskLoop
         , researcher <- researchers
         , any (missedBefore researcher.spawnedAt) researchers
         ]
@@ -2441,7 +2452,7 @@ ended with no facts, as its first wave is never charged ('respawns').
 -}
 respawnsLeft :: [Envelope] -> Name -> Maybe Natural
 respawnsLeft logged loop
-    | loop `elem` researchLoops && any missed (researchersIn logged loop) =
+    | loop == riskLoop && any missed (researchersIn logged loop) =
         Just (researchRespawnCap - min researchRespawnCap (respawns logged))
     | otherwise = Nothing
 

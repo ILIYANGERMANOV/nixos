@@ -477,7 +477,7 @@ architect_finished() {
 # A review world as harness-dry-run.sh seeds it: PR #7 of o/r, open on the
 # fake gh, its head branch feat one file ahead of main, refs/pull/7/head on
 # it; and a root review run of it, alone in a fresh store, started as the
-# workflow's prompt starts it and past the gather of the PR's diff. Sets url.
+# workflow's prompt starts it, at Balanced. Sets url.
 pr_review_started() {
   rm -rf "$dir/state"
   script_on_path gh "$BATS_TEST_DIRNAME/gh.sh"
@@ -499,7 +499,6 @@ pr_review_started() {
     tool: "shell", call: null, input: {command: $command, description: "start the run"},
     output: {stdout: $stdout, stderr: "", interrupted: false}, context: null}')"
   step fuel.set balanced
-  researched context researcher
 }
 
 # Research loop $1's agent of role $2 spawned, then handing back READY with
@@ -531,7 +530,6 @@ step() {
 
 # The review past its gather, at review_plan, its one requirement added.
 pr_review_gathered() {
-  step context/notes.done
   researched risk skeptic
   step risk/notes.done
   state requirement add --source pr_body "a is a" >/dev/null
