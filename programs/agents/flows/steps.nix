@@ -509,7 +509,7 @@ in
     # Forked: each slice's implementer runs it while the run awaits the group of implementers.
     implement_slice = {
       runner = "implementer";
-      lead = "Build: one implementer per ready slice, each on its own branch and worktree off the PR branch. Record each worktree's absolute path before its spawn: `state slice worktree <id> <path>`. Its prompt names the slice on a `Slice: <id>` line and pastes `state brief implementer --slice <id>`, which then holds its `Worktree:` line. Merge each done slice into the PR branch and push it, then `state slice merged <id> <sha>`. Each implementer's task:";
+      lead = "Build: one implementer per ready slice, each on its own branch and worktree off the PR branch. Record each worktree's absolute path before its spawn: `state slice worktree <id> <path>`. Its prompt names the slice on a `Slice: <id>` line, runs `state brief implementer --slice <id>` and pastes its output, which then holds its `Worktree:` line. Merge each done slice into the PR branch and push it, then `state slice merged <id> <sha>`. Each implementer's task:";
       task = "Build the slice your prompt names, as the plan says.";
       tools = [
         "read"

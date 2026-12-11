@@ -259,7 +259,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                ]
                 drop 3 waiting
                     `shouldSatisfy` any
-                        ("  spawn every reviewer SPAWN names in one message" `Text.isPrefixOf`)
+                        ("  spawn every reviewer SPAWN names, as many per message as the harness allows" `Text.isPrefixOf`)
                 take 1 judging
                     `shouldBe` [triageAdvice]
 

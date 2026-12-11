@@ -2475,7 +2475,7 @@ atLine steps g state action more = case state.at of
                         <> " slices merged"
                     )
                     :| ( "next: the await ends by itself once every live slice is merged or dropped"
-                            : batchLines Slice.kind
+                            : batchLines Slice.kind.noun
                        )
                 , Just
                     ( missedHook
@@ -2500,7 +2500,7 @@ atLine steps g state action more = case state.at of
                     <> " reviewers done"
                 )
                 :| ( "next: the await ends by itself once every reviewer is done"
-                        : batchLines Reviewer.kind
+                        : batchLines Reviewer.kind.noun
                         <> [ "each reviewer's brief holds, after the shared block, the line "
                                 <> Reviewer.briefPrefix
                                 <> " "
@@ -2577,16 +2577,17 @@ atLine steps g state action more = case state.at of
     -- A slice's merge is the status that frees the slices waiting on it.
     merged slice = Work.enabled Slice.kind state.slices slice.id
 
-{- | How an await's ready units are spawned: all at once, in as few messages
-as the harness's cap on concurrent agents allows. The cap is the harness's,
-so no number is named here.
+{- | How an await's ready units, named by the noun, are spawned: all at once,
+in as few messages as the harness's cap on concurrent agents allows. The cap
+is the harness's, so no number is named here. Only a refusal for that cap is
+respawned: a kernel refusal carries its own @fix:@ line.
 -}
-batchLines :: Work.Kind w i a s -> [Text]
-batchLines kind =
+batchLines :: Text -> [Text]
+batchLines noun =
     [ "spawn every "
-        <> kind.noun
-        <> " SPAWN names in one message, in batches that fit your harness; respawn a refused one in the next batch"
-    , "background as each SPAWN line says, on every call in the batch; wait for each: a background child dies when you hand back"
+        <> noun
+        <> " SPAWN names, as many per message as the harness allows; respawn one the harness refused for its cap in the next batch"
+    , "each call takes its own SPAWN line's background; wait for each: a background child dies when you hand back"
     ]
 
 -- | Whether the action waits on CI or a merge: the run awaits it, or hands it up.

@@ -50,7 +50,7 @@ who owns each decision.
 
   | Line | You |
   |---|---|
-  | `SPAWN <role> background: yes\|no` | spawn `subagent_type: <role>`, in the background or not as it says: `background: no` is `run_in_background: false` on every call in the batch. Its prompt is the step's own part below; for `--slice <id>` add a `Slice: <id>` line and paste `state brief implementer --slice <id>` with its `Worktree:` line, as a reviewer gets its brief. The brief at its start and `state brief --self` are extras. Respawn a refused spawn in the next batch, even when the refusal says not to retry |
+  | `SPAWN <role> background: yes\|no` | spawn `subagent_type: <role>`, as many per message as the harness allows. Each call takes its own SPAWN line's background: `background: no` is `run_in_background: false`. Its prompt is the step's own part below. For `--slice <id>`, run `state slice worktree <id> <path>` first. Then add a `Slice: <id>` line, run `state brief implementer --slice <id>` and paste its output: it holds the `Worktree:` line. The worker may also get its brief at its start; never paste it twice. A spawn the harness refuses for its cap on agents running at once (Claude Code: "Concurrent subagent limit reached"): respawn it in the next batch. A spawn the kernel refuses: run its `fix:` line instead |
   | `ASK <Kind> <what>` | the Ask rule above |
   | `ASK <Kind> <qid>: <q>` | asked and the user's: the `ASK user` rule |
   | `RUN <command>` | do the step, then run the command, placeholders filled |
