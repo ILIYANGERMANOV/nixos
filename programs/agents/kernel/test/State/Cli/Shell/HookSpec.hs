@@ -26,18 +26,21 @@ import State.Run.Event (
     AgentRole (..),
     Branch (..),
     Envelope (..),
-    Event (Instructed, SessionStarted, SpanEnded, SpanStarted),
+    Event (Instructed, Observed, SessionStarted, SpanEnded, SpanStarted),
     Harness (..),
     Instruction (..),
     InstructionKind (GoalInstruction),
     Model (..),
     Provider (..),
     Session (..),
+    SpanId (..),
     SpanStart (..),
     Usage (..),
     tookIn,
     verbatimText,
  )
+import State.Run.HandbackRefusal (Refusal (NoArea))
+import State.Run.Observation (Observation (HandbackRefused))
 import State.Run.RunGen (plainTask, resumeTail)
 import State.Run.Trigger (StartSource (Startup), Trigger (..))
 import State.Step.Gather (Outcome (ResearchSpawned))
@@ -204,6 +207,30 @@ spec = describe "state-hook over the doubles" $ do
                 first.out `shouldSatisfy` not . any (Text.isInfixOf "updatedInput")
                 length once `shouldSatisfy` (> length before')
                 (again.out, length twice) `shouldBe` ([], length once)
+
+            it
+                "logs a refused hand-back seen twice once, with its span, and tells the worker why"
+                $ \world -> do
+                    _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
+                    _ <- hook world "spawn" (spawnedSlice "s1")
+                    _ <- hook world "bind" (spawnResult "implementer")
+                    let report = "READY done\nTouches: kernel src, tests\n"
+
+                    first <- hook world "handback" (handedBackBy "implementer" "a1" report)
+                    _ <- hook world "handback" (handedBackBy "implementer" "a1" report)
+                    envelopes <- logged world
+
+                    Text.unlines first.out
+                        `shouldSatisfy` Text.isInfixOf "Touches: names kernel src"
+                    [seen | Observed seen@HandbackRefused {} <- map (.event) envelopes]
+                        `shouldBe` [ HandbackRefused
+                                        (AgentRole "implementer")
+                                        (Just started)
+                                        (NoArea "kernel src")
+                                        report
+                                   | started <-
+                                        take 1 (reverse [SpanId e.seq | e <- envelopes, SpanStarted _ <- [e.event]])
+                                   ]
 
             it
                 "records a simplify-plan's hand-back at the step it runs, the plan simplification"

@@ -1,0 +1,9 @@
+[
+{"role":"implementer","span":191,"error_type":"no_area","name":"kernel src","handback":"READY fixed"},
+{"role":"implementer","error_type":"no_token","handback":"AWAIT a review"},
+{"role":"implementer","error_type":"no_simplified","handback":"AWAIT a review"},
+{"role":"implementer","error_type":"no_simplified","head_sha":"0123456789abcdef0123456789abcdef01234567","handback":"AWAIT a review"},
+{"role":"implementer","error_type":"not_awaitable","awaited":"a review","handback":"AWAIT a review"},
+{"role":"implementer","error_type":"not_awaitable","awaited":"a review","run":"c1","handback":"AWAIT a review"},
+{"role":"implementer","error_type":"why","detail":"the run stopped","handback":"AWAIT a review"}
+]

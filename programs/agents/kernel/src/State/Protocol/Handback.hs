@@ -133,6 +133,7 @@ import State.Run.Fold (
     returnOf,
  )
 import State.Run.Gap (GapArea (..), GapLine, gapLineText, lineGap, parseGapLine)
+import State.Run.HandbackRefusal (Refusal (..))
 import State.Run.Work (Kind (..))
 import State.Run.Work qualified as Work
 import State.Run.Work.Slice qualified as Slice
@@ -192,20 +193,7 @@ data Token
     | Failed OneLine
     deriving stock (Eq, Show)
 
-{- | Why a hand-back records nothing: line 1 opens with no 'TokenWord', a
-@Touches:@ name is no 'Area', a Simplify's hand-back has no @Simplified:@
-line below line 1 (with the worktree's head, if known, for its fix), an
-@AWAIT@ names what no parent waits on (with the run its @Run:@ line names,
-if any), or another reason.
--}
-data Refusal
-    = NoToken
-    | NoArea Text
-    | NoSimplified (Maybe Sha)
-    | NotAwaitable Text (Maybe RunId)
-    | Why Text
-    deriving stock (Eq, Show)
-
+-- | A refusal as the worker reads it.
 refusalText :: Refusal -> Text
 refusalText = \case
     NoToken -> "line 1 is no token: one of " <> Text.intercalate ", " tokenWords

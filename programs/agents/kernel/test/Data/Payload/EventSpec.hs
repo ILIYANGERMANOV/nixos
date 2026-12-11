@@ -218,6 +218,7 @@ import State.Run.Gap (
     severityText,
  )
 import State.Run.Gap qualified as Gap
+import State.Run.HandbackRefusal (Refusal (..), refusalCaseText)
 import State.Run.IJson (repeatedKeys)
 import State.Run.Id (EventRef (..), Key (..))
 import State.Run.Observation (
@@ -1230,6 +1231,7 @@ enumSpellings =
         , map sessionEndReasonText [minBound ..]
         , map spawnRefusalText [minBound ..]
         , map relayRefusalText [minBound ..]
+        , map refusalCaseText [minBound ..]
         , map sourceOriginText [minBound ..]
         , map sourceKindText [minBound ..]
         , map changeCaseText [minBound ..]
@@ -1629,6 +1631,24 @@ eventGoldens =
     , Observed (HandoverContext (Tokens 312480)) :| []
     , Observed (ResumeContext (Tokens 41210)) :| []
     , Observed (ItemLoaded 17 (Tokens 2304)) :| []
+    , Observed
+        ( HandbackRefused
+            implementer
+            (Just (SpanId 191))
+            (NoArea "kernel src")
+            "READY fixed"
+        )
+        :| map
+            ( Observed
+                . (\refusal -> HandbackRefused implementer Nothing refusal "AWAIT a review")
+            )
+            [ NoToken
+            , NoSimplified Nothing
+            , NoSimplified (Just (Sha "0123456789abcdef0123456789abcdef01234567"))
+            , NotAwaitable "a review" Nothing
+            , NotAwaitable "a review" (Just child)
+            , Why "the run stopped"
+            ]
     , SelfResumed (HardStopCrossed (Tokens 300000)) :| []
     , SelfResumed (DrainStarted (Tokens 400123)) :| []
     , SelfResumed (SpawnRefused (Just (AgentRole "engineer")) Draining)

@@ -196,6 +196,7 @@ import State.Run.Gap (
     gapTextText,
     parseGapText,
  )
+import State.Run.HandbackRefusal qualified as HandbackRefusal
 import State.Run.IJson (IJson, ijsonOf, parseIJson)
 import State.Run.Id (
     EventRef (..),
@@ -411,6 +412,22 @@ genObservation =
         , HandoverContext <$> genTokens
         , ResumeContext <$> genTokens
         , ItemLoaded <$> genIJsonNatural <*> genTokens
+        , HandbackRefused
+            <$> genAgentRole
+            <*> Gen.maybe (SpanId <$> genIJsonNatural)
+            <*> genHandbackRefusal
+            <*> genText
+        ]
+
+-- | Any hand-back refusal, of every case.
+genHandbackRefusal :: Gen HandbackRefusal.Refusal
+genHandbackRefusal =
+    Gen.choice
+        [ pure HandbackRefusal.NoToken
+        , HandbackRefusal.NoArea <$> genText
+        , HandbackRefusal.NoSimplified <$> Gen.maybe genSha
+        , HandbackRefusal.NotAwaitable <$> genText <*> Gen.maybe genRunId
+        , HandbackRefusal.Why <$> genText
         ]
 
 -- | Any wake decision, of every case.

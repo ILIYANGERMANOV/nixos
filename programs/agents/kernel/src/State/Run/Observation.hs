@@ -44,7 +44,9 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time (UTCTime)
 import Numeric.Natural (Natural)
-import State.Run.Id (AgentId (..), Key (..))
+import State.Category.Flow (AgentRole (..))
+import State.Run.HandbackRefusal (Refusal, refusalCase, refusalCaseText)
+import State.Run.Id (AgentId (..), Key (..), SpanId (..))
 import State.Run.SelfResume (Tokens (..))
 import State.Show (timeText, tshow)
 
@@ -83,6 +85,12 @@ data Observation
       stored; it joins on the seq.
       -}
       ItemLoaded Natural Tokens
+    | {- | A worker of this role handed back what the run refused, so it
+      recorded nothing: its span when the hand-back was linked to one, why,
+      and the hand-back as sent. The refusal's text is derived
+      ("State.Protocol.Handback.refusalText"), never stored.
+      -}
+      HandbackRefused AgentRole (Maybe SpanId) Refusal Text
     deriving stock (Eq, Show)
 
 -- | An observation's event type, as the log and @state sql@'s @events.type@ spell it.
@@ -96,6 +104,7 @@ observationType = \case
     HandoverContext _ -> "handover_context"
     ResumeContext _ -> "resume_context"
     ItemLoaded _ _ -> "item_loaded"
+    HandbackRefused {} -> "handback_refused"
 
 -- | An observation as @state show@ lists it: one line.
 observationLine :: Observation -> Text
@@ -135,6 +144,12 @@ observationLine = \case
             <> ", ~"
             <> tshow tokens.tokenCount
             <> " tokens"
+    HandbackRefused (AgentRole role) refusedSpan refusal _ ->
+        "hand-back refused ("
+            <> role
+            <> foldMap ((", span " <>) . tshow . (.spanSeq)) refusedSpan
+            <> "): "
+            <> refusalCaseText (refusalCase refusal)
   where
     agentKeyText = \case
         Main -> "main agent"

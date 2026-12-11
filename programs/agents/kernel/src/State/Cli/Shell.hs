@@ -278,6 +278,7 @@ import State.Protocol.Hook (
     encodeReply,
     flowSkill,
     followedAt,
+    handbackRefusedSource,
     hookName,
     hookSources,
     initSession,
@@ -1856,7 +1857,7 @@ runAnswer steps call found want = case want of
                 hand-back still ends its span, rejected, through 'reviewerTold' above. -}
                 handedBackOf child =
                     either
-                        (\failure -> ([], failureText "handback" failure))
+                        (refusedWith child)
                         (fmap said . told)
                         ( handbackPlan
                             steps
@@ -1870,6 +1871,19 @@ runAnswer steps call found want = case want of
                             slice
                             message
                         )
+                {- A refused hand-back records nothing the flow reads: an observation keeps
+                it, so @state sql@ shows what the stop then ends with no hand-back. -}
+                refusedWith child refusal =
+                    let failure = failureText "handback" (handbackFailure run.state role child refusal)
+                        seen =
+                            Observation.HandbackRefused role ((.spanId) <$> ownLink) refusal message
+                     in case commit
+                            stamp
+                            run
+                            [(handbackRefusedSource run.state.run agent role message, Observed seen)] of
+                            Right (written, _) -> (map (.envelope) written, failure)
+                            Left refusal' ->
+                                ([], failure <> failureText "handback" (explainIn run.g run.state refusal'))
              in case ( loggedAlready run.logged sources || pipedFirst
                      , Fold.childRunsAwaited run.g run.state (familyOf steps role)
                      , followedAt steps run.g run.state role
@@ -2174,17 +2188,20 @@ execute steps = \case
                 appendingOn
                     ( endedBy $ \stamp run ->
                         let workerHandback slice =
-                                handbackPlan
-                                    steps
-                                    stamp.head
-                                    run.g
-                                    run.state
-                                    (nextAsk run)
-                                    role
-                                    Nothing
-                                    child
-                                    slice
-                                    message
+                                Bifunctor.first
+                                    (handbackFailure run.state role child)
+                                    ( handbackPlan
+                                        steps
+                                        stamp.head
+                                        run.g
+                                        run.state
+                                        (nextAsk run)
+                                        role
+                                        Nothing
+                                        child
+                                        slice
+                                        message
+                                    )
                          in ending
                                 again
                                 []
@@ -4383,8 +4400,9 @@ namedEvent g state reviewed judged worktreeHead n = \case
     refusedAs :: Either Fold.Refusal a -> Either Failure a
     refusedAs = Bifunctor.first (explainIn g state)
 
-{- | A worker's hand-back as the run records it. One with no kind on its
-question, or a worker's BLOCKED or FAILED, is the run's to triage.
+{- | A worker's hand-back as the run records it, or why it records nothing
+('handbackFailure' tells it). One with no kind on its question, or a
+worker's BLOCKED or FAILED, is the run's to triage.
 -}
 handbackPlan ::
     Steps ->
@@ -4397,7 +4415,7 @@ handbackPlan ::
     Maybe RunId ->
     Maybe SliceId ->
     Text ->
-    Either Failure Plan
+    Either Handback.Refusal Plan
 -- A tasked child's AWAIT of its own handover, which already told this run its agent is gone.
 handbackPlan _ _ _ state _ _ _ child _ message
     | Right parsed <- parseHandback message
@@ -4405,23 +4423,20 @@ handbackPlan _ _ _ state _ _ _ child _ message
     , Just gone <- find (Handback.childGone state) (parsed.run <|> child) =
         Right (heldAlready ("child " <> runIdText gone <> "'s agent gone"))
 handbackPlan steps worktreeHead g state next role agent child slice message = do
-    parsed <- Bifunctor.first refused (parseHandback message)
+    parsed <- parseHandback message
     let run = parsed.run <|> child
     typed <-
-        Bifunctor.first
-            refused
-            ( typeHandback
-                steps
-                g
-                state
-                worktreeHead
-                next
-                role
-                agent
-                slice
-                message
-                parsed {Handback.run = run}
-            )
+        typeHandback
+            steps
+            g
+            state
+            worktreeHead
+            next
+            role
+            agent
+            slice
+            message
+            parsed {Handback.run = run}
     let from = maybe (roleText role) runIdText run
         triage line =
             "triage: "
@@ -4461,10 +4476,13 @@ handbackPlan steps worktreeHead g state next role agent child slice message = do
                     printed
                         (recordedLines new <> foldMap triage typed.untriaged <> Text.concat untyped)
                 )
+
+-- | Why this role's hand-back records nothing, with its fix: the hook and @state handback@ both tell it.
+handbackFailure ::
+    RunState -> AgentRole -> Maybe RunId -> Handback.Refusal -> Failure
+handbackFailure state role child refusal =
+    Failure BadInput "the hand-back" (refusalText refusal) (pure (fixOf refusal))
   where
-    unread :: Text -> Text -> Failure
-    unread fix why = Failure BadInput "the hand-back" why (pure fix)
-    refused refusal = unread (fixOf refusal) (refusalText refusal)
     fixOf = \case
         NoToken -> again "a token added as line 1"
         NoArea _ -> again ("its Touches: line bare names only, comma-separated: " <> areaNames)
@@ -5115,17 +5133,20 @@ handedUp steps up =
             <> "\nfix: hand back as printed; the parent's state next catches it\n"
     planned stamp run = case up.parent.link of
         InFan _ ->
-            handbackPlan
-                steps
-                stamp.head
-                run.g
-                run.state
-                (nextAsk run)
-                up.role
-                Nothing
-                (Just up.child)
-                Nothing
-                up.text
+            Bifunctor.first
+                (handbackFailure run.state up.role (Just up.child))
+                ( handbackPlan
+                    steps
+                    stamp.head
+                    run.g
+                    run.state
+                    (nextAsk run)
+                    up.role
+                    Nothing
+                    (Just up.child)
+                    Nothing
+                    up.text
+                )
         Direct -> directPlan run.state up.child up.text
 
 -- | A direct child's hand-back as its parent records it: its question, if it asks one.
