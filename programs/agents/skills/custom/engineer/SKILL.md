@@ -238,7 +238,7 @@ design issue's Goal, Decisions, Trade-offs & gaps (or an older issue's Out of
 scope) and Acceptance criteria carry over as they stand.
 
 Its `## Slices` section gives each slice an id, its `--after` ids with why,
-and its brief. The brief says what the slice does, its targeted checks (never
+and its brief. The brief says exactly what the slice does, its targeted checks (never
 the full check) and the notes sections it needs. A slice is one concern with
 its tests: about 300 changed lines and 10 files at most, golden fixtures
 aside. A larger concern splits along its seams. A slice waits only on slices
