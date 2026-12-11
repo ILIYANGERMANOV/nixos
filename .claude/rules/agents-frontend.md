@@ -117,7 +117,9 @@ eval error. A profile's `hooks` lists module files; `fold` turns them into each
 event's hooks in order. `agent_hook.py` is the neutral contract and the
 dispatcher a backend's adapter calls once per event: deny wins, contexts join,
 rewritten input reaches the next hook. A hook fails open and tells. A backend
-fills `history`, `context`, a subagent's `usage`, a stop's `final_message`
+fills `history`, `context`, a subagent's `usage` and `response_model` (the
+model that answered, `gen_ai.response.model`; null when only the requested
+one is known), a stop's `final_message`
 (its closing text, no hand-back) and its `waits` (the harness's retry waits
 in its last turn) from what the agent did, so a hook keeps no
 state and reads no vendor file. `call` is the harness's

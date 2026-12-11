@@ -55,6 +55,10 @@ safe:
     agent finished.
   - A span's tokens are its own requests only, never its subagents'.
     A count the harness does not report is left out, never 0.
+  - `span_started` names the `step` the run was at when it spawned.
+    `span_ended` names the `response_model` (`gen_ai.response.model`) when
+    the harness reports the model that answered, beside the
+    `request_model` (`gen_ai.request.model`) the spawn asked for.
 - **Outside facts enter as events.** Before it advises, `state next`
   records what is already decided: the draft PR or its readiness seen on
   GitHub, a skip the Fuel makes, a plan settled by a parent. [`due`][due]
