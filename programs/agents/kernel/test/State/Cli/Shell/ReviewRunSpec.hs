@@ -1008,9 +1008,8 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     =<< hook world "handback" (handedBackBy "blockers-reviewer" "a1" withFinding)
             events <- logged world
 
-            let reviewerSpans = blockersSpans events
-            (length reviewerSpans, findingSpans events)
-                `shouldBe` (1, [(Just (SqlText "1.blockers.1"), Just span') | span' <- reviewerSpans])
+            [a1] <- pure (blockersSpans events)
+            findingSpans events `shouldBe` [(Just (SqlText "1.blockers.1"), Just a1)]
 
         it "names the span that raised a finding, not the slot's newer respawn" $ \world -> do
             grouped world
@@ -1021,9 +1020,8 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     =<< hook world "handback" (handedBackBy "blockers-reviewer" "a1" withFinding)
             events <- logged world
 
-            let reviewerSpans = blockersSpans events
-            (length reviewerSpans, findingSpans events)
-                `shouldBe` (2, [(Just (SqlText "1.blockers.1"), Just a1) | a1 <- take 1 reviewerSpans])
+            [a1, _a2] <- pure (blockersSpans events)
+            findingSpans events `shouldBe` [(Just (SqlText "1.blockers.1"), Just a1)]
 
         it "names no span for a finding of a hand-back the lead piped in" $ \world -> do
             groupedLenient world
