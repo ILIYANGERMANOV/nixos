@@ -1184,7 +1184,7 @@ fanOf steps role =
             <> spawnedIn "gather"
             <> [SpanStarted spawn, Took mempty (pickOf "gather" "enough")]
     opened = runAt openedAt
-    closed = runAt (openedAt <> [SpanEnded (SpanId 4) NoHandback unreported])
+    closed = runAt (openedAt <> [SpanEnded (SpanId 4) (NoHandback Nothing) unreported])
 
 -- | A call of session @s@ at @/w@ by this agent, the lead (started as no role) none, in Claude Code.
 called :: Maybe Agent -> Call

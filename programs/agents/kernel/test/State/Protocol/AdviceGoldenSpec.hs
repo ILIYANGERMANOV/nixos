@@ -369,7 +369,7 @@ sliceScenes =
         events
             <> [ SpanEnded
                     (SpanId (fromIntegral (1 + length toSlice + length events)))
-                    NoHandback
+                    (NoHandback Nothing)
                     unreported
                ]
 

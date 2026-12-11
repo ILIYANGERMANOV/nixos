@@ -526,7 +526,7 @@ spec = describe "State.Run.Work.Reviewer" $ do
                             ( replicate
                                 4
                                 [ Reviewer.sent Low testsSlot
-                                , Reviewer.ended testsSlot NoHandback
+                                , Reviewer.ended testsSlot (NoHandback Nothing)
                                 ]
                             )
                         )
@@ -631,7 +631,7 @@ spec = describe "State.Run.Work.Reviewer" $ do
             -- The agent's stop after the lead piped its hand-back in.
             sameWhereReached
                 (spawn work >>= handback)
-                (spawn work >>= handback >>= Reviewer.ended reviewer NoHandback)
+                (spawn work >>= handback >>= Reviewer.ended reviewer (NoHandback Nothing))
 
     it
         "law: once a slot frees those waiting on it, no later operation holds them again"
@@ -788,8 +788,8 @@ genAttemptOp =
     genSpanEnding =
         Gen.frequency
             [ (1, (`WithHandback` "") . Told <$> Gen.enumBounded)
-            , (2, pure NoHandback)
-            , (1, pure (FinalMessage "done"))
+            , (2, pure (NoHandback Nothing))
+            , (1, pure (NoHandback (Just "done")))
             ]
 
 -- | Whether the op starts a worker on a slot whose worker runs.

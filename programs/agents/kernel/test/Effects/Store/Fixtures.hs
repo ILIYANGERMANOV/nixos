@@ -321,7 +321,7 @@ contextRun =
                    ( Nothing
                    , SpanEnded (SpanId 3) (WithHandback (Told ReadyWord) "READY") unreported
                    )
-               , (Nothing, SpanEnded (SpanId 4) NoHandback unreported)
+               , (Nothing, SpanEnded (SpanId 4) (NoHandback Nothing) unreported)
                ,
                    ( s1
                    , SessionStarted

@@ -57,7 +57,7 @@ projection =
 
 {- | Each span the trace starts, ended by the last line that names it, if
 any: the fold takes one end per span, but for a real hand-back replacing a
-closing message ('State.Run.Fold.endSpan').
+hand-back-less end ('State.Run.Fold.endSpan').
 -}
 rows :: NonEmpty (Envelope, RunState) -> [Insert]
 rows trace =
@@ -153,10 +153,9 @@ spanInsert row =
     (status, token, errorType, handback) = case (.ending) <$> row.end of
         Nothing -> (Nothing, Nothing, Nothing, Nothing)
         Just (WithHandback told text) -> (Just Ok, Just (toldWord told), Nothing, Just text)
-        -- The payload's own error type for a span with no hand-back.
-        Just NoHandback -> (Just Error, Nothing, Just "no_handback", Nothing)
-        -- Still none, but its closing message is what the lead pipes in.
-        Just (FinalMessage text) -> (Just Error, Nothing, Just "no_handback", Just text)
+        {- The payload's own error type for a span with no hand-back. Its
+        closing message, if any, is what the lead pipes in. -}
+        Just (NoHandback message) -> (Just Error, Nothing, Just "no_handback", message)
 
 spans :: Table
 spans =

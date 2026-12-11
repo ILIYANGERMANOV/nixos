@@ -973,10 +973,10 @@ endingData = \case
         "status_code" .= ("ok" :: Text)
             <> toldData told
             <> "handback" .= handback
-    NoHandback -> noHandback
-    FinalMessage message -> noHandback <> "final_message" .= message
-  where
-    noHandback = "status_code" .= ("error" :: Text) <> "error_type" .= ("no_handback" :: Text)
+    NoHandback message ->
+        "status_code" .= ("error" :: Text)
+            <> "error_type" .= ("no_handback" :: Text)
+            <> foldMap ("final_message" .=) message
 
 endingOf :: Object -> Parser SpanEnding
 endingOf obj =
@@ -990,7 +990,7 @@ endingOf obj =
                 *> absent "handback_error"
                 *> absent "handback"
                 *> ( obj .: "error_type" >>= \case
-                        "no_handback" -> maybe NoHandback FinalMessage <$> obj .:? "final_message"
+                        "no_handback" -> NoHandback <$> obj .:? "final_message"
                         other -> unknownCase "error type" other
                    )
         other -> unknownCase "status code" other
