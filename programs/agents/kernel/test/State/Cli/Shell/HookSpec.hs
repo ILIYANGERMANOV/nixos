@@ -383,7 +383,7 @@ spec = describe "state-hook over the doubles" $ do
 
                         events <- logged world
                         [ (response.usage.inputTokens, response.responseModel)
-                          | SpanEnded _ _ response <- map (.event) events
+                          | SpanEnded _ _ response _ <- map (.event) events
                           ]
                             `shouldBe` [(Just 1200, Just (ModelId "claude-opus-4-5"))]
 
@@ -465,7 +465,7 @@ spec = describe "state-hook over the doubles" $ do
                     events <- drop (length finished) <$> logged world
                     -- a2's own end keeps its tokens; a1, no longer running, ends with none.
                     ( stopped.code
-                        , [response.usage.inputTokens | SpanEnded _ _ response <- map (.event) events]
+                        , [response.usage.inputTokens | SpanEnded _ _ response _ <- map (.event) events]
                         )
                         `shouldBe` (0, [Just 1200, Nothing])
 

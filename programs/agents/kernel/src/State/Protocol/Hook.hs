@@ -170,6 +170,7 @@ import State.Run.Codec (
 import State.Run.Event (
     AgentRole (..),
     Branch,
+    Checkout,
     DraftPr (..),
     Envelope (..),
     Event (HandedOver, Restarted, SessionStarted, Took),
@@ -1270,11 +1271,11 @@ spanOfCall run toolCall logged =
 
 {- | A span's start: the spawn, with its role's family, by the harness the
 session runs on, under the span of its spawner, if any, at the step the run
-is at.
+is at, in the checkout the shell read before the lock.
 -}
 spanStartOf ::
-    Steps -> Harness -> Maybe SpanId -> StateName -> Spawn -> SpanStart
-spanStartOf steps harness parent step spawn =
+    Steps -> Harness -> Maybe SpanId -> StateName -> Checkout -> Spawn -> SpanStart
+spanStartOf steps harness parent step checkout spawn =
     SpanStart
         { role = spawn.role
         , family = familyOf steps spawn.role
@@ -1283,6 +1284,7 @@ spanStartOf steps harness parent step spawn =
         , parent
         , model = spawn.model
         , step = Just step
+        , checkout
         }
 
 {- | A hand-back the log holds already: its first record's id is logged. The

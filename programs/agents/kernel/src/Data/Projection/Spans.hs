@@ -28,12 +28,15 @@ import Data.Projection (
 import Data.Projection.Column (runIdValue, timeValue)
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Data.Time (UTCTime)
 import Numeric.Natural (Natural)
+import State.Artifact (absPathText)
 import State.Category.Flow (roleText)
 import State.Category.Step (stateNameText)
 import State.Run.Codec (tokenWordName)
 import State.Run.Event (
+    Checkout (..),
     Envelope (..),
     Event (..),
     Harness (..),
@@ -42,6 +45,7 @@ import State.Run.Event (
     Provider (..),
     Response (..),
     RunId,
+    Sha,
     SpanEnding (..),
     SpanStart (..),
     Usage (..),
@@ -49,12 +53,13 @@ import State.Run.Event (
  )
 import State.Run.Fold (RunState)
 import State.Run.Id (SpanId (..))
+import State.Step.Artifact (shaText)
 
 projection :: Projection
 projection =
     Projection
         { name = "spans"
-        , version = 4
+        , version = 5
         , tables = spans :| []
         }
 
@@ -81,9 +86,9 @@ rows trace =
     started = Set.fromList [e.seq | e <- lines', SpanStarted _ <- [e.event]]
     ends =
         Map.fromList
-            [ (ended, SpanEnd e.ts ending response)
+            [ (ended, SpanEnd e.ts ending response head')
             | e <- lines'
-            , SpanEnded ended ending response <- [e.event]
+            , SpanEnded ended ending response head' <- [e.event]
             ]
 
 -- | A span, by the seq of its @span_started@ line, and its end once seen.
@@ -96,8 +101,15 @@ data SpanRow = SpanRow
     }
     deriving stock (Eq, Show)
 
--- | How and when a span ended, and what its agent's own requests got back.
-data SpanEnd = SpanEnd {endedAt :: UTCTime, ending :: SpanEnding, response :: Response}
+{- | How and when a span ended, what its agent's own requests got back, and
+the commit its checkout was at.
+-}
+data SpanEnd = SpanEnd
+    { endedAt :: UTCTime
+    , ending :: SpanEnding
+    , response :: Response
+    , headRevision :: Maybe Sha
+    }
     deriving stock (Eq, Show)
 
 -- | OpenTelemetry's span status, as its row spells it.
@@ -153,12 +165,18 @@ spanInsert row =
                , ("cache_read_input_tokens", count (.cacheReadTokens))
                , ("cache_write_input_tokens", count (.cacheWriteTokens))
                , ("context_peak_tokens", count (.contextPeakTokens))
+               , ("worktree", nullable (SqlText . Text.pack . absPathText . fst) checkout)
+               , ("base_revision", nullable (SqlText . shaText . snd) checkout)
+               , ("head_revision", nullable (SqlText . shaText) ((.headRevision) =<< row.end))
                , ("brief", SqlText row.start.brief)
                , ("handback", nullable SqlText handback)
                ]
         )
   where
     Harness harness = row.start.harness
+    checkout = case row.start.checkout of
+        NoRepo -> Nothing
+        InRepo worktree base -> Just (worktree, base)
     count field = nullable integer (field . (.usage) . (.response) =<< row.end)
     (status, token, errorType, handback) = case (.ending) <$> row.end of
         Nothing -> (Nothing, Nothing, Nothing, Nothing)
@@ -233,6 +251,14 @@ spans =
         , "  -- The most context one of the agent's requests sent, cached tokens included: how full its context got."
         , "  -- Not a GenAI attribute: GenAI counts each request's input_tokens and names no peak."
         , "  context_peak_tokens      INTEGER,"
+        , "  -- The top of the git worktree the agent worked in, as it was spawned. NULL: in no repository,"
+        , "  -- or logged before spans recorded it."
+        , "  worktree                 TEXT,"
+        , "  -- vcs.ref.base.revision: the commit that worktree was at as the agent was spawned. Set only with worktree."
+        , "  base_revision            TEXT,"
+        , "  -- vcs.ref.head.revision: the commit it was at as the agent ended; equal to base_revision, it committed"
+        , "  -- nothing. NULL: running, in no repository, or its end was not the kernel's to read (died with no hand-back)."
+        , "  head_revision            TEXT,"
         , "  -- The brief the agent was given, in full."
         , "  brief                    TEXT    NOT NULL,"
         , "  -- The agent's hand-back text, in full. NULL while running, and when it ended with none."
@@ -245,5 +271,7 @@ spans =
         , "  CONSTRAINT spans_status_code_iff_ended CHECK ((status_code IS NOT NULL) = (ended_at IS NOT NULL)),"
         , "  CONSTRAINT spans_error_type_iff_error CHECK ((error_type IS NOT NULL) = (status_code IS 'error')),"
         , "  CONSTRAINT spans_handback_token_only_when_ended CHECK (handback_token IS NULL OR ended_at IS NOT NULL),"
-        , "  CONSTRAINT spans_handback_only_when_ended CHECK (handback IS NULL OR ended_at IS NOT NULL)"
+        , "  CONSTRAINT spans_handback_only_when_ended CHECK (handback IS NULL OR ended_at IS NOT NULL),"
+        , "  CONSTRAINT spans_worktree_iff_base CHECK ((worktree IS NULL) = (base_revision IS NULL)),"
+        , "  CONSTRAINT spans_head_only_in_repo CHECK (head_revision IS NULL OR (base_revision IS NOT NULL AND ended_at IS NOT NULL))"
         ]

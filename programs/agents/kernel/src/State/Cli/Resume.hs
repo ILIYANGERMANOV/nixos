@@ -987,7 +987,7 @@ openWorkers input =
         | (spanId, started) <- spansOf (kept input)
         , spanId `notElem` ended
         ]
-    ended = [spanId | line <- kept input, SpanEnded spanId _ _ <- [line.event]]
+    ended = [spanId | line <- kept input, SpanEnded spanId _ _ _ <- [line.event]]
     firstLine =
         fromMaybe "" . find (not . Text.null . Text.strip) . Text.lines
 

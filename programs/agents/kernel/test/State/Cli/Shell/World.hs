@@ -229,6 +229,7 @@ import State.Run.Codec (eventType)
 import State.Run.Event (
     AgentRole (..),
     Branch (..),
+    Checkout (..),
     DraftPr (..),
     Envelope (..),
     Event (..),
@@ -1062,6 +1063,7 @@ appendSpan role =
                 Nothing
                 Nothing
                 Nothing
+                NoRepo
             )
         )
 

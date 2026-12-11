@@ -81,7 +81,7 @@ import State.Category.Flow (roleText, unqualify)
 import State.Category.Fuel (parseByName)
 import State.Category.Step (eventText)
 import State.FlowName (ledOf)
-import State.LineCounts (Lines (..))
+import State.LineCounts (LineCounts (..), Lines (..))
 import State.Requirement qualified as Requirement
 import State.Review.Finding qualified as Review
 import State.Review.Handback (Concern (..), concernItems)
@@ -156,6 +156,7 @@ import State.Run.Event (
     Asker (..),
     Asking (..),
     Branch (..),
+    Checkout (..),
     Child (..),
     ChildTask (..),
     DepsEdit (..),
@@ -521,7 +522,12 @@ eventData = \case
             <> foldMap (("parent_span" .=) . (.spanSeq)) start.parent
             <> modelData start.model
             <> foldMap (\(StateName step) -> "step" .= step) start.step
-    SpanEnded ended ending response -> "span" .= ended.spanSeq <> endingData ending <> responseData response
+            <> checkoutData start.checkout
+    SpanEnded ended ending response head' ->
+        "span" .= ended.spanSeq
+            <> endingData ending
+            <> responseData response
+            <> foldMap (("head_revision" .=) . Field.encode Field.sha) head'
     EpicMoved epic move ->
         "epic" .= Artifact.epicNameText epic <> case move of
             Opens repo branch -> "repo" .= repoText repo <> "branch" .= Artifact.branchText branch
@@ -556,7 +562,9 @@ eventData = \case
             WorkerStopped -> mempty
             WorkerEnded version ending ->
                 "version" .= version <> "ending" .= sliceEndingText ending
-            SliceMerged sha -> "head_sha" .= Field.encode Field.sha sha
+            SliceMerged sha counted ->
+                "head_sha" .= Field.encode Field.sha sha <> foldMap lineCountsData counted
+            WorktreeCut worktree -> "worktree" .= absPathText worktree
     RequirementAdded rid requirement ->
         requirementIdData rid
             <> "source" .= Requirement.sourceText requirement.source
@@ -722,9 +730,16 @@ eventOf kind obj = case kind of
                     <*> (obj .:? "parent_span" >>= traverse spanIdOf)
                     <*> modelOf obj
                     <*> (fmap StateName <$> obj .:? "step")
+                    <*> checkoutOf obj
                 )
     "span_ended" ->
-        SpanEnded <$> (obj .: "span" >>= spanIdOf) <*> endingOf obj <*> responseOf obj
+        SpanEnded
+            <$> (obj .: "span" >>= spanIdOf)
+            <*> endingOf obj
+            <*> responseOf obj
+            <*> ( obj .:? "head_revision"
+                    >>= traverse (named "head revision" (Field.decode Field.sha))
+                )
     "epic_opened" ->
         EpicMoved
             <$> epicOf obj
@@ -790,7 +805,12 @@ eventOf kind obj = case kind of
             <$> sliceIdAt obj
             <*> ( SliceMerged
                     <$> (obj .: "head_sha" >>= named "head sha" (Field.decode Field.sha))
+                    <*> lineCountsIn obj
                 )
+    "slice_worktree" ->
+        SliceMoved
+            <$> sliceIdAt obj
+            <*> (WorktreeCut <$> (obj .: "worktree" >>= pathOf))
     "requirement_added" ->
         RequirementAdded
             <$> requirementIdAt obj
@@ -1520,6 +1540,40 @@ linesOf obj =
         (Nothing, Nothing) -> pure Nothing
         (Just _, Nothing) -> fail "lines added with no lines removed"
         (Nothing, Just _) -> fail "lines removed with no lines added"
+
+-- | A diff's @files@ and its lines ('linesData').
+lineCountsData :: LineCounts -> Series
+lineCountsData counted = "files" .= counted.files <> linesData counted.lines
+
+-- | @files@ and both line counts, or none of them where no count is known.
+lineCountsIn :: Object -> Parser (Maybe LineCounts)
+lineCountsIn obj =
+    (,) <$> obj .:? "files" <*> linesOf obj >>= \case
+        (Just files, Just counted) -> Just . (`LineCounts` counted) <$> ijsonNatural files
+        (Nothing, Nothing) -> pure Nothing
+        (Just _, Nothing) -> fail "files with no lines added and removed"
+        (Nothing, Just _) -> fail "lines added and removed with no files"
+
+{- | Where a span's subagent works: @worktree@ and @base_revision@ both, or
+neither for one in no repository.
+-}
+checkoutData :: Checkout -> Series
+checkoutData = \case
+    NoRepo -> mempty
+    InRepo worktree base ->
+        "worktree" .= absPathText worktree
+            <> "base_revision" .= Field.encode Field.sha base
+
+checkoutOf :: Object -> Parser Checkout
+checkoutOf obj =
+    (,) <$> obj .:? "worktree" <*> obj .:? "base_revision" >>= \case
+        (Just worktree, Just base) ->
+            InRepo
+                <$> pathOf worktree
+                <*> named "base revision" (Field.decode Field.sha) base
+        (Nothing, Nothing) -> pure NoRepo
+        (Just _, Nothing) -> fail "worktree with no base_revision"
+        (Nothing, Just _) -> fail "base_revision with no worktree"
 
 -- | A child's task, copied from its @spawned@: @task@ and @breakdown@ both, or neither for an untasked child.
 childTaskRefOf :: Object -> Parser (Maybe TaskRef)

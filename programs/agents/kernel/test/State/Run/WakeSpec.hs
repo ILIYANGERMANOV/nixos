@@ -13,6 +13,7 @@ import State.Role (AgentRole (..))
 import State.Run.Event (
     Asker (..),
     Asking (..),
+    Checkout (..),
     Envelope (..),
     Event (..),
     Harness (..),
@@ -221,7 +222,12 @@ spec = describe "State.Run.Wake" $ do
         WakeChecked (Woke _) _ -> True
         _ -> False
     armed = Observed (WakeArmed (Quiet 1800))
-    ended n = SpanEnded (SpanId n) (WithHandback (Told ReadyWord) "READY done") unreported
+    ended n =
+        SpanEnded
+            (SpanId n)
+            (WithHandback (Told ReadyWord) "READY done")
+            unreported
+            Nothing
     spanEnded = \case
         SpanEnded {} -> True
         _ -> False
@@ -246,6 +252,7 @@ spawnedLog parents events =
                 parent
                 Nothing
                 Nothing
+                NoRepo
             )
 
 now :: UTCTime

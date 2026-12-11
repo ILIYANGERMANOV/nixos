@@ -123,6 +123,7 @@ import State.Run.Event (
     Base (..),
     Branch (..),
     Check (..),
+    Checkout (..),
     Child (..),
     Commit (..),
     DepsEdit (..),
@@ -430,7 +431,7 @@ spec = describe "Data.Payload.Event" $ do
     describe "span_ended" $ do
         let ended =
                 eventRow
-                    (line 2 (SpanEnded (SpanId 1) (NoHandback Nothing) unreported))
+                    (line 2 (SpanEnded (SpanId 1) (NoHandback Nothing) unreported Nothing))
             reads' payload =
                 either
                     (const False)
@@ -472,7 +473,12 @@ spec = describe "Data.Payload.Event" $ do
             endedAs
                 "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"failed\",\"handback\":\"FAILED x\"}"
                 `shouldBe` Right
-                    (SpanEnded (SpanId 1) (WithHandback (Told FailedWord) "FAILED x") unreported)
+                    ( SpanEnded
+                        (SpanId 1)
+                        (WithHandback (Told FailedWord) "FAILED x")
+                        unreported
+                        Nothing
+                    )
         it
             "reads handback_error beside failed as the kernel's rejection, with its reason"
             $ endedAs
@@ -482,6 +488,7 @@ spec = describe "Data.Payload.Event" $ do
                         (SpanId 1)
                         (WithHandback (Rejected (titled "no Coverage")) "READY")
                         unreported
+                        Nothing
                     )
         it "refuses handback_error beside any token but failed, or beside no hand-back" $
             map
@@ -501,7 +508,8 @@ spec = describe "Data.Payload.Event" $ do
                 , "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"ready\",\"handback_dropped\":[],\"handback\":\"READY\"}"
                 ]
                 `shouldSatisfy` \case
-                    [ Right (SpanEnded _ (WithHandback (Trimmed ReadyWord ("F2 :3" :| [])) "READY") _)
+                    [ Right
+                            (SpanEnded _ (WithHandback (Trimmed ReadyWord ("F2 :3" :| [])) "READY") _ _)
                         , Left _
                         , Left _
                         ] -> True
@@ -524,6 +532,7 @@ spec = describe "Data.Payload.Event" $ do
                                             "BLOCKED"
                                         )
                                     _
+                                    _
                                 )
                         , Left _
                         , Left _
@@ -541,8 +550,8 @@ spec = describe "Data.Payload.Event" $ do
                 ]
                 `shouldSatisfy` \case
                     [ Right
-                            (SpanEnded _ _ Response {responseModel = Just (ModelId "claude-opus-4-5")})
-                        , Right (SpanEnded _ _ Response {responseModel = Nothing})
+                            (SpanEnded _ _ Response {responseModel = Just (ModelId "claude-opus-4-5")} _)
+                        , Right (SpanEnded _ _ Response {responseModel = Nothing} _)
                         , Left _
                         ] -> True
                     _ -> False
@@ -562,7 +571,7 @@ spec = describe "Data.Payload.Event" $ do
                         ]
                     ]
             case payloadValue
-                (eventRow (line 2 (SpanEnded (SpanId 1) (NoHandback Nothing) response))).payload of
+                (eventRow (line 2 (SpanEnded (SpanId 1) (NoHandback Nothing) response Nothing))).payload of
                 Object obj ->
                     Set.fromList (map Key.toText (KeyMap.keys obj))
                         === Set.fromList (["span", "status_code", "error_type"] <> counts)
@@ -581,6 +590,7 @@ spec = describe "Data.Payload.Event" $ do
                         Nothing
                         Nothing
                         step
+                        NoRepo
                     )
             startedAs payload =
                 (.event)
@@ -1646,6 +1656,10 @@ eventGoldens =
             (Just (SpanId 3))
             (Just (Model "opus" (Just (Provider "anthropic"))))
             (Just (StateName "build/implement"))
+            ( InRepo
+                (absolutePath "/work/p3-parser")
+                (Sha "89abcdef0123456789abcdef0123456789abcdef")
+            )
         )
         :| [ SpanStarted
                 ( SpanStart
@@ -1656,6 +1670,7 @@ eventGoldens =
                     Nothing
                     Nothing
                     Nothing
+                    NoRepo
                 )
            , SpanStarted
                 ( SpanStart
@@ -1666,6 +1681,7 @@ eventGoldens =
                     Nothing
                     (Just (Model "deepseek-v4" Nothing))
                     Nothing
+                    NoRepo
                 )
            ]
     , SpanEnded
@@ -1675,14 +1691,17 @@ eventGoldens =
             (Usage (Just 1200) (Just 300) (Just 800) (Just 100) (Just 900))
             (Just (ModelId "claude-opus-4-5"))
         )
+        (Just (Sha "0123456789abcdef0123456789abcdef01234567"))
         :| [ SpanEnded
                 (SpanId 5)
                 (WithHandback (Told BlockedWord) "BLOCKED no access")
                 (Response (Usage (Just 10) Nothing Nothing Nothing Nothing) Nothing)
+                Nothing
            , SpanEnded
                 (SpanId 8)
                 (WithHandback (Rejected (titled "no ## Coverage section")) "READY\nOk.")
                 unreported
+                Nothing
            , SpanEnded
                 (SpanId 9)
                 ( WithHandback
@@ -1690,6 +1709,7 @@ eventGoldens =
                     "READY\n## Coverage\nsrc/Main.hs\n## Findings\nF2 :3 Major no path\n   Why.\n   Fix: Fix."
                 )
                 unreported
+                Nothing
            , SpanEnded
                 (SpanId 10)
                 ( WithHandback
@@ -1700,11 +1720,13 @@ eventGoldens =
                     "BLOCKED no access\nNo shell."
                 )
                 unreported
-           , SpanEnded (SpanId 6) (NoHandback Nothing) unreported
+                Nothing
+           , SpanEnded (SpanId 6) (NoHandback Nothing) unreported Nothing
            , SpanEnded
                 (SpanId 7)
                 (NoHandback (Just "Built it.\nAll green."))
                 (Response (Usage (Just 50) Nothing Nothing Nothing Nothing) Nothing)
+                Nothing
            ]
     , EpicMoved payments (Opens (Repo "o" "r") (Branch "epic/payments")) :| []
     , EpicMoved payments (Readies pr) :| []

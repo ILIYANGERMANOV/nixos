@@ -53,6 +53,7 @@ import State.Run.Ask (Above (..), QId (..), Question (..))
 import State.Run.Event (
     Asker (..),
     Asking (..),
+    Checkout (..),
     Envelope (..),
     Event (
         Answered,
@@ -99,6 +100,7 @@ import State.Run.EventGen (
     absolutePath,
     fuelSet,
     genArtifact,
+    genCheckout,
     genGap,
     genGapMove,
     genIJson,
@@ -110,6 +112,7 @@ import State.Run.EventGen (
     genReply,
     genResponse,
     genRunLabels,
+    genSha,
     genSpanEnding,
     genText,
     genVerbatim,
@@ -216,6 +219,7 @@ asking events = do
                             <*> Gen.maybe (SpanId <$> Gen.element (dangling : spans'))
                             <*> Gen.maybe genModel
                             <*> Gen.maybe (StateName <$> genText)
+                            <*> genCheckout
                         )
               , Gapped <$> genGap
               , StopgapSet
@@ -223,7 +227,7 @@ asking events = do
                     <*> genIJson
                     <*> genNonBlank
               ]
-                <> [ SpanEnded (SpanId open) <$> genSpanEnding <*> genResponse
+                <> [ SpanEnded (SpanId open) <$> genSpanEnding <*> genResponse <*> Gen.maybe genSha
                    | open <- take 1 [w.spawnedAt | w <- state.workers]
                    ]
                 <> [ GapMoved gap <$> genGapMove
@@ -320,9 +324,9 @@ contextRun =
                    )
                ,
                    ( Nothing
-                   , SpanEnded (SpanId 3) (WithHandback (Told ReadyWord) "READY") unreported
+                   , SpanEnded (SpanId 3) (WithHandback (Told ReadyWord) "READY") unreported Nothing
                    )
-               , (Nothing, SpanEnded (SpanId 4) (NoHandback Nothing) unreported)
+               , (Nothing, SpanEnded (SpanId 4) (NoHandback Nothing) unreported Nothing)
                ,
                    ( s1
                    , SessionStarted
@@ -385,6 +389,7 @@ contextRun =
             parent
             (Just (Model "deepseek-v4" provider))
             (Just (StateName "research"))
+            NoRepo
 
 -- | The file the fixtures' plan artifact registers.
 fileRef :: FileRef

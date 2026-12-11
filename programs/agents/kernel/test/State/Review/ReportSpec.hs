@@ -74,6 +74,7 @@ import State.Review.Report (
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
 import State.Run.Event (
     AgentRole (..),
+    Checkout (..),
     Event (..),
     Harness (..),
     Model (..),
@@ -477,12 +478,14 @@ spec = describe "State.Review.Report" $ do
                 Nothing
                 ((`Model` Nothing) <$> model)
                 Nothing
+                NoRepo
             )
     ended span' usage =
         SpanEnded
             (SpanId span')
             (WithHandback (Told ReadyWord) "READY")
             (Response usage Nothing)
+            Nothing
     counts input output = noTokens {inputTokens = Just input, outputTokens = Just output}
     -- The summary the report states it posts when GitHub refuses the review.
     fallbackOf view = do

@@ -221,7 +221,7 @@ runFacts events =
     usages =
         Map.fromList
             [ (ended, response.usage)
-            | SpanEnded ended _ response <- map (.event) (toList events)
+            | SpanEnded ended _ response _ <- map (.event) (toList events)
             ]
     stamps = fmap (.ts) events
     -- Free text a spawn named: its line breaks as spaces, and a blank one names none.

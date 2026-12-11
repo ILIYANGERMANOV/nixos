@@ -50,7 +50,7 @@ import State.Review.Finding (
 import State.Review.Finding qualified as Review
 import State.Review.Log (
     Logged (..),
-    RaisedIn (..),
+    Place (..),
     ReviewLog (..),
     ShardRef,
     Triage (..),
@@ -60,13 +60,14 @@ import State.Review.Reviewer (ReviewerId, aspectText, reviewerIdText)
 import State.Review.Slot (Slot (..))
 import State.Run.Event (Envelope, RunId)
 import State.Run.Fold (RunState (..))
+import State.Run.Id (SpanId (..))
 import State.Step.Artifact (nonBlankText)
 
 projection :: Projection
 projection =
     Projection
         { name = "review"
-        , version = 1
+        , version = 2
         , tables = filesReviewed :| [findings]
         }
 
@@ -103,6 +104,7 @@ findingInsert run logged =
                , ("reviewer", SqlText (reviewerIdText (lane finding)))
                , ("shard", nullable (SqlText . shardRefText) shard)
                , ("posted", nullable (integer . roundNumber) posted)
+               , ("span_id", nullable (integer . (.spanSeq)) span')
                , ("path", SqlText (pathText path))
                , ("line", nullable (integer . lineNumber) line)
                , ("severity", SqlText (severityName finding.severity))
@@ -118,9 +120,9 @@ findingInsert run logged =
         )
   where
     finding = logged.finding
-    (shard, posted) = case logged.raisedIn of
-        ThisRound ref -> (Just ref, Nothing)
-        PostedIn round' -> (Nothing, Just round')
+    (shard, posted, span') = case logged.place of
+        RaisedHere ref raiser -> (Just ref, Nothing, raiser)
+        PostedEarlier round' -> (Nothing, Just round', Nothing)
     (path, line) = case finding.location of
         InFile p -> (p, Nothing)
         -- The start line alone: a derived store, and nothing reads a range's end from it.
@@ -167,6 +169,9 @@ findings =
         , "  -- The latest earlier round that posted it on the PR, from 1. Set only when no shard is."
         , "  posted          INTEGER"
         , "                  CONSTRAINT findings_posted_positive CHECK (posted > 0),"
+        , "  -- The span of the reviewer's worker that raised it this round, as spans.id names it."
+        , "  -- Optional: none for one the lead raised from a concern, or an earlier round posted."
+        , "  span_id         INTEGER,"
         , "  -- The file it sits in."
         , "  path            TEXT    NOT NULL,"
         , "  -- The line on the diff's new side, from 1. Optional: none for a finding on the whole file."
@@ -201,6 +206,7 @@ findings =
         , "  title           TEXT    NOT NULL,"
         , "  PRIMARY KEY (run_id, finding_id),"
         , "  CONSTRAINT findings_shard_xor_posted CHECK ((shard IS NULL) = (posted IS NOT NULL)),"
+        , "  CONSTRAINT findings_span_only_shard CHECK (span_id IS NULL OR shard IS NOT NULL),"
         , "  CONSTRAINT findings_triage_severity_iff_kept CHECK ((triage_severity IS NOT NULL) = (decision IS "
             <> enumLiteral (decisionCaseText KeptCase)
             <> ")),"

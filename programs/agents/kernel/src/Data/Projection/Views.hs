@@ -12,7 +12,7 @@ import Data.Text qualified as Text
 
 -- | Every view, each after the views and tables it reads.
 views :: [Text]
-views = [sessions, signals, steps, spans, coverage, findings, reviews]
+views = [sessions, signals, steps, spans, coverage, findings, reviews, sliceMerges]
 
 statement :: [Text] -> Text
 statement = Text.intercalate "\n"
@@ -42,6 +42,8 @@ findings =
         , "  reviewer,                             -- the reviewer that raised it"
         , "  shard,                                -- the shard it was raised in this round: a shard id, or 'whole diff'"
         , "  posted,                               -- the latest earlier round that posted it. NULL: raised this round"
+        , "  span_id,                              -- the span of the reviewer's worker that raised it, as v_spans.id."
+        , "                                        -- NULL: the lead raised it from a concern, or an earlier round posted it"
         , "  path,                                 -- the file it sits in"
         , "  line,                                 -- the line on the diff's new side. NULL: the whole file"
         , "  severity,                             -- how bad the reviewer said it is"
@@ -147,6 +149,9 @@ spans =
         , "-- Each subagent span with the conversation it belongs to. The columns of spans, then:"
         , "SELECT"
         , "  spans.*,"
+        , "  spans.head_revision = spans.base_revision AS no_op,"
+        , "                                        -- 1: the agent ended at the commit it started at, so committed nothing."
+        , "                                        -- NULL: no head_revision"
         , "  events.session_id AS conversation_id  -- gen_ai.conversation.id: the run's root harness session."
         , "                                        -- NULL: the line that started it named no session"
         , "FROM spans"
@@ -177,4 +182,28 @@ steps =
         , "  ), 0) END AS agent_seconds            -- span time inside the visit, summed over parallel agents:"
         , "                                        -- it can pass duration_seconds. NULL while open"
         , "FROM step_visits"
+        ]
+
+{- | A slice's size is the slice_merged line's, read from its workers'
+commits as the lead recorded the merge ('State.Run.Event.SliceMerged').
+-}
+sliceMerges :: Text
+sliceMerges =
+    statement
+        [ "CREATE VIEW v_slice_merges AS"
+        , "-- One row per slice merged into the PR branch, and what its workers changed."
+        , "SELECT"
+        , "  run_id,                               -- the run"
+        , "  seq,                                  -- the slice_merged event's seq"
+        , "  time,                                 -- when the lead recorded the merge"
+        , "  data ->> '$.slice' AS slice,          -- the slice's id"
+        , "  data ->> '$.head_sha' AS head_sha,    -- the PR branch's commit after the merge"
+        , "  data ->> '$.files' AS files,          -- files changed from the slice's first worker's base_revision to its"
+        , "                                        -- last one's head_revision. NULL: no worker's commits were recorded"
+        , "  data ->> '$.lines_added' AS lines_added,"
+        , "                                        -- lines added in that range, lockfiles and binaries not counted"
+        , "  data ->> '$.lines_removed' AS lines_removed"
+        , "                                        -- lines removed, counted alike"
+        , "FROM events"
+        , "WHERE type = 'slice_merged'"
         ]

@@ -209,7 +209,7 @@ import State.Review.Seed (
     lockedReviewers,
     takesNoGroup,
  )
-import State.Review.Slot (Placed (..), Slot)
+import State.Review.Slot (Placed (..), Slot (..))
 import State.Role qualified as Role
 import State.Run.Ask (
     Above,
@@ -303,7 +303,7 @@ import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
 import State.Show (tshow)
-import State.Step.Artifact (NonBlank)
+import State.Step.Artifact (NonBlank, Sha)
 import State.Step.Build (BuildStep, Outcome (..))
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..), stepNamed)
 import State.Step.Fan (
@@ -1202,7 +1202,7 @@ applyArm g state n = \case
                                 state {reviewers = Reviewer.spanned (fuelOf state) reviewer state.reviewers}
                         OnNoNode -> Right state
                 )
-    SpanEnded ended ending _ -> going $ case break (isSpan ended) state.workers of
+    SpanEnded ended ending _ _ -> going $ case break (isSpan ended) state.workers of
         (before, worker : after) ->
             ( \moved ->
                 moved
@@ -1313,7 +1313,8 @@ applyArm g state n = \case
         going (inReview (Log.shardDropped (Reviewer.liveSlots state.reviewers) shard))
     FileDeferred path reason -> going (inReview (Log.deferred path reason))
     FileReviewed reviewer shard path -> going (inReview (Log.reviewed reviewer shard path))
-    FindingRaised raise finding -> going (inReview (Log.raisedBy raise finding))
+    FindingRaised raise finding ->
+        going (inReview (Log.raisedBy (raiserSpan raise finding.id) raise finding))
     FindingTriaged fid decision -> going (inReview (Log.triaged fid decision))
     ConcernDropped cid reason -> going (inReview (Log.concernDropped cid reason))
     RequirementJudged slot rid judgement reason ->
@@ -1321,6 +1322,12 @@ applyArm g state n = \case
     -- A replay drops every void, so only an 'append' that is no 'appendTo' meets one.
     Voided target _ -> Left (NotVoidable target)
   where
+    {- A reviewer's raise this round is its slot's worker's, still open as
+    its hand-back's findings come before its span's end. -}
+    raiserSpan raise fid = case raise of
+        Log.At (Log.ThisRound shard) -> reviewerSpan state (Slot fid.reviewer shard)
+        Log.At (Log.PostedIn _) -> Nothing
+        Log.FromConcern _ -> Nothing
     working after = after {agentEnded = Nothing}
     inRequirements change =
         (\requirements -> state {requirements})
@@ -1453,7 +1460,7 @@ returnOf ::
 returnOf state role agent slice ending = case agent of
     Just _ -> Nothing
     Nothing ->
-        (\worker -> SpanEnded (SpanId worker.spawnedAt) ending unreported)
+        (\worker -> SpanEnded (SpanId worker.spawnedAt) ending unreported Nothing)
             <$> case slice of
                 Just _ -> find (\worker -> ofRole worker && workerSlice worker == slice) state.workers
                 Nothing -> find ofRole state.workers
@@ -1471,16 +1478,32 @@ spanReviewer :: RunState -> SpanId -> Maybe Slot
 spanReviewer state span' =
     workerReviewer =<< find (isSpan span') (state.workers <> state.endedNoHandback)
 
+{- | The span of the slot's latest worker while its end may still change:
+open, or ended with no hand-back.
+-}
+reviewerSpan :: RunState -> Slot -> Maybe SpanId
+reviewerSpan state slot = case spawns of
+    [] -> Nothing
+    _ : _ -> Just (SpanId (maximum spawns))
+  where
+    spawns =
+        [ worker.spawnedAt
+        | worker <- state.workers <> state.endedNoHandback
+        , workerReviewer worker == Just slot
+        ]
+
 {- | The event ending this span so, when it is open, or a real hand-back
 replacing the hand-back-less end it had (a harness may re-prompt an agent
 that stopped with no hand-back, so its report often follows): none for any other
 span that ended already, never started or was lost to a restart. Every
 writer of a span's end asks here, the rule the fold refuses by
-('SpanNotOpen').
+('SpanNotOpen'). The head is its checkout's as the shell read it before
+the lock.
 -}
-endSpan :: RunState -> SpanId -> SpanEnding -> Response -> Maybe Event
-endSpan state ended ending response =
-    SpanEnded ended ending response <$ find (isSpan ended) (endable ending)
+endSpan ::
+    RunState -> SpanId -> SpanEnding -> Response -> Maybe Sha -> Maybe Event
+endSpan state ended ending response head' =
+    SpanEnded ended ending response head' <$ find (isSpan ended) (endable ending)
   where
     endable = \case
         WithHandback _ _ -> state.workers <> state.endedNoHandback
@@ -2308,7 +2331,7 @@ researchersIn logged loop =
         listToMaybe . reverse $
             [ (line.seq, ending)
             | line <- logged
-            , SpanEnded ended ending _ <- [line.event]
+            , SpanEnded ended ending _ _ <- [line.event]
             , ended == span'
             ]
 

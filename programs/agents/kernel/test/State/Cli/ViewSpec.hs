@@ -35,6 +35,7 @@ import State.Role (leads)
 import State.Run.Event (
     AgentId (..),
     AgentRole (..),
+    Checkout (..),
     Event (Gapped, Noted, Observed, SliceAdded, SpanStarted, Took),
     Harness (..),
     Slice (..),
@@ -439,7 +440,7 @@ spec = describe "the texts that need no run" $ do
         runAt
             ( events
                 <> [ SpanStarted
-                        (SpanStart role role (Harness "claude-code") text Nothing Nothing Nothing)
+                        (SpanStart role role (Harness "claude-code") text Nothing Nothing Nothing NoRepo)
                    | (role, text) <- opened
                    ]
             )

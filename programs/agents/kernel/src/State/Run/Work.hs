@@ -140,8 +140,11 @@ module State.Run.Work (
     -- * Briefs
     briefNode,
     linesAfter,
+    workDir,
+    briefWorktree,
 ) where
 
+import Control.Applicative ((<|>))
 import Control.Monad (foldM)
 import Data.Bifunctor (first)
 import Data.Either (isRight)
@@ -158,6 +161,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
+import State.Artifact (AbsPath, absPath, absPathText)
 import State.Category.Flow (AgentRole)
 import State.Category.Fuel (Fuel, PerFuel (..), atFuel)
 import State.Run.Ask (QId, Weight (Routine))
@@ -1436,3 +1440,26 @@ linesAfter prefix text =
     | line <- Text.lines text
     , Just rest <- [Text.stripPrefix prefix (Text.strip line)]
     ]
+
+{- | The directory a worker works in, the first that names one: its slice's
+worktree as the lead cut it, the @Worktree:@ its prompt names
+('briefWorktree'), else the run's own.
+-}
+workDir :: Maybe AbsPath -> Text -> FilePath -> FilePath
+workDir sliceTree prompt runTree =
+    maybe runTree absPathText (sliceTree <|> briefWorktree prompt)
+
+{- | The first absolute path a prompt names after @Worktree:@, at a line's
+start or inline, as a 10x fixer's @Fuel: Max. Worktree: <path>, use it@: the
+word that follows, its quotes and trailing punctuation dropped.
+-}
+briefWorktree :: Text -> Maybe AbsPath
+briefWorktree prompt =
+    listToMaybe (mapMaybe pathAfter (drop 1 (Text.splitOn "Worktree:" prompt)))
+  where
+    pathAfter rest = case Text.words rest of
+        word : _ ->
+            absPath
+                (Text.unpack (Text.dropWhileEnd trailing (Text.dropWhile (== '`') word)))
+        [] -> Nothing
+    trailing c = c `elem` (",.;:)`" :: String)

@@ -392,7 +392,7 @@ spec = describe "State.Run.Fold" $ do
             settledBy findings decisions =
                 either (error . show) id $
                     foldM
-                        (flip (Log.raised (Log.PostedIn (Review.round' 1))))
+                        (flip (Log.raised Nothing (Log.PostedIn (Review.round' 1))))
                         Log.empty
                         findings
                         >>= \log' ->
@@ -474,8 +474,9 @@ spec = describe "State.Run.Fold" $ do
                         Nothing
                         Nothing
                         Nothing
+                        NoRepo
                     )
-                , SpanEnded (SpanId n) (WithHandback (Told ReadyWord) text) unreported
+                , SpanEnded (SpanId n) (WithHandback (Told ReadyWord) text) unreported Nothing
                 ]
             handedBack n scope = handedBackBy (tookIn (scopePath scope) ResearchSpawned) researcher n
             -- A parent's log, its start seq 0: each loop's researcher spawned, then handed back.
@@ -838,7 +839,7 @@ spec = describe "State.Run.Fold" $ do
                            ]
                         <> concatMap handedBack [s1, s2]
             handedBack slice = [SliceMoved slice (WorkerSent 1), SliceMoved slice (WorkerEnded 1 BriefDone)]
-            merged slice = SliceMoved slice (SliceMerged mergeSha)
+            merged slice = SliceMoved slice (SliceMerged mergeSha Nothing)
             implementDone = stepTook (ImplementDone (Commit sha everyArea))
             at events = atName <$> replay g (logOf (started :| events))
             s1 = sliceId "s1"
@@ -906,12 +907,12 @@ spec = describe "State.Run.Fold" $ do
                 , ReviewerMoved reviewer (ReviewerHandedBack (Told ReadyWord) Nothing)
                 ]
         it "stays at the implementers' await while a slice is unsettled" $
-            after implementers (sliced <> [SliceMoved s1 (SliceMerged mergeSha)])
+            after implementers (sliced <> [SliceMoved s1 (SliceMerged mergeSha Nothing)])
                 `shouldBe` Right (Just (StateName "implementers"))
         it "leaves the implementers' await once every slice settles" $
             after
                 implementers
-                (sliced <> [SliceMoved s1 (SliceMerged mergeSha), SliceDropped s2])
+                (sliced <> [SliceMoved s1 (SliceMerged mergeSha Nothing), SliceDropped s2])
                 `shouldBe` Right (Just (StateName "refactor"))
         it "stays at the review agents' await while a reviewer is unsettled" $
             after reviewAgents (planted <> reviewed g1)
@@ -962,17 +963,22 @@ spec = describe "State.Run.Fold" $ do
                             Nothing
                             Nothing
                             Nothing
+                            NoRepo
                         )
                   closed message =
                     planted
                         <> reviewed g1
-                        <> [briefed, SpanEnded (SpanId 5) (NoHandback message) unreported]
+                        <> [briefed, SpanEnded (SpanId 5) (NoHandback message) unreported Nothing]
                   reviewing events =
                     atName <$> replay (awaitingBy reviewer reviewAgents) (logOf (started :| events))
                in [ ( reviewing (closed message)
                     , reviewing
                         ( closed message
-                            <> [ SpanEnded (SpanId 5) (WithHandback (Told ReadyWord) "READY reviewed") unreported
+                            <> [ SpanEnded
+                                    (SpanId 5)
+                                    (WithHandback (Told ReadyWord) "READY reviewed")
+                                    unreported
+                                    Nothing
                                ]
                         )
                     )
@@ -992,11 +998,16 @@ spec = describe "State.Run.Fold" $ do
                             Nothing
                             Nothing
                             Nothing
+                            NoRepo
                         )
                 endedStopped =
                     [ briefed
                     , Stopped (Stop Blocked "why")
-                    , SpanEnded (SpanId 1) (WithHandback (Told ReadyWord) "READY fixed") unreported
+                    , SpanEnded
+                        (SpanId 1)
+                        (WithHandback (Told ReadyWord) "READY fixed")
+                        unreported
+                        Nothing
                     ]
              in ( after "others" endedStopped
                 , after "others" (endedStopped <> [Reopened "fixed"])
@@ -1027,6 +1038,7 @@ spec = describe "State.Run.Fold" $ do
                                         Nothing
                                         Nothing
                                         Nothing
+                                        NoRepo
                                     )
                                ]
                         )
@@ -1038,10 +1050,25 @@ spec = describe "State.Run.Fold" $ do
             explorer = AgentRole "Explore"
             started' role =
                 SpanStarted
-                    (SpanStart role role (Harness "claude-code") "fix it" Nothing Nothing Nothing)
-            ended n = SpanEnded (SpanId n) (WithHandback (Told ReadyWord) "READY fixed") unreported
-            closed n = SpanEnded (SpanId n) (NoHandback (Just "Done, all green.")) unreported
-            bare n = SpanEnded (SpanId n) (NoHandback Nothing) unreported
+                    ( SpanStart
+                        role
+                        role
+                        (Harness "claude-code")
+                        "fix it"
+                        Nothing
+                        Nothing
+                        Nothing
+                        NoRepo
+                    )
+            ended n =
+                SpanEnded
+                    (SpanId n)
+                    (WithHandback (Told ReadyWord) "READY fixed")
+                    unreported
+                    Nothing
+            closed n =
+                SpanEnded (SpanId n) (NoHandback (Just "Done, all green.")) unreported Nothing
+            bare n = SpanEnded (SpanId n) (NoHandback Nothing) unreported Nothing
             afterLog events = replay g (logOf (Started (startOf Engineer (ByUser OwnPr)) :| events))
             open events =
                 map (\worker -> (worker.role, worker.spawnedAt)) . (.workers)
@@ -1064,7 +1091,7 @@ spec = describe "State.Run.Fold" $ do
         it "ends by role the oldest span open since the restart, never one before it" $
             (\state -> returnOf state fixer Nothing Nothing (NoHandback Nothing))
                 <$> afterLog [started' fixer, Restarted, started' fixer]
-                `shouldBe` Right (Just (SpanEnded (SpanId 3) (NoHandback Nothing) unreported))
+                `shouldBe` Right (Just (SpanEnded (SpanId 3) (NoHandback Nothing) unreported Nothing))
         it "ends no span by role for a hand-back naming its agent" $
             ( \state -> returnOf state fixer (Just (AgentId "a1")) Nothing (NoHandback Nothing)
             )
@@ -1082,24 +1109,26 @@ spec = describe "State.Run.Fold" $ do
                             Nothing
                             Nothing
                             Nothing
+                            NoRepo
                         )
              in ( \state ->
                     returnOf state implementer Nothing (Just (sliceId "s2")) (NoHandback Nothing)
                 )
                     <$> afterLog [briefed "s1", briefed "s2"]
-                    `shouldBe` Right (Just (SpanEnded (SpanId 2) (NoHandback Nothing) unreported))
+                    `shouldBe` Right (Just (SpanEnded (SpanId 2) (NoHandback Nothing) unreported Nothing))
         it "ends no span for a role not at work" $
             (\state -> returnOf state explorer Nothing Nothing (NoHandback Nothing))
                 <$> afterLog [started' fixer]
                 `shouldBe` Right Nothing
         it "ends an open span when asked, and none it does not hold" $
             ( \state ->
-                ( endSpan state (SpanId 1) (NoHandback Nothing) unreported
-                , endSpan state (SpanId 2) (NoHandback Nothing) unreported
+                ( endSpan state (SpanId 1) (NoHandback Nothing) unreported Nothing
+                , endSpan state (SpanId 2) (NoHandback Nothing) unreported Nothing
                 )
             )
                 <$> afterLog [started' fixer, started' fixer, ended 2]
-                `shouldBe` Right (Just (SpanEnded (SpanId 1) (NoHandback Nothing) unreported), Nothing)
+                `shouldBe` Right
+                    (Just (SpanEnded (SpanId 1) (NoHandback Nothing) unreported Nothing), Nothing)
         it "a_span_is_running_or_ended_never_ended_twice" . hedgehog $ do
             starts <- forAll (Gen.int (Range.linear 1 5))
             ends <-
@@ -1138,8 +1167,9 @@ spec = describe "State.Run.Fold" $ do
                             (SpanId 1)
                             (WithHandback (Told ReadyWord) "READY fixed")
                             unreported
-                        , endSpan state (SpanId 1) (NoHandback Nothing) unreported
-                        , endSpan state (SpanId 1) (NoHandback (Just "again")) unreported
+                            Nothing
+                        , endSpan state (SpanId 1) (NoHandback Nothing) unreported Nothing
+                        , endSpan state (SpanId 1) (NoHandback (Just "again")) unreported Nothing
                         )
                     )
                     . afterLog
@@ -1152,7 +1182,9 @@ spec = describe "State.Run.Fold" $ do
                 endings <- forAll (Gen.list (Range.linear 1 3) genSpanEnding)
                 let result =
                         open
-                            (started' fixer : [SpanEnded (SpanId 1) ending unreported | ending <- endings])
+                            ( started' fixer
+                                : [SpanEnded (SpanId 1) ending unreported Nothing | ending <- endings]
+                            )
                     taken = case endings of
                         [_] -> True
                         [NoHandback _, WithHandback _ _] -> True
@@ -1176,14 +1208,15 @@ spec = describe "State.Run.Fold" $ do
                                 Nothing
                                 Nothing
                                 Nothing
+                                NoRepo
                             )
-                    handedBack = SpanEnded (SpanId 1) (WithHandback (Told ReadyWord) text) unreported
+                    handedBack = SpanEnded (SpanId 1) (WithHandback (Told ReadyWord) text) unreported Nothing
                     after events =
                         ( \state ->
                             ( state.workers
                             , state.endedNoHandback
                             , state.endedUnreported
-                            , [ endSpan state (SpanId 1) ending unreported
+                            , [ endSpan state (SpanId 1) ending unreported Nothing
                               | ending <- [NoHandback message, WithHandback (Told ReadyWord) text]
                               ]
                             )
@@ -1192,7 +1225,10 @@ spec = describe "State.Run.Fold" $ do
                 cover 20 "with a closing message" (isJust message)
                 cover 20 "with none" (isNothing message)
                 after
-                    [briefed, SpanEnded (SpanId 1) (NoHandback message) unreported, handedBack]
+                    [ briefed
+                    , SpanEnded (SpanId 1) (NoHandback message) unreported Nothing
+                    , handedBack
+                    ]
                     === after [briefed, handedBack]
         it "holds a slice's worker's closing message until a real hand-back replaces it" $
             let briefed =
@@ -1205,11 +1241,12 @@ spec = describe "State.Run.Fold" $ do
                             Nothing
                             Nothing
                             Nothing
+                            NoRepo
                         )
                 unreportedAfter events = (.endedUnreported) <$> afterLog events
              in map
                     unreportedAfter
-                    [ [briefed, SpanEnded (SpanId 1) (NoHandback Nothing) unreported]
+                    [ [briefed, SpanEnded (SpanId 1) (NoHandback Nothing) unreported Nothing]
                     , [briefed, closed 1]
                     , [briefed, closed 1, ended 1]
                     , [briefed, bare 1, ended 1]
@@ -1969,7 +2006,7 @@ spec = describe "State.Run.Fold" $ do
                     ( started :| fuelSet Balanced
                         : spanOf "review-lead"
                         : happyPath
-                            <> [SpanEnded (SpanId 2) (NoHandback Nothing) unreported]
+                            <> [SpanEnded (SpanId 2) (NoHandback Nothing) unreported Nothing]
                     )
                 )
             `shouldBe` Right (Out, [])
@@ -1982,7 +2019,7 @@ spec = describe "State.Run.Fold" $ do
                     ( started :| fuelSet Balanced
                         : [ Stopped stop
                           , spanOf "fixer"
-                          , SpanEnded (SpanId 3) (NoHandback Nothing) unreported
+                          , SpanEnded (SpanId 3) (NoHandback Nothing) unreported Nothing
                           ]
                     )
                 )
@@ -2075,6 +2112,7 @@ spec = describe "State.Run.Fold" $ do
                 Nothing
                 Nothing
                 Nothing
+                NoRepo
             )
 
 -- | The engineer's gather, past its Fuel step.
@@ -2336,7 +2374,9 @@ gatherBudgets = describe "the gather's choice" $ do
             after <-
                 forAll
                     ( merged
-                        ( [[SpanEnded (SpanId at) (NoHandback Nothing) unreported] | (at, _) <- spans]
+                        ( [ [SpanEnded (SpanId at) (NoHandback Nothing) unreported Nothing]
+                          | (at, _) <- spans
+                          ]
                             <> [[stepTook ResearchHandedBack] | _ <- [1 .. n]]
                         )
                     )
@@ -2354,7 +2394,7 @@ gatherBudgets = describe "the gather's choice" $ do
                         n
                             - length
                                 [ ()
-                                | SpanEnded ended _ _ <- prefix
+                                | SpanEnded ended _ _ _ <- prefix
                                 , (at, role) <- spans
                                 , SpanId at == ended
                                 , role == researcher
@@ -2476,13 +2516,22 @@ gatherBudgets = describe "the gather's choice" $ do
     bind = spanStart researcher
     spanStart role =
         SpanStarted
-            (SpanStart role role (Harness "claude-code") "research" Nothing Nothing Nothing)
+            ( SpanStart
+                role
+                role
+                (Harness "claude-code")
+                "research"
+                Nothing
+                Nothing
+                Nothing
+                NoRepo
+            )
     {- A researcher's return ends its span: the oldest of its role, as a
     hand-back by hand names no agent id ('returnOf'). Its span is known only
     once the lines are numbered, so it names seq 0, the run's start, which
     no span has, and 'logged' names the span.
     -}
-    handedBack = SpanEnded (SpanId 0) (NoHandback Nothing) unreported
+    handedBack = SpanEnded (SpanId 0) (NoHandback Nothing) unreported Nothing
     -- The run's lines after its Fuel, each return ending the oldest researcher span open.
     logged fuel events = logOf (started :| fuelSet fuel : returned [] 2 events)
     returned :: [Natural] -> Natural -> [Event] -> [Event]
@@ -2491,10 +2540,10 @@ gatherBudgets = describe "the gather's choice" $ do
         event : rest -> case event of
             SpanStarted start
                 | start.role == researcher -> event : returned (open <> [n]) (n + 1) rest
-            SpanEnded (SpanId 0) ending usage
+            SpanEnded (SpanId 0) ending usage head'
                 | oldest : others <- open ->
-                    SpanEnded (SpanId oldest) ending usage : returned others (n + 1) rest
-            SpanEnded (SpanId ended) _ _ -> event : returned (filter (/= ended) open) (n + 1) rest
+                    SpanEnded (SpanId oldest) ending usage head' : returned others (n + 1) rest
+            SpanEnded (SpanId ended) _ _ _ -> event : returned (filter (/= ended) open) (n + 1) rest
             _ -> event : returned open (n + 1) rest
     researcher = AgentRole "researcher"
     pickInterview = Took mempty (pickOf "gather" "interview")

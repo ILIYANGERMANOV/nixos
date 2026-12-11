@@ -284,7 +284,7 @@ typing = describe "typeHandback" $ do
         "ends the oldest open span of the role by the hand-back's token, with the hand-back in full"
         $ do
             let ending message =
-                    (\result -> [end | Event.SpanEnded _ end _ <- result.events])
+                    (\result -> [end | Event.SpanEnded _ end _ _ <- result.events])
                         <$> typeHandback
                             steps
                             g
@@ -611,6 +611,7 @@ typing = describe "typeHandback" $ do
                             Nothing
                             Nothing
                             Nothing
+                            Event.NoRepo
                         )
                    ]
             )

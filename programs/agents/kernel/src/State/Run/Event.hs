@@ -36,6 +36,7 @@ module State.Run.Event (
     Provider (..),
     SpanId (..),
     SpanStart (..),
+    Checkout (..),
     SpanEnding (..),
     Told (..),
     toldWord,
@@ -139,6 +140,7 @@ import State.Category.Effect (Waiting (..))
 import State.Category.Flow (ScopePath, qualifyEvent)
 import State.Category.Step (EventName, Outcome, StateName (..))
 import State.FlowName (LedFlow (..))
+import State.LineCounts (LineCounts)
 import State.Requirement qualified as Requirement
 import State.Review.Finding qualified as Review
 import State.Review.Handback (Concern)
@@ -372,8 +374,13 @@ data Event
       seq, open until a 'SpanEnded' names it (written by the spawn hook).
       -}
       SpanStarted SpanStart
-    | -- | The subagent of this span ended, how, and what its own requests got back.
-      SpanEnded SpanId SpanEnding Response
+    | {- | The subagent of this span ended, how, what its own requests got
+      back, and the commit its checkout was at then (OpenTelemetry's
+      @vcs.ref.head.revision@): none when its span ran in no repository, the
+      kernel could not read it (a worker that died with no hand-back), or on a
+      line from before heads were recorded.
+      -}
+      SpanEnded SpanId SpanEnding Response (Maybe Sha)
     | -- | An epic of the run opened, made ready or merged ("State.Run.Epic").
       EpicMoved EpicName EpicMove
     | -- | The commit a task's branch is at, as the 10x saw it: its status stays.
@@ -603,7 +610,17 @@ data SpanStart = SpanStart
     @step_visits@ spells it. None only on a line from before steps were
     recorded.
     -}
+    , checkout :: Checkout
+    -- ^ The git checkout the subagent works in, as it spawned.
     }
+    deriving stock (Eq, Show)
+
+{- | Where a subagent works: in no git repository, or in a checkout (a
+worktree's top) at a commit as it spawned (OpenTelemetry's
+@vcs.ref.base.revision@). A line from before checkouts were recorded reads
+as none.
+-}
+data Checkout = NoRepo | InRepo AbsPath Sha
     deriving stock (Eq, Show)
 
 {- | How a span ended: its agent handed back, with the token line 1 opened
@@ -763,8 +780,15 @@ data SliceMove
       @Brief: v<n>@ line: a worker steered to a newer brief names that one.
       -}
       WorkerEnded Natural SliceEnding
-    | -- | The lead merged the slice's branch into the PR branch: its head then.
-      SliceMerged Sha
+    | {- | The lead merged the slice's branch into the PR branch: its head
+      then, and what the slice's workers changed, from the first one's base
+      to the last one's head; none when no worker's commits were recorded.
+      -}
+      SliceMerged Sha (Maybe LineCounts)
+    | {- | The lead cut the slice's worktree here (@state slice worktree@):
+      its workers work in it from here on.
+      -}
+      WorktreeCut AbsPath
     deriving stock (Eq, Show)
 
 {- | What happened to a reviewer's worker: no version, as a reviewer's

@@ -17,6 +17,7 @@ import State.Artifact (AbsPath)
 import State.Category.Flow (AgentRole (..))
 import State.Protocol.Relay
 import State.Run.Event (
+    Checkout (..),
     Envelope (..),
     Event (..),
     Handover (..),
@@ -438,6 +439,7 @@ leadSpawn role =
             , parent = Nothing
             , model = Nothing
             , step = Nothing
+            , checkout = NoRepo
             }
 
 genHandover :: Gen Event

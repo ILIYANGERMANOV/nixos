@@ -86,6 +86,7 @@ import State.Artifact (
     FileKind,
     Uri,
     UrlKind,
+    absPath,
     absPathText,
     fileKindText,
     parseUri,
@@ -401,6 +402,10 @@ data Command
     | OnRun RunCommand
     | -- | The findings on stdin raised from this concern ('RaiseFrom').
       ConcernRaise ConcernId
+    | {- | The slice's branch merged into the PR branch at this commit, its
+      size read from git before the run records it ('SliceMerged').
+      -}
+      MergeSlice SliceId Artifact.Sha
     | -- | A fixed report over every run, its rows in this window, as TSV.
       Report Report Window
     | -- | The report of the review run started last on this PR, in this format.
@@ -1004,11 +1009,12 @@ commandInfo steps scope argv =
                 (Optparse.hsubparser (taskAdd <> taskChange <> taskDrop))
             , sub
                 "slice"
-                "Add, change or drop a slice; record its worker or its merge"
+                "Add, change or drop a slice; record its worktree, its worker or its merge"
                 ( Optparse.hsubparser
                     ( sliceAdd
                         <> sliceChange
                         <> sliceDrop
+                        <> sliceWorktree
                         <> sliceMerged
                         <> sliceMove
                             "spawned"
@@ -1388,10 +1394,25 @@ commandInfo steps scope argv =
     sliceDrop =
         sub "drop" "Drop a slice no implementer runs on and no live slice waits on" $
             fmap (OnRun . Record . Plain . SliceDropped) . sliceIdOf <$> textArgument "<id>"
+    sliceWorktree =
+        sub
+            "worktree"
+            "The slice's worktree, cut by git worktree add before its implementer is spawned: its workers' commits are read there"
+            $ ( \raw path ->
+                    ( \slice worktree -> OnRun (Record (MovesSlice slice (const (WorktreeCut worktree))))
+                    )
+                        <$> sliceIdOf raw
+                        <*> parsedOr
+                            ("worktree " <> path)
+                            "a worktree is an absolute path, such as /work/p3-parser"
+                            (absPath (Text.unpack path))
+              )
+                <$> textArgument "<id>"
+                <*> textArgument "<path>"
     sliceMerged =
         sub "merged" "The slice's branch merged into the PR branch, at this commit" $
             ( \raw sha ->
-                (\slice merge -> OnRun (Record (MovesSlice slice (const (SliceMerged merge)))))
+                MergeSlice
                     <$> sliceIdOf raw
                     <*> parsedOr ("sha " <> sha) shaRule (parseSha sha)
             )
@@ -2376,6 +2397,7 @@ hatchOf = \case
     Sql {} -> Nothing
     Reviewers {} -> Nothing
     ConcernRaise {} -> Nothing
+    MergeSlice {} -> Nothing
 
 -- | The hatch a @state record@ is: a worker's spawn or hand-back the hook records.
 recordingHatch :: Recording -> Maybe Hatch
@@ -2385,7 +2407,8 @@ recordingHatch = \case
         WorkerSent _ -> Just HandSpawn
         WorkerEnded {} -> Just PipedHandback
         WorkerStopped -> Nothing
-        SliceMerged _ -> Nothing
+        SliceMerged _ _ -> Nothing
+        WorktreeCut _ -> Nothing
     AtHead {} -> Nothing
     NamesFile _ _ event -> eventHatch event
     Filing {} -> Nothing

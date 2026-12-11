@@ -147,6 +147,7 @@ import State.Run.Event (
     Asking (..),
     Base (..),
     Branch (..),
+    Checkout (..),
     Child (..),
     ChildTask (..),
     Envelope (..),
@@ -1051,7 +1052,11 @@ loggedFindings :: [Log.Logged]
 loggedFindings =
     [ Log.Logged (aFinding location) raisedIn triage
     | location <- [Review.InFile mainHs, Review.atLine mainHs (Review.line 3)]
-    , raisedIn <- [Log.ThisRound Log.WholeDiff, Log.PostedIn (Review.round' 2)]
+    , raisedIn <-
+        [ Log.RaisedHere Log.WholeDiff Nothing
+        , Log.RaisedHere Log.WholeDiff (Just (SpanId 3))
+        , Log.PostedEarlier (Review.round' 2)
+        ]
     , triage <-
         [ Log.Untriaged
         , Log.Triaged (Review.Kept Review.Minor Review.Other)
@@ -1340,7 +1345,7 @@ refusals =
         findingInsert run
             . Log.Logged
                 (aFinding (Review.atLine mainHs (Review.line 3)))
-                (Log.ThisRound Log.WholeDiff)
+                (Log.RaisedHere Log.WholeDiff (Just (SpanId 1)))
     kept = Log.Triaged (Review.Kept Review.Minor Review.Other)
     dropped = Log.Triaged (Review.Dropped Review.Fixed)
     openGap = GapRow run 1 (Tracked (bareGap "a gap") Gap.Open)
@@ -1382,7 +1387,7 @@ refusals =
         spanRow
             1
             Nothing
-            (Just (SpanEnd epoch (WithHandback (Told ReadyWord) "READY") unreported))
+            (Just (SpanEnd epoch (WithHandback (Told ReadyWord) "READY") unreported Nothing))
     active = runState Active Balanced
     stopped = runState (Stopped (Stop minBound "why")) Balanced
     openEpic =
@@ -1542,15 +1547,15 @@ spanRows =
         : spanRow
             2
             (Just (SpanId 1))
-            (Just (SpanEnd epoch (NoHandback Nothing) unreported))
+            (Just (SpanEnd epoch (NoHandback Nothing) unreported Nothing))
         : spanRow
             3
             (Just (SpanId 1))
-            (Just (SpanEnd epoch (NoHandback (Just "closing")) unreported))
+            (Just (SpanEnd epoch (NoHandback (Just "closing")) unreported Nothing))
         : [ spanRow
                 3
                 (Just (SpanId 1))
-                (Just (SpanEnd epoch (WithHandback told "said") usage))
+                (Just (SpanEnd epoch (WithHandback told "said") usage Nothing))
           | told <-
                 Rejected (Review.text "no Coverage section") : map Told [minBound .. maxBound]
           , usage <-
@@ -1575,6 +1580,7 @@ spanRow n parent =
             parent
             (Just (Model "a-model" Nothing))
             (Just (StateName "research"))
+            NoRepo
         )
         epoch
 

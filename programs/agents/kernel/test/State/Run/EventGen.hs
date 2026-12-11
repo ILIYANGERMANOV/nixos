@@ -56,6 +56,8 @@ module State.Run.EventGen (
     genSource,
     genSourceOf,
     genLines,
+    genLineCounts,
+    genCheckout,
     shardId,
     shardIds,
     plannedShard,
@@ -151,7 +153,7 @@ import State.Artifact qualified as Registry (Artifact (Url))
 import State.Category.FlowGen (genScopePath)
 import State.Category.Fuel (Fuel (..))
 import State.Category.Step (EventName, Outcome, SomeOutcome (..))
-import State.LineCounts (Lines (..))
+import State.LineCounts (LineCounts (..), Lines (..))
 import State.Protocol.Advice (Action, Assignment (..), End (..))
 import State.Protocol.Advice qualified as Advice
 import State.Protocol.Record (Option, commandOption)
@@ -327,8 +329,13 @@ genEvent =
                         <*> Gen.maybe (SpanId <$> genIJsonNatural)
                         <*> Gen.maybe genModel
                         <*> Gen.maybe (StateName <$> genText)
+                        <*> genCheckout
                     )
-        , SpanEnded . SpanId <$> genIJsonNatural <*> genSpanEnding <*> genResponse
+        , SpanEnded . SpanId
+            <$> genIJsonNatural
+            <*> genSpanEnding
+            <*> genResponse
+            <*> Gen.maybe genSha
         , EpicMoved <$> genEpicName <*> genEpicMove
         , TaskHead <$> genTaskRef <*> genSha
         , TaskDropped <$> genTaskRef
@@ -355,7 +362,8 @@ genEvent =
                 [ WorkerSent <$> genIJsonNatural
                 , pure WorkerStopped
                 , WorkerEnded <$> genIJsonNatural <*> Gen.enumBounded
-                , SliceMerged <$> genSha
+                , SliceMerged <$> genSha <*> Gen.maybe genLineCounts
+                , WorktreeCut <$> genAbsPath
                 ]
         , RequirementAdded <$> genRequirementId <*> genRequirement
         , RequirementChanged <$> genRequirementId <*> genNonBlank
@@ -840,6 +848,12 @@ genSourceOf = \case
                     <*> Gen.maybe genLines
                 )
     Log.BodyOf kind -> Log.Body kind <$> genText
+
+genLineCounts :: Gen LineCounts
+genLineCounts = LineCounts <$> Gen.integral (Range.linear 0 50) <*> genLines
+
+genCheckout :: Gen Checkout
+genCheckout = Gen.choice [pure NoRepo, InRepo <$> genAbsPath <*> genSha]
 
 genLines :: Gen Lines
 genLines = Lines <$> count <*> count

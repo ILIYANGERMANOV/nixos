@@ -42,6 +42,7 @@ import State.Protocol.Hook
 import State.Run.Event (
     AgentRole (..),
     Branch (..),
+    Checkout (..),
     DraftPr (..),
     Envelope (..),
     Event (Restarted, SpanEnded, SpanStarted, Spawned, Stopped, Took, Voided),
@@ -1071,6 +1072,7 @@ spec = describe "the hooks" $ do
                                     Nothing
                                     Nothing
                                     Nothing
+                                    NoRepo
                                 )
                             ]
                         )
@@ -1199,13 +1201,16 @@ fanOf steps role =
             (Harness "claude-code")
             Nothing
             (StateName "gather")
+            NoRepo
             (Spawn spawnCall role "research" Nothing)
     openedAt =
         [fuelSet Balanced]
             <> spawnedIn "gather"
             <> [SpanStarted spawn, Took mempty (pickOf "gather" "enough")]
     opened = runAt openedAt
-    closed = runAt (openedAt <> [SpanEnded (SpanId 4) (NoHandback Nothing) unreported])
+    closed =
+        runAt
+            (openedAt <> [SpanEnded (SpanId 4) (NoHandback Nothing) unreported Nothing])
 
 -- | A call of session @s@ at @/w@ by this agent, the lead (started as no role) none, in Claude Code.
 called :: Maybe Agent -> Call

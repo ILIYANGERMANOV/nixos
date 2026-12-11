@@ -35,6 +35,7 @@ import State.Review.Log (
     SourceKind (..),
     changeCase,
     changeCaseText,
+    placeRaisedIn,
     remaining,
     slotShards,
     sourceKindText,
@@ -181,7 +182,7 @@ findingsBefore log' = \case
     raised shardId =
         [ logged.finding
         | logged <- Map.elems log'.found
-        , logged.raisedIn == ThisRound (Planned shardId)
+        , placeRaisedIn logged.place == ThisRound (Planned shardId)
         ]
 
 -- | Each gathered source in its kind's order; nothing before the gather.

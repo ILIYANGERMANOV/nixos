@@ -125,7 +125,7 @@ spec = describe "State.Run.Work.Slice" $ do
                 ( fmap
                     ( \work ->
                         [ Slice.holds Low (s "s1") move work
-                        | move <- [WorkerSent 1, WorkerStopped, SliceMerged sha]
+                        | move <- [WorkerSent 1, WorkerStopped, SliceMerged sha Nothing]
                         ]
                     )
                     . planned
@@ -297,7 +297,7 @@ spec = describe "State.Run.Work.Slice" $ do
     merge = movedBy Low . Merge
     done slice work =
         Work.ended Slice.kind (s slice) (Work.versionOf work (s slice)) Completed work
-    merged n (slice, sha') = fromRight' . Slice.moved Low (Stamp n) (s slice) (SliceMerged sha')
+    merged n (slice, sha') = fromRight' . Slice.moved Low (Stamp n) (s slice) (SliceMerged sha' Nothing)
     ringOf = either (Left . sortedRing) Right
     sortedRing = \case
         SpanGraph (Cycle ring) -> NonEmpty.toList (NonEmpty.sort ring)
@@ -388,7 +388,7 @@ movedBy fuel move work = case move of
             (WorkerEnded (Slice.briefedAt work (sliceId slice)) ending)
             work
     Stop slice -> Slice.moved fuel (Stamp 9) (sliceId slice) WorkerStopped work
-    Merge slice -> Slice.moved fuel (Stamp 9) (sliceId slice) (SliceMerged sha) work
+    Merge slice -> Slice.moved fuel (Stamp 9) (sliceId slice) (SliceMerged sha Nothing) work
     Rebrief slice brief -> Slice.changed (Slice (sliceId slice) [] (titled brief)) work
 
 -- | A worker sent to the slice at its live version.
