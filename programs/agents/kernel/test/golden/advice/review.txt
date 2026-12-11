@@ -138,7 +138,8 @@ SPAWN blockers-reviewer --reviewer blockers background: no
 SPAWN requirement-reviewer --reviewer G1 background: no
   at review_agents: 0 of 3 reviewers done
   next: the await ends by itself once every reviewer is done
-  spawn every reviewer SPAWN names as its line says, all in one message, and wait for each: a background child dies when you hand back
+  spawn every reviewer SPAWN names in one message, in batches that fit your harness; respawn a refused one in the next batch
+  background as each SPAWN line says, on every call in the batch; wait for each: a background child dies when you hand back
   each reviewer's brief holds, after the shared block, the line Reviewer: <id>, the id SPAWN names: its spawn and hand-back move that reviewer
   fuel: balanced
   Regroups: 0 of 2 used, 2 left

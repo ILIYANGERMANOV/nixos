@@ -257,6 +257,9 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                , "  at review_agents: 2 of 3 reviewers done"
                                , "  next: the await ends by itself once every reviewer is done"
                                ]
+                drop 3 waiting
+                    `shouldSatisfy` any
+                        ("  spawn every reviewer SPAWN names in one message" `Text.isPrefixOf`)
                 take 1 judging
                     `shouldBe` [triageAdvice]
 
