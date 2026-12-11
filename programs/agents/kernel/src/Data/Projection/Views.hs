@@ -12,7 +12,7 @@ import Data.Text qualified as Text
 
 -- | Every view, each after the views and tables it reads.
 views :: [Text]
-views = [sessions, signals, steps, spans, coverage, findings]
+views = [sessions, signals, steps, spans, coverage, findings, reviews]
 
 statement :: [Text] -> Text
 statement = Text.intercalate "\n"
@@ -51,6 +51,37 @@ findings =
         , "  drop_reason,                          -- why the lead dropped it. Set only when dropped"
         , "  title                                 -- what is wrong, in a line"
         , "FROM findings"
+        ]
+
+{- | vcs.change.id is derived from the stored PR URL, never stored again: a
+review's PR URL is @https://github.com/<owner>/<repo>/pull/<n>@ by its codec.
+-}
+reviews :: Text
+reviews =
+    statement
+        [ "CREATE VIEW v_reviews AS"
+        , "-- One row per review run: what it reviews, and the size of the diff its gather read."
+        , "SELECT"
+        , "  started.run_id,                       -- the run"
+        , "  started.data ->> '$.review_pr' AS review_pr,"
+        , "                                        -- the PR's URL. NULL: a review of a diff with no PR"
+        , "  substr(started.data ->> '$.review_pr', instr(started.data ->> '$.review_pr', '/pull/') + 6) AS change_id,"
+        , "                                        -- vcs.change.id: the PR's number. NULL: no PR"
+        , "  started.data ->> '$.review_base' AS review_base,"
+        , "                                        -- the base a diff with no PR runs from. NULL: a PR's review"
+        , "  diff.data ->> '$.lines_added' AS lines_added,"
+        , "                                        -- lines the diff adds, from its base to its head, lockfiles and binaries"
+        , "                                        -- not counted. NULL: no gather yet, or git could not count them"
+        , "  diff.data ->> '$.lines_removed' AS lines_removed"
+        , "                                        -- lines it removes, counted alike"
+        , "FROM events AS started"
+        , "LEFT JOIN events AS diff ON diff.run_id = started.run_id AND diff.seq = ("
+        , "  SELECT max(seq) FROM events"
+        , "  WHERE run_id = started.run_id AND type = 'gathered'"
+        , "    AND data ->> '$.source' = 'diff_index' AND data ->> '$.origin' = 'gathered'"
+        , ")"
+        , "WHERE started.type = 'started'"
+        , "  AND (started.data ->> '$.review_pr' IS NOT NULL OR started.data ->> '$.review_base' IS NOT NULL)"
         ]
 
 sessions :: Text

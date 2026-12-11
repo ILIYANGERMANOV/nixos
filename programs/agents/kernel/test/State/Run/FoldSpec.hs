@@ -449,7 +449,13 @@ spec = describe "State.Run.Fold" $ do
                 ReviewGathered
                     Log.Gathered
                     ( Log.DiffIndex
-                        Log.Diff {base = Nothing, headSha = Nothing, lastPosted = Nothing, files = []}
+                        Log.Diff
+                            { base = Nothing
+                            , headSha = Nothing
+                            , lastPosted = Nothing
+                            , files = []
+                            , lines = Nothing
+                            }
                     )
                     : [ ReviewGathered Log.Gathered (Log.Body kind "")
                       | kind <-

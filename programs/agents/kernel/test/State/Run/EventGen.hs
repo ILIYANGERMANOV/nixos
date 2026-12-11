@@ -55,6 +55,7 @@ module State.Run.EventGen (
     genShard,
     genSource,
     genSourceOf,
+    genLines,
     shardId,
     shardIds,
     plannedShard,
@@ -149,6 +150,7 @@ import State.Artifact qualified as Registry (Artifact (Url))
 import State.Category.FlowGen (genScopePath)
 import State.Category.Fuel (Fuel (..))
 import State.Category.Step (EventName, Outcome, SomeOutcome (..))
+import State.LineCounts (Lines (..))
 import State.Protocol.Advice (Action, Assignment (..), End (..))
 import State.Protocol.Advice qualified as Advice
 import State.Protocol.Record (Option, commandOption)
@@ -829,8 +831,14 @@ genSourceOf = \case
                     <*> Gen.maybe genSha
                     <*> Gen.maybe Review.genRound
                     <*> Gen.list (Range.linear 0 3) genDiffFile
+                    <*> Gen.maybe genLines
                 )
     Log.BodyOf kind -> Log.Body kind <$> genText
+
+genLines :: Gen Lines
+genLines = Lines <$> count <*> count
+  where
+    count = Gen.integral (Range.linear 0 5000)
 
 genDiffFile :: Gen Log.DiffFile
 genDiffFile =

@@ -190,6 +190,7 @@ import State.Cli.View (
  )
 import State.Cli.View qualified as View
 import State.FlowName (defaultLed, fixedFuel, ledOf)
+import State.LineCounts (LineCounts (..), changed)
 import State.Protocol.Advice (
     Action (AwaitAnswer, AwaitOn, Triage),
     Advice (..),
@@ -199,7 +200,6 @@ import State.Protocol.Advice (
     PullRequest (..),
     SpawnerTool (..),
     advise,
-    changedLinesOf,
     deliver,
     deliverMore,
     deliverPrompt,
@@ -2171,7 +2171,7 @@ execute steps = \case
         -- Next reads no registered file: what it decides comes from the fold.
         gatheredHere >>= \case
             Left failure -> pure (Left failure)
-            Right gathered ->
+            Right (gathered, gatherTold) ->
                 orNoRun
                     <$> handingBack
                         steps
@@ -2181,7 +2181,7 @@ execute steps = \case
                                 Left refusal -> (eventsOnly [], Left (explainIn run.g run.state refusal))
                                 Right (written, after) -> case format of
                                     NextLines ->
-                                        let (new, advice, out) = adviceOf steps facts told top tool stamp after
+                                        let (new, advice, out) = adviceOf steps facts (told <> gatherTold) top tool stamp after
                                          in ( eventsOnly (map (.envelope) written <> new)
                                             , Right
                                                 ( printed (recordedLines written)
@@ -6242,14 +6242,21 @@ readFacts = do
     reply <- Gh.prView (prRefHere here)
     (ended, lastLogged) <- partitionEithers <$> childLogs
     launcher <- relayLauncher
-    let facts changed pr = Facts changed pr ended lastLogged launcher
+    let facts lines' pr = Facts lines' pr ended lastLogged launcher
     case pullRequestOf reply of
         Left why -> pure (facts Nothing Nothing, ["PR sync skipped - " <> why])
         Right Nothing -> pure (facts Nothing Nothing, [])
         Right (Just pr) ->
-            Git.numstat (changedSince (fst <$> here) pr) >>= \case
-                Right out -> pure (facts (Just (changedLinesOf out)) (Just pr), [])
-                Left why -> pure (facts Nothing (Just pr), ["changed lines unknown - " <> why])
+            Git.headSha >>= \case
+                Nothing -> pure (facts Nothing (Just pr), [unknownLines "HEAD has no commit"])
+                Just head' ->
+                    Git.diffCounts (changedSince (fst <$> here) pr) head' >>= \case
+                        Right counts -> pure (facts (Just (changed counts.lines)) (Just pr), [])
+                        Left why -> pure (facts Nothing (Just pr), [unknownLines why])
+
+-- | Why a diff's lines were not counted, as a command prints it.
+unknownLines :: Text -> Text
+unknownLines why = "changed lines unknown - " <> why
 
 {- | What a run's changed lines count from. A review of a PR counts from
 the PR's base commit, as GitHub's PR diff does: its base branch may be
@@ -6269,26 +6276,28 @@ changedSince flow pr = case flow of
 lock, as GitHub may take its whole timeout: none when the run here stands
 elsewhere, or there is no run here, which the locked read tells. A review
 started by a run inherits what that run's log holds ('Fold.inheritedSources'):
-a parent log that does not read refuses, and nothing is written.
+a parent log that does not read refuses, and nothing is written. Beside
+the write, the lines the gather tells ('gatherSources').
 -}
-gatheredHere :: (Shell es) => Eff es (Either Failure [Event])
+gatheredHere :: (Shell es) => Eff es (Either Failure ([Event], [Text]))
 gatheredHere =
     runHere >>= \case
-        Nothing -> pure (Right [])
+        Nothing -> pure (Right mempty)
         Just run ->
             startedAs run >>= \case
                 Just start@Start {flow = Reviews _} ->
                     replayedRun run >>= \case
                         Right state -> case gatherAt state of
-                            Nothing -> pure (Right [])
+                            Nothing -> pure (Right mempty)
                             Just at ->
                                 inheritedBy (parentRun start.principal) >>= \case
                                     Left failure -> pure (Left failure)
-                                    Right inherited -> fmap (inherited <>) <$> gatherSources at
+                                    Right inherited ->
+                                        fmap (Bifunctor.first (inherited <>)) <$> gatherSources at
                         -- The locked read tells a log that does not replay.
-                        Left _ -> pure (Right [])
-                Just Start {flow = Leads _} -> pure (Right [])
-                Nothing -> pure (Right [])
+                        Left _ -> pure (Right mempty)
+                Just Start {flow = Leads _} -> pure (Right mempty)
+                Nothing -> pure (Right mempty)
 
 -- | The sources a review inherits from the run that started it, read without the lock: none with no parent.
 inheritedBy :: (Log :> es) => Maybe RunId -> Eff es (Either Failure [Event])
@@ -6324,12 +6333,14 @@ PR's, and asks GitHub nothing. A read that fails is an outage, and nothing
 is logged. The one exception is an optional source GitHub refuses to show
 while the rest of its reply reads, its linked issues or its similar PRs:
 that source is an empty body with a note saying it was not readable.
+Beside the events, the lines it tells: why the diff's lines are not counted,
+when git could not count them.
 -}
 gatherSources ::
     (Gh :> es, Git :> es, Ctx :> es) =>
-    AtGather -> Eff es (Either Failure [Event])
+    AtGather -> Eff es (Either Failure ([Event], [Text]))
 gatherSources at =
-    ( Right . (<> [tookIn at.scope ReviewRun.GatherSourcesDone])
+    ( Right . Bifunctor.first (<> [tookIn at.scope ReviewRun.GatherSourcesDone])
         <$> gathering at.target
     )
         `catches` [ Handler (\(Gh.GhOutage why) -> failed why)
@@ -6355,7 +6366,7 @@ newtype GatherFailed = GatherFailed Text
 instance Exception GatherFailed
 
 gathering ::
-    (Gh :> es, Git :> es, Ctx :> es) => ReviewTarget -> Eff es [Event]
+    (Gh :> es, Git :> es, Ctx :> es) => ReviewTarget -> Eff es ([Event], [Text])
 gathering = \case
     ReviewsPr url -> do
         pr <-
@@ -6378,8 +6389,16 @@ gathering = \case
                     . Gather.parseSimilarPrs found
                     =<< Gh.graphql (Gather.similarPrsQuery pr.repo (fmap (.sha) found))
         let fromPr = Gather.fromPr reply
-        mechanical base diff reply.headOid fromPr.lastPosted similar fromPr.sources
-            <&> ( <>
+        mechanical
+            base
+            (Git.BaseCommit reply.baseOid)
+            diff
+            reply.headOid
+            fromPr.lastPosted
+            similar
+            fromPr.sources
+            <&> Bifunctor.first
+                ( <>
                     [ FindingRaised (ReviewLog.At (ReviewLog.PostedIn e.posted)) e.finding
                     | e <- fromPr.earlier
                     ]
@@ -6391,23 +6410,33 @@ gathering = \case
         commits <- readOr "ctx's similar file" (Gather.parseSimilarCommits diff.similar)
         mechanical
             base
+            (Git.NamedRef base)
             diff
             head'
             Nothing
             (Gather.similarCommitsBody commits)
             [ReviewLog.Body kind "" | kind <- Gather.prKinds]
   where
-    mechanical base diff headSha lastPosted similar fromPr = do
+    mechanical base since diff headSha lastPosted similar fromPr = do
         files <- readOr "ctx's diff folder" (Gather.diffIndex diff.folder)
-        pure
-            [ ReviewGathered ReviewLog.Gathered source
-            | source <-
-                ReviewLog.DiffIndex
-                    ReviewLog.Diff {base = Just base, headSha = Just headSha, lastPosted, files}
-                    : ReviewLog.Body ReviewLog.RepoRules diff.rules
-                    : ReviewLog.Body ReviewLog.SimilarPrs similar
-                    : fromPr
-            ]
+        let sources lines' =
+                [ ReviewGathered ReviewLog.Gathered source
+                | source <-
+                    ReviewLog.DiffIndex
+                        ReviewLog.Diff
+                            { base = Just base
+                            , headSha = Just headSha
+                            , lastPosted
+                            , files
+                            , lines = lines'
+                            }
+                        : ReviewLog.Body ReviewLog.RepoRules diff.rules
+                        : ReviewLog.Body ReviewLog.SimilarPrs similar
+                        : fromPr
+                ]
+        Git.diffCounts since headSha <&> \case
+            Right counts -> (sources (Just counts.lines), [])
+            Left why -> (sources Nothing, [unknownLines why])
     fetched sha from =
         Git.fetchCommit sha from >>= either (throwIO . GatherFailed) pure
     readOr what = either (\why -> throwIO (GatherFailed (what <> ": " <> Text.pack why))) pure

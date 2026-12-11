@@ -214,6 +214,9 @@ The `v_` views are the read API:
 - `v_findings`: each finding of a run's review, with its reviewer, its
   severity and the lead's latest call: decision, triage severity or drop
   reason.
+- `v_reviews`: each review run, with its PR and the PR's number
+  (`change_id`, `vcs.change.id`) or its base, and its diff's
+  `lines_added` and `lines_removed`.
 
 Query them before the projection tables, whose shape may change.
 `state sql "SELECT sql FROM sqlite_schema"` prints every table and view with

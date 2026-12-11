@@ -273,6 +273,7 @@ gathers =
                 { base = Nothing
                 , headSha = Nothing
                 , lastPosted = Nothing
+                , lines = Nothing
                 , files =
                     [ DiffFile (path "src/Api.hs") Modified Nothing [Hunk 3 5, Hunk 20 1]
                     , DiffFile (path "src/Ui.hs") (Renamed (path "src/View.hs")) Nothing [Hunk 1 4]

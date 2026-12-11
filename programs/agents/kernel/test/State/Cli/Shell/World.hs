@@ -413,11 +413,13 @@ worktreeOf w =
         , head = Just (headOf w.commits)
         , branch = w.branch
         , numstats =
-            [ ( since
-              , if w.commits == 0 then "" else Text.pack (show w.commits) <> "\t0\tchange.txt\n"
-              )
-            | since <- [OriginBranch (Branch "main"), BaseCommit (headOf 0)]
-            ]
+            ((BaseCommit prBase, prHead), prNumstat)
+                : [ ( (since, headOf w.commits)
+                    , if w.commits == 0 then "" else Text.pack (show w.commits) <> "\t0\tchange.txt\n"
+                    )
+                  | since <-
+                        [OriginBranch (Branch "main"), BaseCommit (headOf 0), NamedRef (Branch "main")]
+                  ]
         , origin = w.origin
         , history = map headOf [0 .. w.commits - 1]
         , onOrigin = w.originShas
@@ -1015,6 +1017,10 @@ prBase = Sha hexBase
 -- | The PR's head commit.
 prHead :: Sha
 prHead = Sha hexHead
+
+-- | @git diff --numstat@ of the PR's head against its base: a binary file and a lockfile change no line.
+prNumstat :: Text
+prNumstat = "12\t3\tsrc/Config.hs\n-\t-\tlogo.png\n40\t40\tflake.lock\n"
 
 -- | Edit the log of the worktree's notes' run by hand, row by row, as a store's rows are.
 editLog :: IORef World -> ([EventRow] -> [EventRow]) -> IO ()

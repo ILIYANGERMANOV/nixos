@@ -81,6 +81,7 @@ import State.Category.Flow (roleText, unqualify)
 import State.Category.Fuel (parseByName)
 import State.Category.Step (eventText)
 import State.FlowName (ledOf)
+import State.LineCounts (Lines (..))
 import State.Requirement qualified as Requirement
 import State.Review.Finding qualified as Review
 import State.Review.Handback (Concern (..), concernItems)
@@ -582,6 +583,7 @@ eventData = \case
                         <> foldMap (("head_sha" .=) . Field.encode Field.sha) diff.headSha
                         <> foldMap (("posted" .=) . Review.roundNumber) diff.lastPosted
                         <> pair "files" (list diffFileEncoding diff.files)
+                        <> foldMap linesData diff.lines
                 Log.Body _ body -> "body" .= body
     ShardPlanned shard ->
         "shard" .= shardIdText shard.id
@@ -824,6 +826,7 @@ eventOf kind obj = case kind of
                                     <*> (obj .:? "head_sha" >>= traverse (named "head sha" (Field.decode Field.sha)))
                                     <*> (obj .:? "posted" >>= traverse roundOf)
                                     <*> (obj .: "files" >>= traverse diffFileOf)
+                                    <*> linesOf obj
                                 )
                     BodyOf bodyKind -> Log.Body bodyKind <$> obj .: "body"
                 )
@@ -1501,6 +1504,19 @@ stopgapAtOf obj =
     flip StopgapAt
         <$> (obj .: "key" >>= named "stopgap key" parseStopgapKey)
         <*> childTaskRefOf obj
+
+-- | Lines added and removed, as OpenTelemetry's @vcs.line_change.type@ names them.
+linesData :: Lines -> Series
+linesData counted = "lines_added" .= counted.added <> "lines_removed" .= counted.removed
+
+-- | @lines_added@ and @lines_removed@ both, or neither where no count is known.
+linesOf :: Object -> Parser (Maybe Lines)
+linesOf obj =
+    (,) <$> obj .:? "lines_added" <*> obj .:? "lines_removed" >>= \case
+        (Just added, Just removed) -> Just <$> (Lines <$> ijsonNatural added <*> ijsonNatural removed)
+        (Nothing, Nothing) -> pure Nothing
+        (Just _, Nothing) -> fail "lines added with no lines removed"
+        (Nothing, Just _) -> fail "lines removed with no lines added"
 
 -- | A child's task, copied from its @spawned@: @task@ and @breakdown@ both, or neither for an untasked child.
 childTaskRefOf :: Object -> Parser (Maybe TaskRef)

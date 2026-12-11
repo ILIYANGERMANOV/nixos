@@ -394,7 +394,7 @@ spec = describe "state over the doubles" $ do
 
                 advice
                     `shouldSatisfy` any
-                        ( "  changed lines unknown - git diff --numstat origin/gone...HEAD: "
+                        ( "  changed lines unknown - git diff --numstat -M origin/gone..."
                             `Text.isPrefixOf`
                         )
 

@@ -65,6 +65,7 @@ import State.Artifact qualified as Registry (Artifact (Url))
 import State.Category.Flow (scopePath, unqualify)
 import State.Category.Fuel (Fuel (..), fuelName)
 import State.Golden (golden)
+import State.LineCounts (Lines (..))
 import State.Requirement (Version (..))
 import State.Review.Finding (
     Location (..),
@@ -776,7 +777,7 @@ spec = describe "Data.Payload.Event" $ do
                     { event =
                         ReviewGathered
                             Log.Gathered
-                            (Log.DiffIndex (Log.Diff Nothing Nothing Nothing files))
+                            (Log.DiffIndex (Log.Diff Nothing Nothing Nothing files Nothing))
                     }
               file raw filtered = Log.DiffFile (Review.path raw) Log.Modified filtered []
            in (.event)
@@ -793,6 +794,42 @@ spec = describe "Data.Payload.Event" $ do
                     )
                 `shouldBe` Right
                     (gatheredDiff [file "a.lock" (Just Generated), file "src/A.hs" Nothing]).event
+
+    describe "a diff index's line counts" $ do
+        let gatheredDiff lines' =
+                reviewRows
+                    { event =
+                        ReviewGathered
+                            Log.Gathered
+                            (Log.DiffIndex (Log.Diff Nothing Nothing Nothing [] lines'))
+                    }
+            decodedWith payload =
+                decodeRow shipped (eventRow (gatheredDiff Nothing)) {Row.payload = payload}
+        it "reads lines added and removed" $
+            (.event)
+                <$> known
+                    ( decodedWith
+                        "{\"source\":\"diff_index\",\"origin\":\"gathered\",\"files\":[],\"lines_added\":7,\"lines_removed\":2}"
+                    )
+                `shouldBe` Right (gatheredDiff (Just (Lines 7 2))).event
+        it "reads a diff index an older kernel wrote, with no counts, as none" $
+            (.event)
+                <$> known
+                    (decodedWith "{\"source\":\"diff_index\",\"origin\":\"gathered\",\"files\":[]}")
+                `shouldBe` Right (gatheredDiff Nothing).event
+        it
+            "refuses lines added with no lines removed, and lines removed with no lines added"
+            $ map
+                decodedWith
+                [ "{\"source\":\"diff_index\",\"origin\":\"gathered\",\"files\":[],\"lines_added\":7}"
+                , "{\"source\":\"diff_index\",\"origin\":\"gathered\",\"files\":[],\"lines_removed\":2}"
+                ]
+                `shouldSatisfy` all
+                    ( \case
+                        Unknown _ -> True
+                        Known _ -> False
+                        Retired _ -> False
+                    )
 
     it
         "reads a review plan's sweep hit off docs-only, as a tier before its refusal held it, as dropped"
@@ -1724,11 +1761,12 @@ eventGoldens =
                 (Just (Sha "0123456789abcdef0123456789abcdef01234567"))
                 (Just (Review.round' 2))
                 [Log.DiffFile (Review.path "src/new.hs") Log.Added Nothing [Hunk 1 12]]
+                (Just (Lines 12 0))
             )
         )
         :| ReviewGathered
             Log.Gathered
-            ( Log.DiffIndex . Log.Diff Nothing Nothing Nothing $
+            ( Log.DiffIndex . flip (Log.Diff Nothing Nothing Nothing) Nothing $
                 [ Log.DiffFile (Review.path "src/new.hs") Log.Added Nothing [Hunk 1 12]
                 , Log.DiffFile
                     (Review.path "src/Main.hs")

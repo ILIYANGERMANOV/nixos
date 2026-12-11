@@ -117,6 +117,7 @@ import State.Artifact qualified as Artifact
 import State.Category.Fuel (Fuel (Balanced))
 import State.Category.Step (StateName (..))
 import State.Golden (golden)
+import State.LineCounts (Lines (..))
 import State.Review.Finding qualified as Review
 import State.Review.FindingGen qualified as FindingGen
 import State.Review.Fixtures qualified as Review
@@ -164,6 +165,7 @@ import State.Run.Event (
         Held,
         Overridden,
         QuestionParked,
+        ReviewGathered,
         RuledOn,
         ShardPlanned,
         SpanStarted,
@@ -573,6 +575,47 @@ spec = describe "Effects.Store.Projection" $ do
                     appendedAll store feedbackRun
                     projectionRows store.connection
                 stored `shouldBe` inserted (Registry.rows feedbackRun)
+
+    describe "v_reviews" $ do
+        let reviewed target lines' = withSystemTempDirectory "state-store" $ \dir ->
+                opened dir shippedProjections $ \store -> do
+                    appendedAll
+                        store
+                        ( numbered
+                            ( Started start {Started.flow = Event.Reviews target}
+                                :| [ ReviewGathered
+                                        Log.Gathered
+                                        (Log.DiffIndex (Log.Diff Nothing Nothing Nothing [] lines'))
+                                   ]
+                            )
+                        )
+                    query_
+                        store.connection
+                        "SELECT review_pr, change_id, review_base, lines_added, lines_removed FROM v_reviews"
+        it
+            "shows a PR's review with the PR's number and its diff's lines added and removed"
+            $ reviewed
+                (Event.ReviewsPr (Url "https://github.com/o/r/pull/12"))
+                (Just (Lines 40 7))
+                `shouldReturn` [
+                                   ( Just ("https://github.com/o/r/pull/12" :: Text)
+                                   , Just ("12" :: Text)
+                                   , Nothing :: Maybe Text
+                                   , Just (40 :: Int)
+                                   , Just (7 :: Int)
+                                   )
+                               ]
+        it
+            "shows a diff's review with its base, no PR, and no lines when git could not count them"
+            $ reviewed (Event.ReviewsFrom (Branch "main")) Nothing
+                `shouldReturn` [
+                                   ( Nothing :: Maybe Text
+                                   , Nothing :: Maybe Text
+                                   , Just ("main" :: Text)
+                                   , Nothing :: Maybe Int
+                                   , Nothing :: Maybe Int
+                                   )
+                               ]
 
     describe "a run's review" $ do
         let viewed :: (SQLite.FromRow r) => SQLite.Query -> IO [r]

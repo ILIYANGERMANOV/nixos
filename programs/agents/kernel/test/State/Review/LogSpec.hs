@@ -1113,6 +1113,7 @@ spec = describe "State.Review.Log" $ do
                                     { base = Nothing
                                     , headSha = Nothing
                                     , lastPosted = Nothing
+                                    , lines = Nothing
                                     , files =
                                         limiterDiff.files
                                             <> [ DiffFile (path "src/Old.hs") Deleted Nothing []
@@ -1143,7 +1144,13 @@ spec = describe "State.Review.Log" $ do
                         gathered
                             Gathered
                             ( DiffIndex
-                                Diff {base = Nothing, headSha = Nothing, lastPosted = Nothing, files = []}
+                                Diff
+                                    { base = Nothing
+                                    , headSha = Nothing
+                                    , lastPosted = Nothing
+                                    , files = []
+                                    , lines = Nothing
+                                    }
                             )
                             empty
                     )
@@ -1316,7 +1323,15 @@ withIndex log' files =
         id
         ( gathered
             Gathered
-            (DiffIndex Diff {base = Nothing, headSha = Nothing, lastPosted = Nothing, files})
+            ( DiffIndex
+                Diff
+                    { base = Nothing
+                    , headSha = Nothing
+                    , lastPosted = Nothing
+                    , files
+                    , lines = Nothing
+                    }
+            )
             log'
         )
 
@@ -1416,7 +1431,15 @@ plannedFor split =
 
 -- | A diff with no files, after the round given posted, if any.
 diffPosted :: Maybe Round -> Source
-diffPosted lastPosted = DiffIndex Diff {base = Nothing, headSha = Nothing, lastPosted, files = []}
+diffPosted lastPosted =
+    DiffIndex
+        Diff
+            { base = Nothing
+            , headSha = Nothing
+            , lastPosted
+            , files = []
+            , lines = Nothing
+            }
 
 {- | The limiter's diff: its code, and two generated files, one a reviewer
 reads and one none does.
@@ -1427,6 +1450,7 @@ limiterDiff =
         { base = Nothing
         , headSha = Nothing
         , lastPosted = Nothing
+        , lines = Nothing
         , files =
             [ DiffFile
                 { path = limiter

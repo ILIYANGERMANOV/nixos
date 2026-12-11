@@ -97,6 +97,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import State.Category.Fuel (Fuel)
+import State.LineCounts (Lines)
 import State.Requirement.Id (RequirementId)
 import State.Review.BodyKind (BodyKind (..), bodyKindText)
 import State.Review.Finding (
@@ -1066,6 +1067,10 @@ data Diff = Diff
     , lastPosted :: Maybe Round
     -- ^ None before any round posted, and on a diff with no PR.
     , files :: [DiffFile]
+    , lines :: Maybe Lines
+    {- ^ From the base to the head, as @git diff --numstat@ counts them. None
+    when git could not count them, and in a log an older kernel wrote.
+    -}
     }
     deriving stock (Eq, Show)
 
