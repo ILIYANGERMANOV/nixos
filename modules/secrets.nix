@@ -151,12 +151,25 @@ in
         message = "myConfig.secrets: neededForUsers is NixOS-only, but a secret sets it on a Darwin host.";
       }
     ]
-    ++ lib.mapAttrsToList (name: s: {
-      assertion = builtins.pathExists (sourceFor s.scope).path;
-      message = ''
-        myConfig.secrets.${name} (scope "${s.scope}") expects ${(sourceFor s.scope).rel}, which does not exist.
-        Create it with: just edit-secrets ${if s.scope == "global" then "" else config.networking.hostName}
-      '';
-    }) cfg;
+    ++ lib.mapAttrsToList (
+      name: s:
+      let
+        # `sourceFor` is spelled out at each read so `deslop` resolves the path.
+        fileExists = builtins.pathExists (sourceFor s.scope).path;
+      in
+      {
+        # `&&` short-circuits: readFile on a missing file aborts evaluation
+        # before this message. sops keeps key names in plaintext, one top-level
+        # key per line, so a line match finds the key without decrypting.
+        assertion =
+          fileExists && lib.hasInfix "\n${name}:" ("\n" + builtins.readFile (sourceFor s.scope).path);
+        message = ''
+          myConfig.secrets.${name} (scope "${s.scope}") expects the key `${name}` in ${(sourceFor s.scope).rel}, but the ${
+            if fileExists then "key" else "file"
+          } does not exist.
+          Add it with: just edit-secrets ${if s.scope == "global" then "" else config.networking.hostName}
+        '';
+      }
+    ) cfg;
   };
 }

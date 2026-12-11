@@ -13,8 +13,6 @@
   # name -> decrypted-file path, for the secrets THIS host provides. Paths only,
   # never values. A server or secret file whose secret is absent is dropped.
   secrets ? { },
-  # false builds the kernel without its test suite: see kernel/default.nix.
-  kernelTests ? true,
   ...
 }:
 
@@ -304,7 +302,6 @@ let
     roles = pkgs.writeText "roles.json" (builtins.toJSON families);
     vocabulary = ./hooks/vocabulary.json;
     contextLimits = ./hooks/context.json;
-    tests = kernelTests;
   };
   # `vale-house`: vale with the house style for agent prose, on PATH beside `ctx`.
   vale-house = import ./vale { inherit pkgs; };
@@ -386,10 +383,8 @@ in
   # PATH. The home profile installs `state` too, for any shell.
   inherit ctx state;
 
-  # The kernel's Haskell package, whose build runs its test suite: the haskell
-  # tech checks build and lint it.
-  kernel = state.package;
-  # Its dev shell, runners and lint check: programs/haskell's mkPackage.
+  # The kernel's dev shell, runners and checks, its test suite's among them:
+  # programs/haskell's mkPackage. The haskell tech checks build them.
   kernelDev = state.tooling;
 
   # The guards as they deploy, for the tests to run (hooks/guards).
