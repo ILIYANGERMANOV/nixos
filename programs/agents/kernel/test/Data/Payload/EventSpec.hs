@@ -66,7 +66,7 @@ import State.Artifact qualified as Registry (Artifact (Url))
 import State.Category.Flow (scopePath, unqualify)
 import State.Category.Fuel (Fuel (..), fuelName)
 import State.Golden (golden)
-import State.LineCounts (Lines (..))
+import State.LineCounts (LineCounts (..), Lines (..))
 import State.Requirement (Version (..))
 import State.Review.Finding (
     Location (..),
@@ -161,6 +161,7 @@ import State.Run.Event (
     Session (..),
     Sha (..),
     Shape (..),
+    SliceMove (..),
     Source (..),
     SpanEnding (..),
     SpanId (..),
@@ -556,6 +557,22 @@ spec = describe "Data.Payload.Event" $ do
                         ] -> True
                     _ -> False
 
+        it
+            "reads the commit its checkout ended at, a line from before it none, a malformed one refused"
+            $ map
+                endedAs
+                [ "{\"span\":1,\"status_code\":\"error\",\"error_type\":\"no_handback\",\"head_revision\":\"0123456789abcdef0123456789abcdef01234567\"}"
+                , "{\"span\":1,\"status_code\":\"error\",\"error_type\":\"no_handback\"}"
+                , "{\"span\":1,\"status_code\":\"error\",\"error_type\":\"no_handback\",\"head_revision\":\"main\"}"
+                ]
+                `shouldSatisfy` \case
+                    [ Right
+                            (SpanEnded _ _ _ (Just (Sha "0123456789abcdef0123456789abcdef01234567")))
+                        , Right (SpanEnded _ _ _ Nothing)
+                        , Left _
+                        ] -> True
+                    _ -> False
+
         it "a_count_or_model_not_reported_is_left_out_never_0" . hedgehog $ do
             response <- forAll genResponse
             let usage = response.usage
@@ -580,7 +597,7 @@ spec = describe "Data.Payload.Event" $ do
                     failure
 
     describe "span_started" $ do
-        let spawnedAt step =
+        let spawnedIn step checkout =
                 SpanStarted
                     ( SpanStart
                         (AgentRole "implementer")
@@ -590,8 +607,9 @@ spec = describe "Data.Payload.Event" $ do
                         Nothing
                         Nothing
                         step
-                        NoRepo
+                        checkout
                     )
+            spawnedAt step = spawnedIn step NoRepo
             startedAs payload =
                 (.event)
                     <$> known
@@ -608,6 +626,32 @@ spec = describe "Data.Payload.Event" $ do
                 `shouldBe` [ Right (spawnedAt (Just (StateName "build/implement")))
                            , Right (spawnedAt Nothing)
                            ]
+        it
+            "reads a worktree with its base revision, a line from before them in no repository, one alone refused"
+            $ let spawned =
+                    "{\"agent_role\":\"implementer\",\"harness\":\"claude-code\",\"brief\":\"build\""
+                  base = "\"base_revision\":\"89abcdef0123456789abcdef0123456789abcdef\""
+                  worktree = "\"worktree\":\"/work/p3-parser\""
+               in ( map
+                        startedAs
+                        [spawned <> "," <> worktree <> "," <> base <> "}", spawned <> "}"]
+                  , map
+                        (isRight . startedAs)
+                        [spawned <> "," <> worktree <> "}", spawned <> "," <> base <> "}"]
+                  )
+                    `shouldBe` (
+                                   [ Right
+                                        ( spawnedIn
+                                            Nothing
+                                            ( InRepo
+                                                (absolutePath "/work/p3-parser")
+                                                (Sha "89abcdef0123456789abcdef0123456789abcdef")
+                                            )
+                                        )
+                                   , Right (spawnedAt Nothing)
+                                   ]
+                               , [False, False]
+                               )
 
     describe "finding" $ do
         let raised =
@@ -890,6 +934,42 @@ spec = describe "Data.Payload.Event" $ do
                         Known _ -> False
                         Retired _ -> False
                     )
+
+    describe "a slice's worktree and size" $ do
+        let merged counted = SliceMoved (sliceId "s1") (SliceMerged mergeHead counted)
+            mergeHead = Sha "0123456789abcdef0123456789abcdef01234567"
+            cut = SliceMoved (sliceId "s1") (WorktreeCut (absolutePath "/work/p3-parser"))
+            decodedAs event payload =
+                (.event)
+                    <$> known
+                        (decodeRow shipped (eventRow (line 2 event)) {Row.payload = payload})
+            mergedWith keys =
+                decodedAs
+                    (merged Nothing)
+                    ( "{\"slice\":\"s1\",\"head_sha\":\"0123456789abcdef0123456789abcdef01234567\""
+                        <> keys
+                        <> "}"
+                    )
+        it "reads a slice's worktree as the lead cut it, and refuses a relative one" $
+            ( decodedAs cut "{\"slice\":\"s1\",\"worktree\":\"/work/p3-parser\"}"
+            , isRight (decodedAs cut "{\"slice\":\"s1\",\"worktree\":\"p3-parser\"}")
+            )
+                `shouldBe` (Right cut, False)
+        it "reads a merge's files and lines, and one an older kernel wrote as unsized" $
+            map
+                mergedWith
+                [",\"files\":3,\"lines_added\":7,\"lines_removed\":2", ""]
+                `shouldBe` [ Right (merged (Just (LineCounts 3 (Lines 7 2))))
+                           , Right (merged Nothing)
+                           ]
+        it "refuses files with no lines, and lines with no files" $
+            map
+                (isRight . mergedWith)
+                [ ",\"files\":3"
+                , ",\"lines_added\":7,\"lines_removed\":2"
+                , ",\"files\":3,\"lines_added\":7"
+                ]
+                `shouldBe` [False, False, False]
 
     it
         "reads a review plan's sweep hit off docs-only, as a tier before its refusal held it, as dropped"

@@ -13,7 +13,10 @@ import Data.ByteString.Lazy qualified as LBS
 import Data.Entity.Event (EventRow (..))
 import Data.Foldable (for_, toList)
 import Data.IORef (IORef, modifyIORef', readIORef)
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (fromMaybe)
+import Data.Projection.Registry qualified as Registry
+import Data.Table (Insert (..), Value (..))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8, encodeUtf8)
@@ -30,7 +33,10 @@ import State.Review.Fixtures qualified as Review
 import State.Review.Log qualified as Log
 import State.Review.Render (Hunk (..))
 import State.Run.Event (
-    Event (FindingRaised, ShardPlanned),
+    AgentRole (..),
+    Envelope (..),
+    Event (FindingRaised, ShardPlanned, SpanStarted),
+    SpanStart (..),
  )
 import State.Run.EventGen (plannedShard, shardId)
 import State.Step.Artifact (Sha (..), shaText)
@@ -989,6 +995,31 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     `shouldBe` ["file_reviewed", "finding", "file_reviewed", "file_reviewed", "file_reviewed"]
                 (undecided.code, take 1 undecided.err)
                     `shouldBe` (2, [unsettledLine "1.blockers.1"])
+
+        it "names the span of the reviewer's worker that raised each finding" $ \world -> do
+            grouped world
+            spawnReviewer world "a1" "blockers"
+            _ <-
+                succeeded
+                    =<< hook world "handback" (handedBackBy "blockers-reviewer" "a1" withFinding)
+            events <- logged world
+
+            let findings = case NonEmpty.nonEmpty events of
+                    Just log' ->
+                        [ (lookup "finding_id" columns, lookup "span_id" columns)
+                        | insert <- Registry.rows log'
+                        , insert.table == "findings"
+                        , let columns = toList insert.values
+                        ]
+                    Nothing -> []
+                reviewerSpans =
+                    [ SqlInteger (fromIntegral line.seq)
+                    | line <- events
+                    , SpanStarted start <- [line.event]
+                    , start.role == AgentRole "blockers-reviewer"
+                    ]
+            (length reviewerSpans, findings)
+                `shouldBe` (1, [(Just (SqlText "1.blockers.1"), Just span') | span' <- reviewerSpans])
 
         it
             "takes a READY with no block, its end keeping what did not read as its concern"

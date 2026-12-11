@@ -496,7 +496,7 @@ spec = describe "State.Review.Log" $ do
                         finding
                         (concerned slot concernOf (plannedFor Sharded))
                         <&> \log' ->
-                            ( (placeRaisedIn . (.place)) <$> Map.lookup finding.id log'.found
+                            ( placeRaisedIn . (.place) <$> Map.lookup finding.id log'.found
                             , map fst (openConcerns log')
                             )
                   )

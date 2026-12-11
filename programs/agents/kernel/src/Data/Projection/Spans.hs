@@ -273,5 +273,5 @@ spans =
         , "  CONSTRAINT spans_handback_token_only_when_ended CHECK (handback_token IS NULL OR ended_at IS NOT NULL),"
         , "  CONSTRAINT spans_handback_only_when_ended CHECK (handback IS NULL OR ended_at IS NOT NULL),"
         , "  CONSTRAINT spans_worktree_iff_base CHECK ((worktree IS NULL) = (base_revision IS NULL)),"
-        , "  CONSTRAINT spans_head_only_in_repo CHECK (head_revision IS NULL OR (base_revision IS NOT NULL AND ended_at IS NOT NULL))"
+        , "  CONSTRAINT spans_head_only_when_ended CHECK (head_revision IS NULL OR ended_at IS NOT NULL)"
         ]

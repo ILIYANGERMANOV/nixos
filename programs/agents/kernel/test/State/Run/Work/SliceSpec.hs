@@ -16,16 +16,23 @@ import Numeric.Natural (Natural)
 import State.Category.Fuel (Fuel (..), atFuel)
 import State.Run.Event (
     AgentRole (..),
+    Checkout (..),
     Envelope (..),
-    Event (SliceAdded, SliceMoved, Started),
+    Event (SliceAdded, SliceMoved, SpanEnded, SpanStarted, Started),
+    Harness (..),
     Sha (..),
     Slice (..),
     SliceEnding (..),
     SliceId,
     SliceMove (..),
     Source (..),
+    SpanEnding (..),
+    SpanId (..),
+    SpanStart (..),
+    unreported,
  )
 import State.Run.EventGen (
+    absolutePath,
     fuelSet,
     genSha,
     genSliceId,
@@ -139,6 +146,43 @@ spec = describe "State.Run.Work.Slice" $ do
                 )
                 [Low, Balanced]
                 `shouldBe` [Left (OutOfRetries (s "s1") (Revision 1)), Right ()]
+
+    describe "a slice's checkouts" $ do
+        let cut slice path = SliceMoved (s slice) (WorktreeCut (absolutePath path))
+            revision c = Sha (Text.replicate 40 c)
+            spawned slice version base =
+                SpanStarted
+                    ( SpanStart
+                        Slice.kind.worker
+                        Slice.kind.worker
+                        (Harness "claude-code")
+                        (Text.unlines (Slice.briefHead (s slice) version))
+                        Nothing
+                        Nothing
+                        Nothing
+                        (InRepo (absolutePath "/work/slice") base)
+                    )
+            endedAt seq' = SpanEnded (SpanId seq') (NoHandback Nothing) unreported
+        it "is the worktree the lead cut last for the slice" $
+            map
+                ( `Slice.worktreeIn`
+                    logOf (cut "s1" "/work/a" :| [cut "s2" "/work/b", cut "s1" "/work/c"])
+                )
+                [s "s1", s "s2", s "s3"]
+                `shouldBe` [Just (absolutePath "/work/c"), Just (absolutePath "/work/b"), Nothing]
+        it "runs from its first worker's base to the head its last ended worker left" $
+            let logged =
+                    logOf
+                        ( spawned "s1" 1 (revision "a")
+                            :| [ endedAt 0 (Just (revision "b"))
+                               , spawned "s2" 1 (revision "c")
+                               , spawned "s1" 2 (revision "b")
+                               , endedAt 3 (Just (revision "d"))
+                               , endedAt 2 Nothing
+                               ]
+                        )
+             in map (`Slice.revisionsIn` logged) [s "s1", s "s2", s "s3"]
+                    `shouldBe` [Just (revision "a", revision "d"), Nothing, Nothing]
 
     describe "the slices' join" $ do
         it

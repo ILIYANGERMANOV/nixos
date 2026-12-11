@@ -13,6 +13,7 @@ import Hedgehog (Gen, cover, evalEither, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Numeric.Natural (Natural)
+import State.Artifact (absPath, absPathText)
 import State.Category.Effect (Waiting (..))
 import State.Category.Flow (AgentRole (..))
 import State.Category.Fuel (Fuel (..), PerFuel (..), always, atFuel)
@@ -293,6 +294,27 @@ spec = describe "State.Run.Work" $ do
                 , [first SpanGraph . halt spanItems 1, dropSpan spanItems 1]
                 ]
                 `shouldBe` [Left (Unstopped 1), Right []]
+
+    describe "a worker's directory" $ do
+        let sliceTree = absPath "/work/p3-slice"
+        it "is its slice's worktree over the one its prompt names, else the run's" $
+            [ workDir sliceTree "Worktree: /work/p3-prompt" "/run"
+            , workDir Nothing "Worktree: /work/p3-prompt" "/run"
+            , workDir Nothing "Build the parser." "/run"
+            ]
+                `shouldBe` ["/work/p3-slice", "/work/p3-prompt", "/run"]
+        it
+            "reads a prompt's worktree at a line start or inline, its quotes and punctuation dropped"
+            $ map
+                (fmap absPathText . briefWorktree)
+                [ "Slice: s1\nWorktree: /work/a\nBranch: b"
+                , "Fuel: Max. Worktree: `/work/b`, use it."
+                , "Worktree: /work/c. Then Worktree: /work/d"
+                ]
+                `shouldBe` map Just ["/work/a", "/work/b", "/work/c"]
+        it "reads no worktree from a prompt naming none or a relative one" $
+            map briefWorktree ["Build it.", "Worktree: work/a", "Worktree:"]
+                `shouldBe` [Nothing, Nothing, Nothing]
 
     describe "a kind released on done or drop" $ do
         let freed = spanItems {releases = OnDoneOrDrop}
