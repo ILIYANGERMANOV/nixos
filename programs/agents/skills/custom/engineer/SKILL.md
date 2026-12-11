@@ -233,10 +233,16 @@ each fact no one can settle now as a known unknown for the plan.
 
 Write the plan, one `plan.md`: goals, the approach and its standards,
 decisions, trade-offs & gaps (`references/present.md`), Fuel and the tests
-per layer. It lists its slices up front and the files it adds or changes as a
-file tree. A brief or
+per layer. It lists the files it adds or changes as a file tree. A brief or
 design issue's Goal, Decisions, Trade-offs & gaps (or an older issue's Out of
 scope) and Acceptance criteria carry over as they stand.
+
+Its `## Slices` section gives each slice an id, its `--after` ids with why,
+and its brief. The brief says what the slice does, its targeted checks (never
+the full check) and the notes sections it needs. A slice is one concern with
+its tests: about 300 changed lines and 10 files at most, golden fixtures
+aside. A larger concern splits along its seams. A slice waits only on slices
+whose merged work it needs or whose files it edits. The rest run in parallel.
 
 The refine passes (simplify, generalize, standards, align) run unless Low
 skips them: each hands back findings, never a plan. A plan with no clean
@@ -258,9 +264,6 @@ authorization, databases, secrets or CI states `Security-sensitive: <topics>`
 from `ci`, `auth`, `database`, `secrets`. A round (`--pr`,
 a `Round on PR:` brief) stays on the PR's branch, opens no PR:
 `state next` records the draft.
-
-**Slice.** A slice's brief names the targeted checks (never the full check) and the
-notes sections it needs. Slices editing the same files get an edge.
 
 **Implement.** Each slice's prompt also names its worktree and branch, cut from
 the PR branch once all it waits on merged, and its sha before they merged.
