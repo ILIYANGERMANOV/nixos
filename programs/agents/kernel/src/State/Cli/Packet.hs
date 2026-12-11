@@ -34,7 +34,7 @@ import Data.ByteString qualified as ByteString
 import Data.List (sortOn)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (listToMaybe)
+import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Ord (Down (..))
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -225,8 +225,7 @@ spansIn kept =
   where
     handedBack = \case
         WithHandback _ text -> text
-        NoHandback -> ""
-        FinalMessage text -> text
+        NoHandback message -> fromMaybe "" message
 
 {- | The core notes and files to demote to bring core, these kernel facts'
 tokens and every core item, under 'coreBudget': largest first, until the

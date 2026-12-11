@@ -1192,8 +1192,8 @@ spanEndedSource :: RunId -> SpanId -> Source
 spanEndedSource run ended =
     Hook (digestOf [runIdText run, Text.pack (show ended.spanSeq), "span_ended"])
 
-{- | The id of a real hand-back's end replacing the closing message a span
-ended on ('State.Run.Fold.endSpan'): logged once, as the first end is.
+{- | The id of a real hand-back's end replacing the hand-back-less end a
+span had ('State.Run.Fold.endSpan'): logged once, as the first end is.
 -}
 spanReplacedSource :: RunId -> SpanId -> Source
 spanReplacedSource run ended =

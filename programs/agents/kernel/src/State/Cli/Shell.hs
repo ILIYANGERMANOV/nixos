@@ -384,7 +384,7 @@ import State.Run.Event (
     SliceId,
     SliceMove (..),
     Source (..),
-    SpanEnding (FinalMessage, NoHandback, WithHandback),
+    SpanEnding (NoHandback, WithHandback),
     SpanId (..),
     Start (..),
     Task (..),
@@ -1141,7 +1141,7 @@ endLinkedWith also session spanEnding usage link =
 
 {- | The span's end so, with its id, when 'Fold.endSpan' takes it: logged
 once ('spanEndedSource'), and once more for a real hand-back replacing the
-closing message it ended on ('spanReplacedSource').
+hand-back-less end it had ('spanReplacedSource').
 -}
 spanEnd ::
     RunState -> SpanId -> SpanEnding -> Event.Usage -> Maybe (Source, Event)
@@ -1370,7 +1370,7 @@ agentsEnded steps input call = \case
             Nothing -> pure ""
             Just at ->
                 slotSpan (Just at) >>= \case
-                    Just link -> endLinked call.session (stopEnding message) usage link
+                    Just link -> endLinked call.session (NoHandback message) usage link
                     Nothing -> do
                         writeWhole (stopFile at) (decodeUtf8Lenient input)
                         slotSpan (Just at) >>= maybe (pure "") (const (replayStash steps StopHook at))
@@ -1415,12 +1415,6 @@ sessionRuns session = do
     Set.toList . Set.fromList . catMaybes
         <$> traverse (readBinding . bindingFile) slots
 
-{- | How an agent's own stop ends its span: on its closing message, if it
-left one, else with none. A hand-back it made first ended the span already.
--}
-stopEnding :: Maybe Text -> SpanEnding
-stopEnding = maybe NoHandback FinalMessage
-
 {- | The agent's span ended with no hand-back, when it is linked to one in a
 run this takes and still open, with what else its end records
 ('endLinkedWith'). Seen from another agent's hook, its tokens are unknown.
@@ -1434,7 +1428,9 @@ spanStopped ::
     Eff es Text
 spanStopped also session under agent =
     (slotSpan =<< slotFor session (AgentKey agent)) >>= \case
-        Just link | under link.run -> endLinkedWith also session NoHandback Event.unreported link
+        Just link
+            | under link.run ->
+                endLinkedWith also session (NoHandback Nothing) Event.unreported link
         _ -> pure ""
 
 -- | The subagents with a slot in the session's bindings.
@@ -1540,11 +1536,15 @@ replayStash steps name slot = do
     stoppedSo <- replayFile (stopFile slot) (told "stop") $ \case
         Hook.AgentStop call _ usage message _ ->
             Just
-                (maybe (pure "") (endLinked call.session (stopEnding message) usage) linked)
+                (maybe (pure "") (endLinked call.session (NoHandback message) usage) linked)
         -- A failed agent's stashed error ends its span as a stop with no message.
         Hook.AgentError call _ _ ->
             Just
-                (maybe (pure "") (endLinked call.session NoHandback Event.unreported) linked)
+                ( maybe
+                    (pure "")
+                    (endLinked call.session (NoHandback Nothing) Event.unreported)
+                    linked
+                )
         _ -> Nothing
     pure (handedBack <> stoppedSo)
 

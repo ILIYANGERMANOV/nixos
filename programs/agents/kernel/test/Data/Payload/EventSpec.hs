@@ -419,7 +419,7 @@ spec = describe "Data.Payload.Event" $ do
     describe "span_ended" $ do
         let ended =
                 eventRow
-                    (line 2 (SpanEnded (SpanId 1) NoHandback unreported))
+                    (line 2 (SpanEnded (SpanId 1) (NoHandback Nothing) unreported))
             reads' payload =
                 either
                     (const False)
@@ -532,7 +532,8 @@ spec = describe "Data.Payload.Event" $ do
                         , ("context_peak_tokens", usage.contextPeakTokens)
                         ]
                     ]
-            case payloadValue (eventRow (line 2 (SpanEnded (SpanId 1) NoHandback usage))).payload of
+            case payloadValue
+                (eventRow (line 2 (SpanEnded (SpanId 1) (NoHandback Nothing) usage))).payload of
                 Object obj ->
                     Set.fromList (map Key.toText (KeyMap.keys obj))
                         === Set.fromList (["span", "status_code", "error_type"] <> counts)
@@ -1557,10 +1558,10 @@ eventGoldens =
                     "BLOCKED no access\nNo shell."
                 )
                 unreported
-           , SpanEnded (SpanId 6) NoHandback unreported
+           , SpanEnded (SpanId 6) (NoHandback Nothing) unreported
            , SpanEnded
                 (SpanId 7)
-                (FinalMessage "Built it.\nAll green.")
+                (NoHandback (Just "Built it.\nAll green."))
                 (Usage (Just 50) Nothing Nothing Nothing Nothing)
            ]
     , EpicMoved payments (Opens (Repo "o" "r") (Branch "epic/payments")) :| []
