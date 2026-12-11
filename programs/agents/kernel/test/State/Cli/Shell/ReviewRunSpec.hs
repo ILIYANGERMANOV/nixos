@@ -1320,6 +1320,35 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             taken <- researchedEnough world ["--child"] "READY\n\n"
             taken.code `shouldBe` 0
 
+    describe "a review's risk loop" $ do
+        it
+            "takes its enough in a strict run once its skeptic needs a decision, with facts"
+            $ \world -> do
+                pastContext world
+                researchedIn
+                    world
+                    "risk"
+                    "skeptic"
+                    "skeptic-1"
+                    "NEEDS_DECISION\nWhich store holds it?\n"
+                enough <- state world ["record", "risk.enough"]
+                enough.code `shouldBe` 0
+
+        it "lists a skeptic again, alone, once its skeptic handed back FAILED" $ \world -> do
+            pastContext world
+            researchedIn world "risk" "skeptic" "skeptic-1" "FAILED\nNo access.\n"
+            tookOutcome world "risk.research"
+            -- The lead triages the FAILED hand-back before any spawn.
+            qid <-
+                askedQId world ["--kind", "Fact", "--from", "skeptic", "why", "no", "access?"]
+            _ <-
+                succeeded
+                    =<< state
+                        world
+                        ["rule", qid, "--answer", "retry", "--why", "a flake", "--cost", "none"]
+            listed <- readyList world
+            readyRoles listed `shouldBe` ["skeptic"]
+
     describe "a review's gather at its caps" $ do
         it "stops the run once its 3 respawns across both loops gave no facts" $ \world -> do
             gatherAt world [] "balanced"
@@ -2070,6 +2099,15 @@ readySpawns =
                         )
             )
 
+-- | The role of each spawn of a ready list, in its order.
+readyRoles :: Aeson.Value -> [Text]
+readyRoles =
+    fromMaybe []
+        . parseMaybe
+            ( withObject "ready list" $ \top ->
+                top .: "spawns" >>= traverse (withObject "spawn" (.: "role"))
+            )
+
 -- | What this @state brief@ call prints, once it succeeded.
 briefPrinted :: IORef World -> [Text] -> IO Text
 briefPrinted world argv = do
@@ -2363,6 +2401,13 @@ researchedEnough world argv report = do
     gatherAt world argv "balanced"
     researchedIn world "context" "researcher" "researcher-1" report
     state world ["record", "context.enough"]
+
+-- | A Balanced review of the PR at its risk loop's pick, its context loop's researcher back with facts.
+pastContext :: IORef World -> IO ()
+pastContext world = do
+    gatherAt world [] "balanced"
+    researchedIn world "context" "researcher" "researcher-1" "READY\nThe code.\n"
+    for_ ["context.enough", "context/notes.done"] (tookOutcome world)
 
 -- | A review of the PR started with these further init arguments, at this Fuel, past its @gather@.
 gatherAt :: IORef World -> [Text] -> Text -> IO ()

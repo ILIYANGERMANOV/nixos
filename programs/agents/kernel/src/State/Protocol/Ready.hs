@@ -43,8 +43,8 @@ import State.Run.Fold (
     RunState (..),
     budgets,
     loopOf,
-    researcherRoles,
     respawnsLeft,
+    standingRoles,
  )
 import State.Run.SelfResume (SpawnRefusal (..))
 import State.Run.Strictness (
@@ -70,7 +70,8 @@ data Listed
 
 {- | Each spawn the advice takes now ('spawnsOf'). A step's spawn carries
 how many may start now ('allowance'); at a pre-mortem's research its
-skeptic starts first, alone, as its step's lead text says.
+skeptic starts first, alone, as its step's lead text says, and again while
+none runs or ended with facts ('standingRoles'), within the respawns left.
 -}
 listed :: OpenGraph -> [Envelope] -> RunState -> Advice -> [Listed]
 listed g logged state = map entry . spawnsOf state.start
@@ -81,13 +82,11 @@ listed g logged state = map entry . spawnsOf state.start
     ofStep role = case state.at of
         At place
             | place.name == stepName DeriskResearch
-            , skeptic `notElem` foldMap (researcherRoles logged) (loopOf place.scope) ->
-                OfStep skeptic (allowance (left budget) (Just 1))
-            | otherwise ->
-                OfStep
-                    role
-                    (allowance (left budget) (respawnsLeft logged =<< loopOf place.scope))
+            , skeptic `notElem` foldMap (standingRoles logged) (loopOf place.scope) ->
+                OfStep skeptic (allowance (left budget) (Just (maybe 1 (min 1) charged)))
+            | otherwise -> OfStep role (allowance (left budget) charged)
           where
+            charged = respawnsLeft logged =<< loopOf place.scope
             budget =
                 listToMaybe
                     [b | (metered, b) <- Map.toList (budgets g state), metered.place == place]

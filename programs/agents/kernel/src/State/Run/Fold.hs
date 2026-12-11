@@ -115,7 +115,7 @@ module State.Run.Fold (
     researchSpentText,
     spentResearch,
     respawnsLeft,
-    researcherRoles,
+    standingRoles,
     loopOf,
     picksFrom,
 ) where
@@ -272,7 +272,7 @@ import State.Run.Event (
     TaskId,
     TaskRef (..),
     TaskState (Delivered, InCi, InReview, Kept, Merged, Parked),
-    TokenWord (ReadyWord),
+    TokenWord (..),
     Url,
     Verbatim,
     VerdictKey (..),
@@ -2272,6 +2272,8 @@ inheritedSources parent = case runStart . (.event) =<< listToMaybe parent of
 {- | The hand-back of each researcher of a research loop, in the order they
 were spawned, each under its role. A researcher is the loop's by the spawn
 logged with its span, on the line before it, as the spawn hook writes both.
+Only research counts ('researchToken'), and only with text: a failed or
+blank hand-back is no source.
 -}
 handbacksIn :: [Envelope] -> Name -> Text
 handbacksIn logged loop =
@@ -2279,8 +2281,22 @@ handbacksIn logged loop =
         "\n\n"
         [ "## " <> roleText researcher.role <> "\n\n" <> text
         | researcher <- researchersIn logged loop
-        , Just (_, WithHandback _ text) <- [researcher.ended]
+        , Just (_, WithHandback told text) <- [researcher.ended]
+        , researchToken (toldWord told)
+        , not (Text.null (Text.strip text))
         ]
+
+{- | Whether a hand-back of this token carries research: facts, a decision
+the facts lead to, or what blocks them. A failed one, or one still awaiting
+its work, carries none.
+-}
+researchToken :: TokenWord -> Bool
+researchToken = \case
+    ReadyWord -> True
+    NeedsDecisionWord -> True
+    BlockedWord -> True
+    AwaitWord -> False
+    FailedWord -> False
 
 -- | A researcher of a research loop: its role, its spawn's seq, and its span's end with that end's seq, if it ended.
 data Researcher = Researcher
@@ -2314,13 +2330,14 @@ researchersIn logged loop =
             , ended == span'
             ]
 
-{- | A researcher's end a strict review plans on: a @READY@ hand-back with
-facts after its line 1. An empty or failed one, or none, is no research.
+{- | A researcher's end a strict review plans on: a research hand-back
+('researchToken') with facts after its line 1. An empty, failed or awaiting
+one, or none, is no research.
 -}
 qualifies :: SpanEnding -> Bool
 qualifies = \case
     WithHandback told text ->
-        toldWord told == ReadyWord
+        researchToken (toldWord told)
             && not (Text.null (Text.strip (Text.drop 1 (Text.dropWhile (/= '\n') text))))
     NoHandback _ -> False
 
@@ -2432,9 +2449,12 @@ respawnsLeft logged loop
 loopOf :: ScopePath -> Maybe Name
 loopOf scope = listToMaybe (reverse (scopeNames scope))
 
--- | The role of each researcher of a research loop, in the order they were spawned.
-researcherRoles :: [Envelope] -> Name -> [AgentRole]
-researcherRoles logged = map (.role) . researchersIn logged
+{- | The role of each researcher of a research loop still running or ended
+with facts to plan on ('qualifies'), in the order they were spawned: one
+that missed stands for nothing, so its role is due again.
+-}
+standingRoles :: [Envelope] -> Name -> [AgentRole]
+standingRoles logged = map (.role) . filter (not . missed) . researchersIn logged
 
 -- | The researcher ended with no facts to plan on.
 missed :: Researcher -> Bool
