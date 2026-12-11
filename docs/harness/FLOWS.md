@@ -316,12 +316,18 @@ One review of a PR, or of the diff from a base, led by the review-lead:
 
 1. Set the Fuel. It sizes the caps and the lanes; it never skips a stage.
 2. **Gather**: `state next` logs the PR, its diff and the repo's rules.
-   The `context` loop's researchers read the code around the change. The
-   `risk` loop is the risk block the engineer's `derisk` shares: a
-   skeptic's pre-mortem, then researchers. A child run of an engineer
-   inherits the parent's gather research as its context and its `derisk`
-   hand-backs as its risk, so those loops need no researcher.
-3. **Plan the review** at `review_plan`: the requirements (`R1`, `R2`,
+   The `risk` loop is the risk block the engineer's `derisk` shares. A
+   standalone run spawns the skeptic, and its hand-back with facts is
+   enough: no second researcher is forced. A FAILED skeptic is respawned
+   as a skeptic. FAILED or blank hand-backs never become sources. A
+   child run of an engineer inherits the parent's gather research as its
+   code context and its `derisk` hand-backs as its risk. The kernel
+   records `risk.enough` and `risk/notes.done` for it in the same write,
+   so the lead spends no turn there
+   ([ADR 0028](../adr/0028-review-core.md)).
+3. **Plan the review** at `review_plan`: its advice prints the PR body,
+   the risk, the repo's rules, the code context and the linked issue, in
+   that order, up to its cap. Then the requirements (`R1`, `R2`,
    ...) in groups. A child run reads its parent's requirements. A
    standalone run adds them first, with `state requirement add`.
    - For a large diff, split it into shards by context with
@@ -372,21 +378,12 @@ says when it leads a run.
 
 stateDiagram-v2
   direction TB
-  state "context/researchers" as context__researchers
-  state "context/notes" as context__notes
-  state "context/research" as context__research
   state "risk/researchers" as risk__researchers
   state "risk/notes" as risk__notes
   state "risk/derisk_research" as risk__derisk_research
   [*] --> fuel
   fuel --> gather: set
-  gather --> context: done
-  context --> context__researchers: enough
-  context --> context__research: research
-  context__researchers --> context__notes: done
-  context__researchers --> context__researchers: handed_back
-  context__notes --> risk: done
-  context__research --> context: spawned
+  gather --> risk: done
   risk --> risk__researchers: enough
   risk --> risk__derisk_research: research
   risk__researchers --> risk__notes: done
