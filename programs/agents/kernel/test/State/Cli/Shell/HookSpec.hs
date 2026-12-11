@@ -834,6 +834,16 @@ spec = describe "state-hook over the doubles" $ do
                                         )
                                    )
 
+            it
+                "tells a 10x lead spawning an engineer at its fan-out only what it recorded, not the advice"
+                $ \world -> do
+                    tenX <- tenXAtFanOutOf world [plainTask "t1" [], plainTask "t2" []]
+
+                    said <- hook world "spawn" (spawnedAs "engineer" "e1")
+
+                    contextOf said
+                        `shouldBe` Just ("run " <> tenX <> ": recorded 7 span_started -> engineers\n")
+
             it "records_each_of_k_researchers_spawned_at_the_gather" $ \_ -> hedgehog $ do
                 k <- forAll (Gen.int (Range.linear 1 4))
                 spawns <- evalIO $ do
@@ -1069,6 +1079,28 @@ spec = describe "state-hook over the doubles" $ do
                             <> run
                             <> ": state: recorded 24 slice_handed_back -> implementers\nstate: recorded 25 span_ended -> implementers\n"
                         )
+
+            it
+                "ends a worker's span with its stashed hand-back, replayed after a stop ended the span it linked"
+                $ \world -> do
+                    _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
+                    _ <- hook world "spawn" (spawnedSlice "s1")
+                    run <- runOf world
+                    spans <-
+                        logged world <&> \envelopes ->
+                            [ Text.pack (show envelope.seq)
+                            | envelope@Envelope {event = SpanStarted _} <- envelopes
+                            ]
+                    _ <- succeeded =<< hook world "handback" (handedBack "implementer")
+                    -- The spawner's bind linked the one span, then the stop ran before it bound the worker.
+                    putFile world (bindings <> "/span-a1") (Text.unwords ("span" : run : spans))
+                    _ <- succeeded =<< hook world "stop" (agentStop "implementer" "a1" [])
+
+                    _ <- succeeded =<< hook world "bind" (spawnResult "implementer")
+                    said <- succeeded =<< state world ["next"]
+
+                    take 1 said `shouldBe` ["RUN state slice merged s1 <sha>"]
+                    filter ("no hand-back recorded" `Text.isInfixOf`) said `shouldBe` []
 
             it "binds no subagent no flow knows, whose hand-back stays its own" $ \world -> do
                 _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)

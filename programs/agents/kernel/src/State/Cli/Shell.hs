@@ -468,6 +468,7 @@ import State.Step.Artifact (
  )
 import State.Step.Artifact qualified as Artifact
 import State.Step.Catalog (outcome)
+import State.Step.Fan (fanNamed)
 import State.Step.Fuel (Outcome (LevelSet))
 import State.Step.ReviewRun qualified as ReviewRun
 import State.Table (Steps, familyOf, parseRoles, parseSteps)
@@ -1762,14 +1763,16 @@ runAnswer steps call found want = case want of
                                 warning = case (advice.action, spawned) of
                                     (Advice.Spawn advised _, Just role) -> offAdvice steps after.state.at advised role
                                     _ -> Nothing
-                                -- A recorded spawn tells its child's budget instead: parallel spawns would each repeat the advice.
-                                adviceText = case opened of
-                                    [] -> out.text
-                                    _ : _ -> ""
+                                {- A recorded spawn tells its child's budget, and a spawn at a
+                                fan-out's await what it recorded, instead of the advice:
+                                parallel spawns would each repeat it. Its events are still written. -}
+                                shown = case (opened, atFanOut after.state.at) of
+                                    ([], False) -> out.text
+                                    ([], True) -> recordedLines written
+                                    (_ : _, _) ->
+                                        (childrenTold after.g (const (printed . recordedLines)) after.state opened).text
                              in ( map (.envelope) written <> new
-                                , (childrenTold after.g (const (printed . recordedLines)) after.state opened).text
-                                    <> adviceText
-                                    <> foldMap (<> "\n") warning
+                                , shown <> foldMap (<> "\n") warning
                                 )
             {- The ready list before this spawn admits it, read under the lock its span
             is logged under, so two starts of one slot never both pass. A hook fired
@@ -2025,6 +2028,13 @@ runAnswer steps call found want = case want of
         pure (either (aboutKnown (Just found) . failureText "hook") id result)
     -- GitHub unread is no PR: the hook speaks.
     runPr = fromRight Nothing . pullRequestOf <$> (Gh.prView =<< runPrRef)
+
+-- | Whether the run waits at a fan-out's await, such as the 10x's @engineers@.
+atFanOut :: Node -> Bool
+atFanOut = \case
+    At place -> isJust (fanNamed place.name)
+    Out -> False
+    Exit -> False
 
 -- | A store that is not this kernel's, or a newer kernel's, is bad input: the user moves or upgrades.
 refusalAware ::
