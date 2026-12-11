@@ -59,7 +59,7 @@ import State.Run.Event (
     SliceId,
     SliceMove (..),
  )
-import State.Run.Id (newSliceId, sliceIdText)
+import State.Run.Id (parseSliceId, sliceIdText)
 import State.Run.Work (
     AsSpan (..),
     Attempt (..),
@@ -229,7 +229,7 @@ briefLine version = "Brief: v" <> tshow version
 -- | The slice a worker of this family works, by its first @Slice: <id>@ line ('briefHead').
 briefSlice :: AgentRole -> Text -> Maybe SliceId
 briefSlice =
-    Work.briefNode kind "Slice:" (either (const Nothing) Just . newSliceId)
+    Work.briefNode kind "Slice:" (either (const Nothing) Just . parseSliceId)
 
 -- | The version a prompt's @Brief: v<n>@ line names, its first such line ('briefHead').
 briefVersion :: Text -> Maybe Natural

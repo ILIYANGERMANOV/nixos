@@ -80,10 +80,15 @@ import State.Review.Handback (Concern (..))
 import State.Review.Log (changeCaseText, sourceKindText, sourceOriginText)
 import State.Review.Log qualified as Log
 import State.Review.Render (Hunk (..))
-import State.Review.Reviewer (Lane (..), ReviewerId (..))
+import State.Review.Reviewer (
+    Lane (..),
+    LockedReviewer (..),
+    Reviewer (..),
+    ReviewerId (..),
+ )
 import State.Review.Seed (Tier (..), Tiered (..), Triviality (..), noFacts)
 import State.Review.Skip (Filter (..))
-import State.Review.Slot (Slot (..))
+import State.Review.Slot (Placed (..), Slot (..))
 import State.Run.Ask (
     Above (..),
     Basis (..),
@@ -617,26 +622,41 @@ spec = describe "Data.Payload.Event" $ do
                 `shouldBe` [False, False, False]
 
     it
-        "reads a slice or shard id that reads as none, as a kernel logged before refusing it"
+        "reads a slice or shard id that reads as none, alone or in an after slot, as a kernel logged before refusing it"
         $ do
             let ids = ["none", "Nothing", "none.1"]
-                decoded event key raw =
+                decodedAs payload event =
                     (.event)
                         <$> known
-                            ( decodeRow
-                                shipped
-                                (eventRow (line 2 event))
-                                    { Row.payload = "{\"" <> key <> "\":\"" <> raw <> "\"}"
-                                    }
-                            )
+                            (decodeRow shipped (eventRow (line 2 event)) {Row.payload = payload})
+                decoded event key raw = decodedAs ("{\"" <> key <> "\":\"" <> raw <> "\"}") event
+                waitingOn shard =
+                    ReviewerPlanted
+                        ( Placed
+                            (Locked Scream)
+                            Log.WholeDiff
+                            [Slot (LaneId BlockersLane) (Log.Planned shard)]
+                        )
+                planted raw =
+                    decodedAs
+                        ( Text.replace
+                            "blockers@api"
+                            ("blockers@" <> raw)
+                            (eventRow (line 2 (waitingOn (shardId "api")))).payload
+                        )
+                        (waitingOn (shardId "api"))
             concat
                 [ [ decoded (SliceDropped (sliceId "s1")) "slice" raw
                   , decoded (ShardDropped (shardId "api")) "shard" raw
+                  , planted raw
                   ]
                 | raw <- ids
                 ]
                 `shouldBe` concat
-                    [ [Right (SliceDropped slice), Right (ShardDropped shard)]
+                    [ [ Right (SliceDropped slice)
+                      , Right (ShardDropped shard)
+                      , Right (waitingOn shard)
+                      ]
                     | raw <- ids
                     , Right slice <- [parseSliceId raw]
                     , Right shard <- [parseShardId raw]
