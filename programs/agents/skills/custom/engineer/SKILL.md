@@ -124,7 +124,7 @@ which steps run, by the Fuel your run records.
 | Skippable when trivial | `refine`, `refactor` | none | none |
 | Refactor | unless trivial | above about 100 changed lines | always |
 | Skill dry run | new or rewritten skill | new or rewritten skill | any skill change |
-| Slices per plan | up to 8 | up to 20 | up to 100 |
+| Slices per plan | up to 36 | up to 48 | up to 150 |
 | Retries per slice | up to 1 | up to 2 | up to 5 |
 | Successors per slice | up to 3 | up to 6 | up to 20 |
 | Full review of a fix to | data model, auth | data model, auth | interface, data model, auth |
@@ -231,11 +231,18 @@ each fact no one can settle now as a known unknown for the plan.
 
 ### Propose: plan, refine, present, confirm
 
-Write the plan, one `plan.md`: goals, the approach and the standards it
-follows, decisions, trade-offs & gaps (`references/present.md`), Fuel, the
-tests per layer, and a file tree of the files it adds or changes. A brief or
+Write the plan, one `plan.md`: goals, the approach and its standards,
+decisions, trade-offs & gaps (`references/present.md`), Fuel and the tests
+per layer. It lists the files it adds or changes as a file tree. A brief or
 design issue's Goal, Decisions, Trade-offs & gaps (or an older issue's Out of
 scope) and Acceptance criteria carry over as they stand.
+
+Its `## Slices` section gives each slice an id, its `--after` ids with why,
+and its brief. The brief says exactly what the slice does, its targeted checks (never
+the full check) and the notes sections it needs. A slice is one concern with
+its tests: about 300 changed lines and 10 files at most, golden fixtures
+aside. A larger concern splits along its seams. A slice waits only on slices
+whose merged work it needs or whose files it edits. The rest run in parallel.
 
 The refine passes (simplify, generalize, standards, align) run unless Low
 skips them: each hands back findings, never a plan. A plan with no clean
@@ -257,9 +264,6 @@ authorization, databases, secrets or CI states `Security-sensitive: <topics>`
 from `ci`, `auth`, `database`, `secrets`. A round (`--pr`,
 a `Round on PR:` brief) stays on the PR's branch, opens no PR:
 `state next` records the draft.
-
-**Slice.** A slice's one-line brief names the targeted checks (never the full check) and the
-notes sections it needs. Slices editing the same files get an edge.
 
 **Implement.** Each slice's prompt also names its worktree and branch, cut from
 the PR branch once all it waits on merged, and its sha before they merged.

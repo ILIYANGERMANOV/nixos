@@ -132,7 +132,7 @@ spec = describe "State.Cli.Render" $ do
                     , "| Skippable when trivial | `refine`, `refactor` | none | none |"
                     , "| Refactor | unless trivial | above about 100 changed lines | always |"
                     , "| Skill dry run | new or rewritten skill | new or rewritten skill | any skill change |"
-                    , "| Slices per plan | up to 8 | up to 20 | up to 100 |"
+                    , "| Slices per plan | up to 36 | up to 48 | up to 150 |"
                     , "| Retries per slice | up to 1 | up to 2 | up to 5 |"
                     , "| Successors per slice | up to 3 | up to 6 | up to 20 |"
                     , "| Full review of a fix to | data model, auth | data model, auth | interface, data model, auth |"

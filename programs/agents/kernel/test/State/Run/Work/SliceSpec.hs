@@ -102,8 +102,8 @@ spec = describe "State.Run.Work.Slice" $ do
                         | n <- [1 .. cap + 1 :: Int]
                         ]
                 )
-                [(Low, 8), (Balanced, 20), (Max, 100)]
-                `shouldBe` map (Left . Full) [8, 20, 100]
+                [(Low, 36), (Balanced, 48), (Max, 150)]
+                `shouldBe` map (Left . Full) [36, 48, 150]
 
     describe "a slice's brief" $ do
         it "changes in place before a worker was sent, and makes its next version after" $
