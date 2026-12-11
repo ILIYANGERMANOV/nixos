@@ -914,19 +914,20 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             [first, second] `shouldBe` map Just briefs
 
         it
-            "gives a lane reviewer spawned as a member of the reviewer family its lane's brief" $ \world -> do
-            joinFamily world "blockers-reviewer" "reviewer"
-            grouped world
-            _ <-
-                hook
-                    world
-                    "spawn"
-                    (spawnedWith "blockers-reviewer" "r1" "Reviewer: blockers\nReview it.\n")
-            said <-
-                contextOf <$> hook world "begin" (agentStartedAs "blockers-reviewer" "r1")
+            "gives a lane reviewer spawned as a member of the reviewer family its lane's brief"
+            $ \world -> do
+                joinFamily world "blockers-reviewer" "reviewer"
+                grouped world
+                _ <-
+                    hook
+                        world
+                        "spawn"
+                        (spawnedWith "blockers-reviewer" "r1" "Reviewer: blockers\nReview it.\n")
+                said <-
+                    contextOf <$> hook world "begin" (agentStartedAs "blockers-reviewer" "r1")
 
-            brief <- briefOf world "blockers"
-            said `shouldBe` Just brief
+                brief <- briefOf world "blockers"
+                said `shouldBe` Just brief
 
         it
             "gives a reviewer started while two reviewers' spans are open the line naming state brief --self"
