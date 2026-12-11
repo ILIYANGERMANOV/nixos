@@ -194,7 +194,9 @@ jobs:
       - if: steps.gate.outputs.run == 'true'
         uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
-          # The numtide cache holds OpenCode, as in check.yml. The netrc line
+          # The public caches of lib/caches.nix, as in check.yml's cache
+          # guards (flake check cache-guard-substituters); numtide holds
+          # OpenCode. The netrc line
           # lets Nix read a private Cachix cache: cachix-action writes the
           # token there.
           extra_nix_config: |
