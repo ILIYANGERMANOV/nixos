@@ -88,7 +88,7 @@ data Observation
     | {- | A worker of this role handed back what the run refused, so it
       recorded nothing: its span when the hand-back was linked to one, why,
       and the hand-back as sent. The refusal's text is derived
-      ("State.Protocol.Handback.refusalText"), never stored.
+      ('State.Protocol.Handback.refusalText'), never stored.
       -}
       HandbackRefused AgentRole (Maybe SpanId) Refusal Text
     deriving stock (Eq, Show)

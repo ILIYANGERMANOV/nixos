@@ -1184,12 +1184,12 @@ hookSources run agent (AgentRole role) message =
 logged once per message, apart from 'hookSources', so a later replay of the
 same message is never read as logged already ('loggedAlready').
 -}
-handbackRefusedSource :: RunId -> Agent -> AgentRole -> Text -> Source
+handbackRefusedSource :: RunId -> Maybe AgentId -> AgentRole -> Text -> Source
 handbackRefusedSource run agent (AgentRole role) message =
     Hook
         ( digestOf
             [ runIdText run
-            , maybe "" (.agentIdText) agent.agentId
+            , maybe "" (.agentIdText) agent
             , role
             , message
             , "handback_refused"

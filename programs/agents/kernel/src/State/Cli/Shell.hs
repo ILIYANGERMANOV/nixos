@@ -1883,7 +1883,8 @@ runAnswer steps call found want = case want of
                      in case commit
                             stamp
                             run
-                            [(handbackRefusedSource run.state.run agent role message, Observed seen)] of
+                            [ (handbackRefusedSource run.state.run agent.agentId role message, Observed seen)
+                            ] of
                             Right (written, _) -> (map (.envelope) written, failure)
                             Left refusal' ->
                                 ([], failure <> failureText "handback" (explainIn run.g run.state refusal'))
