@@ -158,6 +158,29 @@
                 touch "$out"
               '';
 
+          # That the CI jobs which only query substituters list the public
+          # caches of lib/caches.nix, or a cache guard reports false misses.
+          # They read no token, so the private caches stay out. Lines other
+          # than these two are the workflow's own.
+          cache-guard-substituters =
+            let
+              public = builtins.attrValues (import ./lib/caches.nix).public;
+              expected = ''
+                extra-substituters = ${toString (map (c: c.url) public)}
+                extra-trusted-public-keys = ${toString (map (c: c.key) public)}'';
+            in
+            pkgs.runCommand "cache-guard-substituters" { nativeBuildInputs = [ pkgs.yq-go ]; } ''
+              mirrors() {
+                got=$(yq '.jobs."'"$2"'".steps[] | select(.uses | test("^cachix/install-nix-action@")) | .with.extra_nix_config' "$1" \
+                  | grep -E '^extra-(substituters|trusted-public-keys) ' || true)
+                [ "$got" = ${pkgs.lib.escapeShellArg expected} ] || { echo "ERROR: $1 job $2's extra_nix_config differs from lib/caches.nix public caches" >&2; exit 1; }
+              }
+              mirrors ${./.github/workflows/check.yml} cache-guard-aarch64-darwin
+              mirrors ${./.github/workflows/check.yml} cache-guard-x86_64-linux
+              mirrors ${./.github/workflows/pr-review.yml} review
+              touch "$out"
+            '';
+
           # That the GHCi scope and slice names agree across three files that
           # build apart: ghcid.sh starts a ghcid-<escaped dir> scope in
           # ghci.slice, the factory's ctl/memory.sh finds and stops it, and the

@@ -18,6 +18,13 @@ jobs:
   check:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
+    # Only main gets environment cachix and its write token; other refs read
+    # with CACHIX_READ and push nothing. See
+    # docs/adr/0027-only-main-writes-the-private-cachix-cache.md. The same
+    # environment and Cachix step sit in checks-x86_64 and tech.
+    environment:
+      name: ${{ github.ref == 'refs/heads/main' && 'cachix' || '' }}
+      deployment: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,6 +35,15 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
             allow-import-from-derivation = false
+
+      # Forks and Dependabot get no secrets, and an empty token fails on a
+      # private cache: they build cold.
+      - if: github.event.pull_request.head.repo.fork != true && github.actor != 'dependabot[bot]'
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        with:
+          name: nixos-personal
+          authToken: ${{ secrets.CACHIX_WRITE || secrets.CACHIX_READ }}
+          skipPush: ${{ github.ref != 'refs/heads/main' }}
 
       - name: Run checks
         run: nix develop .#default --command just check
@@ -38,6 +54,9 @@ jobs:
   checks-x86_64:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    environment:
+      name: ${{ github.ref == 'refs/heads/main' && 'cachix' || '' }}
+      deployment: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,6 +67,13 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
             allow-import-from-derivation = false
+
+      - if: github.event.pull_request.head.repo.fork != true && github.actor != 'dependabot[bot]'
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        with:
+          name: nixos-personal
+          authToken: ${{ secrets.CACHIX_WRITE || secrets.CACHIX_READ }}
+          skipPush: ${{ github.ref != 'refs/heads/main' }}
 
       - name: Build this system's checks
         run: nix develop .#default --command just quick-check
@@ -62,6 +88,9 @@ jobs:
       fail-fast: false
       matrix:
         tech: [shell, ts, python, lua, haskell]
+    environment:
+      name: ${{ github.ref == 'refs/heads/main' && 'cachix' || '' }}
+      deployment: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,6 +101,13 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
             allow-import-from-derivation = false
+
+      - if: github.event.pull_request.head.repo.fork != true && github.actor != 'dependabot[bot]'
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        with:
+          name: nixos-personal
+          authToken: ${{ secrets.CACHIX_WRITE || secrets.CACHIX_READ }}
+          skipPush: ${{ github.ref != 'refs/heads/main' }}
 
       - name: Lint, typecheck and test
         env:
@@ -92,8 +128,9 @@ jobs:
 
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
-          # Must mirror modules/nix.nix, or the guard reports a miss for
-          # anything that is only on the numtide cache.
+          # Must list the public caches of lib/caches.nix, or the guard
+          # reports a miss for anything only they hold. The flake check
+          # cache-guard-substituters enforces it.
           extra_nix_config: |
             experimental-features = nix-command flakes
             allow-import-from-derivation = false
@@ -116,7 +153,8 @@ jobs:
 
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
-          # Must mirror modules/nix.nix, like cache-guard-aarch64-darwin above.
+          # Must list the public caches of lib/caches.nix, like
+          # cache-guard-aarch64-darwin above (flake check cache-guard-substituters).
           extra_nix_config: |
             experimental-features = nix-command flakes
             allow-import-from-derivation = false
