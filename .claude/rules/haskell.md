@@ -62,6 +62,8 @@ tooling = haskell.mkPackage {
 
 Then wire it in `flake.nix` like `kernelDev`: `tooling.apps` into `apps`,
 `tooling.shell` as `devShells.foo` (the quick runners enter it), and
-`tooling.lint` plus `linkFarmFromDrvs` of `tooling.scripts` into
-`programs/tech-checks/haskell.nix`. Never name the passthru attribute `dev`:
+`tooling.test` as its `<tech>-tests` check, `tooling.lint` and
+`linkFarmFromDrvs` of `tooling.scripts` into
+`programs/tech-checks/haskell.nix`. `tooling.test` is the one build that runs
+the suite: install `dontCheck package`, so a profile never waits on it. Never name the passthru attribute `dev`:
 stdenv reads a dependency's `dev` as its dev output.

@@ -9,9 +9,7 @@
   opencode,
   # The guards, which python-tests runs end to end.
   guards,
-  # The Haskell kernel package, whose build runs its own tests, and its dev
-  # tooling (programs/haskell).
-  kernel,
+  # The Haskell kernel's dev tooling and checks (programs/haskell).
   kernelDev,
   # The installed `state`, which python-tests builds a real run store with.
   state,
@@ -37,4 +35,4 @@ import ./shell.nix {
     ;
 }
 // import ./lua.nix { inherit pkgs; }
-// import ./haskell.nix { inherit pkgs kernel kernelDev; }
+// import ./haskell.nix { inherit pkgs kernelDev; }
