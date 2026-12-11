@@ -93,7 +93,8 @@ let
   ];
 
   # What load.sh puts ahead of the caller's PATH. tmux and claude-relay start
-  # the session that takes a run on after a context handover.
+  # the session that takes a run on after a context handover, but only when
+  # opted in with `AGENT_RELAY=claude-relay claude-kategory`.
   runtimePath = lib.makeBinPath (
     target.runtime
     ++ [
@@ -148,9 +149,6 @@ shellCheck.writeShellApplication {
       runtime_path = runtimePath;
       secret_files = target.secretFiles;
     })
-    # The launcher `state next` names after a context handover. A session's
-    # own value wins, so a probe names its own.
-    ''export AGENT_RELAY="''${AGENT_RELAY:-claude-relay}"''
     (shellCheck.fragment ./permission-mode.sh)
     (shellCheck.fragment ./link.sh)
     (shellCheck.fragment ../load/load.sh)
