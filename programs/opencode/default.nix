@@ -140,8 +140,10 @@ in
       }
       ''
         for skill in ${lib.escapeShellArgs agents.profiles.local.skills}; do
-          ! test -e ${review.kategory.configDir}/skills/"$skill" \
-            || { echo "review flavor ships local skill $skill"; exit 1; }
+          if test -e ${review.kategory.configDir}/skills/"$skill"; then
+            echo "review flavor ships local skill $skill"
+            exit 1
+          fi
         done
         ln -s ${review.kategory} "$out"
       '';
