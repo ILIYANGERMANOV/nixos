@@ -1,5 +1,6 @@
 # The dev tooling of a Haskell package in this repo, from one call: its dev
-# shell, the runners agents use fastest first, and its lint and solver checks.
+# shell, the runners agents use fastest first, and its test, lint and solver
+# checks.
 # Ported from Ivy-Apps/haskell-template's flake apps and nix/ghcid. How to use
 # and add one: .claude/rules/haskell.md.
 { pkgs }:
@@ -241,6 +242,9 @@ in
           ghcCapped
         ]
       );
+      # The package built with its suite in checkPhase: building it is the
+      # test check. Only the executables, as an installed package would be.
+      test = pkgs.haskell.lib.compose.justStaticExecutables package;
       # The lint runner's checks over the package's source.
       lint = pkgs.runCommand "${name}-lint" { } ''
         cd ${package.src}

@@ -30,6 +30,10 @@
       # The bot's token, one per box (modules/home/factory/claude-factory.nix).
       gh-token = { };
 
+      # Read tokens for the private Cachix caches, as a netrc
+      # (modules/nix.nix). The root nix-daemon reads it.
+      cachix-netrc.owner = "root";
+
       # modules/secrets.nix declares this probe as global on every host. A
       # factory's age key is not a recipient of secrets/common.yaml, so the
       # probe reads the same key from the host's own file instead.

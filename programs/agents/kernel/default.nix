@@ -4,13 +4,14 @@
 #
 # The result is the installed command: both binaries wrapped with the step
 # table, on PATH beside `ctx`. `passthru.hooks` is the hook module the base
-# profile lists (hooks.nix); `passthru.package` the Haskell package itself;
-# `passthru.tooling` its dev shell, runners and lint check (programs/haskell).
+# profile lists (hooks.nix); `passthru.tooling` its dev shell, runners and
+# checks (programs/haskell).
 #
 # Hand-written in cabal2nix's shape rather than callCabal2nix, which imports from
 # a derivation, off on hosts and in CI (ADR 0009). So every dependency in
 # state.cabal is named here too: one missing fails the build at once. The test
-# suite runs in checkPhase, so building the package is `haskell-tests`.
+# suite runs in checkPhase of `tooling.test` only, the `haskell-tests` check:
+# the binaries the wrapper installs skip it, so a profile never waits on it.
 # `steps` is the flows' step table as JSON (programs/agents/flows), which the
 # suite holds equal to the kernel's steps. `roles` is each role's family as
 # JSON (programs/agents/roles), baked into the wrapper as the table is, so a
@@ -32,9 +33,6 @@
   contextLimits,
   # programs/agents/ctx: the branch diff a review gathers.
   ctx,
-  # false skips the test suite: the CI review's runtime only (flake.nix's
-  # `review`), whose own CI already runs the suite as `haskell-tests`.
-  tests ? true,
 }:
 let
   inherit (pkgs) lib;
@@ -149,7 +147,7 @@ let
         pkgs.git
         ctx
       ];
-      doCheck = tests;
+      # The suite stays on for the dev shell and `tooling.test`; `built` drops it.
       inherit testFlags;
       # ctx's store in the build's own dir: a darwin build shares the host's
       # /tmp, where /tmp/ctx would end up a build user's.
@@ -160,7 +158,9 @@ let
       mainProgram = "state";
     };
   unwrapped = pkgs.haskellPackages.callPackage package { };
-  built = pkgs.haskell.lib.compose.justStaticExecutables unwrapped;
+  built = pkgs.haskell.lib.compose.justStaticExecutables (
+    pkgs.haskell.lib.compose.dontCheck unwrapped
+  );
   # They run the session's own git, gh and ctx, the ones the agent already
   # works with: the gh on PATH is the one logged in, so these only fill in
   # for none.
@@ -177,8 +177,7 @@ pkgs.runCommand "state"
     passthru = {
       hooks = ./hooks.nix;
       stall = ./stall.json;
-      package = built;
-      # The dev shell, runners and lint check (programs/haskell). Not `dev`:
+      # The dev shell, runners and checks (programs/haskell). Not `dev`:
       # stdenv takes a dependency's `dev` attribute as its dev output.
       tooling = haskell.mkPackage {
         name = "kernel";
