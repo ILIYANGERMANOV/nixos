@@ -376,8 +376,9 @@ class AgentStop:
     session's background agents still running, maybe the stopping one;
     `usage` the tokens its own requests used and `response_model` the model
     that answered them, each None when unknown; `final_message` its closing
-    text, None when it left none or the harness gives none; `waits` the watchdog's waits in its last turn, oldest first.
-    It is no hand-back: a hand-back is a call of its own."""
+    text, None when it left none or the harness gives none; `waits` the
+    watchdog's waits in its last turn, oldest first. It is no hand-back: a
+    hand-back is a call of its own."""
 
     session: SessionId
     cwd: Path

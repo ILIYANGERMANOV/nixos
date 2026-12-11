@@ -1482,15 +1482,13 @@ spanReviewer state span' =
 open, or ended with no hand-back.
 -}
 reviewerSpan :: RunState -> Slot -> Maybe SpanId
-reviewerSpan state slot = case spawns of
-    [] -> Nothing
-    _ : _ -> Just (SpanId (maximum spawns))
-  where
-    spawns =
-        [ worker.spawnedAt
-        | worker <- state.workers <> state.endedNoHandback
-        , workerReviewer worker == Just slot
-        ]
+reviewerSpan state slot =
+    SpanId . maximum
+        <$> NonEmpty.nonEmpty
+            [ worker.spawnedAt
+            | worker <- state.workers <> state.endedNoHandback
+            , workerReviewer worker == Just slot
+            ]
 
 {- | The event ending this span so, when it is open, or a real hand-back
 replacing the hand-back-less end it had (a harness may re-prompt an agent

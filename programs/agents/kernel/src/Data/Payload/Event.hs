@@ -1535,11 +1535,10 @@ linesData counted = "lines_added" .= counted.added <> "lines_removed" .= counted
 -- | @lines_added@ and @lines_removed@ both, or neither where no count is known.
 linesOf :: Object -> Parser (Maybe Lines)
 linesOf obj =
-    (,) <$> obj .:? "lines_added" <*> obj .:? "lines_removed" >>= \case
-        (Just added, Just removed) -> Just <$> (Lines <$> ijsonNatural added <*> ijsonNatural removed)
-        (Nothing, Nothing) -> pure Nothing
-        (Just _, Nothing) -> fail "lines added with no lines removed"
-        (Nothing, Just _) -> fail "lines removed with no lines added"
+    (,) <$> obj .:? "lines_added" <*> obj .:? "lines_removed"
+        >>= bothOrNeither "lines added" "lines removed"
+        >>= traverse
+            (\(added, removed) -> Lines <$> ijsonNatural added <*> ijsonNatural removed)
 
 -- | A diff's @files@ and its lines ('linesData').
 lineCountsData :: LineCounts -> Series
@@ -1548,11 +1547,9 @@ lineCountsData counted = "files" .= counted.files <> linesData counted.lines
 -- | @files@ and both line counts, or none of them where no count is known.
 lineCountsIn :: Object -> Parser (Maybe LineCounts)
 lineCountsIn obj =
-    (,) <$> obj .:? "files" <*> linesOf obj >>= \case
-        (Just files, Just counted) -> Just . (`LineCounts` counted) <$> ijsonNatural files
-        (Nothing, Nothing) -> pure Nothing
-        (Just _, Nothing) -> fail "files with no lines added and removed"
-        (Nothing, Just _) -> fail "lines added and removed with no files"
+    (,) <$> obj .:? "files" <*> linesOf obj
+        >>= bothOrNeither "files" "lines added and removed"
+        >>= traverse (\(files, counted) -> (`LineCounts` counted) <$> ijsonNatural files)
 
 {- | Where a span's subagent works: @worktree@ and @base_revision@ both, or
 neither for one in no repository.
@@ -1566,14 +1563,24 @@ checkoutData = \case
 
 checkoutOf :: Object -> Parser Checkout
 checkoutOf obj =
-    (,) <$> obj .:? "worktree" <*> obj .:? "base_revision" >>= \case
-        (Just worktree, Just base) ->
-            InRepo
-                <$> pathOf worktree
-                <*> named "base revision" (Field.decode Field.sha) base
-        (Nothing, Nothing) -> pure NoRepo
-        (Just _, Nothing) -> fail "worktree with no base_revision"
-        (Nothing, Just _) -> fail "base_revision with no worktree"
+    (,) <$> obj .:? "worktree" <*> obj .:? "base_revision"
+        >>= bothOrNeither "worktree" "base_revision"
+        >>= \case
+            Just (worktree, base) ->
+                InRepo
+                    <$> pathOf worktree
+                    <*> named "base revision" (Field.decode Field.sha) base
+            Nothing -> pure NoRepo
+
+{- | Two keys that come together: both, or neither. One alone is refused,
+the refusal naming the one missing.
+-}
+bothOrNeither :: String -> String -> (Maybe a, Maybe b) -> Parser (Maybe (a, b))
+bothOrNeither oneKey otherKey = \case
+    (Just one, Just other) -> pure (Just (one, other))
+    (Nothing, Nothing) -> pure Nothing
+    (Just _, Nothing) -> fail (oneKey <> " with no " <> otherKey)
+    (Nothing, Just _) -> fail (otherKey <> " with no " <> oneKey)
 
 -- | A child's task, copied from its @spawned@: @task@ and @breakdown@ both, or neither for an untasked child.
 childTaskRefOf :: Object -> Parser (Maybe TaskRef)
