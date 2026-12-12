@@ -22,7 +22,8 @@ silence reads as "I forgot to look".
   your label and depth (STANDARD or DEEP), and your requirement numbers in
   the requirements file it names.
 - The requirements file: each requirement restated as a check, one per
-  line, numbered R1, R2 and on. Read only yours.
+  line, numbered R1, R2 and on. Read only yours, unless your prompt says
+  otherwise.
 - The code each requirement reaches: the changed functions, their callers
   and the tests that pin them.
 
@@ -73,4 +74,4 @@ cases, in 15 words at most.
 breaks it. `Unverified` says why, and what would settle it - never a guess
 at a plausible reading.
 
-The whole block stays under 300 words.
+The whole block stays under 300 words, unless your prompt says otherwise.

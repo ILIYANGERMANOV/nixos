@@ -640,6 +640,39 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                                , "## skeptic\n\nREADY it breaks on empty input"
                                ]
 
+        it
+            "at code, briefs its first group to check for unasked scope and heads its requirements with the engineer's plan, goal and decisions"
+            $ \world -> do
+                engineer <- engineerResearchedAtReview world
+                _ <-
+                    succeeded
+                        =<< state world ["record", "instructed", "goal", "parse the config"]
+                [asked, _] <-
+                    succeeded =<< state world ["ask", "--kind", "Pick", "which", "lib?"]
+                let qid = Text.drop (Text.length "asked ") asked
+                _ <-
+                    succeeded
+                        =<< state
+                            world
+                            ["rule", qid, "--answer", "zod", "--why", "already used", "--cost", "none"]
+                baseReview world engineer
+                _ <- succeeded =<< state world ["next"]
+                _ <- succeeded =<< state world ["record", "review_plan.done", "code", "R1,R2"]
+
+                brief <- succeeded =<< state world ["brief", "reviewer", "--reviewer", "G1"]
+                listed <- succeeded =<< state world ["requirements"]
+
+                filter ("Unasked scope: " `Text.isPrefixOf`) brief `shouldBe` [unaskedScope]
+                listed
+                    `shouldBe` [ "plan: /notes/plan.md"
+                               , "goal: parse the config"
+                               , "decisions (1, oldest first):"
+                               , "  Ruling " <> qid <> " Pick: zod - already used - none"
+                               , ""
+                               , "- R1 (v1): One"
+                               , "- R2 (v1): Two"
+                               ]
+
         it "refuses its gather, writing nothing, when the parent's log does not read" $ \world -> do
             engineer <- engineerAtReview world
             baseReview world engineer
@@ -704,6 +737,11 @@ baseReview world parent = do
             }
     _ <- succeeded =<< state world ["record", "fuel.set", "balanced"]
     pure ()
+
+-- | The duty line of the first group of an engineer's code review.
+unaskedScope :: Text
+unaskedScope =
+    "Unasked scope: read the plan, goal and decisions at the head of the requirements file and every requirement in it, not only yours. Then read the whole `$D/diff`. Raise a Minor finding for each hunk that no goal, decision, requirement or ruling asks for and that adds an extra feature or option, unneeded back-compat, dead code, handling of one odd case, or a comment that narrates the change. Name the hunk and say why. Never flag tests of in-scope code, a generalization the plan chose, or what the repo's rules require. These findings may pass your word cap."
 
 -- | The sources the review run at @/review@ logged, in order: each one's kind, origin and body.
 childSources :: IORef World -> IO [(Text, Log.SourceOrigin, Text)]

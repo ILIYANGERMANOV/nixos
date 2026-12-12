@@ -65,6 +65,7 @@ import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole)
 import State.Category.Fuel (Fuel, PerFuel (..), atFuel)
 import State.Requirement.Id (RequirementId)
+import State.Review.Log (SourceOrigin (..))
 import State.Review.Reviewer (
     Lane (..),
     LockedReviewer,
@@ -299,21 +300,24 @@ planting shards locked groups work =
 liveSlots :: ReviewerWork -> [Slot]
 liveSlots = map placedSlot . Work.nodesOf kind
 
-{- | A duty a reviewer carries for a lane the seed rule
-("State.Review.Seed.lockedReviewers") left out of a code or sensitive
-review: the Regressions steps, or asking for a test red before each bug fix.
+{- | A duty a reviewer carries in a code or sensitive review: for a lane the
+seed rule ("State.Review.Seed.lockedReviewers") left out, the Regressions
+steps or asking for a test red before each bug fix; or, under an engineer
+run, flagging what the diff adds that nobody asked for.
 -}
-data Duty = RegressionsSteps | RedFirstTest
+data Duty = RegressionsSteps | RedFirstTest | UnaskedScope
     deriving stock (Eq, Show)
 
-{- | The duties this slot's reviewer carries, by the plan's live slots, at
-code and sensitive alone. With no regressions reviewer, the lowest live
-group's reviewer runs the Regressions steps: a regroup numbers groups anew.
-With no tests reviewer, whoever runs those steps asks for the red-first
-test.
+{- | The duties this slot's reviewer carries, by the review's research
+origin and the plan's live slots, at code and sensitive alone. With no
+regressions reviewer, the lowest live group's reviewer runs the Regressions
+steps: a regroup numbers groups anew. With no tests reviewer, whoever runs
+those steps asks for the red-first test. A review that inherited its
+research from its parent engineer run has a plan to hold the diff to: the
+lowest live group's reviewer checks the diff for unasked scope.
 -}
-duties :: Tier -> [Slot] -> Slot -> [Duty]
-duties tier live slot = case tier of
+duties :: Tier -> SourceOrigin -> [Slot] -> Slot -> [Duty]
+duties tier origin live slot = case tier of
     DocsOnly _ _ -> []
     Code _ -> carried
     Sensitive -> carried
@@ -321,6 +325,10 @@ duties tier live slot = case tier of
     carried =
         [RegressionsSteps | slot `elem` firstGroup, not (onPlan RegressionsLane)]
             <> [RedFirstTest | slot `elem` stepsRunners, not (onPlan TestsLane)]
+            <> [UnaskedScope | slot `elem` firstGroup, planned]
+    planned = case origin of
+        Inherited -> True
+        Gathered -> False
     stepsRunners = case onLane RegressionsLane of
         [] -> firstGroup
         lanes -> lanes

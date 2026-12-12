@@ -553,7 +553,11 @@ reviewerBrief steps g state agent slot = do
                 <> requirementsLine slot.reviewer
                 <> map
                     dutyLine
-                    (foldMap (\tiered -> Reviewer.duties tiered.tier live slot) state.tiered)
+                    ( foldMap
+                        ( \tiered -> Reviewer.duties tiered.tier (Log.researchOrigin state.review) live slot
+                        )
+                        state.tiered
+                    )
                 <> [""]
             )
             <> packed
@@ -580,6 +584,10 @@ reviewerBrief steps g state agent slot = do
             "No regressions reviewer runs: also follow the Regressions steps in your instructions, those findings under `regressions`."
         Reviewer.RedFirstTest ->
             "No tests reviewer runs: also ask whether each bug fix comes with a test that was red before it."
+        -- The categories follow Google's code review guide, "Complexity" and
+        -- "Comments": https://google.github.io/eng-practices/review/reviewer/looking-for.html
+        Reviewer.UnaskedScope ->
+            "Unasked scope: read the plan, goal and decisions at the head of the requirements file and every requirement in it, not only yours. Then read the whole `$D/diff`. Raise a Minor finding for each hunk that no goal, decision, requirement or ruling asks for and that adds an extra feature or option, unneeded back-compat, dead code, handling of one odd case, or a comment that narrates the change. Name the hunk and say why. Never flag tests of in-scope code, a generalization the plan chose, or what the repo's rules require. These findings may pass your word cap."
 
 {- | A brief for a child that takes no task, to fill in: the fields a task
 would give it, the request in the user's words, the plan it carries out and

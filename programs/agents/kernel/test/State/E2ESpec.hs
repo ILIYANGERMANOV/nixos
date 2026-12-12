@@ -3338,6 +3338,49 @@ spec = describe "the state binary" $ do
                     shown `shouldContain` ["step: pick"]
 
             it
+                "briefs an engineer's review run's first group to check for unasked scope, its requirements headed by the engineer's plan"
+                $ \repo -> do
+                    _ <- drive bin repo (Record ["fuel.set", "balanced"] : toImplement)
+                    _ <-
+                        succeeded
+                            =<< state bin repo ["requirement", "add", "--source", "plan", "The change holds"]
+                    engineer <- runOf bin repo
+                    -- Of the diff from main: a PR's gather asks GitHub for its threads, which the fake gh lacks.
+                    lead <-
+                        state
+                            bin
+                            repo
+                            [ "init"
+                            , "--notes"
+                            , repo.root </> "review-notes"
+                            , "--parent"
+                            , Text.unpack engineer
+                            , "--flow"
+                            , "review"
+                            , "--base"
+                            , "main"
+                            ]
+                            >>= succeeded
+                            >>= \case
+                                [_, _, next]
+                                    | Just top <- ownWorktreeNamed next ->
+                                        pure repo {work = Text.unpack top, notes = repo.root </> "review-notes"}
+                                other -> fail ("not started in a worktree of its own: " <> show other)
+                    for_
+                        [ ["record", "fuel.set", "low"]
+                        , ["next"]
+                        , ["record", "review_plan.done", "code", "R1"]
+                        ]
+                        (succeeded <=< state bin lead)
+                    brief <- succeeded =<< state bin lead ["brief", "reviewer", "--reviewer", "G1"]
+                    listed <- succeeded =<< state bin lead ["requirements"]
+
+                    filter ("Unasked scope: " `Text.isPrefixOf`) brief
+                        `shouldSatisfy` ((== 1) . length)
+                    take 1 listed `shouldBe` ["plan: " <> Text.pack (repo.notes </> "plan.md")]
+                    listed `shouldContain` ["- R1 (v1): The change holds"]
+
+            it
                 "runs a user's review where it starts and keeps that worktree"
                 $ \repo -> do
                     _ <-
