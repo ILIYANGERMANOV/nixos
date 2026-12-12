@@ -687,10 +687,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                            ]
 
         it "lists the skeptic's causes at review_plan, each with no owner yet" $ \world -> do
-            engineer <-
-                engineerDeriskedAtReview
-                    world
-                    "READY 3 causes found, 2 hold\nC1. empty input crashes the parser - verified, src/Parse.hs:12\n**C2.** the cache never expires - unchecked"
+            engineer <- engineerDeriskedAtReview world twoCauses
             baseReview world engineer
             advice <- succeeded =<< state world ["next"]
 
@@ -875,13 +872,15 @@ engineerResearchedAtReview world = engineerDeriskedAtReview world "READY it brea
 -- | A review at @review_plan@ under an engineer whose skeptic listed causes C1 and C2.
 twoCausesAtPlan :: IORef World -> IO ()
 twoCausesAtPlan world = do
-    engineer <-
-        engineerDeriskedAtReview
-            world
-            "READY 3 causes found, 2 hold\nC1. empty input crashes the parser - verified, src/Parse.hs:12\n**C2.** the cache never expires - unchecked"
+    engineer <- engineerDeriskedAtReview world twoCauses
     baseReview world engineer
     _ <- succeeded =<< state world ["next"]
     pure ()
+
+-- | A skeptic's hand-back listing causes C1 and C2, in two styles.
+twoCauses :: Text
+twoCauses =
+    "READY 3 causes found, 2 hold\nC1. empty input crashes the parser - verified, src/Parse.hs:12\n**C2.** the cache never expires - unchecked"
 
 -- | 'engineerResearchedAtReview' with the skeptic's hand-back this text.
 engineerDeriskedAtReview :: IORef World -> Text -> IO Text

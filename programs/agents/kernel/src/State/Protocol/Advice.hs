@@ -2711,31 +2711,31 @@ never handed back.
 -}
 causesLines :: Cause.Listing -> Map Cause.CauseId Cause.Owner -> [Text]
 causesLines listed owners =
-    [ "the skeptics' causes that hold, each to be owned by one reviewer:"
-    | not (null causes)
-    ]
-        <> [ "  "
-                <> Cause.causeIdText cause.id
-                <> " "
-                <> nonBlankText cause.title
-                <> " - "
-                <> maybe "owner: none" ownerText (Map.lookup cause.id owners)
-           | cause <- causes
-           ]
-        <> [ "own each: "
-                <> causeOwnerCommand (slotName IdSlot)
-                <> "[@<shard>], or "
-                <> causeSettledCommand (slotName IdSlot)
-                <> " when no lane fits: review_plan.done is refused while one has neither"
-           | not (null causes)
-           ]
+    ( case Cause.causes listed of
+        [] -> []
+        causes ->
+            "the skeptics' causes that hold, each to be owned by one reviewer:"
+                : map causeLine causes
+                    <> [ "own each: "
+                            <> causeOwnerCommand (slotName IdSlot)
+                            <> "[@<shard>], or "
+                            <> causeSettledCommand (slotName IdSlot)
+                            <> " when no lane fits: review_plan.done is refused while one has neither"
+                       ]
+    )
         <> [ "LOUD: "
                 <> tshow listed.silent
                 <> " skeptic hand-back(s) listed no C<n>. line: read their causes in the risk below, as no id lists them"
            | listed.silent > 0
            ]
   where
-    causes = Cause.causes listed
+    causeLine cause =
+        "  "
+            <> Cause.causeIdText cause.id
+            <> " "
+            <> nonBlankText cause.title
+            <> " - "
+            <> maybe "owner: none" ownerText (Map.lookup cause.id owners)
     ownerText = \case
         Cause.OwnedBy slot -> "owner: " <> slotText slot
         Cause.Settled why -> "settled: " <> nonBlankText why
