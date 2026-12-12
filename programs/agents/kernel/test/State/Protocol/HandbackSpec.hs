@@ -262,27 +262,25 @@ typing = describe "typeHandback" $ do
             `shouldBe` Right False
 
     it
-        "reads a fixer's hand-back with no Touches line as touching none, ending no slice"
-        $ typedOn Nothing atFix "fixer" "READY fixed"
-            `shouldBe` Right (Typed [stepTook (FixDone (Commit sha Set.empty))] Nothing)
+        "takes a fixer's hand-back that names no slice at the fixers' await, ending none"
+        $ typedOn Nothing atFixSliced "fixer" "READY fixed"
+            `shouldBe` Right (Typed [] Nothing)
+
+    it "refuses a fixer's hand-back at the fix, a join the lead records" $
+        typedOn Nothing atFix "fixer" "READY fixed"
+            `shouldBe` Left (Why "fix runs inline, not by fixer")
 
     it
         "ends a fix slice's worker on its fixer's hand-back, keeping its Touches line"
         $ map
             (fmap (.events) . typedOn (Just s2) atFixSliced "fixer")
             ["READY fixed\nTouches: auth", "READY fixed"]
-            `shouldBe` [ Right
-                            [ stepTook (FixDone (Commit sha (Set.singleton Auth)))
-                            , SliceMoved s2 (WorkerEnded 1 BriefDone (Set.singleton Auth))
-                            ]
-                       , Right
-                            [ stepTook (FixDone (Commit sha Set.empty))
-                            , SliceMoved s2 (WorkerEnded 1 BriefDone Set.empty)
-                            ]
+            `shouldBe` [ Right [SliceMoved s2 (WorkerEnded 1 BriefDone (Set.singleton Auth))]
+                       , Right [SliceMoved s2 (WorkerEnded 1 BriefDone Set.empty)]
                        ]
 
     it "refuses a slice's hand-back by a role its job does not take" $
-        ( typed atFix "fixer" "READY fixed"
+        ( typed atFixSliced "fixer" "READY fixed"
         , typedOn (Just s1) atImplementFix "implementer" "READY built"
         )
             `shouldBe` ( Left
@@ -628,8 +626,9 @@ typing = describe "typeHandback" $ do
                 : take 16 happyPath
                     <> [SliceAdded (fixSlice s1), stepTook SliceDone, SliceMoved s1 (WorkerSent 1)]
             )
-    -- At the fix, fix slice s2's worker sent.
-    atFixSliced = runAt (fixEvents <> [SliceAdded (fixSlice s2), SliceMoved s2 (WorkerSent 1)])
+    -- At the fixers' await: the pick drew fix slice s2, its worker sent.
+    atFixSliced = runAt fixSliced
+    fixSliced = picked [SliceAdded (fixSlice s2)] <> [SliceMoved s2 (WorkerSent 1)]
     fixSlice slice = Slice slice [] (titled "fix A") (Event.Fixes (Event.Row (Label "A") :| []))
     s1 = sliceId "s1"
     s2 = sliceId "s2"
@@ -637,17 +636,18 @@ typing = describe "typeHandback" $ do
     implementDone =
         stepTook (ImplementDone (Commit sha (Set.fromList [minBound .. maxBound])))
     atReReview = runAt (fixEvents <> [stepTook (FixDone (Commit sha Set.empty))])
+    -- At the fix: a pick that drew no fix slice passes the fixers' await at once.
     atFix = runAt fixEvents
-    -- At the fix, a fixer at work: its span open.
+    -- At the fixers' await, a fixer at work: its span open.
     fixing =
         runAt
-            ( fixEvents
+            ( fixSliced
                 <> [ Event.SpanStarted
                         ( Event.SpanStart
                             (AgentRole "fixer")
                             (AgentRole "fixer")
                             (Event.Harness "claude-code")
-                            "fix"
+                            "fix_slice"
                             Nothing
                             Nothing
                             Nothing
@@ -655,12 +655,14 @@ typing = describe "typeHandback" $ do
                         )
                    ]
             )
-    fixEvents =
+    fixEvents = picked []
+    -- A review with rows, the fix slices the pick draws, then the pick.
+    picked drawn =
         fuelSet Balanced
             : take 23 happyPath
-                <> map
-                    (Took mempty)
-                    [outcome (ReviewRows sha), outcome (PickLoop (Picks Set.empty Map.empty))]
+                <> [Took mempty (outcome (ReviewRows sha))]
+                <> drawn
+                <> [Took mempty (outcome (PickLoop (Picks Set.empty Map.empty)))]
     atFanOut = tenXAt (plainTask "t1" [] :| []) [Spawned (childOf "c1" "t1")]
     slicesAwait = StateName "implementers"
     engineers = StateName "engineers"

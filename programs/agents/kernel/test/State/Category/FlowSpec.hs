@@ -84,7 +84,7 @@ spec = describe "State.Category.Flow" $ do
         it "a series whose two sides exit with different types" $
             rejected
                 "Both sides of :> exit, with different types: State.Category.Ty.Diff and State.Category.Ty.PR"
-                ( Do Review :> Do Fix :> Do Describe :> Do AwaitCi ::
+                ( Do Review :> Do FixSlice :> Do Describe :> Do AwaitCi ::
                     Flow
                         _
                         'State.Category.Ty.Diff
@@ -201,7 +201,7 @@ spec = describe "State.Category.Flow" $ do
     describe "ill_typed_outcomes_do_not_compile" $ do
         it "an exit of a step with none" $
             rejectedShown
-                "Outcome leg Exited does not fit step signature '(State.Category.Ty.Findings, Nothing, State.Category.Ty.Diff)"
+                "Outcome leg Exited does not fit step signature '(State.Category.Ty.List State.Category.Ty.Diff, Nothing, State.Category.Ty.Diff)"
                 (outcomeEvent (packed Fix (by @'Exited Fix)))
 
         it "an outcome into a summand the sum lacks" $

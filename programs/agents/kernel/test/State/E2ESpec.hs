@@ -992,7 +992,7 @@ spec = describe "the state binary" $ do
                 `shouldBe` ( 2
                            ,
                                [ "state override: override to nowhere - the flow has no single state of that name"
-                               , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview derisk derisk/researchers derisk/notes derisk/derisk_research derisk_interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready gaps"
+                               , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview derisk derisk/researchers derisk/notes derisk/derisk_research derisk_interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix_slice fixers fix re_review describe visual simplify_pr await_ci fix_pr ready gaps"
                                ]
                            )
 
@@ -1633,7 +1633,7 @@ spec = describe "the state binary" $ do
                         repo
                         ( atReview
                             <> childRound
-                            <> [Handback "fixer" ready]
+                            <> [FixJoined]
                             <> reviewRound "1.blockers.1" []
                         )
                 advice <- succeeded =<< state bin repo ["next"]
@@ -1649,7 +1649,7 @@ spec = describe "the state binary" $ do
                             repo
                             ( atReview
                                 <> childRound
-                                <> [Handback "fixer" ready]
+                                <> [FixJoined]
                                 <> reviewRound "1.blockers.1" []
                                 <> [AskUser "Stuck" ["stop?"]]
                             )
@@ -1664,7 +1664,7 @@ spec = describe "the state binary" $ do
             it "refuses a pick.loop past Balanced's 6 re-reviews, then exits by pick.final" $ \repo -> do
                 let rounds =
                         concat
-                            [ pass <> [Handback "fixer" ready]
+                            [ pass <> [FixJoined]
                             | pass <-
                                 childRound
                                     : map (`reviewRound` []) ["R2", "R3", "R4", "R5", "R6"]
@@ -3433,14 +3433,20 @@ spec = describe "the state binary" $ do
                         drive
                             bin
                             repo
-                            (atReview <> childRound)
+                            ( atReview
+                                <> [ Commit
+                                   , ChildReview [] 1 []
+                                   , Slicing ["add", "f1", "--row", "1.blockers.1", "Fix", "it"]
+                                   , Record ["pick.loop"]
+                                   ]
+                            )
                     fixer <- succeeded =<< state bin repo ["brief", "fixer"]
-                    filter ("## " `Text.isPrefixOf`) fixer `shouldBe` ["## fix"]
+                    filter ("## " `Text.isPrefixOf`) fixer `shouldBe` ["## fix_slice"]
                     for_
                         [ ("researcher", "research")
                         , ("implementer", "implement_slice")
                         , ("refactorer", "refactor")
-                        , ("fixer", "fix")
+                        , ("fixer", "fix_slice")
                         ]
                         $ \(role, step) -> do
                             brief <- succeeded =<< state bin repo ["brief", role, "--section", step]
@@ -5926,6 +5932,8 @@ data Act
       SliceHandback String (Text -> Text)
     | -- | The lead merged this slice's branch: @state slice merged@ at the worktree's HEAD.
       Merged String
+    | -- | The lead merged every fix slice: @state record fix.done@ at the worktree's HEAD.
+      FixJoined
     | {- | A child review run of the run, with no hook: its requirement
       groups, the findings it keeps, then its triage's other arguments
       ('childReview').
@@ -5991,6 +5999,9 @@ driveOn bin repo acts = do
         Merged slice -> do
             sha <- Text.strip . Text.pack <$> gitOut repo ["rev-parse", "HEAD"]
             succeeded =<< state bin repo ["slice", "merged", slice, Text.unpack sha]
+        FixJoined -> do
+            sha <- Text.strip . Text.pack <$> gitOut repo ["rev-parse", "HEAD"]
+            succeeded =<< state bin repo ["record", "fix.done", Text.unpack sha]
         ChildReview groups kept judgement -> [] <$ childReview bin repo groups kept judgement
     -- The context a hook replies with, line by line, as the CLI prints it.
     hooked name event = do

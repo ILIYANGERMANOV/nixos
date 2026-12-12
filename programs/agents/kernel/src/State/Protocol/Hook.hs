@@ -128,12 +128,13 @@ import Data.Foldable qualified as Foldable
 import Data.List (find)
 import Data.List.NonEmpty (NonEmpty, nonEmpty, toList)
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Records (HasField (..))
 import Numeric.Natural (Natural)
 import State.Artifact (AbsPath, absPath)
-import State.Category.Flow (ScopePath, namedState)
+import State.Category.Flow (ScopePath)
 import State.Category.Graph (
     Edge (..),
     Metered (..),
@@ -218,6 +219,8 @@ import State.Run.Observation (
  )
 import State.Run.SelfResume (SelfResume, Tokens (..), selfResumeType)
 import State.Run.Trigger (StartSource (..), Trigger (..), startSourceName)
+import State.Run.Work (Kind (..))
+import State.Run.Work.Slice qualified as Slice
 import State.Step.Build (Outcome (DraftDone))
 import State.Step.Build qualified as Build
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..))
@@ -1131,18 +1134,19 @@ boundBranch envelopes = case [ draft.branch
     [] -> Nothing
 
 {- | The warning on a spawn off the advice: a flow role whose family is
-neither the advised role's nor one spawned beside it. Implementer slices run one after
-another, so at the slices' await or the refactor a slice's implementer
-spawns while the advice names another slice's merge or the refactorer. A role outside the flows (Explore, Plan) is no step of the run.
+neither the advised role's nor one spawned beside it. Slices run one after
+another, so at a slices' await a slice's worker spawns while the advice
+names another slice's merge, and at the refactor a slice's implementer
+while it names the refactorer. A role outside the flows (Explore, Plan) is no step of the run.
 -}
 offAdvice :: Steps -> Node -> AgentRole -> AgentRole -> Maybe Text
 offAdvice steps at advised spawned
     | not (inFlows steps spawned) = Nothing
     | family == familyOf steps advised || spawnedBeside steps spawned = Nothing
-    | family == Fan.implementer
-        && atStep
-            [namedState Fan.implementers, stepName Build.Refactor] =
+    | Set.member family Slice.kind.workers
+        && atStep ((== Just Fan.Slices) . Fan.awaitedNamed) =
         Nothing
+    | family == Fan.implementer && atStep (== stepName Build.Refactor) = Nothing
     | otherwise =
         Just
             ( "state: the advice is SPAWN "
@@ -1152,8 +1156,8 @@ offAdvice steps at advised spawned
             )
   where
     family = familyOf steps spawned
-    atStep names = case at of
-        At place -> place.name `elem` names
+    atStep named = case at of
+        At place -> named place.name
         Out -> False
         Exit -> False
 

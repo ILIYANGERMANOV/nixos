@@ -751,7 +751,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state override: override to nowhere - the flow has no single state of that name"
-                                   , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview derisk derisk/researchers derisk/notes derisk/derisk_research derisk_interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready gaps"
+                                   , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview derisk derisk/researchers derisk/notes derisk/derisk_research derisk_interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix_slice fixers fix re_review describe visual simplify_pr await_ci fix_pr ready gaps"
                                    ]
                                )
 
@@ -1074,7 +1074,7 @@ spec = describe "state over the doubles" $ do
                         world
                         ( atReview
                             <> childRound
-                            <> [Handback "fixer" ready]
+                            <> [FixJoined]
                             <> reviewRound "1.blockers.1" []
                         )
 
@@ -1086,7 +1086,7 @@ spec = describe "state over the doubles" $ do
             it "refuses a pick.loop past Balanced's 6 re-reviews, then exits by pick.final" $ \world -> do
                 let rounds =
                         concat
-                            [ pass <> [Handback "fixer" ready]
+                            [ pass <> [FixJoined]
                             | pass <-
                                 childRound
                                     : map (`reviewRound` []) ["R2", "R3", "R4", "R5", "R6"]
@@ -2407,7 +2407,16 @@ spec = describe "state over the doubles" $ do
             it
                 "gives a fixer only the step the run is at, and a worker no command of the lead's"
                 $ \world -> do
-                    _ <- drive world (atReview <> childRound)
+                    _ <-
+                        drive
+                            world
+                            ( atReview
+                                <> [ Commit
+                                   , ChildReview [] 1 []
+                                   , Slicing ["add", "f1", "--row", "1.blockers.1", "Fix", "it"]
+                                   , Record ["pick.loop"]
+                                   ]
+                            )
 
                     fixer <- succeeded =<< state world ["brief", "fixer"]
                     workers <-
@@ -2416,10 +2425,10 @@ spec = describe "state over the doubles" $ do
                             [ ("researcher", "research")
                             , ("implementer", "implement_slice")
                             , ("refactorer", "refactor")
-                            , ("fixer", "fix")
+                            , ("fixer", "fix_slice")
                             ]
 
-                    filter ("## " `Text.isPrefixOf`) fixer `shouldBe` ["## fix"]
+                    filter ("## " `Text.isPrefixOf`) fixer `shouldBe` ["## fix_slice"]
                     concat workers
                         `shouldSatisfy` (not . any (\line -> any (`Text.isInfixOf` line) ["state record", "state brief"]))
 

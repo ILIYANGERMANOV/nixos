@@ -3446,6 +3446,7 @@ judgedBy = \case
     ReviewClean _ -> Nothing
     ReviewRows _ -> Nothing
     JudgedDone -> Nothing
+    FixSliceDone -> Nothing
     FixDone _ -> Nothing
     ReReviewClean _ -> Nothing
     ReReviewRows _ -> Nothing
@@ -3485,6 +3486,7 @@ reviewProblems = \case
     ReviewClean _ -> Set.empty
     ReviewRows _ -> Set.empty
     JudgedDone -> Set.empty
+    FixSliceDone -> Set.empty
     FixDone _ -> Set.empty
     ReReviewClean _ -> Set.empty
     ReReviewRows _ -> Set.empty

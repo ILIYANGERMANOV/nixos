@@ -563,9 +563,10 @@ in
       ops = [ "ask" ];
       flows = [ "engineer" ];
     };
-    fix = {
+    # Forked: each fix slice's fixer runs it while the run awaits the group of fixers.
+    fix_slice = {
       runner = "fixer";
-      lead = "Review: one fixer for the picked rows.";
+      lead = "Review: one fixer per ready fix slice, each on its own branch off the PR branch. Its prompt runs `state brief fixer --slice <id>` and pastes its output. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each fixer's task:";
       task = "Fix the picked rows your prompt names.";
       tools = [
         "read"
@@ -574,6 +575,15 @@ in
       ];
       skills = [ ];
       prose = buildingProse;
+      ops = [ ];
+      flows = [ "engineer" ];
+    };
+    fix = {
+      runner = "inline";
+      task = "Review: every fix slice is merged into the PR branch; record its head with `state record fix.done <sha>`.";
+      tools = [ "shell" ];
+      skills = [ "engineer" ];
+      prose = leadProse;
       ops = [ ];
       flows = [ "engineer" ];
     };

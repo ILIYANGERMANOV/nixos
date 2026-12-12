@@ -19,6 +19,7 @@ module State.Step.Fan (
     Awaited (..),
     implementers,
     implementer,
+    fixers,
     fixer,
     reviewAgents,
     reviewer,
@@ -160,6 +161,10 @@ implementers = "implementers"
 implementer :: AgentRole
 implementer = AgentRole "implementer"
 
+-- | The engineer's group of fixers, one per fix slice: its await waits on the slices.
+fixers :: Name
+fixers = "fixers"
+
 {- | The role that fixes what a review found: the worker of a slice that
 fixes, and the 10x's for a PR's requested changes. Its hand-back names
 what it touched.
@@ -197,7 +202,7 @@ awaitedNamed name = snd <$> find ((== name) . namedState . fst) awaits
   where
     awaits =
         [(fan, Tasks fan) | fan <- fanOuts]
-            <> [(implementers, Slices), (reviewAgents, Reviewers)]
+            <> [(implementers, Slices), (fixers, Slices), (reviewAgents, Reviewers)]
 
 -- | Each round that leaves its PRs open: another round of the fan-out.
 instance Meter Merge where

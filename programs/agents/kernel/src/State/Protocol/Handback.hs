@@ -32,6 +32,7 @@ module State.Protocol.Handback (
     childOver,
     handoverHandback,
     stepHere,
+    awaitedStep,
 ) where
 
 import Control.Applicative ((<|>))
@@ -100,7 +101,6 @@ import State.Run.Event (
     AgentRole (..),
     Asker (..),
     Asking (..),
-    Commit (..),
     Event (Asked, Gapped, HandedBack, SliceMoved, TaskMoved),
     RunId,
     Said (..),
@@ -698,7 +698,8 @@ stepHere steps g state agent =
 
 {- | At a group's await, the step its fork starts each child of, at the
 fork's state: an implementer works @implement_slice@ while the run awaits
-the slices, a reviewer @review_group@ while it awaits the reviewers.
+the slices, a fixer @fix_slice@ while it awaits the fix slices, a reviewer
+@review_group@ while it awaits the reviewers.
 -}
 awaitedStep :: OpenGraph -> RunState -> Maybe (Place, AnyStep)
 awaitedStep g state =
@@ -831,7 +832,10 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
             Review.Review -> inline s
             -- The child review run's hand-back settles the review await, then this join passes.
             Review.Judged -> inline s
-            Review.Fix -> tokened (took . FixDone =<< commit Set.empty)
+            -- A forked child: a hand-back ends its fix slice's fixer alone ('sliceEnded'), and the fixers' await moves on by itself.
+            Review.FixSlice -> tokened (Right [])
+            -- The join: the lead records it once every fixer's branch is merged.
+            Review.Fix -> inline s
             Review.PickRows -> inline s
             Review.ReReview ->
                 reported
@@ -878,8 +882,6 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
          in (WithToken, Left (Why (label <> " has no done a subagent hands back")))
     atHead :: Either Refusal Sha
     atHead = required "HEAD (run it in the worktree)" worktreeHead
-    commit :: Set Area -> Either Refusal Commit
-    commit unstated = (\sha -> Commit sha (fromMaybe unstated handback.touches)) <$> atHead
     required :: Text -> Maybe a -> Either Refusal a
     required what = maybe (Left (Why ("no " <> what))) Right
 

@@ -106,7 +106,11 @@ stateDiagram-v2
   review --> review: handed_back
   judged --> pick: done
   pick --> describe: final
-  pick --> fix: loop
+  pick --> fix_slice: loop
+  fix_slice --> fixers: each_done
+  fix_slice --> fix_slice: spawned
+  fixers --> fix: done
+  fixers --> fixers: handed_back
   fix --> re_review: done
   re_review --> describe: clean
   re_review --> pick: rows
@@ -122,7 +126,7 @@ stateDiagram-v2
   classDef scheduler fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
   classDef subflow stroke:#9333ea,stroke-width:3px,stroke-dasharray:6 4
   classDef join fill:#fde68a,stroke:#b45309,stroke-width:2px,color:#451a03
-  class implement_slice,implementers scheduler
+  class implement_slice,implementers,fix_slice,fixers scheduler
   class spawn_review,review subflow
   class implement,judged join
 

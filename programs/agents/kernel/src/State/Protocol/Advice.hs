@@ -140,6 +140,7 @@ import State.Protocol.Handback (
     Need (Asks),
     Token (NeedsDecision),
     TokenWord (AwaitWord, NeedsDecisionWord, ReadyWord),
+    awaitedStep,
     stopLine,
     tokenLine,
     tokenWordText,
@@ -327,10 +328,11 @@ import State.Step.Artifact (
     shaText,
     verdictKeyText,
  )
-import State.Step.Build (Outcome (..), Sing (Draft, ImplementSlice, SliceS))
+import State.Step.Build (Outcome (..), Sing (Draft, SliceS))
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), shownEdges, stepNamed)
 import State.Step.Catalog qualified as Catalog
-import State.Step.Fan (fanNamed, implementers, reviewAgents)
+import State.Step.Fan (fanNamed, reviewAgents)
+import State.Step.Fan qualified as Fan
 import State.Step.Fuel (Sing (Fuel))
 import State.Step.Plan (
     Outcome (..),
@@ -750,7 +752,7 @@ advise steps g facts state =
     more = case (state.stopped, fanHere, state.at) of
         (Nothing, Just here, _) -> alsoAtFan here facts.ended state action
         (Nothing, Nothing, At place)
-            | place.name == slicesAwait ->
+            | slicesAwaited place.name ->
                 filter
                     (/= action)
                     (slicesAtOnce (fuelOf state) askedKinds state.endedUnreported state.slices)
@@ -763,6 +765,8 @@ advise steps g facts state =
         (Nothing, [], At place, Spawn _ Nothing) -> stepLeads place
         (Nothing, [], At place, Ask Ask.Confirm _) -> stepLeads place
         (Nothing, [], At place, AwaitOn _) -> stepLeads place
+        -- An inline step's own records are its action: only a stuck loop's exit leads beside them.
+        (Nothing, [], At place, Run _) -> stuckLeads place
         _ -> []
     stepLeads place = case stepNamed place.name of
         Just (AnyStep _ (SomeStep s)) ->
@@ -776,12 +780,14 @@ advise steps g facts state =
                 Inline ->
                     [recordOption g event edge | (event, edge) <- shownEdges g place, along edge]
             )
-                -- The run records a stuck loop's exit itself: no worker's hand-back takes it.
-                <> [ recordOption g event edge
-                   | (event, edge) <- stuckExits g state place
-                   , along edge
-                   ]
+                <> stuckLeads place
         Nothing -> []
+    -- The run records a stuck loop's exit itself: no worker's hand-back takes it.
+    stuckLeads place =
+        [ recordOption g event edge
+        | (event, edge) <- stuckExits g state place
+        , along edge
+        ]
     along edge = case edge.arrow of
         Along _ -> True
         Stay -> False
@@ -825,14 +831,17 @@ advise steps g facts state =
             | place.name == stepName SliceS ->
                 (atSlicing g place state.slices, promptOf (row steps SliceS))
         (At place, _)
-            | place.name == slicesAwait ->
+            | slicesAwaited place.name ->
                 ( atSlices
                     (fuelOf state)
                     askedKinds
                     state.endedUnreported
                     (sliceWorkersRunning state)
                     state.slices
-                , promptOf (row steps ImplementSlice)
+                , -- The forked work's row: implement_slice's, or fix_slice's.
+                  foldMap
+                    (\(_, AnyStep _ (SomeStep s)) -> promptOf (row steps s))
+                    (awaitedStep g state)
                 )
         (At place, _)
             | place.name == reviewersAwait ->
@@ -1380,11 +1389,11 @@ atSlicing g place work = Run $ case Work.nodesOf Slice.kind work of
             sliceAddUsage
             "one implementer's brief joins the plan; it justifies each --after edge: the merged work it needs"
 
--- | The slices' await: the state of the engineer's group of implementers.
-slicesAwait :: StateName
-slicesAwait = namedState implementers
+-- | A slices' await: the state of the engineer's group of implementers, or of fixers.
+slicesAwaited :: StateName -> Bool
+slicesAwaited name = Fan.awaitedNamed name == Just Fan.Slices
 
-{- | At @implementers@, the slices' await: what the lead does at once
+{- | At a slices' await, @implementers@ or @fixers@: what the lead does at once
 ('slicesAtOnce'), else end its turn while a worker runs. With none running
 and none to send, each slice left is spent or waits on one that is: a new
 brief or a drop moves it. With none left, an implementer briefed for no
@@ -1728,7 +1737,7 @@ factLines g facts state =
                 state.slices
                 slice
            | atState (stepName SliceS)
-                || atState slicesAwait
+                || atWhere slicesAwaited
                 || not (Work.settled Slice.kind state.slices)
            , slice <- Work.nodesOf Slice.kind state.slices
            ]
@@ -1743,8 +1752,9 @@ factLines g facts state =
            , Just note <- [otherNote answer.about.kind answer.given]
            ]
   where
-    atState name = case state.at of
-        At place -> place.name == name
+    atState name = atWhere (== name)
+    atWhere holds = case state.at of
+        At place -> holds place.name
         Out -> False
         Exit -> False
     readinessText = \case
@@ -2468,7 +2478,7 @@ atLine ::
     (NonEmpty Text, Maybe Text)
 atLine steps g state action more = case state.at of
     At place
-        | place.name == slicesAwait -> case slices of
+        | slicesAwaited place.name -> case slices of
             [] -> (atPlace place ("no slice in the plan" <> stillRunning) :| [], Nothing)
             _ : _ ->
                 ( atPlace

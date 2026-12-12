@@ -1072,7 +1072,7 @@ atSecondPick fuel world = do
             , Commit
             , ChildReview [] 1 []
             , Record ["pick.loop"]
-            , Handback "fixer" ready
+            , FixJoined
             , Commit
             , Handback "review-lead" reviewed
             ]

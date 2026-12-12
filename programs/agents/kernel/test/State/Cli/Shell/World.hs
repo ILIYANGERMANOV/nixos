@@ -1498,6 +1498,8 @@ data Act
       SliceHandback Text (Text -> Text)
     | -- | The lead merged this slice's branch: @state slice merged@ at the worktree's HEAD.
       Merged Text
+    | -- | The lead merged every fix slice: @state record fix.done@ at the worktree's HEAD.
+      FixJoined
     | {- | A child review run of the run, with no hook: its requirement
       groups, the findings it keeps, then its triage's other arguments
       ('childReview').
@@ -1544,6 +1546,9 @@ driveOn world = traverse (\act -> (<>) <$> perform act <*> next)
         Merged slice -> do
             Sha sha <- headOf . (.commits) <$> readIORef world
             succeeded =<< state world ["slice", "merged", slice, sha]
+        FixJoined -> do
+            Sha sha <- headOf . (.commits) <$> readIORef world
+            succeeded =<< state world ["record", "fix.done", sha]
         ChildReview groups kept judgement -> do
             parent <- runOf world
             [] <$ childReview world parent groups kept judgement

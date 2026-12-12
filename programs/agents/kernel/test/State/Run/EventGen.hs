@@ -1205,6 +1205,7 @@ templates =
     , outcome JudgedDone
     , outcome (PickFinal (Picks Set.empty Map.empty))
     , outcome (PickLoop (Picks Set.empty Map.empty))
+    , outcome FixSliceDone
     , outcome (FixDone (Commit (Sha "") Set.empty))
     , outcome (ReReviewClean (Sha ""))
     , outcome (ReReviewRows (Sha ""))
@@ -1302,6 +1303,7 @@ likeIn = \case
         JudgedDone -> pure JudgedDone
         PickFinal _ -> PickFinal <$> genPicks
         PickLoop _ -> PickLoop <$> genPicks
+        FixSliceDone -> pure FixSliceDone
         FixDone _ -> FixDone <$> genCommit
         ReReviewClean _ -> ReReviewClean <$> genSha
         ReReviewRows _ -> ReReviewRows <$> genSha

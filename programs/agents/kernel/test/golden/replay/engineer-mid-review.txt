@@ -12,9 +12,8 @@ hooks:
 
 == state next
 ASK Stuck the fix loop repeats 1, not met: The API returns 404: go on, change course, or stop?
-  at fix: a step a fixer subagent runs
-  next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback fixer, or echo FAILED "<why>" | state handback fixer if it died with none
+  at fix: a step you run
+  next: do the task below, run the option that fits its result, then state next
   fuel: balanced
   Re-reviews: 2 of 6 used, 4 left
 

@@ -167,8 +167,10 @@ in its await: `slice.done` lands at `implementers`, which prints the `SPAWN`s.
 | spawn_review | fan-out | spawned: review |
 | review | await | done: judged; handed_back: review |
 | judged | join | done: pick |
-| pick | you | final: describe; loop: fix |
-| fix | fixer | done: re_review |
+| pick | you | final: describe; loop: fix_slice |
+| fix_slice | fixer | each_done: fixers; spawned: fix_slice |
+| fixers | await | done: fix; handed_back: fixers |
+| fix | you | done: re_review |
 | re_review | review-lead | clean: describe; rows: pick |
 | describe | pr-describer | done: visual |
 | visual | pr-visualizer | done: simplify_pr |

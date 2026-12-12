@@ -95,7 +95,6 @@ import State.Category.Step (
     stateNameText,
  )
 import State.FlowName (FlowName (..))
-import State.Protocol.Handback (parseTouches, refusalText)
 import State.Requirement (RequirementId)
 import State.Requirement qualified as Requirement
 import State.Review.Finding (
@@ -924,8 +923,14 @@ recordables =
            , atHead Refactor RefactorDone
            , picks PickRows PickFinal Picking
            , picks PickRows PickLoop Picking
-           , -- A fixer's hand-back with no Touches line touches no area.
-             commitAt Fix FixDone Set.empty
+           , -- The join: the PR branch's head once every fix slice is merged.
+             outcome (builtEvent Fix FixDone) (slotName ShaSlot) [ShaSlot] [] $ \a -> case a.positional of
+                [raw] ->
+                    maybe
+                        (Left (raw <> " is not " <> shaRule))
+                        (\sha -> Right (Plain (tookIn a.scope (FixDone (Commit sha Set.empty)))))
+                        (parseSha raw)
+                _ -> Left "the PR branch's head once every fix slice is merged"
            , atHead ReReview ReReviewClean
            , atHead ReReview ReReviewRows
            , reviewPlan
@@ -1050,14 +1055,6 @@ recordables =
         _ -> Left "no arguments"
     atHead s done = outcome (builtEvent s done) "" [] [] $ \a -> case a.positional of
         [] -> Right (AtHead (tookIn a.scope . done))
-        _ -> Left "no arguments: the head is HEAD"
-    commitAt s done unstated = outcome (builtEvent s done) "" [] [Flag "touches" "<area>,...|none" Optional] $ \a -> case a.positional of
-        [] ->
-            (\areas -> AtHead (\sha -> tookIn a.scope (done (Commit sha areas))))
-                <$> maybe
-                    (Right unstated)
-                    (Bifunctor.first refusalText . parseTouches)
-                    (option "touches" a)
         _ -> Left "no arguments: the head is HEAD"
     picks s done judging = outcome
         (builtEvent s done)
