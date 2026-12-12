@@ -3521,14 +3521,12 @@ fold takes it, so a log that recorded one still replays.
 unmetWithReReviewLeft :: OpenGraph -> RunState -> Event -> [RequirementId]
 unmetWithReReviewLeft g state event =
     [ rid
-    | reReviewLeft
+    | reReviewsLeft g state
     , not (askedStuck state.askedHere)
     , Just (_, AnyOutcome ReviewLayer (SomeOutcome PickRows _ (PickFinal picks))) <-
         [outcomeOf event]
     , (Keyed rid _, NotMet) <- Map.toList picks.verdicts
     ]
-  where
-    reReviewLeft = reReviewsLeft g state
 
 -- | Whether the loop around the run's state has a Re-review left to spend.
 reReviewsLeft :: OpenGraph -> RunState -> Bool
@@ -3589,10 +3587,9 @@ fixPartition ::
     Set Problem ->
     [NonEmpty Problem] ->
     Either (Requirement.GroupingRefusal Problem) ()
-fixPartition picked groups = case compare (Set.size picked) 2 of
-    GT -> Requirement.partition picked groups
-    EQ -> Requirement.cappedPartition 1 picked groups
-    LT -> Requirement.cappedPartition 1 picked groups
+fixPartition picked groups
+    | Set.size picked <= 2 = Requirement.cappedPartition 1 picked groups
+    | otherwise = Requirement.partition picked groups
 
 -- | Every live requirement has a verdict at its version now, or which lack one.
 total :: Requirements -> EventName -> Set VerdictKey -> Either Refusal ()

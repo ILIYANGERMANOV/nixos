@@ -27,6 +27,7 @@ module State.Step.Fan (
     researcher,
     skeptic,
     awaitedNamed,
+    awaitsSlices,
 ) where
 
 import Data.List (find)
@@ -203,6 +204,10 @@ awaitedNamed name = snd <$> find ((== name) . namedState . fst) awaits
     awaits =
         [(fan, Tasks fan) | fan <- fanOuts]
             <> [(implementers, Slices), (fixers, Slices), (reviewAgents, Reviewers)]
+
+-- | Whether the state is a slices' await: of the implementers, or of the fixers.
+awaitsSlices :: StateName -> Bool
+awaitsSlices name = awaitedNamed name == Just Slices
 
 -- | Each round that leaves its PRs open: another round of the fan-out.
 instance Meter Merge where

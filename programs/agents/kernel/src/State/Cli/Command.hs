@@ -63,7 +63,6 @@ module State.Cli.Command (
 import Control.Applicative (many, optional, some, (<**>), (<|>))
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
-import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
@@ -2983,7 +2982,7 @@ sliceEdit one = \case
 -- | The @--row@ and @--unmet@ flags that name these problems to a fix slice.
 problemFlags :: [Problem] -> [Text]
 problemFlags = concatMap $ \case
-    Event.Row (Label label) -> ["--row", labelWord label]
+    Event.Row (Label label) -> ["--row", Artifact.shellWord label]
     Event.Unmet (Artifact.Keyed rid _) -> ["--unmet", Requirement.requirementIdText rid]
     -- A legacy verdict or a failing check: no pick picks one, no fix slice holds one.
     Event.Unmet (Artifact.Legacy _) -> []
@@ -2997,14 +2996,6 @@ problemText = \case
     Event.Row (Label label) -> "row " <> label
     Event.Unmet key -> Artifact.verdictKeyText key <> " not met"
     Event.Failing (Event.Check check) -> "failing " <> check
-
--- | A label as one shell word: bare when it can be, else single-quoted.
-labelWord :: Text -> Text
-labelWord label = case not (Text.null label) && Text.all bare label of
-    True -> label
-    False -> quotedWord label
-  where
-    bare c = isAsciiUpper c || isAsciiLower c || isDigit c || c `elem` ("-_." :: String)
 
 {- | A refusal of the fold, as the reader acts on it: what, why, and the
 commands to run instead, from the edges out of where the run is that the

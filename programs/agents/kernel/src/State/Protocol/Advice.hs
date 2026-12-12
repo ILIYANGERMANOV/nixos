@@ -761,7 +761,7 @@ advise steps g facts state =
     more = case (state.stopped, fanHere, state.at) of
         (Nothing, Just here, _) -> alsoAtFan here facts.ended state action
         (Nothing, Nothing, At place)
-            | slicesAwaited place.name ->
+            | Fan.awaitsSlices place.name ->
                 filter
                     (/= action)
                     (slicesAtOnce (fuelOf state) askedKinds state.endedUnreported state.slices)
@@ -840,7 +840,7 @@ advise steps g facts state =
             | place.name == stepName SliceS ->
                 (atSlicing g place state.slices, promptOf (row steps SliceS))
         (At place, _)
-            | slicesAwaited place.name ->
+            | Fan.awaitsSlices place.name ->
                 ( atSlices
                     (fuelOf state)
                     askedKinds
@@ -1398,10 +1398,6 @@ atSlicing g place work = Run $ case Work.nodesOf Slice.kind work of
             sliceAddUsage
             "one implementer's brief joins the plan; it justifies each --after edge: the merged work it needs"
 
--- | A slices' await: the state of the engineer's group of implementers, or of fixers.
-slicesAwaited :: StateName -> Bool
-slicesAwaited name = Fan.awaitedNamed name == Just Fan.Slices
-
 {- | At a slices' await, @implementers@ or @fixers@: what the lead does at once
 ('slicesAtOnce'), else end its turn while a worker runs. With none running
 and none to send, each slice left is spent or waits on one that is: a new
@@ -1746,7 +1742,7 @@ factLines g facts state =
                 state.slices
                 slice
            | atState (stepName SliceS)
-                || atWhere slicesAwaited
+                || atWhere Fan.awaitsSlices
                 || not (Work.settled Slice.kind state.slices)
            , slice <- Work.nodesOf Slice.kind state.slices
            ]
@@ -2501,7 +2497,7 @@ atLine ::
     (NonEmpty Text, Maybe Text)
 atLine steps g state action more = case state.at of
     At place
-        | slicesAwaited place.name -> case slices of
+        | Fan.awaitsSlices place.name -> case slices of
             [] -> (atPlace place ("no slice in the plan" <> stillRunning) :| [], Nothing)
             _ : _ ->
                 ( atPlace

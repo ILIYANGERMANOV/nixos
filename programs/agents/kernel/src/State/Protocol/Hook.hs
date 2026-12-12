@@ -1143,9 +1143,7 @@ offAdvice :: Steps -> Node -> AgentRole -> AgentRole -> Maybe Text
 offAdvice steps at advised spawned
     | not (inFlows steps spawned) = Nothing
     | family == familyOf steps advised || spawnedBeside steps spawned = Nothing
-    | Set.member family Slice.kind.workers
-        && atStep ((== Just Fan.Slices) . Fan.awaitedNamed) =
-        Nothing
+    | Set.member family Slice.kind.workers && atStep Fan.awaitsSlices = Nothing
     | family == Fan.implementer && atStep (== stepName Build.Refactor) = Nothing
     | otherwise =
         Just
