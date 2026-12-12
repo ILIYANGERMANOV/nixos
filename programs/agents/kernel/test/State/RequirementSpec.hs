@@ -244,7 +244,7 @@ spec = describe "requirements" $ do
                         toList unjudged === [rid | (rid, _) <- live, rid `notElem` map fst judged]
 
         it
-            "partition: groups are accepted iff each live requirement sits in exactly one, no other id in any, within the cap"
+            "partition: groups are accepted iff each live requirement sits in exactly one, no other id in any, and by cappedPartition iff within the cap too"
             . hedgehog
             $ do
                 requirements <- lenient <$> forAll (Gen.list (Range.linear 0 12) genEdit)
@@ -264,7 +264,9 @@ spec = describe "requirements" $ do
                 cover 10 "a partition within the cap" (exact && fits)
                 cover 5 "a partition past the cap" (exact && not fits)
                 cover 10 "no partition" (not exact)
-                isRight (Requirement.partition cap requirements groups) === (exact && fits)
+                isRight (Requirement.cappedPartition cap requirements groups)
+                    === (exact && fits)
+                isRight (Requirement.partition requirements groups) === exact
 
         it "the requirement-groups cap allows each Fuel level at least the one below"
             . hedgehog

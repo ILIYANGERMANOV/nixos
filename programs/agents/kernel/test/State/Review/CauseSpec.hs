@@ -9,23 +9,28 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Review.Cause (
     Cause (..),
+    LaneSlot (..),
     Listing (..),
     Owner (..),
     Unowned (..),
     causeIdText,
     causeTitles,
     causes,
+    laneSlot,
+    laneSlotOf,
     listing,
     ownedBy,
     parseCauseId,
     unownedCauses,
  )
-import State.Review.Reviewer (Lane (BlockersLane), ReviewerId (LaneId))
+import State.Review.Reviewer (Lane (BlockersLane), ReviewerId (GroupId))
 import State.Review.Slot (ShardRef (Planned), Slot (..))
 import State.Run.EventGen (
     causeId,
     genCauseId,
+    genLaneSlot,
     genNonBlank,
+    genShardRef,
     genSlot,
     shardId,
     titled,
@@ -118,7 +123,7 @@ spec = do
                     , (causeId 3, OwnedBy blockersUi)
                     ]
                 )
-                (Set.singleton blockersApi)
+                (Set.singleton (laneSlotOf blockersApi))
                 `shouldBe` [NoOwner (causeId 2), NotPlanted (causeId 3) blockersUi]
         it "takes a settled cause as answered for, whatever is planted" $
             unownedCauses
@@ -128,7 +133,7 @@ spec = do
                     , (causeId 2, OwnedBy blockersApi)
                     ]
                 )
-                (Set.singleton blockersApi)
+                (Set.singleton (laneSlotOf blockersApi))
                 `shouldBe` []
         it
             "is empty exactly when every cause is settled or owned by a planted slot, and names the others in order"
@@ -137,12 +142,13 @@ spec = do
                 fates <-
                     forAll (Gen.list (Range.linear 0 6) (Gen.element [minBound .. maxBound]))
                 others <- forAll (Set.fromList <$> Gen.list (Range.linear 0 4) genSlot)
-                outside <- forAll (Gen.filter (`Set.notMember` others) genSlot)
-                inside <- forAll (Gen.filter (/= outside) genSlot)
+                outside <-
+                    forAll (Gen.filter ((`Set.notMember` others) . laneSlotOf) genLaneSlot)
+                inside <- forAll (Gen.filter (/= outside) genLaneSlot)
                 settledWhy <- forAll genNonBlank
                 let ids = map causeId [1 ..]
                     listed = zipWith (\cid _ -> Cause cid (titled "a cause")) ids fates
-                    planted = Set.insert inside others
+                    planted = Set.insert (laneSlotOf inside) others
                     -- Each fate, the owner it gives its cause and what the check names it.
                     given = \case
                         Unowned' -> (Nothing, Just . NoOwner)
@@ -155,13 +161,20 @@ spec = do
                     named =
                         [unowned | (cid, fate) <- zip ids fates, Just unowned <- [snd (given fate) cid]]
                 unownedCauses listed owners planted === named
+    describe "laneSlot" $ do
+        it "reads back each lane's slot it gives" . hedgehog $ do
+            owner <- forAll genLaneSlot
+            laneSlot (laneSlotOf owner) === Just owner
+        it "reads no group's slot" . hedgehog $ do
+            shard <- forAll genShardRef
+            laneSlot (Slot (GroupId 1) shard) === Nothing
     describe "ownedBy"
         $ it
             "lists the causes this slot owns, in order, and none another slot or a settling owns"
         $ map
             ( \slot -> map (causeIdText . (.id)) (ownedBy slot mixedOwners (twoCauses <> [third]))
             )
-            [blockersApi, blockersUi]
+            [laneSlotOf blockersApi, laneSlotOf blockersUi]
             `shouldBe` [["C1", "C3"], []]
   where
     titlesOf = map nonBlankText . causeTitles
@@ -176,8 +189,8 @@ spec = do
             , (causeId 2, Settled (titled "no lane fits"))
             , (causeId 3, OwnedBy blockersApi)
             ]
-    blockersApi = Slot (LaneId BlockersLane) (Planned (shardId "api"))
-    blockersUi = Slot (LaneId BlockersLane) (Planned (shardId "ui"))
+    blockersApi = LaneSlot BlockersLane (Planned (shardId "api"))
+    blockersUi = LaneSlot BlockersLane (Planned (shardId "ui"))
 
 -- | What the lead did with a cause: nothing, settled it, or gave it a planted or an unplanted slot.
 data Fate = Unowned' | Settled' | Planted' | Unplanted'

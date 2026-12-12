@@ -250,6 +250,7 @@ reachableWhenStrict = \case
     NoRequirement -> True
     UnownedCauses {} -> True
     ShardOutsidePlan -> True
+    OwnerOutsidePlan -> True
     StrictHatch {} -> True
     UnreadyResearch {} -> True
     ResearchSpent {} -> True
@@ -395,6 +396,7 @@ continues =
     , "mixed_shards"
     , "shard_reviewed"
     , "shard_outside_plan"
+    , "owner_outside_plan"
     , "nothing_to_defer"
     , "deferred_twice"
     , "gathered_twice"
@@ -556,10 +558,11 @@ constructorSamples given =
                 ( Cause.NoOwner (causeId 2)
                     :| [ Cause.NotPlanted
                             (causeId 4)
-                            (Slot (LaneId BlockersLane) (Planned (shardId "api")))
+                            (Cause.LaneSlot BlockersLane (Planned (shardId "api")))
                        ]
                 )
            , ShardOutsidePlan
+           , OwnerOutsidePlan
            , StrictHatch Override
            , UnreadyResearch (Name "risk")
            , ResearchSpent 4

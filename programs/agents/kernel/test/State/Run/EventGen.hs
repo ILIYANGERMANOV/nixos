@@ -68,6 +68,7 @@ module State.Run.EventGen (
     causeId,
     genCauseId,
     genOwner,
+    genLaneSlot,
     genPlaced,
     requirementId,
     sliceId,
@@ -935,9 +936,13 @@ causeId n =
 genCauseId :: Gen Cause.CauseId
 genCauseId = causeId <$> Gen.integral (Range.linear 1 6)
 
--- | A cause's owner: a slot, or settled for a reason.
+-- | A cause's owner: a lane's slot, or settled for a reason.
 genOwner :: Gen Cause.Owner
-genOwner = Gen.choice [Cause.OwnedBy <$> genSlot, Cause.Settled <$> genNonBlank]
+genOwner = Gen.choice [Cause.OwnedBy <$> genLaneSlot, Cause.Settled <$> genNonBlank]
+
+-- | A lane's reviewer on the whole diff or a planned shard.
+genLaneSlot :: Gen Cause.LaneSlot
+genLaneSlot = Cause.LaneSlot <$> Gen.enumBounded <*> genShardRef
 
 -- | A reviewer planted on a shard, waiting on none to a few slots.
 genPlaced :: Gen Placed

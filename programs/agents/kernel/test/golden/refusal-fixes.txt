@@ -267,6 +267,8 @@ unowned_causes
   fix: state cause C4 --settled --why "<why>"  # when no lane answers for it; then record review_plan.done again
 shard_outside_plan
   fix: state next  # a plan changed later gets no reviewer
+owner_outside_plan
+  fix: state next  # an owner named later is never checked
 strict_hatch
   fix: state next  # it names the edge the run takes from where it is
 unready_research

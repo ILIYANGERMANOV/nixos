@@ -54,6 +54,7 @@ module State.Run.Fold (
     RequirementsAt (..),
     requirementsAt,
     reviewHolds,
+    groupsWithinCap,
     openNeeds,
     unmetWithReReviewLeft,
     Append (..),
@@ -2039,7 +2040,26 @@ heldAgainst ::
     Requirements -> RunState -> EventName -> Effect -> Either Refusal ()
 heldAgainst requirements state event effect = do
     traverse_ (total requirements event) effect.judged
-    traverse_ (reviewed requirements state) effect.reviewing
+    traverse_ (reviewed Uncapped requirements state) effect.reviewing
+
+{- | The groups this event's outcome records, at seq @n@, partition these
+requirements within their cap at the run's Fuel: the command's check, as
+the outcome is recorded.
+-}
+groupsWithinCap ::
+    Requirements -> RunState -> Natural -> Event -> Either Refusal ()
+groupsWithinCap requirements state n event = case outcomeOf event of
+    Just (scope, outcome) ->
+        traverse_
+            (reviewed Capped requirements state)
+            (effects n scope outcome).reviewing
+    Nothing -> Right ()
+
+{- | Whether a review's groups are held to their cap: as an outcome is
+recorded, never in the fold, so a log written under a looser cap still
+replays.
+-}
+data GroupCap = Capped | Uncapped
 
 -- | What a review run's outcome needs of its groups and reviewers.
 reviewingBy :: Outcome (s :: ReviewRunStep) l -> Maybe Reviewing
@@ -2083,13 +2103,14 @@ picksFrom verdicts review =
         }
 
 {- | The review run holds what its outcome needs ('Reviewing'): its groups,
-drawn or held by its reviewers, partition the live requirements within the
-cap at the run's Fuel. A trivial diff at Low
+drawn or held by its reviewers, partition the live requirements, within the
+cap at the run's Fuel when 'Capped'. A trivial diff at Low
 ('takesNoGroup') takes no group: the lead judges each requirement itself, as
 the triage's totality still asks.
 -}
-reviewed :: Requirements -> RunState -> Reviewing -> Either Refusal ()
-reviewed requirements state = \case
+reviewed ::
+    GroupCap -> Requirements -> RunState -> Reviewing -> Either Refusal ()
+reviewed cap requirements state = \case
     Partitions tiered groups -> partitioned (Just tiered) groups
     StillPartitions ->
         partitioned
@@ -2103,13 +2124,13 @@ reviewed requirements state = \case
         (True, []) -> Right ()
         (True, _ : _) -> Left GroupsOnTrivial
         (False, _) ->
-            Bifunctor.first
-                (Ungroupable live)
-                ( Requirement.partition
-                    (atFuel (fuelOf state) (Requirement.requirementGroups (genericLength live)))
-                    requirements
-                    groups
-                )
+            Bifunctor.first (Ungroupable live) $ case cap of
+                Capped ->
+                    Requirement.cappedPartition
+                        (atFuel (fuelOf state) (Requirement.requirementGroups (genericLength live)))
+                        requirements
+                        groups
+                Uncapped -> Requirement.partition requirements groups
     live = map fst (Requirement.live requirements)
 
 -- | The correction an @adjust@ records.

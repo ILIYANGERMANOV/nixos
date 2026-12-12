@@ -189,7 +189,6 @@ import State.Review.Finding (
  )
 import State.Review.Log qualified as Log
 import State.Review.Report qualified as Review
-import State.Review.Reviewer (ReviewerId (..))
 import State.Review.Seed (
     GroupCount (..),
     TierRefusal (..),
@@ -1498,7 +1497,7 @@ commandInfo steps scope argv =
                             <$> parsedOr
                                 ("--owner " <> raw)
                                 "an owner is a lane's reviewer, then @<shard> on a planned shard, as state show lists it: never a group's G<n>"
-                                (laneSlot =<< parseSlot raw)
+                                (Cause.laneSlot =<< parseSlot raw)
                   )
                     <$> textOption
                         "owner"
@@ -1511,10 +1510,6 @@ commandInfo steps scope argv =
                                 *> textOption "why" "<why>" "why no reviewer needs to"
                             )
                 )
-    -- A group's reviewer is dropped at each regroup, so only a lane's owns a cause.
-    laneSlot owner = case owner.reviewer of
-        LaneId _ -> Just owner
-        GroupId _ -> Nothing
     shardDrop =
         sub "drop" "Drop a shard at review_plan, while no shard waits on it" $
             fmap (OnRun . Record . Plain . ShardDropped) . shardIdOf
@@ -2369,6 +2364,11 @@ data CommandRefusal
       changed later has none.
       -}
       ShardOutsidePlan
+    | {- | A cause's owner named away from @review_plan@: @review_plan.done@
+      checks each owner against its plants, so an owner named later is
+      never checked.
+      -}
+      OwnerOutsidePlan
     | -- | An escape hatch ('hatchOf') in a strict run: its hooks and edges alone move it.
       StrictHatch Hatch
     | {- | A strict review's research loop's @enough@ while none of its
@@ -2690,6 +2690,12 @@ explainRefusal g strict fuel at = \case
             "a shard or deferral"
             "a review adds, drops and defers at review_plan, before review_plan.done plants its reviewers"
             (pure (goOn `commented` "a plan changed later gets no reviewer"))
+    OwnerOutsidePlan ->
+        Failure
+            BadInput
+            "a cause's owner"
+            "a review names each cause's owner at review_plan, where review_plan.done checks it against the planted reviewers"
+            (pure (goOn `commented` "an owner named later is never checked"))
     UnreadyResearch loop ->
         Failure
             BadInput
@@ -2716,7 +2722,10 @@ unownedText :: Cause.Unowned -> Text
 unownedText = \case
     Cause.NoOwner cid -> Cause.causeIdText cid
     Cause.NotPlanted cid owner ->
-        Cause.causeIdText cid <> " (" <> slotText owner <> " not planted)"
+        Cause.causeIdText cid
+            <> " ("
+            <> slotText (Cause.laneSlotOf owner)
+            <> " not planted)"
 
 unownedId :: Cause.Unowned -> Cause.CauseId
 unownedId = \case
@@ -4136,6 +4145,7 @@ refusalCode =
         ReviewersPastCap {} -> "reviewers_past_cap"
         UnownedCauses {} -> "unowned_causes"
         ShardOutsidePlan -> "shard_outside_plan"
+        OwnerOutsidePlan -> "owner_outside_plan"
         StrictHatch {} -> "strict_hatch"
         UnreadyResearch {} -> "unready_research"
         ResearchSpent {} -> "research_spent"

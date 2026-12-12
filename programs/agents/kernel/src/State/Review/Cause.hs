@@ -14,6 +14,9 @@ module State.Review.Cause (
     causes,
     causeTitles,
     Owner (..),
+    LaneSlot (..),
+    laneSlot,
+    laneSlotOf,
     Unowned (..),
     unownedCauses,
     ownedBy,
@@ -29,7 +32,8 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
 import State.Review.Handback (numberedHeader)
-import State.Review.Slot (Slot)
+import State.Review.Reviewer (Lane, ReviewerId (..))
+import State.Review.Slot (ShardRef, Slot (..))
 import State.Show (parsePositive, tshow)
 import State.Step.Artifact (NonBlank, parseNonBlank)
 
@@ -94,15 +98,30 @@ causeTitle line = do
 cause as a finding when it holds or says in its coverage why not; or no
 reviewer, settled for this reason, as for a cause no lane fits.
 -}
-data Owner = OwnedBy Slot | Settled NonBlank
+data Owner = OwnedBy LaneSlot | Settled NonBlank
     deriving stock (Eq, Show)
+
+{- | A lane's reviewer on a shard: the only slot that owns a cause, as a
+group's reviewer is dropped at each regroup.
+-}
+data LaneSlot = LaneSlot {lane :: Lane, shard :: ShardRef}
+    deriving stock (Eq, Show)
+
+-- | The lane's slot this slot is, or none for a group's.
+laneSlot :: Slot -> Maybe LaneSlot
+laneSlot slot = case slot.reviewer of
+    LaneId lane -> Just (LaneSlot lane slot.shard)
+    GroupId _ -> Nothing
+
+laneSlotOf :: LaneSlot -> Slot
+laneSlotOf owner = Slot (LaneId owner.lane) owner.shard
 
 -- | A cause the plan leaves with no reviewer to answer for it.
 data Unowned
     = -- | No owner and not settled.
       NoOwner CauseId
-    | -- | Owned by a slot no plant made.
-      NotPlanted CauseId Slot
+    | -- | Owned by a lane's slot no plant made.
+      NotPlanted CauseId LaneSlot
     deriving stock (Eq, Show)
 
 {- | Each of these causes left with no reviewer by these owners, the latest
@@ -115,10 +134,12 @@ unownedCauses listed owners planted = mapMaybe unowned listed
     unowned cause = case Map.lookup cause.id owners of
         Nothing -> Just (NoOwner cause.id)
         Just (Settled _) -> Nothing
-        Just (OwnedBy slot)
-            | Set.member slot planted -> Nothing
-            | otherwise -> Just (NotPlanted cause.id slot)
+        Just (OwnedBy owner)
+            | Set.member (laneSlotOf owner) planted -> Nothing
+            | otherwise -> Just (NotPlanted cause.id owner)
 
--- | The causes of a listing this slot owns, in their order.
+-- | The causes of a listing this slot owns, in their order: none for a group's.
 ownedBy :: Slot -> Map CauseId Owner -> [Cause] -> [Cause]
-ownedBy slot owners = filter ((== Just (OwnedBy slot)) . (`Map.lookup` owners) . (.id))
+ownedBy slot owners = case laneSlot slot of
+    Just owner -> filter ((== Just (OwnedBy owner)) . (`Map.lookup` owners) . (.id))
+    Nothing -> const []

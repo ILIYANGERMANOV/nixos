@@ -2017,10 +2017,10 @@ eventGoldens =
         :| [CausesListed (Cause.Listing [] 0)]
     , CauseOwned
         (causeId 1)
-        (Cause.OwnedBy (Slot (LaneId BlockersLane) (Log.Planned (shardId "api"))))
+        (Cause.OwnedBy (Cause.LaneSlot BlockersLane (Log.Planned (shardId "api"))))
         :| [ CauseOwned
                 (causeId 2)
-                (Cause.OwnedBy (Slot (LaneId BlockersLane) Log.WholeDiff))
+                (Cause.OwnedBy (Cause.LaneSlot BlockersLane Log.WholeDiff))
            , CauseOwned
                 (causeId 3)
                 (Cause.Settled (titled "no lane reads the deploy script"))

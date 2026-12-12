@@ -536,6 +536,12 @@ goingOn =
                 ]
         )
     ,
+        ( "owner_outside_plan"
+        , \code world -> do
+            _ <- startedRun world
+            fixedAfter world code ["cause", "C1", "--owner", "blockers"]
+        )
+    ,
         ( "strict_hatch"
         , \code world -> do
             _ <- startedIn world ["--flow", "review", "--pr", prUrl]
@@ -924,9 +930,7 @@ groupedIn world groups = do
         , ["override", "review_plan", "the sources are gathered"]
         ]
         (succeeded <=< state world)
-    for_ (nub (concatMap (Text.splitOn ",") groups)) $ \rid ->
-        succeeded
-            =<< state world ["requirement", "add", "--source", "plan", "Holds " <> rid]
+    requirementsAdded world (length (nub (concatMap (Text.splitOn ",") groups)))
     _ <-
         succeeded =<< state world (["record", "review_plan.done", "code"] <> groups)
     pure ()

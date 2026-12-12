@@ -2737,7 +2737,7 @@ causesLines listed owners =
             <> " - "
             <> maybe "owner: none" ownerText (Map.lookup cause.id owners)
     ownerText = \case
-        Cause.OwnedBy slot -> "owner: " <> slotText slot
+        Cause.OwnedBy owner -> "owner: " <> slotText (Cause.laneSlotOf owner)
         Cause.Settled why -> "settled: " <> nonBlankText why
 
 {- | At @review_plan@, the sources the lead writes requirements and shards

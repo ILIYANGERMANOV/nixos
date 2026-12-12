@@ -3911,6 +3911,9 @@ planOf steps worktreeHead file atHead unstoredEvidence absent reviewing judged g
         | ParentLog _ <- reviewing -> Left (Told parentsRequirements)
     Record (Plain (RequirementDropped _))
         | ParentLog _ <- reviewing -> Left (Told parentsRequirements)
+    -- A cause's owner is named at the plan step, whose end checks it against the plants.
+    Record (Plain (CauseOwned _ _))
+        | not (atStepOf reviewPlanDone state.at) -> Left (Refusing OwnerOutsidePlan)
     -- A review's shards are planned at its plan step, before their reviewers are planted.
     Record (Plain (ShardPlanned _))
         | not (atStepOf reviewPlanDone state.at) -> Left (Refusing ShardOutsidePlan)
@@ -3993,6 +3996,10 @@ planOf steps worktreeHead file atHead unstoredEvidence absent reviewing judged g
                 Bifunctor.first
                     (Refusing . FoldRefused)
                     (Fold.reviewHolds parent.requirements state n event)
+        -- The groups' cap is the command's: the fold takes any count, so a log under a looser cap replays.
+        Bifunctor.first
+            (Refusing . FoldRefused)
+            (Fold.groupsWithinCap reviewed state n event)
         {- Only a pick the fold takes: the fold refuses, and logs, one
         lacking a verdict. -}
         case ( Fold.reviewHolds reviewed state n event

@@ -600,7 +600,7 @@ eventData = \case
             <> "silent" .= listed.silent
     CauseOwned cause owner ->
         "cause" .= Cause.causeIdText cause <> case owner of
-            Cause.OwnedBy slot -> slotData slot
+            Cause.OwnedBy lane -> slotData (Cause.laneSlotOf lane)
             Cause.Settled why -> "settled" .= Artifact.nonBlankText why
     ShardPlanned shard ->
         "shard" .= shardIdText shard.id
@@ -873,7 +873,12 @@ eventOf kind obj = case kind of
             <$> (obj .: "cause" >>= named "cause id, C<n>" Cause.parseCauseId)
             <*> ( obj .:? "settled" >>= \case
                     Just why -> Cause.Settled <$> named "settled why" Artifact.parseNonBlank why
-                    Nothing -> Cause.OwnedBy <$> slotAt obj
+                    Nothing ->
+                        slotAt obj
+                            >>= maybe
+                                (fail "a cause's owner is a lane's slot, never a group's")
+                                (pure . Cause.OwnedBy)
+                                . Cause.laneSlot
                 )
     "shard" ->
         ShardPlanned

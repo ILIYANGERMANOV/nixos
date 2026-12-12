@@ -278,7 +278,7 @@ any count: 'Requirement.requirementGroups' is the rule.
 groupsCells :: PerFuel Text
 groupsCells =
     PerFuel
-        { low = "up to 1"
+        { low = "up to " <> tshow Requirement.lowCeiling
         , balanced = perSize <> ", at most " <> tshow Requirement.balancedCeiling
         , max = perSize
         }

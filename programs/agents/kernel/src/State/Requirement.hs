@@ -30,14 +30,17 @@ module State.Requirement (
     requirementGroups,
     groupSize,
     balancedCeiling,
+    lowCeiling,
     GroupingRefusal (..),
     partition,
+    cappedPartition,
     markdown,
     statusLine,
 ) where
 
 import Data.Foldable (toList)
 import Data.Functor ((<&>))
+import Data.List (genericLength)
 import Data.List.NonEmpty (NonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
@@ -205,13 +208,17 @@ judgedAgainst requirements picks =
 
 {- | How many requirement groups a review of @n@ live requirements draws at
 most, by Fuel: one group per 'groupSize' requirements, rounded up, at Max;
-no more than 'balancedCeiling' at Balanced; one at Low. Never below one, so
-every level allows a group for any @n@ and each level allows at least the
-one below.
+no more than 'balancedCeiling' at Balanced; 'lowCeiling' at Low. Never
+below one, so every level allows a group for any @n@ and each level allows
+at least the one below.
 -}
 requirementGroups :: Natural -> PerFuel Natural
 requirementGroups n =
-    PerFuel {low = 1, balanced = min balancedCeiling perSize, max = perSize}
+    PerFuel
+        { low = lowCeiling
+        , balanced = min balancedCeiling perSize
+        , max = perSize
+        }
   where
     perSize = max 1 ((n + groupSize - 1) `div` groupSize)
 
@@ -222,6 +229,10 @@ groupSize = 5
 -- | The most requirement groups Balanced draws, whatever the count.
 balancedCeiling :: Natural
 balancedCeiling = 4
+
+-- | The most requirement groups Low draws, whatever the count.
+lowCeiling :: Natural
+lowCeiling = 1
 
 -- | Why requirement groups are refused.
 data GroupingRefusal
@@ -235,13 +246,25 @@ data GroupingRefusal
       TooManyGroups Natural Natural
     deriving stock (Eq, Show)
 
-{- | The groups partition the live requirements, within the cap: each live
-requirement in exactly one group, every id in a group live. No live
-requirement and no group is a partition.
+-- | The groups 'partition' the live requirements, and number no more than the cap.
+cappedPartition ::
+    Natural -> Requirements -> [NonEmpty RequirementId] -> Either GroupingRefusal ()
+cappedPartition cap requirements groups = do
+    partition requirements groups
+    case compare count cap of
+        GT -> Left (TooManyGroups count cap)
+        EQ -> Right ()
+        LT -> Right ()
+  where
+    count = genericLength groups
+
+{- | The groups partition the live requirements: each live requirement in
+exactly one group, every id in a group live. No live requirement and no
+group is a partition.
 -}
 partition ::
-    Natural -> Requirements -> [NonEmpty RequirementId] -> Either GroupingRefusal ()
-partition cap requirements groups =
+    Requirements -> [NonEmpty RequirementId] -> Either GroupingRefusal ()
+partition requirements groups =
     case ( NonEmpty.nonEmpty
             [rid | rid <- Set.toAscList (Set.fromList grouped), Set.notMember rid alive]
          , NonEmpty.nonEmpty
@@ -253,13 +276,10 @@ partition cap requirements groups =
         (Just unknown, _, _) -> Left (NotLive unknown)
         (Nothing, Just twice, _) -> Left (Overlapping twice)
         (Nothing, Nothing, Just left) -> Left (Ungrouped left)
-        (Nothing, Nothing, Nothing)
-            | count > cap -> Left (TooManyGroups count cap)
-            | otherwise -> Right ()
+        (Nothing, Nothing, Nothing) -> Right ()
   where
     grouped = concatMap toList groups
     alive = Set.fromList (map fst (live requirements))
-    count = fromIntegral (length groups)
 
 liveAt :: RequirementId -> Requirements -> Either Refusal Versioned
 liveAt rid (Requirements entries) = case Map.lookup rid entries of

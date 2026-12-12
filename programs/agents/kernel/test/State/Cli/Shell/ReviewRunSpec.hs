@@ -13,6 +13,7 @@ import Data.ByteString.Lazy qualified as LBS
 import Data.Entity.Event (EventRow (..))
 import Data.Foldable (for_, toList)
 import Data.IORef (IORef, modifyIORef', readIORef)
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (fromMaybe)
 import Data.Projection.Registry qualified as Registry
@@ -32,14 +33,24 @@ import State.Review.Finding (
 import State.Review.Fixtures qualified as Review
 import State.Review.Log qualified as Log
 import State.Review.Render (Hunk (..))
+import State.Review.Reviewer (Reviewer (Grouped))
+import State.Review.Seed (
+    Tier (Code),
+    Tiered (..),
+    Triviality (NotTrivial),
+    noFacts,
+ )
+import State.Review.Slot (wholeDiff)
 import State.Run.Event (
     AgentRole (..),
     Envelope (..),
-    Event (FindingRaised, ShardPlanned, SpanStarted),
+    Event (FindingRaised, ReviewerPlanted, ShardPlanned, SpanStarted),
     SpanStart (..),
+    stepTook,
  )
-import State.Run.EventGen (plannedShard, shardId)
+import State.Run.EventGen (plannedShard, requirementId, shardId)
 import State.Step.Artifact (Sha (..), shaText)
+import State.Step.ReviewRun (Outcome (ReviewPlanDone))
 import System.FilePath ((</>))
 import Test.Hspec (
     Spec,
@@ -264,6 +275,25 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                            )
             filter ("requirement groups:" `Text.isInfixOf`) advice
                 `shouldBe` ["  requirement groups: up to 2 for 6 live requirements"]
+
+        it "replays an older log whose plan drew more groups than today's cap" $ \world -> do
+            -- Balanced allowed 4 groups whatever the count: 2 requirements allow 1 now.
+            atPlanWithRequirements world
+            editLog
+                world
+                ( appendEvent
+                    ( stepTook
+                        ( ReviewPlanDone
+                            (Tiered (Code NotTrivial) noFacts)
+                            [requirementId 1 :| [], requirementId 2 :| []]
+                        )
+                    )
+                    . appendEvent (ReviewerPlanted (wholeDiff (Grouped 2 (requirementId 2 :| []))))
+                    . appendEvent (ReviewerPlanted (wholeDiff (Grouped 1 (requirementId 1 :| []))))
+                )
+            ran <- state world ["show"]
+
+            (ran.code, ran.err) `shouldBe` (0, [])
 
         it
             "at Low on a trivial diff, refuses any group, plants house-rules alone and still judges every requirement"
@@ -1936,15 +1966,6 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                , "fix: state init --notes \"/tmp/review-<owner>-<repo>-<slug>/\" --flow review --pr \"<pr-url>\""
                                ]
                            )
-
--- | This many more requirements from the plan, each taking the next id.
-requirementsAdded :: IORef World -> Int -> IO ()
-requirementsAdded world n =
-    for_ [1 .. n] $ \i ->
-        succeeded
-            =<< state
-                world
-                ["requirement", "add", "--source", "plan", "Holds " <> Text.pack (show i)]
 
 -- | A Balanced review of a PR at @review_plan@, with requirements R1 and R2.
 atPlanWithRequirements :: IORef World -> IO ()
