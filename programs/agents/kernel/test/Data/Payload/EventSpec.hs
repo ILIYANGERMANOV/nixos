@@ -1089,6 +1089,15 @@ spec = describe "Data.Payload.Event" $ do
            in map (decodeRow shipped . row) misfits
                 `shouldBe` map (Unknown . unknownOf . row) misfits
 
+    it
+        "reads a cause_owned row naming a group's slot as unknown: an owner is a lane's"
+        $ let row =
+                (eventRow refused)
+                    { Row.eventType = "cause_owned"
+                    , Row.payload = "{\"cause\":\"C1\",\"reviewer\":\"G1\"}"
+                    }
+           in decodeRow shipped row `shouldBe` Unknown (unknownOf row)
+
     it "reads a ruling and a READY logged before weights came as routine" $
         [ e.event
         | (kind, payload) <-

@@ -131,23 +131,39 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
                 "groups_overlap"
                 ["record", "review_plan.done", "code", "R1,R2", "R2"]
 
-        it "too_many_groups: the Fuel lowered under the groups' count" $ \world -> do
-            -- Six requirements allow two groups at Balanced, one at Low.
-            judgingIn world ["R1,R2,R3", "R4,R5,R6"]
+        it "too_many_groups: the Fuel lowered under the groups' count, then regrouped" $ \world -> do
+            groupedIn world twoGroups
             -- Fuel is set only at its step: the run moved there and back.
             for_
                 [ ["override", "fuel", "less", "time"]
                 , ["record", "fuel.set", "low"]
-                , ["override", "triage", "the", "reviews", "are", "in"]
+                , ["override", "review_plan", "regroup"]
                 ]
                 (succeeded <=< state world)
             fixedAfter
                 world
                 "too_many_groups"
-                ( ["record", "triage.done"]
-                    <> concat
-                        [["--verdict", "R" <> Text.pack (show i) <> "=met"] | i <- [1 .. 6 :: Int]]
-                )
+                (["record", "review_plan.done", "code"] <> twoGroups)
+
+        it
+            "takes triage.done on groups planned before the Fuel was lowered: only a plan is capped"
+            $ \world -> do
+                judgingIn world twoGroups
+                for_
+                    [ ["override", "fuel", "less", "time"]
+                    , ["record", "fuel.set", "low"]
+                    , ["override", "triage", "the", "reviews", "are", "in"]
+                    ]
+                    (succeeded <=< state world)
+                triaged <-
+                    state
+                        world
+                        ( ["record", "triage.done"]
+                            <> concat
+                                [["--verdict", "R" <> Text.pack (show i) <> "=met"] | i <- [1 .. 6 :: Int]]
+                        )
+
+                (triaged.code, triaged.err) `shouldBe` (0, [])
 
     describe "carrying a value the run checks" $ do
         it "already_forwarded: the forwarded question answered" $ \world -> do
@@ -934,6 +950,10 @@ groupedIn world groups = do
     _ <-
         succeeded =<< state world (["record", "review_plan.done", "code"] <> groups)
     pure ()
+
+-- | Two groups of six requirements: Balanced allows two, Low one.
+twoGroups :: [Text]
+twoGroups = ["R1,R2,R3", "R4,R5,R6"]
 
 -- | The init of a review of the PR a subagent starts (@--child@): not strict, so it keeps its hatches.
 lenientReview :: [Text]

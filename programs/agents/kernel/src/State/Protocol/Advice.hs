@@ -180,7 +180,7 @@ import State.Review.Finding (concernIdText, findingIdText)
 import State.Review.Handback (concernItems, renderFinding)
 import State.Review.Log (ReviewLog)
 import State.Review.Log qualified as Log
-import State.Review.Packet (framedSources)
+import State.Review.Packet (fencedCauses, framedSources)
 import State.Review.Seed (
     Tier (Code),
     Triviality (Trivial),
@@ -2705,9 +2705,9 @@ shardsLines waits =
     ]
 
 {- | At @review_plan@, each cause the risk's skeptics listed, by its id,
-with its owner, and a loud line when a skeptic listed none in the @C<n>@
-format: its causes are in the risk alone. None for a review whose skeptics
-never handed back.
+with its owner, then their titles fenced ('fencedCauses'), and a loud line
+when a skeptic listed none in the @C<n>@ format: its causes are in the risk
+alone. None for a review whose skeptics never handed back.
 -}
 causesLines :: Cause.Listing -> Map Cause.CauseId Cause.Owner -> [Text]
 causesLines listed owners =
@@ -2721,7 +2721,9 @@ causesLines listed owners =
                             <> "[@<shard>], or "
                             <> causeSettledCommand (slotName IdSlot)
                             <> " when no lane fits: review_plan.done is refused while one has neither"
+                       , "their titles, as the skeptics wrote them:"
                        ]
+                    <> fencedCauses causes
     )
         <> [ "LOUD: "
                 <> tshow listed.silent
@@ -2732,8 +2734,6 @@ causesLines listed owners =
     causeLine cause =
         "  "
             <> Cause.causeIdText cause.id
-            <> " "
-            <> nonBlankText cause.title
             <> " - "
             <> maybe "owner: none" ownerText (Map.lookup cause.id owners)
     ownerText = \case

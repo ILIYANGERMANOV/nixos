@@ -2103,28 +2103,30 @@ picksFrom verdicts review =
         }
 
 {- | The review run holds what its outcome needs ('Reviewing'): its groups,
-drawn or held by its reviewers, partition the live requirements, within the
-cap at the run's Fuel when 'Capped'. A trivial diff at Low
+drawn or held by its reviewers, partition the live requirements, a new
+plan's within the cap at the run's Fuel when 'Capped'. A trivial diff at Low
 ('takesNoGroup') takes no group: the lead judges each requirement itself, as
 the triage's totality still asks.
 -}
 reviewed ::
     GroupCap -> Requirements -> RunState -> Reviewing -> Either Refusal ()
 reviewed cap requirements state = \case
-    Partitions tiered groups -> partitioned (Just tiered) groups
+    Partitions tiered groups -> partitioned cap (Just tiered) groups
+    -- Groups planned before, perhaps at a higher Fuel: only a new plan meets the cap.
     StillPartitions ->
         partitioned
+            Uncapped
             state.tiered
             [ group
             | Placed {reviewer = Grouped _ group} <-
                 Work.nodesOf Reviewer.kind state.reviewers
             ]
   where
-    partitioned tiered groups = case (any (takesNoGroup (fuelOf state) . (.tier)) tiered, groups) of
+    partitioned held tiered groups = case (any (takesNoGroup (fuelOf state) . (.tier)) tiered, groups) of
         (True, []) -> Right ()
         (True, _ : _) -> Left GroupsOnTrivial
         (False, _) ->
-            Bifunctor.first (Ungroupable live) $ case cap of
+            Bifunctor.first (Ungroupable live) $ case held of
                 Capped ->
                     Requirement.cappedPartition
                         (atFuel (fuelOf state) (Requirement.requirementGroups (genericLength live)))

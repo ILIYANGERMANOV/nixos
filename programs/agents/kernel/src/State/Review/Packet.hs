@@ -7,6 +7,7 @@ module State.Review.Packet (
     packet,
     framedSources,
     fenced,
+    fencedCauses,
 ) where
 
 import Data.Bifunctor (first)
@@ -85,20 +86,37 @@ packet log' slot = case (slot.shard, slotShards log' slot) of
     owned = causesOwned (ownedBy slot log'.owners (causes log'.causes))
     gathered = sources log'
 
-{- | The skeptics' causes the lead gave the slot, by id and title, and its
-duty for them: the risk among the sources holds each in full. Nothing for a
-slot that owns none.
+{- | The skeptics' causes the lead gave the slot, by id, their titles
+fenced ('fencedCauses'), and its duty for them: the risk among the sources
+holds each in full. Nothing for a slot that owns none.
 -}
 causesOwned :: [Cause] -> [Text]
 causesOwned = \case
     [] -> []
     owned ->
-        "## Causes you own"
-            : ""
-            : "The skeptics found these causes hold; the risk below holds each in full. File each that holds in the diff as a finding, or say in your coverage why not."
-            : ""
-            : [ "- " <> causeIdText cause.id <> " " <> nonBlankText cause.title | cause <- owned
-              ]
+        [ "## Causes you own"
+        , ""
+        , "The skeptics found these causes hold; the risk below holds each in full. File each that holds in the diff as a finding, or say in your coverage why not."
+        , ""
+        , "You own "
+            <> Text.intercalate ", " (map (causeIdText . (.id)) owned)
+            <> ". Their titles, as the skeptics wrote them:"
+        , ""
+        ]
+            <> fencedCauses owned
+
+{- | Each cause's id and title in one fence: a skeptic quotes the diff and
+the PR, which its author writes, so a title is data, never a kernel line.
+-}
+fencedCauses :: [Cause] -> [Text]
+fencedCauses listed =
+    Text.lines
+        ( fenced
+            "causes"
+            ( Text.unlines
+                [causeIdText cause.id <> " " <> nonBlankText cause.title | cause <- listed]
+            )
+        )
 
 {- | The ports a reviewer is told of: a bug lane's, which reads one shard
 and checks the moved code keeps its inputs; none for a paired lane or a
