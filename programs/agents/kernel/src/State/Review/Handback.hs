@@ -268,8 +268,8 @@ findingHeader :: Text -> Maybe Text
 findingHeader = numberedHeader 'F'
 
 {- | The header as @<letter><n> ...@, from @F1@, a CommonMark bullet (@- F1@,
-@* F1@, @+ F1@) or bold (@**F1**@). The id may close with a mark, @F1.@,
-@F1:@ or @F1)@, kept in the header: a finding's id with one reads as no
+@* F1@, @+ F1@) or bold (@**F1**@). The id may close with a mark, @F1.@
+or @F1:@, kept in the header: a finding's id with one reads as no
 number ('findingOf').
 -}
 numberedHeader :: Char -> Text -> Maybe Text
@@ -288,7 +288,7 @@ idUnmarked :: Text -> Text
 idUnmarked line = case Text.breakOn " " line of
     (k, rest)
         | Just (front, mark) <- Text.unsnoc k
-        , mark `elem` ['.', ':', ')'] ->
+        , mark `elem` ['.', ':'] ->
             front <> rest
     _ -> line
 

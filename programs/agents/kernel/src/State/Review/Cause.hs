@@ -76,7 +76,7 @@ causes :: Listing -> [Cause]
 causes listed = zipWith (Cause . CauseId) [1 ..] listed.titles
 
 {- | The title of each cause line of one hand-back: a line @C<n>@ starts,
-bold, bulleted or closed with @.@, @:@ or @)@ alike ('numberedHeader'),
+bold, bulleted or closed with @.@ or @:@ alike ('numberedHeader'),
 less that id. A cause line with a blank title lists nothing.
 -}
 causeTitles :: Text -> [NonBlank]
@@ -88,7 +88,7 @@ causeTitle line = do
     parseNonBlank (Text.strip (Text.dropWhile (`elem` separators) (afterId header)))
   where
     afterId = Text.stripStart . snd . Text.breakOn " "
-    separators = ['-', '–', ':'] :: [Char]
+    separators = ['-', ':'] :: [Char]
 
 {- | Who answers for a cause: a lane's reviewer on a shard, which files the
 cause as a finding when it holds or says in its coverage why not; or no

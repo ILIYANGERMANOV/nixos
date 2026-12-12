@@ -15,8 +15,9 @@ causes the notes could have caught. Ask:
 - What could fail the work, or the end goal and its intent?
 - What did we underestimate: size, risk, time, other code that depends on it?
 
-Settle what you can yourself. Hand the rest back to your caller: an open
-question, a fact group for a researcher, or a known unknown for the work.
+Settle what you can yourself. What you cannot settle goes back to your
+caller as an open question, a fact group for a researcher, or a known
+unknown for the work.
 
 ## Where to look
 

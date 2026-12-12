@@ -55,9 +55,9 @@ spec = do
                            , "a retry duplicates the write - verified"
                            , "the migration drops a column - verified"
                            ]
-        it "reads an id closed with a colon or a parenthesis" $
-            titlesOf "C1: the queue overflows\nC2) the token leaks"
-                `shouldBe` ["the queue overflows", "the token leaks"]
+        it "reads an id closed with a colon" $
+            titlesOf "C1: the queue overflows"
+                `shouldBe` ["the queue overflows"]
         it "lists no refuted cause, which the contract gives no id" $
             titlesOf
                 "C1. the parser loops - verified\n- the cache is stale - refuted, src/Cache.hs:9"
