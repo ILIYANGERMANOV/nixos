@@ -2193,7 +2193,6 @@ slicingOf = \case
     ImplementSliceDone -> Nothing
     ImplementDone _ -> Nothing
     DraftDone _ -> Nothing
-    CleanupDone _ -> Nothing
     RefactorDone _ -> Nothing
 
 -- | The slices hold what the outcome needs, or why not.
@@ -2534,7 +2533,6 @@ built = \case
     SliceDone -> Nothing
     ImplementSliceDone -> Nothing
     ImplementDone _ -> Nothing
-    CleanupDone _ -> Nothing
     RefactorDone _ -> Nothing
 
 {- | A breakdown, logged at seq @n@, closes its fan-out's drafted plan; a

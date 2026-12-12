@@ -892,7 +892,6 @@ recordables =
                             )
                     _ -> Left "the PR's url, base and branch"
            , nothing SliceDone
-           , atHead Cleanup CleanupDone
            , atHead Refactor RefactorDone
            , picks PickRows PickFinal Picking
            , picks PickRows PickLoop Picking

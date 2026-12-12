@@ -910,21 +910,16 @@ spec = describe "State.Run.Fold" $ do
             s2 = sliceId "s2"
         it "leaves the await and joins at the merge that settles the last live slice" $
             at (toImplement <> [merged s1, merged s2])
-                `shouldBe` Right (Just (StateName "cleanup"))
+                `shouldBe` Right (Just (StateName "skip_refactor"))
         it "leaves the await at the drop that settles the last live slice" $
             at (toImplement <> [merged s1, SliceDropped s2])
-                `shouldBe` Right (Just (StateName "cleanup"))
+                `shouldBe` Right (Just (StateName "skip_refactor"))
         it
-            "goes from the slices' join to cleanup at every Fuel, and on to the refactor's choice"
-            $ [ atName <$> replay g (logOf (started :| fuelSet level : take n happyPath))
+            "goes from the slices' join to the refactor's choice at every Fuel"
+            $ [ atName <$> replay g (logOf (started :| fuelSet level : take 21 happyPath))
               | level <- [minBound .. maxBound]
-              , n <- [21, 22]
               ]
-                `shouldBe` concat
-                    ( replicate
-                        3
-                        [Right (Just (StateName "cleanup")), Right (Just (StateName "skip_refactor"))]
-                    )
+                `shouldBe` replicate 3 (Right (Just (StateName "skip_refactor")))
         it "stays at the await while another live slice is unmerged" $
             at (toImplement <> [merged s1])
                 `shouldBe` Right (Just (StateName "implementers"))
@@ -2188,12 +2183,12 @@ ofRun other (Envelope source n ts _ sha' session event) = Envelope source n ts o
 
 -- | From the start to the first review.
 toReview :: [Event]
-toReview = take 24 happyPath
+toReview = take 23 happyPath
 
 -- | From the start to the first CI result.
 toCi :: [Event]
 toCi =
-    take 24 happyPath
+    take 23 happyPath
         <> map
             (Took mempty)
             [ outcome (ReviewClean sha)

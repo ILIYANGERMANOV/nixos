@@ -59,7 +59,8 @@ retired, as the reviewers' await now goes on by itself and its row carried
 nothing; @focused@, @suspended@ and @target@ retired with the chief flow, the
 only one that wrote them; @tier.done@, @group.done@ and @judge.done@ retired
 with the review run's steps that wrote them, which @review_plan@ and
-@triage@ replace; the picks', @triaged@'s and the gathered diff's upcasters.
+@triage@ replace; @cleanup.done@ retired with the engineer's cleaner step
+(#810), which the review's unasked-scope duty replaces; the picks', @triaged@'s and the gathered diff's upcasters.
 -}
 shipped :: Upcasts
 shipped =
@@ -74,6 +75,7 @@ shipped =
                 , "tier.done"
                 , "group.done"
                 , "judge.done"
+                , "cleanup.done"
                 ]
         , upcasters =
             Map.fromList

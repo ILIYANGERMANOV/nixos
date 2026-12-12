@@ -89,7 +89,8 @@ spec = describe "an in-flight log, as stored" $ do
     -- The same run on to its third review and a final pick at version 1 too.
     textVerdicts <- runIO (stored "engineer-text-verdicts")
     {- The same run cut after its slice's merge and the implement.done that
-    merge logged, before implement was a pure join past the slices' await.
+    merge logged, before implement was a pure join past the slices' await,
+    then its cleanup.done, a step since retired (#810).
     -}
     implemented <- runIO (stored "engineer-implemented")
     {- A review run cut after its reviewers handed back and the
@@ -282,7 +283,7 @@ spec = describe "an in-flight log, as stored" $ do
         "replays an engineer run mid-review, its verdicts by text read as legacy ones, to the stuck ask they repeat in"
         (golden "replay/engineer-mid-review.txt" (views steps g midReview))
     it
-        "replays an old engineer run's implement.done after its last merge as a no-op, to skip_refactor"
+        "replays an old engineer run's implement.done after its last merge as a no-op, and skips its retired cleanup.done, to skip_refactor"
         ( golden
             "replay/engineer-implemented.txt"
             (views steps g implemented)
@@ -297,9 +298,11 @@ spec = describe "an in-flight log, as stored" $ do
         "takes a new pick with no verdict at that run's third review: it holds no requirement"
         $ let atPick = Text.unlines (init (Text.lines textVerdicts))
               (logged, _) = replayed g atPick
+              lastRow = NonEmpty.last logged
+              -- After the last row's seq: the retired cleanup.done row leaves a gap in the logged rows.
               final =
-                (NonEmpty.last logged)
-                    { seq = fromIntegral (length logged) + 1
+                lastRow
+                    { seq = lastRow.seq + 1
                     , event = stepTook (PickFinal (Picks Set.empty Map.empty))
                     }
            in nodeName . (.at) <$> replay g (logged <> (final :| []))

@@ -1003,8 +1003,9 @@ spec = describe "Data.Payload.Event" $ do
                     )
                 `shouldBe` Right plannedTier.event
 
-    it "reads a tier, group or judge row, steps the review run dropped, as retired" $
-        map
+    it
+        "reads a tier, group or judge row, steps the review run dropped, and a cleanup row, the step the engineer dropped, as retired"
+        $ map
             ( \kind ->
                 case decodeRow
                     shipped
@@ -1013,8 +1014,8 @@ spec = describe "Data.Payload.Event" $ do
                     Known _ -> False
                     Unknown _ -> False
             )
-            ["tier.done", "group.done", "judge.done"]
-            `shouldBe` [True, True, True]
+            ["tier.done", "group.done", "judge.done", "cleanup.done"]
+            `shouldBe` [True, True, True, True]
 
     it "reads a gap logged before gaps named their source as the harness's" $
         let gap = Gapped (bareGap "slow")

@@ -1,6 +1,6 @@
 ---
 name: engineer
-description: Delivers a feature end to end as a senior software engineer - plans its own research, interviews, confirms the plan, opens a draft PR with it, implements through subagents, refactors and reviews as its Fuel says, and delivers a ready PR with green CI. Driven by the `state` kernel. Follows the grilling skill, spawns the skeptic, the cleaner, the refactorer, the review-lead and the pr-describer, pr-visualizer and pr-simplifier roles, and sends every question through `state ask`. Use when asked to build, fix or change something end to end and deliver it as a PR.
+description: Delivers a feature end to end as a senior software engineer - plans its own research, interviews, confirms the plan, opens a draft PR with it, implements through subagents, refactors and reviews as its Fuel says, and delivers a ready PR with green CI. Driven by the `state` kernel. Follows the grilling skill, spawns the skeptic, the refactorer, the review-lead and the pr-describer, pr-visualizer and pr-simplifier roles, and sends every question through `state ask`. Use when asked to build, fix or change something end to end and deliver it as a PR.
 argument-hint: "[feature or task] | resume <run>"
 ---
 
@@ -161,8 +161,7 @@ in its await: `slice.done` lands at `implementers`, which prints the `SPAWN`s.
 | slice | you | done: implement_slice |
 | implement_slice | implementer | each_done: implementers; spawned: implement_slice |
 | implementers | await | done: implement; handed_back: implementers |
-| implement | join | done: cleanup |
-| cleanup | cleaner | done: skip_refactor |
+| implement | join | done: skip_refactor |
 | skip_refactor | you | run: refactor; skip: spawn_review |
 | refactor | refactorer | done: spawn_review |
 | spawn_review | fan-out | spawned: review |
@@ -179,7 +178,7 @@ in its await: `slice.done` lands at `implementers`, which prints the `SPAWN`s.
 | ready | you | done: gaps; skipped: gaps |
 | gaps | you | done: end |
 
-Every Fuel keeps Confirm, derisk, cleanup, the security review, fact-gap
+Every Fuel keeps Confirm, derisk, the security review, fact-gap
 research and describe's fix of the final rows.
 
 ## State hooks
@@ -254,7 +253,7 @@ in the plan, never in the PR body.
 On the user's yes at `confirm`, add the requirements as
 `references/review.md` says. An adjust keeps all you learned and the Fuel.
 
-### Build: draft, slice, implement, cleanup, refactor
+### Build: draft, slice, implement, refactor
 
 **Draft.** Open it as `state next` says; `<base>` is `main` unless your
 brief names one. The draft PR's body is the agreed plan: goals, decisions,
@@ -277,9 +276,6 @@ worker (`state slice stopped <id>` if unrecorded), `state slice change` its
 dependents' `--after`, then `state slice drop`. A respawn spends a retry,
 unless for a new brief version. Add a security-sensitive topic a worker
 reports to the plan's line.
-
-**Cleanup.** At every Fuel, one cleaner cuts the merged diff to what
-`plan.md` asks, before refactor polishes it.
 
 **Refactor.** Keep only the refactorer's hand-back. Its `Scope` question
 offers each bigger refactor in this PR, as a follow-up, or dropped.

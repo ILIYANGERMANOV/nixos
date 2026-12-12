@@ -1553,9 +1553,9 @@ simplified sha = "READY\nSimplified: " <> sha <> "\n"
 atReview :: [Act]
 atReview = [Record ["fuel.set", "balanced"], Override "spawn_review"]
 
--- | From the start through the draft PR, a first commit on it, one slice built and merged, and the diff cleaned.
+-- | From the start through the draft PR, a first commit on it, one slice built and merged.
 toImplement :: [Act]
-toImplement = atImplement <> built <> cleaned
+toImplement = atImplement <> built
 
 -- | A Balanced run to its first Simplify of the PR.
 toSimplifyPr :: [Act]
@@ -1579,9 +1579,9 @@ balancedPath =
 
 -- | One slice drawn, its implementer sent, done and merged: from @slice@ past the slices' await.
 oneSlice :: [Act]
-oneSlice = drawn <> built <> cleaned
+oneSlice = drawn <> built
 
--- | 'oneSlice''s path, from the draft PR's done, the merge leaving the slices' await and its join by itself, then the cleanup.
+-- | 'oneSlice''s path, from the draft PR's done to the merge leaving the slices' await and its join by itself.
 oneSliceTranscript :: [Text]
 oneSliceTranscript =
     [ "draft.done -> slice"
@@ -1589,8 +1589,7 @@ oneSliceTranscript =
     , "slice.done -> implementers"
     , "slice_spawned -> implementers"
     , "slice_handed_back -> implementers"
-    , "slice_merged -> cleanup"
-    , "cleanup.done -> skip_refactor"
+    , "slice_merged -> skip_refactor"
     ]
 
 -- | Slice s1 drawn and its implementer sent: from @slice@ to the slices' await.
@@ -1604,10 +1603,6 @@ drawn =
 -- | Slice s1's implementer done and its branch merged.
 built :: [Act]
 built = [SliceHandback "s1" ready, Merged "s1"]
-
--- | The cleaner's hand-back: the diff cut to what the plan asks.
-cleaned :: [Act]
-cleaned = [Handback "cleaner" ready]
 
 -- | From the start to the slices' await: the draft PR, a first commit, one slice drawn and its implementer sent.
 atImplement :: [Act]

@@ -66,7 +66,8 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
                            , "slice_merged -> implementers"
                            , "slice_spawned -> implementers"
                            , "slice_handed_back -> implementers"
-                           , "slice_merged -> cleanup"
+                           , "slice_merged -> skip_refactor"
+                           , "skip_refactor.skip -> spawn_review"
                            ]
 
     it "sends both of two independent slices at once" $ \world -> do
@@ -242,7 +243,8 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
                                , "slice_handed_back -> implementers"
                                , "slice_merged -> implementers"
                                , "slice_handed_back -> implementers"
-                               , "slice_merged -> cleanup"
+                               , "slice_merged -> skip_refactor"
+                               , "skip_refactor.skip -> spawn_review"
                                ]
                 filter (`elem` ["overridden", "implement.done"]) events `shouldBe` []
 
@@ -255,7 +257,7 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
                 said <- succeeded =<< state world ["next"]
 
                 recorded (merged <> said)
-                    `shouldBe` ["slice_merged -> cleanup"]
+                    `shouldBe` ["slice_merged -> skip_refactor", "skip_refactor.skip -> spawn_review"]
                 count "slice_handed_back" world `shouldReturn` 0
 
     describe "a worker that ended with no hand-back recorded" $ do

@@ -188,7 +188,6 @@ import State.Table (
     Steps,
     agentRoles,
     ciFixer,
-    cleaner,
     familyOf,
     fixer,
     prDescriber,
@@ -828,7 +827,6 @@ ruleOf :: AgentRole -> Text
 ruleOf family
     | family
         `elem` [ Fan.implementer
-               , cleaner
                , refactorer
                , prDescriber
                , prVisualizer
