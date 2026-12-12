@@ -19,6 +19,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import State.Review.BodyKind (Reader (ReviewerSlot), readBy)
+import State.Review.Cause (Cause (..), causeIdText, causes, ownedBy)
 import State.Review.Finding (Path, findingIdText, pathText)
 import State.Review.Handback (renderFinding)
 import State.Review.Log (
@@ -57,13 +58,14 @@ to wait on. Refused for a shard the plan lacks.
 -}
 packet :: ReviewLog -> Slot -> Either Refusal Text
 packet log' slot = case (slot.shard, slotShards log' slot) of
-    (WholeDiff, _) -> Right (sections [earlier, gathered])
+    (WholeDiff, _) -> Right (sections [earlier, owned, gathered])
     (Planned shardId, Nothing) -> Left (UnknownShard shardId)
     (Planned _, Just shards) ->
         let own = fmap (.id) shards
          in Right
                 ( sections
                     [ earlier
+                    , owned
                     , yourShards (portsShown slot.reviewer) shards
                     , shardMap (filter ((`notElem` own) . (.id)) (Map.elems log'.plan))
                     , findingsBefore
@@ -80,7 +82,23 @@ packet log' slot = case (slot.shard, slotShards log' slot) of
                 )
   where
     earlier = earlierAttempts log' slot
+    owned = causesOwned (ownedBy slot log'.owners (causes log'.causes))
     gathered = sources log'
+
+{- | The skeptics' causes the lead gave the slot, by id and title, and its
+duty for them: the risk among the sources holds each in full. Nothing for a
+slot that owns none.
+-}
+causesOwned :: [Cause] -> [Text]
+causesOwned = \case
+    [] -> []
+    owned ->
+        "## Causes you own"
+            : ""
+            : "The skeptics found these causes hold; the risk below holds each in full. File each that holds in the diff as a finding, or say in your coverage why not."
+            : ""
+            : [ "- " <> causeIdText cause.id <> " " <> nonBlankText cause.title | cause <- owned
+              ]
 
 {- | The ports a reviewer is told of: a bug lane's, which reads one shard
 and checks the moved code keeps its inputs; none for a paired lane or a

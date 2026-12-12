@@ -197,6 +197,8 @@ unknown_concern
   fix: state next
 concern_settled
   fix: state next
+unknown_cause
+  fix: state next
 requirement_unjudged
   fix: state record pick.final --verdict R1="<verdict>"  # with the other flags it had
 grouped_not_live
@@ -258,6 +260,11 @@ no_requirement
 reviewers_past_cap
   fix: state record review_plan.done "<tier>"  # with fewer requirement groups after it, and the switches it had
   fix: state shard drop "<id>"  # fewer shards, as each takes every lane; then record review_plan.done again
+unowned_causes
+  fix: state cause C2 --owner "<lane>"  # a lane state show lists, @shard after it on a planned shard; then record review_plan.done again
+  fix: state cause C2 --settled --why "<why>"  # when no lane answers for it; then record review_plan.done again
+  fix: state cause C4 --owner "<lane>"  # a lane state show lists, @shard after it on a planned shard; then record review_plan.done again
+  fix: state cause C4 --settled --why "<why>"  # when no lane answers for it; then record review_plan.done again
 shard_outside_plan
   fix: state next  # a plan changed later gets no reviewer
 strict_hatch

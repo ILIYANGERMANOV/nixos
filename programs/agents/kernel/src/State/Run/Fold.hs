@@ -916,6 +916,7 @@ runStart = \case
     ReviewerMoved _ _ -> Nothing
     ReviewGathered _ _ -> Nothing
     CausesListed _ -> Nothing
+    CauseOwned _ _ -> Nothing
     ShardPlanned _ -> Nothing
     ShardDropped _ -> Nothing
     FileDeferred _ _ -> Nothing
@@ -990,6 +991,7 @@ outcomeOf = \case
     ReviewerMoved _ _ -> Nothing
     ReviewGathered _ _ -> Nothing
     CausesListed _ -> Nothing
+    CauseOwned _ _ -> Nothing
     ShardPlanned _ -> Nothing
     ShardDropped _ -> Nothing
     FileDeferred _ _ -> Nothing
@@ -1314,6 +1316,7 @@ applyArm g state n = \case
     -- A review's event is taken at any step: its steps log what their workers did.
     ReviewGathered origin source -> going (inReview (Log.gathered origin source))
     CausesListed causes -> going (Right state {review = state.review {Log.causes}})
+    CauseOwned cause owner -> going (inReview (Log.causeOwned cause owner))
     ShardPlanned shard -> going (inReview (Log.planned shard))
     ShardDropped shard ->
         going (inReview (Log.shardDropped (Reviewer.liveSlots state.reviewers) shard))
@@ -2709,6 +2712,7 @@ reviewerRefused state = \case
     ReviewerDropped _ -> Right ()
     ReviewGathered _ _ -> Right ()
     CausesListed _ -> Right ()
+    CauseOwned _ _ -> Right ()
     ShardPlanned _ -> Right ()
     ShardDropped _ -> Right ()
     FileDeferred _ _ -> Right ()

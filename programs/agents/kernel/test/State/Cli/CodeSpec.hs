@@ -36,6 +36,7 @@ import State.Golden (golden)
 import State.Protocol.Record (Recording (Plain), slotName)
 import State.Protocol.SlotFill (fill)
 import State.Requirement qualified as Requirement
+import State.Review.Cause qualified as Cause
 import State.Review.Finding (
     ConcernId,
     LineCount (..),
@@ -46,7 +47,7 @@ import State.Review.Finding (
 import State.Review.Fixtures qualified as Review
 import State.Review.Log qualified as Log
 import State.Review.Reviewer (Lane (BlockersLane), ReviewerId (LaneId))
-import State.Review.Slot (ShardRef (WholeDiff), Slot (..))
+import State.Review.Slot (ShardRef (Planned, WholeDiff), Slot (..))
 import State.Role (Rung (..))
 import State.Run.Ask (Above (..), Kind (..), QId (..), Reply (..), qidText)
 import State.Run.Ask qualified as Ask
@@ -65,6 +66,7 @@ import State.Run.Event (
  )
 import State.Run.EventGen (
     absolutePath,
+    causeId,
     epicNamed,
     fuelSet,
     genShard,
@@ -246,6 +248,7 @@ reachableWhenStrict = \case
     ReReviewLeft {} -> True
     ReviewersPastCap {} -> True
     NoRequirement -> True
+    UnownedCauses {} -> True
     ShardOutsidePlan -> True
     StrictHatch {} -> True
     UnreadyResearch {} -> True
@@ -385,6 +388,7 @@ continues =
     , "unknown_finding"
     , "unknown_concern"
     , "concern_settled"
+    , "unknown_cause"
     , "finding_id_taken"
     , "shard_id_taken"
     , "unknown_shard"
@@ -548,6 +552,13 @@ constructorSamples given =
            , ReReviewLeft (requirementId 2 :| [])
            , NoRequirement
            , ReviewersPastCap (Reviewer.PastCap 9 8) 1
+           , UnownedCauses
+                ( Cause.NoOwner (causeId 2)
+                    :| [ Cause.NotPlanted
+                            (causeId 4)
+                            (Slot (LaneId BlockersLane) (Planned (shardId "api")))
+                       ]
+                )
            , ShardOutsidePlan
            , StrictHatch Override
            , UnreadyResearch (Name "risk")
@@ -696,6 +707,7 @@ constructorSamples given =
             )
         , ReviewRefused (Log.UnknownConcern concern)
         , ReviewRefused (Log.ConcernSettled concern)
+        , ReviewRefused (Log.UnknownCause (causeId 3))
         , Unjudged
             (EventName (StateName "pick") (OutcomeName "final"))
             (requirement :| [])

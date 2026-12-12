@@ -65,6 +65,9 @@ module State.Run.EventGen (
     genRequirement,
     genReviewer,
     genSlot,
+    causeId,
+    genCauseId,
+    genOwner,
     genPlaced,
     requirementId,
     sliceId,
@@ -385,6 +388,7 @@ genEvent =
                     <$> Gen.list (Range.linear 0 3) genNonBlank
                     <*> Gen.integral (Range.linear 0 2)
                 )
+        , CauseOwned <$> genCauseId <*> genOwner
         , ShardPlanned <$> genShard
         , ShardDropped <$> genShardId
         , FileDeferred <$> Review.genPath <*> genNonBlank
@@ -920,6 +924,20 @@ genReviewer =
 -- | A reviewer on the whole diff or a planned shard.
 genSlot :: Gen Slot
 genSlot = Slot . reviewerId <$> genReviewer <*> genShardRef
+
+-- | @C<n>@, n from 1 ('Cause.parseCauseId').
+causeId :: Natural -> Cause.CauseId
+causeId n =
+    fromMaybe
+        (error "C<n> from 1 is an id")
+        (Cause.parseCauseId ("C" <> Text.pack (show n)))
+
+genCauseId :: Gen Cause.CauseId
+genCauseId = causeId <$> Gen.integral (Range.linear 1 6)
+
+-- | A cause's owner: a slot, or settled for a reason.
+genOwner :: Gen Cause.Owner
+genOwner = Gen.choice [Cause.OwnedBy <$> genSlot, Cause.Settled <$> genNonBlank]
 
 -- | A reviewer planted on a shard, waiting on none to a few slots.
 genPlaced :: Gen Placed

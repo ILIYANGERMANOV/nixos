@@ -441,6 +441,8 @@ data Event
       the risk: once a run, as the risk is gathered once.
       -}
       CausesListed Cause.Listing
+    | -- | A listed cause's owner, the lead's: the latest per cause stands.
+      CauseOwned Cause.CauseId Cause.Owner
     | -- | A shard joins the review's plan: the same shard again is a no-op.
       ShardPlanned Log.Shard
     | {- | A shard leaves the review's plan before its reviewers are planted
@@ -928,6 +930,7 @@ labelsOf = \case
     ReviewerMoved {} -> mempty
     ReviewGathered {} -> mempty
     CausesListed {} -> mempty
+    CauseOwned {} -> mempty
     ShardPlanned {} -> mempty
     ShardDropped {} -> mempty
     FileDeferred {} -> mempty
@@ -1003,6 +1006,7 @@ isObservation = \case
     ReviewerMoved {} -> False
     ReviewGathered {} -> False
     CausesListed {} -> False
+    CauseOwned {} -> False
     ShardPlanned {} -> False
     ShardDropped {} -> False
     FileDeferred {} -> False

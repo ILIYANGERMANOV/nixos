@@ -598,6 +598,10 @@ eventData = \case
     CausesListed listed ->
         "causes" .= map Artifact.nonBlankText listed.titles
             <> "silent" .= listed.silent
+    CauseOwned cause owner ->
+        "cause" .= Cause.causeIdText cause <> case owner of
+            Cause.OwnedBy slot -> slotData slot
+            Cause.Settled why -> "settled" .= Artifact.nonBlankText why
     ShardPlanned shard ->
         "shard" .= shardIdText shard.id
             <> "title" .= Artifact.nonBlankText shard.title
@@ -863,6 +867,13 @@ eventOf kind obj = case kind of
             <$> ( Cause.Listing
                     <$> (obj .: "causes" >>= traverse (named "cause title" Artifact.parseNonBlank))
                     <*> obj .: "silent"
+                )
+    "cause_owned" ->
+        CauseOwned
+            <$> (obj .: "cause" >>= named "cause id, C<n>" Cause.parseCauseId)
+            <*> ( obj .:? "settled" >>= \case
+                    Just why -> Cause.Settled <$> named "settled why" Artifact.parseNonBlank why
+                    Nothing -> Cause.OwnedBy <$> slotAt obj
                 )
     "shard" ->
         ShardPlanned

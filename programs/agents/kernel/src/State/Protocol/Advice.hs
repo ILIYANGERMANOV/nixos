@@ -149,6 +149,8 @@ import State.Protocol.Record (
     Slot (..),
     Starts (..),
     capRecords,
+    causeOwnerCommand,
+    causeSettledCommand,
     commandOption,
     concernDropFlag,
     concernRaiseCommand,
@@ -405,6 +407,7 @@ known facts state = \case
     VerdictSlot -> Nothing
     StateSlot -> Nothing
     DropReasonSlot -> Nothing
+    LaneSlot -> Nothing
   where
     draft = (.draft) <$> facts.pr <|> state.drafted
 
@@ -2493,7 +2496,7 @@ atLine steps g state action more = case state.at of
                             (genericLength (Requirement.live state.requirements))
                        ]
                     <> shardsLines (Log.shardsWait state.review)
-                    <> causesLines state.review.causes
+                    <> causesLines state.review.causes state.review.owners
                 )
         | place.name == stepName TriageS -> stepLines place (triageLines state.review)
         | place.name == reviewersAwait ->
@@ -2706,8 +2709,8 @@ with its owner, and a loud line when a skeptic listed none in the @C<n>@
 format: its causes are in the risk alone. None for a review whose skeptics
 never handed back.
 -}
-causesLines :: Cause.Listing -> [Text]
-causesLines listed =
+causesLines :: Cause.Listing -> Map Cause.CauseId Cause.Owner -> [Text]
+causesLines listed owners =
     [ "the skeptics' causes that hold, each to be owned by one reviewer:"
     | not (null causes)
     ]
@@ -2715,8 +2718,16 @@ causesLines listed =
                 <> Cause.causeIdText cause.id
                 <> " "
                 <> nonBlankText cause.title
-                <> " - owner: none"
+                <> " - "
+                <> maybe "owner: none" ownerText (Map.lookup cause.id owners)
            | cause <- causes
+           ]
+        <> [ "own each: "
+                <> causeOwnerCommand (slotName IdSlot)
+                <> "[@<shard>], or "
+                <> causeSettledCommand (slotName IdSlot)
+                <> " when no lane fits: review_plan.done is refused while one has neither"
+           | not (null causes)
            ]
         <> [ "LOUD: "
                 <> tshow listed.silent
@@ -2725,6 +2736,9 @@ causesLines listed =
            ]
   where
     causes = Cause.causes listed
+    ownerText = \case
+        Cause.OwnedBy slot -> "owner: " <> slotText slot
+        Cause.Settled why -> "settled: " <> nonBlankText why
 
 {- | At @review_plan@, the sources the lead writes requirements and shards
 from ('PlanLead'), in reading priority, fenced as a reviewer's packet

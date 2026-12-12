@@ -702,6 +702,106 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                            , "    C2 the cache never expires - unchecked - owner: none"
                            ]
 
+        it
+            "refuses review_plan.done while a cause has no owner, and plants once each is owned or settled"
+            $ \world -> do
+                twoCausesAtPlan world
+                refused <- state world ["record", "review_plan.done", "code", "R1,R2"]
+                _ <- succeeded =<< state world ["cause", "C1", "--owner", "blockers"]
+                _ <-
+                    succeeded
+                        =<< state
+                            world
+                            ["cause", "C2", "--settled", "--why", "no lane reads the cache config"]
+                advice <- succeeded =<< state world ["next"]
+                _ <- succeeded =<< state world ["record", "review_plan.done", "code", "R1,R2"]
+
+                (refused.code, take 1 refused.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state record: review_plan.done - each skeptic's cause needs a planted lane's reviewer to answer for it, or a reason none does, and these lack one: C1, C2"
+                                   ]
+                               )
+                filter
+                    (\line -> any (`Text.isInfixOf` line) ["- owner: ", "- settled: "])
+                    advice
+                    `shouldBe` [ "    C1 empty input crashes the parser - verified, src/Parse.hs:12 - owner: blockers"
+                               , "    C2 the cache never expires - unchecked - settled: no lane reads the cache config"
+                               ]
+
+        it "refuses an owner on a shard no plant makes, then takes the latest owner" $ \world -> do
+            twoCausesAtPlan world
+            _ <- succeeded =<< state world ["cause", "C1", "--owner", "blockers@api"]
+            _ <- succeeded =<< state world ["cause", "C2", "--owner", "blockers"]
+            refused <- state world ["record", "review_plan.done", "code", "R1,R2"]
+            _ <- succeeded =<< state world ["cause", "C1", "--owner", "blockers"]
+            _ <- succeeded =<< state world ["record", "review_plan.done", "code", "R1,R2"]
+
+            (refused.code, take 1 refused.err)
+                `shouldBe` ( 2
+                           ,
+                               [ "state record: review_plan.done - each skeptic's cause needs a planted lane's reviewer to answer for it, or a reason none does, and these lack one: C1 (blockers@api not planted)"
+                               ]
+                           )
+
+        it "refuses a cause no skeptic listed, and a group's reviewer as an owner" $ \world -> do
+            twoCausesAtPlan world
+            unknown <- state world ["cause", "C3", "--owner", "blockers"]
+            grouped <- state world ["cause", "C1", "--owner", "G1"]
+
+            map (\r -> (r.code, take 1 r.err)) [unknown, grouped]
+                `shouldBe` [
+                               ( 2
+                               ,
+                                   [ "state cause: C3 - the review's skeptics listed no such cause: state next lists each one at review_plan"
+                                   ]
+                               )
+                           ,
+                               ( 2
+                               ,
+                                   [ "state cause: --owner G1 - an owner is a lane's reviewer, then @<shard> on a planned shard, as state show lists it: never a group's G<n>"
+                                   ]
+                               )
+                           ]
+
+        it "keeps a cause's owner through a regroup, as its lane stays planted" $ \world -> do
+            twoCausesAtPlan world
+            _ <- succeeded =<< state world ["cause", "C1", "--owner", "blockers"]
+            _ <- succeeded =<< state world ["cause", "C2", "--owner", "blockers"]
+            _ <- succeeded =<< state world ["record", "review_plan.done", "code", "R1,R2"]
+            _ <-
+                succeeded =<< state world ["override", "review_plan", "the", "groups", "change"]
+            -- The regroup plants G2 alone: blockers was planted before it.
+            regrouped <- state world ["record", "review_plan.done", "code", "R2,R1"]
+
+            (regrouped.code, regrouped.err) `shouldBe` (0, [])
+
+        it "lists a cause in its owner's packet alone" $ \world -> do
+            twoCausesAtPlan world
+            _ <- succeeded =<< state world ["cause", "C1", "--owner", "blockers"]
+            _ <-
+                succeeded
+                    =<< state
+                        world
+                        ["cause", "C2", "--settled", "--why", "no lane reads the cache config"]
+            _ <- succeeded =<< state world ["record", "review_plan.done", "code", "R1,R2"]
+            owner <-
+                succeeded =<< state world ["brief", "reviewer", "--reviewer", "blockers"]
+            other <- succeeded =<< state world ["brief", "reviewer", "--reviewer", "G1"]
+
+            ( take 5 (dropWhile (/= "## Causes you own") owner)
+                , filter ("## Causes" `Text.isPrefixOf`) other
+                )
+                `shouldBe` (
+                               [ "## Causes you own"
+                               , ""
+                               , "The skeptics found these causes hold; the risk below holds each in full. File each that holds in the diff as a finding, or say in your coverage why not."
+                               , ""
+                               , "- C1 empty input crashes the parser - verified, src/Parse.hs:12"
+                               ]
+                           , []
+                           )
+
         it "says loudly at review_plan when the skeptic listed no cause line" $ \world -> do
             engineer <- engineerResearchedAtReview world
             baseReview world engineer
@@ -771,6 +871,17 @@ skeptic in its derisk, each spawned and handed back by the hooks; its id.
 -}
 engineerResearchedAtReview :: IORef World -> IO Text
 engineerResearchedAtReview world = engineerDeriskedAtReview world "READY it breaks on empty input"
+
+-- | A review at @review_plan@ under an engineer whose skeptic listed causes C1 and C2.
+twoCausesAtPlan :: IORef World -> IO ()
+twoCausesAtPlan world = do
+    engineer <-
+        engineerDeriskedAtReview
+            world
+            "READY 3 causes found, 2 hold\nC1. empty input crashes the parser - verified, src/Parse.hs:12\n**C2.** the cache never expires - unchecked"
+    baseReview world engineer
+    _ <- succeeded =<< state world ["next"]
+    pure ()
 
 -- | 'engineerResearchedAtReview' with the skeptic's hand-back this text.
 engineerDeriskedAtReview :: IORef World -> Text -> IO Text
