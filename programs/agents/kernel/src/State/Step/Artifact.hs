@@ -79,6 +79,7 @@ module State.Step.Artifact (
     commitData,
     picksData,
     verdictsData,
+    verdictKeyData,
     requirementGroupData,
     tasksData,
     breakdownTasksData,
@@ -92,6 +93,7 @@ module State.Step.Artifact (
     commitOf,
     picksOf,
     verdictsOf,
+    verdictKeyOf,
     requirementGroupOf,
     breakdownOf,
     breakdownTasksOf,
@@ -646,13 +648,16 @@ verdictsData :: Map VerdictKey Judgement -> Series
 verdictsData verdicts = pair "verdicts" (list verdictEncoding (Map.toList verdicts))
   where
     verdictEncoding (key, judgement) =
-        pairs (keyData key <> "outcome" .= judgementName judgement)
-    keyData = \case
-        Keyed rid (Version version) ->
-            tag "keyed"
-                <> "requirement" .= requirementIdText rid
-                <> "version" .= version
-        Legacy text -> tag "legacy" <> "text" .= text
+        pairs (verdictKeyData key <> "outcome" .= judgementName judgement)
+
+-- | A verdict key, flat: tagged @keyed@ with its requirement and version, or @legacy@ with its text.
+verdictKeyData :: VerdictKey -> Series
+verdictKeyData = \case
+    Keyed rid (Version version) ->
+        tag "keyed"
+            <> "requirement" .= requirementIdText rid
+            <> "version" .= version
+    Legacy text -> tag "legacy" <> "text" .= text
 
 tasksData :: Tasks -> Series
 tasksData tasks = pair "tasks" (list taskEncoding (taskList tasks))
@@ -740,14 +745,18 @@ verdictsOf obj =
   where
     verdictOf verdict =
         (,)
-            <$> (verdict .: "kind" >>= keyOf verdict)
+            <$> verdictKeyOf verdict
             <*> (verdict .: "outcome" >>= named "outcome" (parseByName judgementName))
-    keyOf verdict = \case
+
+-- | The verdict key 'verdictKeyData' writes.
+verdictKeyOf :: Object -> Parser VerdictKey
+verdictKeyOf obj =
+    obj .: "kind" >>= \case
         "keyed" ->
             Keyed
-                <$> (verdict .: "requirement" >>= named "requirement id" parseRequirementId)
-                <*> (Version <$> verdict .: "version")
-        "legacy" -> Legacy <$> verdict .: "text"
+                <$> (obj .: "requirement" >>= named "requirement id" parseRequirementId)
+                <*> (Version <$> obj .: "version")
+        "legacy" -> Legacy <$> obj .: "text"
         other -> unknownCase "verdict key" other
 
 -- | A requirement group as the log lists it: its ids.

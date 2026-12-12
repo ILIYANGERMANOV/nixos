@@ -8,7 +8,7 @@ Available options:
   --self                   the brief of the run's one open worker, else a state
                            brief line per open job
   --section <step>         only the section of this step
-  --slice <id>             the slice an implementer works
+  --slice <id>             the slice its worker works
   --reviewer <id>          the reviewer a reviewer works
   --task <id>              the task of the breakdown
   -h,--help                Show this help text

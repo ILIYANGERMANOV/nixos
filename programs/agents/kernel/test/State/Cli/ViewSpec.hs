@@ -39,6 +39,7 @@ import State.Run.Event (
     Event (Gapped, Noted, Observed, SliceAdded, SpanStarted, Took),
     Harness (..),
     Slice (..),
+    SliceJob (..),
     SpanStart (..),
     Start (..),
     StateName (..),
@@ -430,8 +431,8 @@ spec = describe "the texts that need no run" $ do
     slicedEvents drawn =
         fuelSet Balanced
             : toSlice
-                <> [ SliceAdded (Slice (sliceId "s1") [] (titled drawn))
-                   , SliceAdded (Slice (sliceId "s2") [] (titled drawn))
+                <> [ SliceAdded (Slice (sliceId "s1") [] (titled drawn) Builds)
+                   , SliceAdded (Slice (sliceId "s2") [] (titled drawn) Builds)
                    , Took mempty (outcome SliceDone)
                    ]
     sliced drawn = spawned (slicedEvents drawn)

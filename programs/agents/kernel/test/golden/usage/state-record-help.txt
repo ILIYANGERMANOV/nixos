@@ -43,7 +43,7 @@ Available commands:
                            R<number>=<met|not-met|unverified>]...
   pick.loop                [--row <label>]... [--verdict
                            R<number>=<met|not-met|unverified>]...
-  fix.done                 [--touches <area>,...|none]
+  fix.done                 <sha>
   re_review.clean          no arguments
   re_review.rows           no arguments
   review_plan.done         <docs-only|code|sensitive> [R<number>,... ...]

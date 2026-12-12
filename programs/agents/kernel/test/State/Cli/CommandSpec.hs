@@ -19,7 +19,7 @@ import Options.Applicative qualified as Optparse
 import State.Artifact (uriRule)
 import State.Artifact qualified as Artifact
 import State.Category.Flow (scopePath, unqualify)
-import State.Category.Fuel (Area (..), Fuel (..))
+import State.Category.Fuel (Fuel (..))
 import State.Category.Graph (Cap (..), Node (..), OpenGraph (..), Place (..))
 import State.Category.Meter (someMeterName)
 import State.Category.Path (unrecorded)
@@ -126,6 +126,7 @@ import State.Run.RunGen (
     g,
     happyPath,
     loadSteps,
+    mergeSha,
     pickOf,
     runAt,
     securityScope,
@@ -142,6 +143,7 @@ import State.Step.Artifact (
     Shape (..),
     Url (..),
     knownNonBlank,
+    shaText,
     shellPathText,
  )
 import State.Step.Catalog (
@@ -193,6 +195,8 @@ spec = describe "State.Cli.Command" $ do
             -- No verdict to key: the run keys one by its requirement.
             Right (OnRun (Record (Judging [] event))) -> Right (event Map.empty)
             Right (OnRun (Record (Picking rows [] event))) -> Right (event (Picks rows Map.empty))
+            -- No fixer handed back: the round touched nothing.
+            Right (OnRun (Record (JoinsFix event))) -> Right (event Set.empty)
             Right _ -> Left "not a record"
             Left why -> Left why
         -- A triage's decisions and outcome, no verdict to key.
@@ -342,9 +346,12 @@ spec = describe "State.Cli.Command" $ do
             recorded ["extend", "the", "user", "goes", "on"]
                 `shouldBe` Right (Extended "the user goes on")
 
-        it "records a commit event at HEAD with its touched areas" $
-            recorded ["fix.done", "--touches", "auth"]
-                `shouldBe` Right (stepTook (FixDone (Commit sha (Set.singleton Auth))))
+        it "records the fixes' join at the PR branch head it names" $
+            recorded ["fix.done", shaText mergeSha]
+                `shouldBe` Right (stepTook (FixDone (Commit mergeSha Set.empty)))
+
+        it "refuses a fixes' join at a short sha" $
+            recorded ["fix.done", "abc123"] `shouldBe` Left "record fix.done"
 
         it "leaves an event the table lacks, named as typed, to the run to refuse" $
             case parse ["record", "security/deploy.done", "now"] of

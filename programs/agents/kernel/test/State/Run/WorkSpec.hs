@@ -9,6 +9,7 @@ import Data.Function ((&))
 import Data.List (sort)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Hedgehog (Gen, cover, evalEither, forAll, (===))
 import Hedgehog.Gen qualified as Gen
@@ -411,7 +412,7 @@ itemsAs :: w -> Kind w Int Item Status
 itemsAs runsAs =
     Kind
         { noun = "item"
-        , worker = AgentRole "implementer"
+        , workers = Set.singleton (AgentRole "implementer")
         , runsAs
         , key = (.id)
         , after = (.deps)

@@ -155,8 +155,9 @@ spec = describe "State.Table" $ do
             `shouldBe` ["plan: an inline step has no lead"]
 
     it "refuses a role's row without a lead" $
-        reparse (KeyMap.insert "fix" (dropField "lead" (rowNamed "fix")) rows)
-            `shouldBe` ["fix: a step run by fixer needs a lead"]
+        reparse
+            (KeyMap.insert "fix_slice" (dropField "lead" (rowNamed "fix_slice")) rows)
+            `shouldBe` ["fix_slice: a step run by fixer needs a lead"]
 
     it "refuses a row in no flow" $
         reparse
@@ -168,8 +169,9 @@ spec = describe "State.Table" $ do
             `shouldBe` ["fix: flows names qa, which is no flow"]
 
     it "refuses a row run by a role that leads a flow" $
-        reparse (KeyMap.insert "fix" (setField "runner" "10x" (rowNamed "fix")) rows)
-            `shouldBe` ["fix: 10x leads a flow, so it runs no step as a subagent"]
+        reparse
+            (KeyMap.insert "fix_slice" (setField "runner" "10x" (rowNamed "fix_slice")) rows)
+            `shouldBe` ["fix_slice: 10x leads a flow, so it runs no step as a subagent"]
 
     it "refuses a row for no step" $
         reparse (KeyMap.insert "deploy" (rowNamed "fix") rows)

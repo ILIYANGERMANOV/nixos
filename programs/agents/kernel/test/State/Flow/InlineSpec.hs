@@ -7,6 +7,7 @@ module State.Flow.InlineSpec (spec) where
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
 import Data.Text (Text)
 import State.Category.Flow (ScopePath, scopePath)
 import State.Category.Graph (Node (..), OpenGraph)
@@ -159,6 +160,14 @@ recorded :: [Text] -> Step
 recorded argv steps state = case parseCommand steps argv of
     Right (_, Right (OnRun (Record recording)))
         | Right event <-
-            recordedEvent inline state state.requirements Nothing Nothing 0 recording ->
+            recordedEvent
+                inline
+                state
+                state.requirements
+                Nothing
+                Set.empty
+                Nothing
+                0
+                recording ->
             event
     _ -> error ("not a recording of this test: " <> show argv)

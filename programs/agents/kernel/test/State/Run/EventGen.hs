@@ -46,6 +46,7 @@ module State.Run.EventGen (
     genTaskRef,
     genSliceId,
     genSlice,
+    genFixProblem,
     genShardId,
     genShardRef,
     genRaisedIn,
@@ -367,7 +368,10 @@ genEvent =
             <*> Gen.choice
                 [ WorkerSent <$> genIJsonNatural
                 , pure WorkerStopped
-                , WorkerEnded <$> genIJsonNatural <*> Gen.enumBounded
+                , WorkerEnded
+                    <$> genIJsonNatural
+                    <*> Gen.enumBounded
+                    <*> Gen.set (Range.linear 0 3) Gen.enumBounded
                 , SliceMerged <$> genSha <*> Gen.maybe genLineCounts
                 , WorktreeCut <$> genAbsPath
                 ]
@@ -779,10 +783,21 @@ genWorker =
 genSliceId :: Gen SliceId
 genSliceId = sliceId <$> Gen.element ["s1", "s2", "s3", "s4", "s5"]
 
--- | A slice waiting on none to a few others, its brief one line.
+-- | A slice waiting on none to a few others, its brief one line, building or fixing.
 genSlice :: Gen Slice
 genSlice =
-    Slice <$> genSliceId <*> Gen.list (Range.linear 0 3) genSliceId <*> genNonBlank
+    Slice
+        <$> genSliceId
+        <*> Gen.list (Range.linear 0 3) genSliceId
+        <*> genNonBlank
+        <*> Gen.choice
+            [pure Builds, Fixes <$> Gen.nonEmpty (Range.linear 1 3) genFixProblem]
+
+-- | A problem a fix slice fixes: a review row or an unmet requirement, never a failing check.
+genFixProblem :: Gen Problem
+genFixProblem =
+    Gen.choice
+        [Row . Label <$> Gen.element ["A", "B", "C"], Unmet <$> genVerdictKey]
 
 genShardId :: Gen ShardId
 genShardId = Gen.element shardIds
@@ -895,7 +910,7 @@ genDiffFile =
 
 -- | The slice of this id waiting on these, briefed to build it.
 sliceOf :: Text -> [Text] -> Slice
-sliceOf slice deps = Slice (sliceId slice) (map sliceId deps) (titled ("build " <> slice))
+sliceOf slice deps = Slice (sliceId slice) (map sliceId deps) (titled ("build " <> slice)) Builds
 
 -- | The slice of this id, which a test spells right.
 sliceId :: Text -> SliceId
@@ -1191,6 +1206,7 @@ templates =
     , outcome JudgedDone
     , outcome (PickFinal (Picks Set.empty Map.empty))
     , outcome (PickLoop (Picks Set.empty Map.empty))
+    , outcome FixSliceDone
     , outcome (FixDone (Commit (Sha "") Set.empty))
     , outcome (ReReviewClean (Sha ""))
     , outcome (ReReviewRows (Sha ""))
@@ -1288,6 +1304,7 @@ likeIn = \case
         JudgedDone -> pure JudgedDone
         PickFinal _ -> PickFinal <$> genPicks
         PickLoop _ -> PickLoop <$> genPicks
+        FixSliceDone -> pure FixSliceDone
         FixDone _ -> FixDone <$> genCommit
         ReReviewClean _ -> ReReviewClean <$> genSha
         ReReviewRows _ -> ReReviewRows <$> genSha

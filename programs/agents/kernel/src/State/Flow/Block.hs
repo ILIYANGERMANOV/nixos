@@ -25,6 +25,8 @@ module State.Flow.Block (
     ProposeS,
     build,
     BuildS,
+    sliced,
+    SlicedS,
     fixReReview,
     review,
     ReviewS,
@@ -45,14 +47,16 @@ import State.Category.Flow (
     CapTarget (..),
     Flow (..),
     Group (..),
+    Join,
+    Joins,
     Name (..),
     Runner (..),
     Shape (..),
  )
 import State.Category.Fuel (PerFuel (..), SkipWhen (..))
 import State.Category.Meter (AtCap (..), Limit (..), Meter)
-import State.Category.Step (Sig)
-import State.Category.Ty (Summands, Ty, TyOf (..))
+import State.Category.Step (Sig, StepSet)
+import State.Category.Ty (KnownTy, NotSum, Summands, Ty, TyOf (..))
 import State.Flow.Combinator (
     ChoiceLoopS,
     ParallelS,
@@ -344,20 +348,41 @@ skips the refactor at or below 100 changed lines, Low on a trivial task.
 build :: Flow BuildS 'Plan 'Nothing 'Diff
 build =
     Do Draft
-        :> Do SliceS
-        :> parallel implementers (Do ImplementSlice)
-        :> Do Implement
+        :> sliced (Do SliceS) implementers ImplementSlice Implement
         :> skippable Refactor (PerFuel Skippable (AtOrBelow 100) Never)
   where
-    -- The slices' workers: the await waits on the slices too ('Fan.awaitedNamed').
     implementers = Group Fan.implementers (Agents Fan.implementer)
 
 type BuildS =
     DoS Draft
-        :>> DoS SliceS
-        :>> ParallelS (DoS ImplementSlice)
-        :>> DoS Implement
+        :>> SlicedS (DoS SliceS) ImplementSlice Implement
         :>> SkippableS 'Diff (DoS Refactor)
+
+{- | The work drawn as slices, then one worker per slice, all at once,
+then their diffs joined: @draw@ adds the slices (@state slice add@), the
+group's await is left by itself once every live slice is settled, merged or
+dropped, as 'Fan.awaitedNamed' names the group's work 'Fan.Slices'.
+-}
+sliced ::
+    ( StepSet k
+    , Sig work ~ '(p, 'Nothing, r)
+    , Sig join ~ '( 'List r, 'Nothing, b)
+    , KnownTy p
+    , KnownTy r
+    , KnownTy b
+    , NotSum p
+    , NotSum r
+    , Joins e 'Nothing
+    ) =>
+    Flow draw a e ('List p) ->
+    Group r ->
+    Sing (work :: k) ->
+    Sing (join :: k) ->
+    Flow (SlicedS draw work join) a (Join e 'Nothing) b
+sliced draw workers work join = draw :> parallel workers (Do work) :> Do join
+
+type SlicedS :: Shape -> k -> k -> Shape
+type SlicedS draw work join = draw :>> ParallelS (DoS work) :>> DoS join
 
 {- | The review block, one 'Diff' in and one out, so another flow can glue it
 in: whoever does supplies the requirements the diff must meet. It forks a
@@ -377,15 +402,22 @@ type ReviewS = ForkS ReviewRunS :>> AwaitS :>> DoS Judged :>> FixReReviewS
 
 {- | Pick, fix and re-review the fix until a pick is final or a re-review
 clean. Each @pick.loop@ spends a re-review, #351's @n(m)@: once none is
-left, pick offers only @pick.final@.
+left, pick offers only @pick.final@. Pick is the fix's draw: the lead adds
+the fix slices there, a fixer fixes each, and @fix@ records the PR branch's
+head once their branches are merged.
 -}
 fixReReview :: Flow FixReReviewS 'Findings 'Nothing 'Diff
 fixReReview =
     Loop
         "fix"
-        (Capped (upToByFuel 1 6 8) Refuse (Step PickRows) :> Do Fix :> Do ReReview)
+        ( sliced (Capped (upToByFuel 1 6 8) Refuse (Step PickRows)) fixers FixSlice Fix
+            :> Do ReReview
+        )
+  where
+    fixers = Group Fan.fixers (Agents Fan.fixer)
 
-type FixReReviewS = LoopS (CappedS (DoS PickRows) :>> DoS Fix :>> DoS ReReview)
+type FixReReviewS =
+    LoopS (SlicedS (CappedS (DoS PickRows)) FixSlice Fix :>> DoS ReReview)
 
 {- | @describe@ writes the prose, @visual@ adds its visuals and @simplify_pr@
 trims it: @visual@ and @simplify_pr@ are never skipped (the Keep law).

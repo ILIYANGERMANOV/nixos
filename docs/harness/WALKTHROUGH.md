@@ -355,6 +355,10 @@ state next:  RUN one option below      (picked: state record pick.final)
   review-lead. Its hand-back ends the `review` await, and the `judged`
   join passes at once. `pick` then reads the child's verdict for each
   requirement `R<n>`. No hook records `review.rows`: that event is gone.
+- This run predates fix slices. Now the lead adds fix slices before
+  `pick.loop` (`state slice add <id> --row <label>`), one fixer each, in
+  parallel on their own branches. It merges each, then records the PR head
+  at `fix.done`, and the kernel unions their `Touches:` lines there.
 
 ```json
 {"seq":98,"time":"13:41:32","type":"span_started","data":{"agent_role":"review-lead","harness":"claude-code","brief":"..."}}

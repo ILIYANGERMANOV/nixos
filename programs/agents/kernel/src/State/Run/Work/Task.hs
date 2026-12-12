@@ -73,6 +73,7 @@ import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (listToMaybe, mapMaybe)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
@@ -182,7 +183,7 @@ kind :: Kind AsChildRun TaskId Task TaskState
 kind =
     Kind
         { noun = "task"
-        , worker = AgentRole (flowText EngineerFlow)
+        , workers = Set.singleton (AgentRole (flowText EngineerFlow))
         , runsAs = AsChildRun {retries = always 1}
         , key = (.id)
         , after = (.deps)

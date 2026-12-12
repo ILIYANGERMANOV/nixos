@@ -418,7 +418,7 @@ oneSliceMerged =
     [ SliceAdded (sliceOf "s1" [])
     , Took mempty (outcome SliceDone)
     , SliceMoved (sliceId "s1") (WorkerSent 1)
-    , SliceMoved (sliceId "s1") (WorkerEnded 1 BriefDone)
+    , SliceMoved (sliceId "s1") (WorkerEnded 1 BriefDone Set.empty)
     , SliceMoved (sliceId "s1") (SliceMerged mergeSha Nothing)
     ]
 

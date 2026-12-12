@@ -159,7 +159,7 @@ eventType = \case
     SliceMoved _ move -> case move of
         WorkerSent _ -> "slice_spawned"
         WorkerStopped -> "slice_stopped"
-        WorkerEnded _ _ -> "slice_handed_back"
+        WorkerEnded {} -> "slice_handed_back"
         SliceMerged _ _ -> "slice_merged"
         WorktreeCut _ -> "slice_worktree"
     RequirementAdded _ _ -> "requirement_added"

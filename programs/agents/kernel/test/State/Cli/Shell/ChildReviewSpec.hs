@@ -196,12 +196,41 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                     ["R1,R2"]
                     1
                     ["--verdict", "R1=met", "--verdict", "R2=not-met"]
+            _ <-
+                succeeded
+                    =<< state
+                        world
+                        ["slice", "add", "f1", "--row", "1.blockers.1", "--unmet", "R2", "Fix", "it"]
             picked <- succeeded =<< state world ["record", "pick.loop"]
 
-            recorded picked `shouldBe` ["pick.loop -> fix"]
+            recorded picked `shouldBe` ["pick.loop -> fixers"]
             lastEvent world
                 `shouldReturn` stepTook
                     (PickLoop (Picks (Set.singleton (Label "1.blockers.1")) (verdicts Met NotMet)))
+
+        it
+            "refuses a pick.loop whose Not met requirement sits in no fix slice, then takes it once one holds it by --unmet"
+            $ \world -> do
+                engineer <- engineerAtReview world
+                _ <-
+                    childReview
+                        world
+                        engineer
+                        ["R1,R2"]
+                        0
+                        ["--verdict", "R1=met", "--verdict", "R2=not-met"]
+                refused <- state world ["record", "pick.loop"]
+                _ <-
+                    succeeded =<< state world ["slice", "add", "f1", "--unmet", "R2", "Fix", "it"]
+                picked <- succeeded =<< state world ["record", "pick.loop"]
+
+                (refused.code, take 1 refused.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state record: pick.loop - R2 (v1) not met sit in no fix slice: each picked problem sits in one"
+                                   ]
+                               )
+                recorded picked `shouldBe` ["pick.loop -> fixers"]
 
         it "refuses a pick from a child's judgement lacking a requirement's verdict" $ \world -> do
             engineer <- engineerAtReview world
@@ -351,10 +380,15 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                     , "--verdict"
                     , "R2=not-met"
                     ]
+            _ <-
+                succeeded
+                    =<< state
+                        world
+                        ["slice", "add", "f1", "--row", "1.blockers.2", "--unmet", "R2", "Fix", "it"]
             picked <-
                 succeeded =<< state world ["record", "pick.loop", "--row", "1.blockers.2"]
 
-            recorded picked `shouldBe` ["pick.loop -> fix"]
+            recorded picked `shouldBe` ["pick.loop -> fixers"]
             lastEvent world
                 `shouldReturn` stepTook
                     (PickLoop (Picks (Set.singleton (Label "1.blockers.2")) (verdicts Met NotMet)))
@@ -1067,15 +1101,16 @@ atSecondPick fuel world = do
     _ <-
         drive
             world
-            [ Record ["fuel.set", fuel]
-            , Override "spawn_review"
-            , Commit
-            , ChildReview [] 1 []
-            , Record ["pick.loop"]
-            , Handback "fixer" ready
-            , Commit
-            , Handback "review-lead" reviewed
-            ]
+            ( [ Record ["fuel.set", fuel]
+              , Override "spawn_review"
+              , Commit
+              , ChildReview [] 1 []
+              , fixSlice "f1" ["--row", "1.blockers.1"]
+              , Record ["pick.loop"]
+              ]
+                <> fixed "f1"
+                <> [Commit, Handback "review-lead" reviewed]
+            )
     addRequirements world
 
 -- | An engineer run at @/work@ holding requirements R1 and R2; its id.
