@@ -321,12 +321,11 @@ planned shard log'
 
 {- | Refused for a shard @state shard add@ must not plan: one that
 'startsFirst' after named shards, a shard after 'seamsShard', a tests-only
-'seamsShard', one covering more than
-'maxShardFiles' files of the diff to plan ('shardFiles'), or one porting
-from a path neither in the checkout, as the caller read it (@onDisk@), nor
-covering a file the diff deletes. Checked as the shard is added, never in the fold,
-so an older log, whose seams named its @--after@ and whose shards held any
-number of files, replays.
+'seamsShard', one covering more than 'maxShardFiles' files of the diff to
+plan ('shardFiles'), or one porting from a path neither in the checkout,
+as the caller read it (@onDisk@), nor covering a file the diff deletes.
+Checked as the shard is added, never in the fold, so an older log, whose
+shards named any @--after@ and held any number of files, replays.
 -}
 plannable :: (Path -> Bool) -> Shard -> ReviewLog -> Either Refusal ()
 plannable onDisk shard log'
@@ -1078,7 +1077,7 @@ data Shard = Shard
     deriving stock (Eq, Show)
 
 {- | What of a shard's code its reviewers judge: all of it, or only its
-tests, which the single lanes (blockers, regressions, data-model) skip, as
+tests, which the single lanes skip ("State.Run.Work.Reviewer.plants"), as
 tests hold none of their bugs. The lead judges a shard tests-only: one
 holding goldens, schemas or fixtures that encode behaviour is not.
 -}

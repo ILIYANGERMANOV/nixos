@@ -117,7 +117,6 @@ import State.Review.Finding (
     undecidedText,
  )
 import State.Review.Finding qualified as Finding
-import State.Review.Log (ReviewLog, shardsWait)
 import State.Review.Seed (TierRefusal (..), factSwitches, tierChoices, tieredBy)
 import State.Role (drawnOutcomes)
 import State.Role qualified as Role
@@ -522,13 +521,13 @@ slot s = "\"" <> slotName s <> "\""
 sliceAddUsage :: Text
 sliceAddUsage = "state slice add <id> [--after <id>,...] \"<brief>\""
 
-{- | @state shard add@ as the advice names it in this review: @--after@ only
-where its shards may wait ('shardsWait').
+{- | @state shard add@ as the advice names it: @--after@ only where the
+review's shards wait ("State.Review.Log.shardsWait").
 -}
-shardAddUsage :: ReviewLog -> Text
-shardAddUsage log' =
+shardAddUsage :: Bool -> Text
+shardAddUsage waits =
     "state shard add <id> --title \"<title>\" --why \"<why>\" --assign <path>... [--context <path>]... [--port <path>]..."
-        <> (if shardsWait log' then " [--after <id>,...]" else "")
+        <> (if waits then " [--after <id>,...]" else "")
         <> " [--tests]"
 
 shardDropUsage :: Text

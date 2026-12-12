@@ -235,12 +235,12 @@ dropped slot work = case slot.reviewer of
     GroupId _ -> first SpanRefused (Work.dropSpan kind slot work)
 
 {- | The events that plant a review's plan, its shards in dependency order
-each with those it waits on ("State.Review.Log.shardOrder"): each live
-group reviewer dropped, then on each shard in order a reviewer for each
-locked lane it lacks there whose slots start on it ('readings') and that
-'plants' on its scope, and, on
-'seamsShard', else on the only shard, one per group, numbered past every
-group the plan ever had, so no id comes back. A slot waits on every slot
+each with its scope and those it waits on ("State.Review.Log.shardOrder"):
+each live group reviewer dropped, then on each shard in order a reviewer
+for each locked lane it lacks there whose slots start on it ('readings')
+and that 'plants' on its scope, and, on 'seamsShard', else on the only
+shard, one per group, numbered past every group the plan ever had, so no
+id comes back. A slot waits on every slot
 reading a shard its shards wait on, less its own shards, so a pair never
 waits on itself. The locked slots planted stay.
 -}
@@ -269,8 +269,9 @@ planting shards locked groups work =
         [ Locked reviewer
         | reviewer <- locked
         , let lane = laneOf reviewer
-        , plants scope (shardsPerReviewer lane)
-        , shard `elem` map NonEmpty.head (readings (shardsPerReviewer lane) order)
+              reach = shardsPerReviewer lane
+        , plants scope reach
+        , shard `elem` map NonEmpty.head (readings reach order)
         , Slot (LaneId lane) shard `notElem` kept
         ]
             <> [ Grouped n group
@@ -284,10 +285,11 @@ planting shards locked groups work =
     waits reviewer shard =
         [ after
         | own <- toList (readBy reviewer shard)
-        , Just ownAfter <- [lookup own [(ref, after) | (ref, _, after) <- toList shards]]
+        , Just ownAfter <- [lookup own afters]
         , after <- ownAfter
         , after `notElem` readBy reviewer shard
         ]
+    afters = [(shard, after) | (shard, _, after) <- toList shards]
     new =
         [ (shard, reviewer)
         | (shard, scope, _) <- toList shards
@@ -308,8 +310,8 @@ planting shards locked groups work =
                 (0 : [n | Slot {reviewer = GroupId n} <- live <> Set.toList work.dropped])
 
 {- | Whether a lane of this reach starts slots on a shard of this scope: a
-single lane (blockers, regressions, data-model) skips a tests-only shard,
-a paired one reads it beside its neighbour.
+single lane ('skippingTests') skips a tests-only shard, a paired one reads
+it beside its neighbour.
 -}
 plants :: ShardScope -> Reach -> Bool
 plants scope reach = case (scope, reach) of
