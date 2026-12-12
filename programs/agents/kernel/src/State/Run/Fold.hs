@@ -1570,12 +1570,14 @@ joined g n state = case state.at of
 -- | The run along an edge no outcome names, by the line of this seq: an await's done, a fork's spawn.
 movedOn :: OpenGraph -> Natural -> Edge Node -> RunState -> RunState
 movedOn g n edge state =
-    state
-        { at = edge.to
-        , rounds = enter g n edge.back state.at edge.to state.rounds
-        , meters = kept g edge.to state.meters
-        , askedHere = []
-        }
+    moved {askedHere = askedAfter state.at edge (stuck moved) state.askedHere}
+  where
+    moved =
+        state
+            { at = edge.to
+            , rounds = enter g n edge.back state.at edge.to state.rounds
+            , meters = kept g edge.to state.meters
+            }
 
 {- | An old run's own first review ('State.Step.Review.Review'), logged
 where the review block's fork of a child review run now stands: it moves
@@ -1858,10 +1860,11 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
                 }
     Right moved {askedHere = askedAfter state.at edge (stuck moved) state.askedHere}
 
-{- | The questions still asked after a move along this edge. A stay is no
-move: the questions asked here still are. A stuck loop's Stuck question
-belongs to its round, not its step: it stays answered while the round goes
-on, and a back edge, which starts the next round, or leaving the loop,
+{- | The questions still asked after a move along this edge, by an outcome
+or by an await's done. A stay is no move: the questions asked here still
+are. A stuck loop's Stuck question belongs to its round, not its step: it
+stays answered while the round goes on, through the fixers' await to @fix@
+too, and a back edge, which starts the next round, or leaving the loop,
 which ends the stuck, asks it again.
 -}
 askedAfter :: Node -> Edge Node -> [Stuck] -> [Question] -> [Question]
@@ -3648,7 +3651,8 @@ goalOf state =
 data Stuck = Stuck {loop :: Name, same :: Set Problem}
     deriving stock (Eq, Show)
 
-{- | Once a Stuck question was asked in a loop's body, the edges that leave
+{- | Once a Stuck question was asked in this round of a loop's body, at any
+of its places ('askedAfter'), the edges that leave
 the loop from its entry, which the run may take from where it is: a stuck
 review loop ends by @pick.final@ at @fix@ without an override. None at the
 entry itself, whose edges are its own, and none from an entry that awaits
@@ -3674,7 +3678,7 @@ stuckExits g state place = case innermost g place of
         Just (AnyStep _ (SomeStep s)) -> stepAwaits s
         Nothing -> False
 
--- | A Stuck question was asked here: the loop around it may end early.
+-- | A Stuck question was asked in this round: the loop around it may end early.
 askedStuck :: [Question] -> Bool
 askedStuck = elem Ask.Stuck . map (.kind)
 

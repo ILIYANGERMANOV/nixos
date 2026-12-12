@@ -1641,7 +1641,7 @@ spec = describe "the state binary" $ do
                     `shouldBe` ["ASK Stuck the fix loop repeats 1.blockers.1: go on, change course, or stop?"]
 
             it
-                "offers a stuck loop's exit once Stuck was asked, and takes it to describe with no override"
+                "offers a stuck loop's exit at fix once Stuck was asked and the live fix slice dropped, and takes it to describe with no override"
                 $ \repo -> do
                     _ <-
                         drive
@@ -1651,7 +1651,7 @@ spec = describe "the state binary" $ do
                                 <> childRound
                                 <> fixed "f1"
                                 <> reviewRound "f2" "1.blockers.1" []
-                                <> [AskUser "Stuck" ["stop?"]]
+                                <> [AskUser "Stuck" ["stop?"], Slicing ["drop", "f2"]]
                             )
                     advice <- succeeded =<< state bin repo ["next"]
                     filter ("pick.final" `Text.isInfixOf`) advice

@@ -1726,6 +1726,42 @@ spec = describe "State.Run.Fold" $ do
                     Left (NoEdge _ _) -> True
                     _ -> False
 
+        -- A Stuck ask at the fixers' await of a round counts at its fix too, once its slice is dropped.
+        let fixA = sliceId "f1"
+            stuckAtFixers =
+                toReview
+                    <> reviewRounds [["A"]]
+                    <> [ stepTook (FixDone commit)
+                       , stepTook (ReReviewRows sha)
+                       , SliceAdded (Slice fixA [] (titled "fix A") (Fixes (Row (Label "A") :| [])))
+                       , stepTook (PickLoop (Picks (Set.singleton (Label "A")) Map.empty))
+                       , askStuck
+                       , SliceDropped fixA
+                       ]
+        it
+            "exits by pick.final at fix once Stuck was asked at the fixers' await in this round"
+            $ atName
+                <$> replay g (logOf (started :| fuelSet Balanced : stuckAtFixers <> [final]))
+                `shouldBe` Right (Just (StateName "describe"))
+
+        it
+            "refuses pick.final once the next round started after a Stuck ask at the fixers' await"
+            $ replay
+                g
+                ( logOf
+                    ( started :| fuelSet Balanced
+                        : stuckAtFixers
+                            <> [ stepTook (FixDone commit)
+                               , stepTook (ReReviewRows sha)
+                               , stepTook (PickLoop (Picks Set.empty Map.empty))
+                               , final
+                               ]
+                    )
+                )
+                `shouldSatisfy` \case
+                    Left (NoEdge _ _) -> True
+                    _ -> False
+
     it "stuck_after_two_same_rounds" . hedgehog $ do
         -- Up to 5 re-reviews, under Max's cap of 8, each a pick of the loop.
         rows <- forAll (Gen.list (Range.linear 1 5) (Gen.subsequence ["A", "B", "C"]))
