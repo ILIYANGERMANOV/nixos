@@ -268,8 +268,8 @@ SPAWN implementer background: yes
   at the last `state slice merged`. `implement` is then a join that passes
   at once. The lead records no `implement.done` and needs no override.
 - This run predates `cleanup` (#622), a cleaner step since removed (#810).
-  `implement` goes to `skip_refactor` as here, and the review catches
-  unasked scope.
+  `implement` goes to `skip_refactor` as here, and a code or sensitive
+  review catches unasked scope.
 
 ```json
 {"seq":64,"time":"12:49:48","type":"span_started","data":{"agent_role":"implementer","harness":"claude-code","brief":"..."}}

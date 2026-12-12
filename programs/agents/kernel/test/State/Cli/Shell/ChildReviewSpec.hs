@@ -741,7 +741,7 @@ baseReview world parent = do
 -- | The duty line of the first group of an engineer's code review.
 unaskedScope :: Text
 unaskedScope =
-    "Unasked scope: read the plan, goal and decisions at the head of the requirements file and every requirement in it, not only yours. Then read the whole `$D/diff`. Raise a Minor finding for each hunk that no goal, decision, requirement or ruling asks for and that adds an extra feature or option, unneeded back-compat, dead code, handling of one odd case, or a comment that narrates the change. Name the hunk and say why. Never flag tests of in-scope code, a generalization the plan chose, or what the repo's rules require. These findings may pass your word cap."
+    "Unasked scope: open the plan file the `plan:` line at the head of the requirements file names, then read the goal and decisions under that line and every requirement in the file, not only yours. Then read the whole `$D/diff`. Raise a Minor finding for each hunk that no goal, decision, requirement or ruling asks for and that adds an extra feature or option, unneeded back-compat, dead code, handling of one odd case, or a comment that narrates the change. Name the hunk and say why. Never flag tests of in-scope code, a generalization the plan chose, or what the repo's rules require. These findings may pass your word cap."
 
 -- | The sources the review run at @/review@ logged, in order: each one's kind, origin and body.
 childSources :: IORef World -> IO [(Text, Log.SourceOrigin, Text)]

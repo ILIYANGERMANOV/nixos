@@ -587,7 +587,7 @@ reviewerBrief steps g state agent slot = do
         -- The categories follow Google's code review guide, "Complexity" and
         -- "Comments": https://google.github.io/eng-practices/review/reviewer/looking-for.html
         Reviewer.UnaskedScope ->
-            "Unasked scope: read the plan, goal and decisions at the head of the requirements file and every requirement in it, not only yours. Then read the whole `$D/diff`. Raise a Minor finding for each hunk that no goal, decision, requirement or ruling asks for and that adds an extra feature or option, unneeded back-compat, dead code, handling of one odd case, or a comment that narrates the change. Name the hunk and say why. Never flag tests of in-scope code, a generalization the plan chose, or what the repo's rules require. These findings may pass your word cap."
+            "Unasked scope: open the plan file the `plan:` line at the head of the requirements file names, then read the goal and decisions under that line and every requirement in the file, not only yours. Then read the whole `$D/diff`. Raise a Minor finding for each hunk that no goal, decision, requirement or ruling asks for and that adds an extra feature or option, unneeded back-compat, dead code, handling of one odd case, or a comment that narrates the change. Name the hunk and say why. Never flag tests of in-scope code, a generalization the plan chose, or what the repo's rules require. These findings may pass your word cap."
 
 {- | A brief for a child that takes no task, to fill in: the fields a task
 would give it, the request in the user's words, the plan it carries out and

@@ -36,7 +36,8 @@ The recommended flow for one task. From a task to a ready pull request:
    any step). One implementer starts per ready slice, in its own worktree,
    once the slices it waits on are merged. `implement` passes by itself
    once every live slice is merged or dropped. Then refactor polishes the
-   diff. Unasked scope is the review's to catch.
+   diff. Unasked scope is for code and sensitive engineer reviews to
+   catch.
 4. **Review**: one child review run, led by a review-lead. It judges each
    requirement (`R1`, `R2`, ...) the lead recorded at confirm. If it finds
    rows: pick, fix, re-review, in a loop. `pick.final` is refused while a
