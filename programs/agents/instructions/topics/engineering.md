@@ -214,6 +214,8 @@ Every line you read is carried, and paid for, on every later call.
   rebasing, read `git diff <ref> -- <file>`, never both versions.
 - Never read back output that was spilled to a file: `rg` it, or rerun the
   command narrower.
+- Read a range once and note what it holds. Read it again only after it
+  changed.
 
 ## Before you finish
 

@@ -95,6 +95,7 @@ library
     State.Flow.Role.Engineer
     State.Flow.Role.TenX
     State.FlowName
+    State.LineCounts
     State.Protocol.Advice
     State.Protocol.Attempt
     State.Protocol.Binding
@@ -106,6 +107,7 @@ library
     State.Requirement
     State.Requirement.Id
     State.Review.BodyKind
+    State.Review.Cause
     State.Review.Finding
     State.Review.Gather
     State.Review.Handback
@@ -125,6 +127,7 @@ library
     State.Run.Feedback
     State.Run.Fold
     State.Run.Gap
+    State.Run.HandbackRefusal
     State.Run.Id
     State.Run.IJson
     State.Run.Job
@@ -269,6 +272,7 @@ test-suite state-test
     State.Flow.Role.TenXSpec
     State.Flow.Triage
     State.Golden
+    State.LineCountsSpec
     State.Protocol.AdviceGoldenSpec
     State.Protocol.AdviceLint
     State.Protocol.AdviceLintSpec
@@ -282,6 +286,8 @@ test-suite state-test
     State.Protocol.RelaySpec
     State.Protocol.SlotFill
     State.RequirementSpec
+    State.Review.BodyKindSpec
+    State.Review.CauseSpec
     State.Review.FindingGen
     State.Review.FindingSpec
     State.Review.Fixtures

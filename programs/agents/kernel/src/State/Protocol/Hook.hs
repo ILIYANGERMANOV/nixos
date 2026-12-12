@@ -94,6 +94,7 @@ module State.Protocol.Hook (
     sliceSentSource,
     selfResumeSource,
     observedSource,
+    handbackRefusedSource,
     sliceStoppedSource,
     spanOfCall,
     spanStartOf,
@@ -141,7 +142,13 @@ import State.Category.Graph (
     Place (..),
     outOf,
  )
-import State.Category.Step (Sing, SomeOutcome (..), SomeStep (..), stepName)
+import State.Category.Step (
+    Sing,
+    SomeOutcome (..),
+    SomeStep (..),
+    StateName,
+    stepName,
+ )
 import State.FlowName (LedFlow (..))
 import State.Protocol.Advice (Readiness (..), pickInto)
 import State.Protocol.Binding (
@@ -153,25 +160,33 @@ import State.Protocol.Binding (
  )
 import State.Protocol.Relay (AtWork (..), Drain (..), childLeadTasks)
 import State.Role (drawnOutcomes, leads)
-import State.Run.Codec (ijsonNatural, modelOf, usageOf, watchdogWaitOf)
+import State.Run.Codec (
+    ijsonNatural,
+    modelOf,
+    responseModelOf,
+    usageOf,
+    watchdogWaitOf,
+ )
 import State.Run.Event (
     AgentRole (..),
     Branch,
+    Checkout,
     DraftPr (..),
     Envelope (..),
     Event (HandedOver, Restarted, SessionStarted, Took),
     Harness,
     Model (..),
     Provider (..),
+    Response (..),
     RunId,
     Session (..),
     SessionId,
     Source (..),
     SpanId (..),
     SpanStart (..),
-    Usage (..),
     Verbatim,
     namedModel,
+    noTokens,
     parseHarness,
     parseSessionId,
     parseVerbatim,
@@ -179,7 +194,6 @@ import State.Run.Event (
     runIdText,
     tookEvent,
     tookIn,
-    unreported,
  )
 import State.Run.Fold (
     Open (..),
@@ -251,15 +265,15 @@ hookPurpose = \case
 
 {- | One event of the neutral contract. @history@ and @context@ are required,
 never read. A tool's call carries the harness's id of it, when it gives one; a
-hand-back and a stop the tokens the agent's own requests used.
+hand-back and a stop what the agent's own requests got back.
 -}
 data HookEvent
     = SessionStart Call Opened
     | {- | The tool's call, its input, a spawn's model and its provider
-      ('spawnModel'), the tokens of a hand-back ('unreported' for any
-      other tool), and who made the call.
+      ('spawnModel'), what a hand-back's requests got back (none reported
+      for any other tool), and who made the call.
       -}
-      BeforeTool Call Tool (Maybe ToolCallId) Object (Maybe Model) Usage Origin
+      BeforeTool Call Tool (Maybe ToolCallId) Object (Maybe Model) Response Origin
     | {- | The tool's call, its input, its output as the client gave it, and
       the context the agent's newest model call sent, when the client knows it.
       -}
@@ -273,11 +287,11 @@ data HookEvent
       PromptExpansion Call Text (Maybe Text)
     | {- | The caller stops, and the agents still running in its session: its
       own id is among them when it is a subagent, so it is never read for it.
-      The tokens its own requests used last, and its closing message, when
+      What its own requests got back, and its closing message, when
       it left one: no hand-back, but what the lead may pipe in. Last, the
       harness's watchdog waits in its last turn, oldest first.
       -}
-      AgentStop Call [AgentId] Usage (Maybe Text) [WatchdogWait]
+      AgentStop Call [AgentId] Response (Maybe Text) [WatchdogWait]
     | {- | The caller's request failed for good, of this kind, with the
       harness's error text: it stops with no hand-back, and no 'AgentStop'
       follows.
@@ -472,7 +486,7 @@ parseHookEvent input = either (Left . Text.pack) Right $ do
                     <*> toolCall o
                     <*> pure toolInput
                     <*> spawnModel o toolInput
-                    <*> usage o
+                    <*> response o
                     -- Left out or null is the agent's own, as @agent_hook.py@ reads it.
                     <*> (o .:? "origin" >>= maybe (pure ByAgentCall) (named "origin" originName))
             "afterTool" ->
@@ -487,7 +501,7 @@ parseHookEvent input = either (Left . Text.pack) Right $ do
             "agentStop" ->
                 AgentStop call . map AgentId
                     <$> o .: "running"
-                    <*> usage o
+                    <*> response o
                     <*> o .: "final_message"
                     <*> (o .: "waits" >>= traverse (withObject "watchdog wait" watchdogWaitOf))
             "agentError" ->
@@ -509,7 +523,10 @@ parseHookEvent input = either (Left . Text.pack) Right $ do
     contextSize c = Tokens <$> c .: "tokens"
     toolCall o = fmap ToolCallId <$> o .: "call"
     -- A usage left out, or a count left out of it, is not reported, never 0.
-    usage o = o .: "usage" >>= maybe (pure unreported) (withObject "usage" usageOf)
+    response o =
+        Response
+            <$> (o .: "usage" >>= maybe (pure noTokens) (withObject "usage" usageOf))
+            <*> responseModelOf o
     -- Both keys are required, as @agent_hook.py@ sends them; null is none.
     callerOf = \case
         (Null, role) -> pure (Root (AgentRole <$> role))
@@ -590,11 +607,11 @@ data Want
     | -- | A subagent's spawn: only the span it starts.
       StartsSpan Spawn
     | {- | A step runner's hand-back ('trackedRole'): its message, who sent it,
-      its role, and the tokens its own requests used.
+      its role, and what its own requests got back.
       -}
-      HandedBack Text Agent AgentRole Usage
-    | -- | Any other subagent's hand-back, its message and tokens: only its span ends.
-      SpanHandback Text Usage
+      HandedBack Text Agent AgentRole Response
+    | -- | Any other subagent's hand-back, its message and what its requests got back: only its span ends.
+      SpanHandback Text Response
     | {- | A lead's context after a tool's call ran, and what it ran: the run
       records the limits it crossed, and the lead sees its context.
       -}
@@ -645,11 +662,11 @@ handed nothing back ("State.Cli.Shell"'s @agentEnded@).
 -}
 data End
     = {- | The caller stopped, by its key (the lead's is 'Main'), and the agents
-      still running: its children absent from them ended too. The tokens its
-      own requests used, and its closing message, if any: a subagent's span
+      still running: its children absent from them ended too. What its own
+      requests got back, and its closing message, if any: a subagent's span
       ends on it; the lead has no span. The watchdog's waits in its last turn.
       -}
-      Stops Key [AgentId] Usage (Maybe Text) [WatchdogWait]
+      Stops Key [AgentId] Response (Maybe Text) [WatchdogWait]
     | -- | The caller stopped this agent.
       StopsAgent AgentId
     | {- | The caller, by its key, failed for good, of this kind, with this
@@ -699,10 +716,10 @@ wants steps hook event = case hook of
         SessionEnded {} -> undeclared
     -- Every subagent's hand-back ends its span; a step runner's is also its run's ('trackedRole').
     HandbackHook -> case event of
-        BeforeTool call _ _ input _ usage _ -> Right $ case (call.agent, textAt "message" input) of
+        BeforeTool call _ _ input _ response _ -> Right $ case (call.agent, textAt "message" input) of
             (Just agent, Just message) -> Just . Asks $ case trackedRole steps agent of
-                Just role -> HandedBack message agent role usage
-                Nothing -> SpanHandback message usage
+                Just role -> HandedBack message agent role response
+                Nothing -> SpanHandback message response
             _ -> Nothing
         SessionStart {} -> undeclared
         AfterTool {} -> undeclared
@@ -759,7 +776,8 @@ wants steps hook event = case hook of
         AgentError {} -> undeclared
         SessionEnded {} -> undeclared
     StopHook -> case event of
-        AgentStop call running usage message waits -> Right (Just (Ends (Stops (keyOf call.agent) running usage message waits)))
+        AgentStop call running response message waits ->
+            Right (Just (Ends (Stops (keyOf call.agent) running response message waits)))
         AgentError call kind detail -> Right (Just (Ends (Fails (keyOf call.agent) kind detail)))
         SessionEnded _ reason peak -> Right (Just (Ends (EndsSession reason peak)))
         -- The id of the agent a call stopped is in its input, as @agent_hook.py@ passes it.
@@ -796,13 +814,14 @@ wants steps hook event = case hook of
         SessionEnded {} -> "sessionEnded"
 
 {- | How a spawned agent begins: a role that leads a flow runs its own
-run, a step runner its steps; any other agent is no business of the flows.
+run, a step runner or a member of its family its steps; any other agent is
+no business of the flows.
 -}
 spawnedBegin :: Steps -> AgentRole -> Maybe Begin
 spawnedBegin steps spawned = case leads spawned of
     Just _ -> Just SpawnedLead
     Nothing
-        | spawned `elem` agentRoles steps -> Just (SpawnedWorker spawned)
+        | tracked steps spawned -> Just (SpawnedWorker spawned)
         | otherwise -> Nothing
 
 {- | What the words typed after a lead skill ask: to take a run over
@@ -1113,8 +1132,8 @@ boundBranch envelopes = case [ draft.branch
 
 {- | The warning on a spawn off the advice: a flow role whose family is
 neither the advised role's nor one spawned beside it. Implementer slices run one after
-another, so at the slices' await, the cleanup or the refactor a slice's implementer
-spawns while the advice names another slice's merge, the cleaner or the refactorer. A role outside the flows (Explore, Plan) is no step of the run.
+another, so at the slices' await or the refactor a slice's implementer
+spawns while the advice names another slice's merge or the refactorer. A role outside the flows (Explore, Plan) is no step of the run.
 -}
 offAdvice :: Steps -> Node -> AgentRole -> AgentRole -> Maybe Text
 offAdvice steps at advised spawned
@@ -1122,7 +1141,7 @@ offAdvice steps at advised spawned
     | family == familyOf steps advised || spawnedBeside steps spawned = Nothing
     | family == Fan.implementer
         && atStep
-            [namedState Fan.implementers, stepName Build.Cleanup, stepName Build.Refactor] =
+            [namedState Fan.implementers, stepName Build.Refactor] =
         Nothing
     | otherwise =
         Just
@@ -1179,6 +1198,22 @@ hookSources run agent (AgentRole role) message =
     | n <- [0 :: Int ..]
     ]
 
+{- | The id of a hand-back's refusal ('State.Run.Observation.HandbackRefused'):
+logged once per message, apart from 'hookSources', so a later replay of the
+same message is never read as logged already ('loggedAlready').
+-}
+handbackRefusedSource :: RunId -> Maybe AgentId -> AgentRole -> Text -> Source
+handbackRefusedSource run agent (AgentRole role) message =
+    Hook
+        ( digestOf
+            [ runIdText run
+            , maybe "" (.agentIdText) agent
+            , role
+            , message
+            , "handback_refused"
+            ]
+        )
+
 {- | The id of a span's start: a hash of the run and the call that spawned
 it, so a spawn hook fired twice logs once and calls spawned in one message
 log one each.
@@ -1192,8 +1227,8 @@ spanEndedSource :: RunId -> SpanId -> Source
 spanEndedSource run ended =
     Hook (digestOf [runIdText run, Text.pack (show ended.spanSeq), "span_ended"])
 
-{- | The id of a real hand-back's end replacing the closing message a span
-ended on ('State.Run.Fold.endSpan'): logged once, as the first end is.
+{- | The id of a real hand-back's end replacing the hand-back-less end a
+span had ('State.Run.Fold.endSpan'): logged once, as the first end is.
 -}
 spanReplacedSource :: RunId -> SpanId -> Source
 spanReplacedSource run ended =
@@ -1236,10 +1271,12 @@ spanOfCall run toolCall logged =
         <$> find ((== spanStartedSource run toolCall) . (.source)) logged
 
 {- | A span's start: the spawn, with its role's family, by the harness the
-session runs on, under the span of its spawner, if any.
+session runs on, under the span of its spawner, if any, at the step the run
+is at, in the checkout the shell read before the lock.
 -}
-spanStartOf :: Steps -> Harness -> Maybe SpanId -> Spawn -> SpanStart
-spanStartOf steps harness parent spawn =
+spanStartOf ::
+    Steps -> Harness -> Maybe SpanId -> StateName -> Checkout -> Spawn -> SpanStart
+spanStartOf steps harness parent step checkout spawn =
     SpanStart
         { role = spawn.role
         , family = familyOf steps spawn.role
@@ -1247,6 +1284,8 @@ spanStartOf steps harness parent spawn =
         , brief = spawn.brief
         , parent
         , model = spawn.model
+        , step = Just step
+        , checkout
         }
 
 {- | A hand-back the log holds already: its first record's id is logged. The

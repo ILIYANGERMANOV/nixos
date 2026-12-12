@@ -15,6 +15,7 @@ import Hedgehog (Gen, annotateShow, assert, cover, failure, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Fuel (Fuel (..))
+import State.Review.Cause qualified as Cause
 import State.Review.Finding (
     Category (..),
     ConcernId (..),
@@ -64,20 +65,23 @@ import State.Review.Log (
     Diff (..),
     DiffFile (..),
     Logged (..),
+    OrderedShard (..),
     Raise (..),
     RaisedIn (..),
     ReadOf (..),
     Refusal (..),
     Remaining (..),
     ReviewLog (..),
-    Shard (Shard, ports),
+    Shard (Shard, ports, scope),
     ShardRef (..),
+    ShardScope (TestsOnly),
     SlotStanding (..),
     Source (..),
     SourceKind (..),
     SourceOrigin (..),
     Staffing (..),
     Triage (..),
+    causeOwned,
     concernDropped,
     concerned,
     covers,
@@ -114,6 +118,7 @@ import State.Review.Log (
     unassigned,
     uncovered,
  )
+import State.Review.Log qualified as ReviewLog
 import State.Review.Render (Hunk (..), ReviewView (..))
 import State.Review.Reviewer (
     Depth (..),
@@ -135,7 +140,9 @@ import State.Review.Slot (Slot (..), placedSlot)
 import State.Run.Event (Event (ReviewerPlanted))
 import State.Run.EventGen (
     Split (..),
+    causeId,
     genNonBlank,
+    genOwner,
     genSplitRef,
     shardId,
     splitPlan,
@@ -192,7 +199,7 @@ spec = describe "State.Review.Log" $ do
 
         it "refuses a finding raised this round under another round's id" $
             raised
-                (ThisRound WholeDiff)
+                (ThisRound WholeDiff Nothing)
                 (findingAt "2.G1.1" (InFile api) Minor)
                 empty
                 `shouldBe` Left (NotThisRound (findingAt "2.G1.1" (InFile api) Minor).id)
@@ -210,7 +217,7 @@ spec = describe "State.Review.Log" $ do
                         Dropped Refuted -> False
                 cover 10 "fixed or refuted" (not new)
                 ( fmap (.triage) . Map.lookup finding.id . (.found)
-                        <$> ( raised (ThisRound WholeDiff) finding empty
+                        <$> ( raised (ThisRound WholeDiff Nothing) finding empty
                                 >>= triaged finding.id decision
                             )
                     )
@@ -324,7 +331,7 @@ spec = describe "State.Review.Log" $ do
                         )
                 let attempted log' (reviewer, shard, findings) =
                         foldM
-                            (\now (fid, finding) -> raised (ThisRound shard) finding {id = fid} now)
+                            (\now (fid, finding) -> raised (ThisRound shard Nothing) finding {id = fid} now)
                             log'
                             (zip (freshFindingIds reviewer log') findings)
                     raisedOf reviewer = sum [length findings | (who, _, findings) <- attempts, who == reviewer]
@@ -342,7 +349,7 @@ spec = describe "State.Review.Log" $ do
         it "starts past the highest number the reviewer holds this round" $
             take 1 . freshFindingIds (GroupId 1)
                 <$> raised
-                    (ThisRound WholeDiff)
+                    (ThisRound WholeDiff Nothing)
                     (findingAt "1.G1.4" (InFile api) Minor)
                     empty
                 `shouldBe` Right [(findingAt "1.G1.5" (InFile api) Minor).id]
@@ -472,7 +479,7 @@ spec = describe "State.Review.Log" $ do
             "raises a concern's findings in its reviewer's shard under the reviewer's next ids"
             $ let slot = Slot (GroupId 1) WholeDiff
                in ( raised
-                        (ThisRound WholeDiff)
+                        (ThisRound WholeDiff Nothing)
                         (findingAt "1.G1.1" (InFile api) Minor)
                         (concerned slot concernOf empty)
                         >>= raiseFrom (cid (GroupId 1) 1) (resets :| [resets])
@@ -491,11 +498,11 @@ spec = describe "State.Review.Log" $ do
                         finding
                         (concerned slot concernOf (plannedFor Sharded))
                         <&> \log' ->
-                            ( (.raisedIn) <$> Map.lookup finding.id log'.found
+                            ( (.place) <$> Map.lookup finding.id log'.found
                             , map fst (openConcerns log')
                             )
                   )
-                    `shouldBe` Right (Just (ThisRound (Planned (shardId "api"))), [])
+                    `shouldBe` Right (Just (ThisRound (Planned (shardId "api")) Nothing), [])
 
         it "refuses a raise from or a drop of a concern no hand-back left" $
             ( concernDropped (cid (GroupId 1) 1) (Discard OutsideDiff Nothing) empty
@@ -505,12 +512,33 @@ spec = describe "State.Review.Log" $ do
                            , Left (UnknownConcern (cid (GroupId 1) 1))
                            )
 
+    describe "a cause's owner" $ do
+        let listed n = empty {ReviewLog.causes = Cause.Listing (replicate n (titled "a cause")) 0}
+        it "keeps the latest owner per cause, whatever came before" . hedgehog $ do
+            owned <-
+                forAll
+                    ( Gen.list
+                        (Range.linear 0 8)
+                        ((,) . causeId <$> Gen.integral (Range.linear 1 3) <*> genOwner)
+                    )
+            ( (.owners)
+                    <$> foldM (\log' (cause, owner) -> causeOwned cause owner log') (listed 3) owned
+                )
+                -- Map.fromList keeps the last value of a key.
+                === Right (Map.fromList owned)
+        it
+            "refuses a cause the skeptics never listed, and any in a log older than causes"
+            $ map
+                (causeOwned (causeId 3) (Cause.Settled (titled "no lane fits")))
+                [listed 2, empty]
+                `shouldBe` replicate 2 (Left (UnknownCause (causeId 3)))
+
     describe "the round" $ do
         let postedIn n fid = raised (PostedIn (round' n)) (findingAt fid (InFile api) Minor)
         it "is the first while no earlier round posted a finding" $
             ( currentRound
                 <$> raised
-                    (ThisRound WholeDiff)
+                    (ThisRound WholeDiff Nothing)
                     (findingAt "1.G1.1" (InFile api) Minor)
                     empty
             )
@@ -568,7 +596,7 @@ spec = describe "State.Review.Log" $ do
             let step log' = either (`planned` log') (\f -> raised (PostedIn (round' 1)) f log')
                 logged =
                     foldM step empty steps
-                        >>= \log' -> foldM (\l (shard, f) -> raised (ThisRound shard) f l) log' ours
+                        >>= \log' -> foldM (\l (shard, f) -> raised (ThisRound shard Nothing) f l) log' ours
             (Map.keysSet . (.found) <$> logged)
                 === Right (Set.fromList (map (.id) earlier <> map ((.id) . snd) ours))
 
@@ -775,7 +803,10 @@ spec = describe "State.Review.Log" $ do
                 let shards ids = [planShard id' ["src"] [] | id' <- ids]
                     seams = planShard "seams" ["src"] stored
                     order = shardOrder (plannedAll (shards before <> [seams] <> shards after))
-                lookup (Planned (shardId "seams")) (NonEmpty.toList order) === Just []
+                lookup
+                    (Planned (shardId "seams"))
+                    [(ordered.ref, ordered.waitsFor) | ordered <- NonEmpty.toList order]
+                    === Just []
 
         it "law: dropping any shard but seams keeps a plan that holds" . hedgehog $ do
             count <- forAll (Gen.int (Range.linear 2 5))
@@ -796,13 +827,30 @@ spec = describe "State.Review.Log" $ do
                     (empty `withIndex` index)
                         { plan = (plannedAll [planShard "api" ["lib"] []]).plan
                         }
+                -- A child of an engineer run: its code context is inherited, so its shards may wait.
+                child =
+                    either (error . show) id $
+                        gathered Inherited (Body CodeContext "## researcher\n\ncallers") many'
             it "refuses seams after named shards: it starts with the first reviewers" $
-                plannable onDisk (planShard "seams" ["src/F1.hs"] ["api"]) many'
+                plannable onDisk (planShard "seams" ["src/F1.hs"] ["api"]) child
                     `shouldBe` Left (SeamsAfter (planShard "seams" ["src/F1.hs"] ["api"]))
 
             it "refuses a shard after seams, which reviews alongside every shard" $
-                plannable onDisk (planShard "ui" ["src/F1.hs"] ["api", "seams"]) many'
+                plannable onDisk (planShard "ui" ["src/F1.hs"] ["api", "seams"]) child
                     `shouldBe` Left (AfterSeams (planShard "ui" ["src/F1.hs"] ["api", "seams"]))
+
+            it "refuses seams tests-only, and takes a named shard tests-only" $
+                let testsOnly id' = (planShard id' ["src/F1.hs"] []) {scope = TestsOnly}
+                 in ( plannable onDisk (testsOnly "seams") child
+                    , plannable onDisk (testsOnly "ui") child
+                    )
+                        `shouldBe` (Left (SeamsTests (testsOnly "seams")), Right ())
+
+            it
+                "refuses a shard after named shards in a review of its own research, and takes it under an engineer run"
+                $ let ui = planShard "ui" ["src/F1.hs"] ["api"]
+                   in (plannable onDisk ui many', plannable onDisk ui child)
+                        `shouldBe` (Left (SeamsAfter ui), Right ())
 
             it "refuses a shard covering more files of the diff than its cap, naming them" $
                 plannable onDisk (planShard "ui" ["src"] []) many'
@@ -883,8 +931,8 @@ spec = describe "State.Review.Log" $ do
             (gathered Gathered index empty >>= gathered Gathered pr >>= gatherComplete)
                 `shouldBe` Left
                     ( GatherIncomplete
-                        ( BodyOf LinkedIssue
-                            :| map BodyOf [RepoRules, SimilarPrs, EarlierThreads, CodeContext, Risk]
+                        ( BodyOf Risk
+                            :| map BodyOf [RepoRules, CodeContext, LinkedIssue, SimilarPrs, EarlierThreads]
                         )
                     )
         it "gives each file's hunks of the diff it gathered, none before" $ do
@@ -1113,6 +1161,7 @@ spec = describe "State.Review.Log" $ do
                                     { base = Nothing
                                     , headSha = Nothing
                                     , lastPosted = Nothing
+                                    , lines = Nothing
                                     , files =
                                         limiterDiff.files
                                             <> [ DiffFile (path "src/Old.hs") Deleted Nothing []
@@ -1143,7 +1192,13 @@ spec = describe "State.Review.Log" $ do
                         gathered
                             Gathered
                             ( DiffIndex
-                                Diff {base = Nothing, headSha = Nothing, lastPosted = Nothing, files = []}
+                                Diff
+                                    { base = Nothing
+                                    , headSha = Nothing
+                                    , lastPosted = Nothing
+                                    , files = []
+                                    , lines = Nothing
+                                    }
                             )
                             empty
                     )
@@ -1199,7 +1254,7 @@ spec = describe "State.Review.Log" $ do
             (Just (text "the limiter is sound"))
             Map.empty
             (staffed [])
-    raise finding = either (error . show) id . raised (ThisRound WholeDiff) finding
+    raise finding = either (error . show) id . raised (ThisRound WholeDiff Nothing) finding
     posted finding = either (error . show) id . raised (PostedIn (round' 2)) finding
     decide finding decision = either (error . show) id . triaged finding.id decision
     resets = findingAt "1.blockers.1" (atLine limiter (line 42)) Major
@@ -1252,7 +1307,7 @@ genRaises split = do
     let earlier = [(PostedIn r, f) | (Right r, f) <- zip raisedIns findings]
         current = currentRound (either (error . show) id (raiseAll Whole earlier))
         ours =
-            [ (ThisRound shard, thisRound current f)
+            [ (ThisRound shard Nothing, thisRound current f)
             | (Left shard, f) <- zip raisedIns findings
             ]
     pure (earlier, distinctRaises (map snd earlier) ours)
@@ -1304,6 +1359,7 @@ shardOver id' assigned after =
         []
         []
         (map shardId after)
+        ReviewLog.Whole
 
 plannedAll :: [Shard] -> ReviewLog
 plannedAll = either (error . show) id . foldM (flip planned) empty
@@ -1316,7 +1372,15 @@ withIndex log' files =
         id
         ( gathered
             Gathered
-            (DiffIndex Diff {base = Nothing, headSha = Nothing, lastPosted = Nothing, files})
+            ( DiffIndex
+                Diff
+                    { base = Nothing
+                    , headSha = Nothing
+                    , lastPosted = Nothing
+                    , files
+                    , lines = Nothing
+                    }
+            )
             log'
         )
 
@@ -1416,7 +1480,15 @@ plannedFor split =
 
 -- | A diff with no files, after the round given posted, if any.
 diffPosted :: Maybe Round -> Source
-diffPosted lastPosted = DiffIndex Diff {base = Nothing, headSha = Nothing, lastPosted, files = []}
+diffPosted lastPosted =
+    DiffIndex
+        Diff
+            { base = Nothing
+            , headSha = Nothing
+            , lastPosted
+            , files = []
+            , lines = Nothing
+            }
 
 {- | The limiter's diff: its code, and two generated files, one a reviewer
 reads and one none does.
@@ -1427,6 +1499,7 @@ limiterDiff =
         { base = Nothing
         , headSha = Nothing
         , lastPosted = Nothing
+        , lines = Nothing
         , files =
             [ DiffFile
                 { path = limiter

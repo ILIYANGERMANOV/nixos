@@ -62,6 +62,9 @@ let
     # (CWE-829). OpenCode then also skips the repo's AGENTS.md and CLAUDE.md;
     # the review gathers the repo's rules itself.
     env.OPENCODE_DISABLE_PROJECT_CONFIG = "1";
+    # No one reverts or undoes a headless review, and a snapshot costs time
+    # on each step.
+    snapshots = false;
   };
   review = mkFlavor reviewFlavor;
   # The same, its gh the fake one: a review offline, in a check.

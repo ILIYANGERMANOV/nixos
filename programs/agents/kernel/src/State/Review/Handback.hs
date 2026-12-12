@@ -11,6 +11,7 @@ module State.Review.Handback (
     omission,
     parseBlock,
     findingBlocks,
+    numberedHeader,
     renderBlockError,
     renderBlock,
     renderFinding,
@@ -25,7 +26,7 @@ import Data.List (find, partition)
 import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
+import Data.Maybe (fromMaybe, isNothing, listToMaybe, mapMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -63,6 +64,7 @@ import State.Step.Artifact (
     judgementLabel,
     knownNonBlank,
     nonBlankText,
+    nonNone,
     parseNonBlank,
  )
 
@@ -244,7 +246,8 @@ findingsIn :: Set Path -> [Text] -> [Either BlockError (Finding FindingNo)]
 findingsIn known = \case
     [] -> []
     line : rest
-        | Text.null line || isNone line -> findingsIn known rest
+        | Text.null line -> findingsIn known rest
+        | Nothing <- nonNone line -> findingsIn known rest
         | otherwise ->
             let (body, after) = span (\l -> Text.null l || indented l) rest
                 read' =
@@ -260,19 +263,34 @@ findingsIn known = \case
 -- | Whether a finding's header named its severity, or it took Minor for none.
 data Rating = Rated | Unrated
 
-{- | The header as @F<k> ...@, from @F1@, a CommonMark bullet (@- F1@,
-@* F1@, @+ F1@) or bold (@**F1**@).
--}
+-- | The header as @F<k> ...@ ('numberedHeader').
 findingHeader :: Text -> Maybe Text
-findingHeader line = do
+findingHeader = numberedHeader 'F'
+
+{- | The header as @<letter><n> ...@, from @F1@, a CommonMark bullet (@- F1@,
+@* F1@, @+ F1@) or bold (@**F1**@). The id may close with a mark, @F1.@
+or @F1:@, kept in the header: a finding's id with one reads as no
+number ('findingOf').
+-}
+numberedHeader :: Char -> Text -> Maybe Text
+numberedHeader letter line = do
     let (k, afterK) = word (unbulleted line)
         header =
             maybe
                 (unbulleted line)
                 (<> afterK)
                 (Text.stripPrefix "**" k >>= Text.stripSuffix "**")
-    guard (numbered 'F' header)
+    guard (numbered letter (idUnmarked header))
     pure header
+
+-- | The line less the mark closing its first word: @C1. x@ reads as @C1 x@.
+idUnmarked :: Text -> Text
+idUnmarked line = case Text.breakOn " " line of
+    (k, rest)
+        | Just (front, mark) <- Text.unsnoc k
+        , mark `elem` ['.', ':'] ->
+            front <> rest
+    _ -> line
 
 -- | The line less a CommonMark bullet before it: @- @, @* @ or @+ @.
 unbulleted :: Text -> Text
@@ -388,7 +406,7 @@ requirementsIn listed lines' =
     (errors, verdicts) = partitionEithers (map verdictOf (filter read' lines'))
     read' line =
         not (Text.null line)
-            && (not (Set.null listed) || not (numbered 'R' line || isNone line))
+            && (not (Set.null listed) || not (numbered 'R' line || isNothing (nonNone line)))
     (onListed, others) = partition ((`Set.member` listed) . fst) verdicts
     counts = Map.fromListWith (+) [(rid, 1) | (rid, _) <- onListed]
     missing = Set.difference listed (Map.keysSet counts)
@@ -439,9 +457,6 @@ indented = maybe False (isSpace . fst) . Text.uncons
 -- | A CommonMark code fence line, opening or closing: three backticks or tildes.
 fence :: Text -> Bool
 fence line = any (`Text.isPrefixOf` line) ["```", "~~~"]
-
-isNone :: Text -> Bool
-isNone line = Text.toLower line == "none"
 
 -- | A part the block left out, as opposed to text it wrote that does not read.
 omission :: BlockError -> Bool

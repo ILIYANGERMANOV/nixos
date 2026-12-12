@@ -101,6 +101,7 @@ stateCalls steps cwd command =
         Next _ -> True
         HandbackOf {} -> True
         ConcernRaise _ -> True
+        MergeSlice _ _ -> True
         Move _ -> True
         Tasks -> True
         -- It names its run and writes nothing, whatever directory it runs in.

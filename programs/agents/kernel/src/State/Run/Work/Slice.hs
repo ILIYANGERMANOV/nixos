@@ -34,6 +34,8 @@ module State.Run.Work.Slice (
     briefSlice,
     briefVersion,
     parseVersion,
+    worktreeOf,
+    revisionsIn,
     Standing (..),
     Sending (..),
     Spent (..),
@@ -42,24 +44,34 @@ module State.Run.Work.Slice (
 ) where
 
 import Data.Bifunctor (first)
+import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
 import Data.Maybe (listToMaybe, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Read qualified as Text.Read
 import Numeric.Natural (Natural)
+import State.Artifact (AbsPath)
 import State.Category.Flow (AgentRole (..))
 import State.Category.Fuel (Fuel, PerFuel (..), atFuel)
 import State.Run.Event (
+    Checkout (..),
     ChildTask (..),
+    Envelope (..),
+    Event (SpanEnded),
     Sha,
     Slice (..),
     SliceEnding (..),
     SliceId,
     SliceMove (..),
+    SpanId,
+    SpanStart (..),
+    spansOf,
  )
-import State.Run.Id (newSliceId, sliceIdText)
+import State.Run.Id (parseSliceId, sliceIdText)
 import State.Run.Work (
     AsSpan (..),
     Attempt (..),
@@ -81,7 +93,10 @@ import State.Run.Work qualified as Work
 import State.Show (tshow)
 import State.Step.Fan qualified as Fan
 
-type SliceWork = Work SliceId Slice Merged ()
+{- | Its notes are each slice's worktree, as the lead last cut it
+('WorktreeCut').
+-}
+type SliceWork = Work SliceId Slice Merged (Map SliceId AbsPath)
 
 -- | The slice's branch merged into the PR branch, which was at this commit then.
 newtype Merged = Merged Sha
@@ -99,7 +114,7 @@ kind =
         , runsAs =
             AsSpan
                 { respawns = PerVersion {retries, successors}
-                , perPlan = PerFuel {low = 8, balanced = 20, max = Work.perPlanAtMax}
+                , perPlan = PerFuel {low = 36, balanced = 48, max = Work.perPlanAtMax}
                 , inFlight = Unbounded
                 }
         , key = (.id)
@@ -146,9 +161,9 @@ worker runs unstopped, or a live slice waits on it.
 dropped :: SliceId -> SliceWork -> Either (SpanRefusal SliceId) SliceWork
 dropped = Work.dropSpan kind
 
-{- | A worker sent to the slice or stopped ('Work.sent', 'Work.halt'), or the
+{- | A worker sent to the slice or stopped ('Work.sent', 'Work.halt'), the
 slice merged at its live version, this write's stamp deciding over an
-earlier merge of it.
+earlier merge of it, or its worktree cut, the latest one kept.
 -}
 moved ::
     Fuel ->
@@ -162,8 +177,11 @@ moved fuel stamp slice move work = case move of
     WorkerStopped -> first SpanGraph (Work.halt kind slice work)
     WorkerEnded version ending ->
         Work.ended kind slice (Revision version) (endingOf ending) work
-    SliceMerged sha ->
+    SliceMerged sha _ ->
         Work.record stamp slice (Work.versionOf work slice) (Merged sha) work
+            <$ first SpanGraph (Work.known kind slice work)
+    WorktreeCut worktree ->
+        work {Work.notes = Map.insert slice worktree work.notes}
             <$ first SpanGraph (Work.known kind slice work)
 
 {- | The move holds already on a live slice, so recording it again logs
@@ -175,10 +193,11 @@ holds :: Fuel -> SliceId -> SliceMove -> SliceWork -> Bool
 holds fuel slice move work = case (Work.known kind slice work, move) of
     (Left _, _) -> False
     -- A merge writes its stamp even at the same commit, so its status decides.
-    (Right _, SliceMerged sha) -> Work.statusOf work slice == Just (Merged sha)
+    (Right _, SliceMerged sha _) -> Work.statusOf work slice == Just (Merged sha)
     (Right _, WorkerSent _) -> unchanged
     (Right _, WorkerStopped) -> unchanged
     (Right _, WorkerEnded _ _) -> unchanged
+    (Right _, WorktreeCut _) -> unchanged
   where
     -- Only a merge reads the stamp.
     unchanged = moved fuel (Stamp 0) slice move work == Right work
@@ -229,7 +248,7 @@ briefLine version = "Brief: v" <> tshow version
 -- | The slice a worker of this family works, by its first @Slice: <id>@ line ('briefHead').
 briefSlice :: AgentRole -> Text -> Maybe SliceId
 briefSlice =
-    Work.briefNode kind "Slice:" (either (const Nothing) Just . newSliceId)
+    Work.briefNode kind "Slice:" (either (const Nothing) Just . parseSliceId)
 
 -- | The version a prompt's @Brief: v<n>@ line names, its first such line ('briefHead').
 briefVersion :: Text -> Maybe Natural
@@ -240,6 +259,35 @@ parseVersion :: Text -> Maybe Natural
 parseVersion raw = case Text.Read.decimal <$> Text.stripPrefix "v" (Text.strip raw) of
     Just (Right (version, "")) | version > 0 -> Just version
     _ -> Nothing
+
+-- | The slice's worktree as the lead last cut it ('moved').
+worktreeOf :: SliceWork -> SliceId -> Maybe AbsPath
+worktreeOf work slice = Map.lookup slice work.notes
+
+{- | The commits the slice's workers worked from and to, in these lines: its
+first worker's base and the head its last ended worker left. None until
+both are known. A worker steered here by a rebase brings the rebase's
+commits along.
+-}
+revisionsIn :: (Foldable t) => SliceId -> t Envelope -> Maybe (Sha, Sha)
+revisionsIn slice logged =
+    (,)
+        <$> listToMaybe [base | (_, InRepo _ base) <- workers]
+        <*> listToMaybe
+            ( reverse
+                [ head'
+                | line <- toList logged
+                , SpanEnded span' _ _ (Just head') <- [line.event]
+                , span' `elem` map fst workers
+                ]
+            )
+  where
+    workers :: [(SpanId, Checkout)]
+    workers =
+        [ (span', start.checkout)
+        | (span', start) <- spansOf logged
+        , briefSlice start.family start.brief == Just slice
+        ]
 
 {- | Where a live slice stands, as the lead acts on it at @implement@. Its
 brief's live version is 'liveVersion'.

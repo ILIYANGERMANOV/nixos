@@ -6,8 +6,8 @@ as JSON on stdout, or nothing, which allows:
     stdin:  {event, session, cwd, agent: {id, role} | null, lead_role, harness,
              transcript_path, launch_dir, tool, call, input, output, source,
              request_model, provider_name, origin, history, context,
-             skill, running, usage, final_message, error_type, detail, reason,
-             context_peak_tokens, waits}
+             skill, running, usage, response_model, final_message, error_type,
+             detail, reason, context_peak_tokens, waits}
     stdout: beforeTool: {decision: allow | deny, reason, context, updatedInput}
             sessionStart, afterTool, agentStart, promptExpansion: {context}
             agentStop, agentError, sessionEnded: dropped
@@ -58,6 +58,10 @@ agentStop carry the tokens the agent's own requests used, its subagents' aside
 `input_tokens` counts the cached ones too. `context_peak_tokens` is the most
 context one of those requests sent, its cached tokens too: how full the
 agent's context got. A count the harness does not report is left out, never 0.
+Beside it, `response_model` names the model that answered those requests,
+the provider's own id of it (`gen_ai.response.model`), the last one when
+they name several; `null` when unknown. A wire that leaves it out reads as
+`null`.
 
 `agentStart` is a subagent starting, its `agent` never null; `promptExpansion`
 is a typed `/skill` expanding into the prompt, `skill` its name. `agentStop`
@@ -297,9 +301,11 @@ class SessionStart:
 @dataclass(frozen=True, slots=True)
 class BeforeTool:
     """A tool is about to run. `call` is the harness's id of the call, None
-    when it gives none; `usage` is a hand-back's, None for every other tool.
-    `provider` is a spawn's: that of the model its `input.model` names, None
-    when the harness does not tell it, and for every other tool. A provider
+    when it gives none; `usage` is a hand-back's, None for every other tool,
+    and `response_model` the model that answered its requests, None when
+    unknown and for every other tool. `provider` is a spawn's: that of the
+    model its `input.model` names, None when the harness does not tell it,
+    and for every other tool. A provider
     with no string `input.model` is no wire's: parsing refuses it."""
 
     session: SessionId
@@ -313,6 +319,7 @@ class BeforeTool:
     launch_dir: Path | None = field(default=None, kw_only=True)
     call: CallId | None = field(default=None, kw_only=True)
     usage: Usage | None = field(default=None, kw_only=True)
+    response_model: ModelId | None = field(default=None, kw_only=True)
     provider: ProviderName | None = field(default=None, kw_only=True)
     origin: Origin = field(default=Origin.AGENT, kw_only=True)
 
@@ -367,10 +374,11 @@ class PromptExpansion:
 class AgentStop:
     """An agent stops, the lead when `caller` is Root. `running` is the
     session's background agents still running, maybe the stopping one;
-    `usage` the tokens its own requests used, None when unknown;
-    `final_message` its closing text, None when it left none or the harness
-    gives none; `waits` the watchdog's waits in its last turn, oldest first.
-    It is no hand-back: a hand-back is a call of its own."""
+    `usage` the tokens its own requests used and `response_model` the model
+    that answered them, each None when unknown; `final_message` its closing
+    text, None when it left none or the harness gives none; `waits` the
+    watchdog's waits in its last turn, oldest first. It is no hand-back: a
+    hand-back is a call of its own."""
 
     session: SessionId
     cwd: Path
@@ -380,6 +388,7 @@ class AgentStop:
     transcript: Path | None = field(default=None, kw_only=True)
     launch_dir: Path | None = field(default=None, kw_only=True)
     usage: Usage | None = field(default=None, kw_only=True)
+    response_model: ModelId | None = field(default=None, kw_only=True)
     final_message: str | None = field(default=None, kw_only=True)
     waits: tuple[WatchdogWait, ...] = field(default=(), kw_only=True)
 
@@ -726,6 +735,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
                 launch_dir=parse_launch_dir(launch_dir),
                 call=None if call is None else CallId(call),
                 usage=parse_usage(usage),
+                response_model=parse_response_model(wire.get("response_model")),
                 provider=parse_spawn_provider(
                     tool_input.get("model"), wire.get("provider_name")
                 ),
@@ -812,7 +822,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "usage": usage,
             "final_message": None | str() as final_message,
             "waits": list() as waits,
-        }:
+        } as wire:
             return AgentStop(
                 SessionId(session),
                 Path(cwd),
@@ -822,6 +832,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
                 transcript=parse_transcript(transcript),
                 launch_dir=parse_launch_dir(launch_dir),
                 usage=parse_usage(usage),
+                response_model=parse_response_model(wire.get("response_model")),
                 final_message=final_message,
                 waits=tuple(parse_wait(wait) for wait in waits),
             )
@@ -996,6 +1007,17 @@ def parse_usage(usage: Json) -> Usage | None:
             raise ValueError(f"not a usage: {usage!r}")
 
 
+def parse_response_model(model: Json) -> ModelId | None:
+    """The model that answered: a non-empty string, or null when unknown."""
+    match model:
+        case None:
+            return None
+        case str() if model:
+            return ModelId(model)
+        case _:
+            raise ValueError(f"not a response model: {model!r}")
+
+
 def parse_wait(wait: Json) -> WatchdogWait:
     match wait:
         case {
@@ -1077,13 +1099,18 @@ def emit_event(event: Event) -> str:  # noqa: PLR0911 - one return per event
         case PromptExpansion(skill=skill, args=args):
             return json.dumps(common | {"skill": skill, "args": args})
         case AgentStop(
-            running=running, usage=usage, final_message=final_message, waits=waits
+            running=running,
+            usage=usage,
+            response_model=response_model,
+            final_message=final_message,
+            waits=waits,
         ):
             return json.dumps(
                 common
                 | {
                     "running": list(running),
                     "usage": emit_usage(usage),
+                    "response_model": response_model,
                     "final_message": final_message,
                     "waits": [emit_wait(wait) for wait in waits],
                 }
@@ -1096,6 +1123,7 @@ def emit_event(event: Event) -> str:  # noqa: PLR0911 - one return per event
             input=tool_input,
             history=history,
             usage=usage,
+            response_model=response_model,
             provider=provider,
             origin=origin,
         ):
@@ -1107,6 +1135,7 @@ def emit_event(event: Event) -> str:  # noqa: PLR0911 - one return per event
                     "input": tool_input,
                     "history": list(history),
                     "usage": emit_usage(usage),
+                    "response_model": response_model,
                     "provider_name": provider,
                     "origin": origin.value,
                 }

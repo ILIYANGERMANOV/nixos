@@ -1,5 +1,14 @@
 -- | Values as the 'Text' of the lines the kernel prints.
-module State.Show (tshow, parsePositive, firstLine, timeText, parseTimeText, jsonText) where
+module State.Show (
+    tshow,
+    parsePositive,
+    firstLine,
+    timeText,
+    parseTimeText,
+    jsonText,
+    sqlLoad,
+    sqlText,
+) where
 
 import Data.Aeson (Value, encode)
 import Data.ByteString.Lazy qualified as Lazy
@@ -47,3 +56,17 @@ quoted, its quotes and line breaks escaped, so a user's words print whole.
 jsonText :: Value -> Text
 -- aeson encodes UTF-8, so the bytes decode whole.
 jsonText = decodeUtf8 . Lazy.toStrict . encode
+
+{- | @state sql "<query>"@, quoted for a POSIX shell's double quotes: the
+query's own quotes stay SQL's single ones.
+-}
+sqlLoad :: Text -> Text
+sqlLoad query = "state sql \"" <> Text.concatMap escape query <> "\""
+  where
+    escape c
+        | c `elem` ['"', '\\', '$', '`'] = Text.pack ['\\', c]
+        | otherwise = Text.singleton c
+
+-- | A SQL string literal: single quotes, one doubled inside.
+sqlText :: Text -> Text
+sqlText raw = "'" <> Text.replace "'" "''" raw <> "'"

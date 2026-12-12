@@ -1,20 +1,11 @@
 stateDiagram-v2
   direction TB
-  state "context/researchers" as context__researchers
-  state "context/notes" as context__notes
-  state "context/research" as context__research
   state "risk/researchers" as risk__researchers
   state "risk/notes" as risk__notes
   state "risk/derisk_research" as risk__derisk_research
   [*] --> fuel
   fuel --> gather: set
-  gather --> context: done
-  context --> context__researchers: enough
-  context --> context__research: research
-  context__researchers --> context__notes: done
-  context__researchers --> context__researchers: handed_back
-  context__notes --> risk: done
-  context__research --> context: spawned
+  gather --> risk: done
   risk --> risk__researchers: enough
   risk --> risk__derisk_research: research
   risk__researchers --> risk__notes: done

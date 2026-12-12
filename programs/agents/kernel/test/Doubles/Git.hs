@@ -1,5 +1,5 @@
 {- | A worktree as git reports it: its git dir, HEAD, branch, the
-@--numstat@ of HEAD against each base the repo has, the commits it
+@--numstat@ of each commit against each base the repo has, the commits it
 has and origin can send, and the files at its commits. Or no git on the
 @PATH@ at all. A directory in one of the other worktrees ('OtherTops') is
 in that one; a worktree added or removed joins or leaves them, its
@@ -29,7 +29,7 @@ import Effects.Git (
     Since,
     fetchRef,
     lineCount,
-    sinceRevision,
+    numstatRange,
  )
 import Numeric.Natural (Natural)
 import State.Review.Finding (FileAt (..), pathText)
@@ -42,8 +42,8 @@ data Worktree = Worktree
     -- ^ Or why git found no work tree.
     , head :: Maybe Sha
     , branch :: Maybe Branch
-    , numstats :: [(Since, Text)]
-    -- ^ By what the diff runs from; one the repo lacks fails as git does.
+    , numstats :: [((Since, Sha), Text)]
+    -- ^ By what the diff runs from and to; a range the repo lacks fails as git does.
     , origin :: Maybe Text
     -- ^ The URL of the remote @origin@ every worktree shares, if there is one.
     , history :: [Sha]
@@ -69,18 +69,18 @@ runGitScripted worktree = interpret $ \_ -> \case
     Toplevel -> fmap takeDirectory <$> gitDirHere worktree
     HeadSha -> pure worktree.head
     HeadBranch -> pure worktree.branch
-    Numstat since -> pure $ case lookup since worktree.numstats of
+    Numstat since head' -> pure $ case lookup (since, head') worktree.numstats of
         Just out -> Right out
         Nothing ->
             Left
-                ( "git diff --numstat "
+                ( "git diff --numstat -M "
                     <> range
                     <> ": fatal: ambiguous argument '"
                     <> range
                     <> "': unknown revision or path not in the working tree."
                 )
       where
-        range = sinceRevision since <> "...HEAD"
+        range = numstatRange since head'
     OriginUrl ->
         pure
             ( maybe

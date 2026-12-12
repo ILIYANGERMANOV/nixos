@@ -36,11 +36,16 @@ module State.Run.Event (
     Provider (..),
     SpanId (..),
     SpanStart (..),
+    Checkout (..),
     SpanEnding (..),
     Told (..),
     toldWord,
     TokenWord (..),
     Usage (..),
+    Response (..),
+    ModelId (..),
+    parseModelId,
+    noTokens,
     unreported,
     FlowName (..),
     LedFlow (..),
@@ -135,7 +140,9 @@ import State.Category.Effect (Waiting (..))
 import State.Category.Flow (ScopePath, qualifyEvent)
 import State.Category.Step (EventName, Outcome, StateName (..))
 import State.FlowName (LedFlow (..))
+import State.LineCounts (LineCounts)
 import State.Requirement qualified as Requirement
+import State.Review.Cause qualified as Cause
 import State.Review.Finding qualified as Review
 import State.Review.Handback (Concern)
 import State.Review.Log qualified as Log
@@ -368,8 +375,13 @@ data Event
       seq, open until a 'SpanEnded' names it (written by the spawn hook).
       -}
       SpanStarted SpanStart
-    | -- | The subagent of this span ended, how, and the tokens its own requests used.
-      SpanEnded SpanId SpanEnding Usage
+    | {- | The subagent of this span ended, how, what its own requests got
+      back, and the commit its checkout was at then (OpenTelemetry's
+      @vcs.ref.head.revision@): none when its span ran in no repository, the
+      kernel could not read it (a worker that died with no hand-back), or on a
+      line from before heads were recorded.
+      -}
+      SpanEnded SpanId SpanEnding Response (Maybe Sha)
     | -- | An epic of the run opened, made ready or merged ("State.Run.Epic").
       EpicMoved EpicName EpicMove
     | -- | The commit a task's branch is at, as the 10x saw it: its status stays.
@@ -425,6 +437,12 @@ data Event
       ReviewerMoved Slot ReviewerMove
     | -- | A source the review's reviewers read: gathered by this run, or inherited.
       ReviewGathered Log.SourceOrigin Log.Source
+    | {- | The causes the skeptics of the review's risk listed, logged with
+      the risk: once a run, as the risk is gathered once.
+      -}
+      CausesListed Cause.Listing
+    | -- | A listed cause's owner, the lead's: the latest per cause stands.
+      CauseOwned Cause.CauseId Cause.Owner
     | -- | A shard joins the review's plan: the same shard again is a no-op.
       ShardPlanned Log.Shard
     | {- | A shard leaves the review's plan before its reviewers are planted
@@ -580,9 +598,9 @@ newtype Provider = Provider Text
     deriving stock (Eq, Show)
 
 {- | A subagent as its spawn saw it: its role and that role's family, its
-harness, its brief in full, the span of the agent that spawned it, and the
-model the spawn asked for. The family is read at the spawn, so the fold
-matches the worker to its fan from the log alone.
+harness, its brief in full, the span of the agent that spawned it, the
+model the spawn asked for, and the step the run was at. The family is read
+at the spawn, so the fold matches the worker to its fan from the log alone.
 -}
 data SpanStart = SpanStart
     { role :: AgentRole
@@ -594,17 +612,32 @@ data SpanStart = SpanStart
     -- ^ None when the run's lead spawned it, which has no span.
     , model :: Maybe Model
     -- ^ The model the spawn named, when it named one.
+    , step :: Maybe StateName
+    {- ^ The step the run was at as it spawned, inside its scopes, as
+    @step_visits@ spells it. None only on a line from before steps were
+    recorded.
+    -}
+    , checkout :: Checkout
+    -- ^ The git checkout the subagent works in, as it spawned.
     }
+    deriving stock (Eq, Show)
+
+{- | Where a subagent works: in no git repository, or in a checkout (a
+worktree's top) at a commit as it spawned (OpenTelemetry's
+@vcs.ref.base.revision@). A line from before checkouts were recorded reads
+as none.
+-}
+data Checkout = NoRepo | InRepo AbsPath Sha
     deriving stock (Eq, Show)
 
 {- | How a span ended: its agent handed back, with the token line 1 opened
 with and the hand-back in full, or it ended with none. A blocked or failed
 hand-back is still one: the token says how it went, not whether it ran. An
-agent that stopped with no hand-back but with a closing message ends on
-that message: no hand-back still, so no step moves on it, but a real
-hand-back that follows replaces it ('State.Run.Fold.endSpan').
+agent that stopped with no hand-back ends with its closing message, if it
+left one: no step moves on it, but a real hand-back that follows replaces it
+('State.Run.Fold.endSpan').
 -}
-data SpanEnding = WithHandback Told Text | NoHandback | FinalMessage Text
+data SpanEnding = WithHandback Told Text | NoHandback (Maybe Text)
     deriving stock (Eq, Show)
 
 {- | What a hand-back's end event tells of it: the token its line 1 opened
@@ -648,9 +681,30 @@ data Usage = Usage
     }
     deriving stock (Eq, Show)
 
--- | No count reported: what a hand-back piped in by hand knows.
-unreported :: Usage
-unreported = Usage Nothing Nothing Nothing Nothing Nothing
+-- | No count reported.
+noTokens :: Usage
+noTokens = Usage Nothing Nothing Nothing Nothing Nothing
+
+{- | What a span's own requests got back, as its harness reported it at the
+span's end: the tokens they used (GenAI's @gen_ai.usage.*@) and the model
+that answered them (@gen_ai.response.model@), none when not reported.
+-}
+data Response = Response {usage :: Usage, responseModel :: Maybe ModelId}
+    deriving stock (Eq, Show)
+
+-- | Nothing reported: what a hand-back piped in by hand knows.
+unreported :: Response
+unreported = Response noTokens Nothing
+
+{- | A model's id as its provider's response names it, such as
+@claude-opus-4-1-20250805@: never empty. Not a 'Model': a response names
+no provider of its own.
+-}
+newtype ModelId = ModelId Text
+    deriving stock (Eq, Show)
+
+parseModelId :: Text -> Maybe ModelId
+parseModelId raw = if Text.null raw then Nothing else Just (ModelId raw)
 
 -- | A question as it reached this run, and the step the run was at.
 data Asking = Asking {question :: Question, step :: StateName, from :: Asker}
@@ -733,8 +787,15 @@ data SliceMove
       @Brief: v<n>@ line: a worker steered to a newer brief names that one.
       -}
       WorkerEnded Natural SliceEnding
-    | -- | The lead merged the slice's branch into the PR branch: its head then.
-      SliceMerged Sha
+    | {- | The lead merged the slice's branch into the PR branch: its head
+      then, and what the slice's workers changed, from the first one's base
+      to the last one's head; none when no worker's commits were recorded.
+      -}
+      SliceMerged Sha (Maybe LineCounts)
+    | {- | The lead cut the slice's worktree here (@state slice worktree@):
+      its workers work in it from here on.
+      -}
+      WorktreeCut AbsPath
     deriving stock (Eq, Show)
 
 {- | What happened to a reviewer's worker: no version, as a reviewer's
@@ -868,6 +929,8 @@ labelsOf = \case
     ReviewerDropped {} -> mempty
     ReviewerMoved {} -> mempty
     ReviewGathered {} -> mempty
+    CausesListed {} -> mempty
+    CauseOwned {} -> mempty
     ShardPlanned {} -> mempty
     ShardDropped {} -> mempty
     FileDeferred {} -> mempty
@@ -942,6 +1005,8 @@ isObservation = \case
     ReviewerDropped {} -> False
     ReviewerMoved {} -> False
     ReviewGathered {} -> False
+    CausesListed {} -> False
+    CauseOwned {} -> False
     ShardPlanned {} -> False
     ShardDropped {} -> False
     FileDeferred {} -> False

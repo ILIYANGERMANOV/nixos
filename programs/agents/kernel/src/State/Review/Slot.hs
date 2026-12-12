@@ -30,7 +30,7 @@ import State.Review.Reviewer (
     reviewerIdText,
  )
 import State.Review.Seed (Reach (..))
-import State.Run.Id (ShardId, newShardId, seamsShard, shardIdText)
+import State.Run.Id (ShardId, parseShardId, seamsShard, shardIdText)
 
 {- | The shard a file is read or a finding raised in: the whole diff, when
 the lead plans no shards, or one it planned. A review never holds both.
@@ -68,7 +68,7 @@ parseSlot raw =
     (reviewer, rest) = Text.breakOn separator raw
     shardOf = \case
         Nothing -> Just WholeDiff
-        Just shard -> either (const Nothing) (Just . Planned) (newShardId shard)
+        Just shard -> either (const Nothing) (Just . Planned) (parseShardId shard)
 
 separator :: Text
 separator = "@"

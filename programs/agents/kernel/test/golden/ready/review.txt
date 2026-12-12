@@ -1,18 +1,11 @@
-## at the context loop's research, in a run whose harness names a spawner and a deadline
+## at the risk loop's research, in a run whose harness names a spawner and a deadline: SPAWN names the step's runner, the list its skeptic, first and alone
 $ state next
 SPAWN researcher by spawn_agents
 $ state next --json
 {"deadline":"2026-11-13T03:00:00Z","spawning":"spawner","strict":true,"version":1}
-  {"allowed":5,"assignment":null,"brief":"## research ...","role":"researcher"}
+  {"allowed":1,"assignment":null,"brief":"## derisk_research ...","role":"skeptic"}
 
-## at it again, its first researcher back with no facts: each spawn now a respawn
-$ state next
-SPAWN researcher by spawn_agents
-$ state next --json
-{"deadline":"2026-11-13T03:00:00Z","spawning":"spawner","strict":true,"version":1}
-  {"allowed":3,"assignment":null,"brief":"## research ...","role":"researcher"}
-
-## at the risk loop's research: SPAWN names the step's runner, the list its skeptic, first and alone
+## at it again, its skeptic back with no facts: each spawn now a respawn
 $ state next
 SPAWN researcher by spawn_agents
 $ state next --json

@@ -35,6 +35,7 @@ import State.Role (leads)
 import State.Run.Event (
     AgentId (..),
     AgentRole (..),
+    Checkout (..),
     Event (Gapped, Noted, Observed, SliceAdded, SpanStarted, Took),
     Harness (..),
     Slice (..),
@@ -414,7 +415,7 @@ spec = describe "the texts that need no run" $ do
     briefAt steps graph run = brief steps graph run run.start.worktree
     -- The plan done and refined to align_plan; the run past refactor, at review.
     atAlignPlanEvents = fuelSet Balanced : take 12 happyPath
-    atReviewEvents = fuelSet Balanced : take 24 happyPath
+    atReviewEvents = fuelSet Balanced : take 23 happyPath
     -- Two slices drawn, s1 and s2, their implementers spawned in that order.
     twoSlices =
         sliced
@@ -438,7 +439,8 @@ spec = describe "the texts that need no run" $ do
     spawned events opened =
         runAt
             ( events
-                <> [ SpanStarted (SpanStart role role (Harness "claude-code") text Nothing Nothing)
+                <> [ SpanStarted
+                        (SpanStart role role (Harness "claude-code") text Nothing Nothing Nothing NoRepo)
                    | (role, text) <- opened
                    ]
             )

@@ -94,6 +94,7 @@ import State.Run.Event (
     Envelope (..),
     Event (SpanEnded),
     Model (..),
+    Response (..),
     SpanStart (..),
     Usage (..),
     spansOf,
@@ -219,7 +220,9 @@ runFacts events =
         ]
     usages =
         Map.fromList
-            [(ended, usage) | SpanEnded ended _ usage <- map (.event) (toList events)]
+            [ (ended, response.usage)
+            | SpanEnded ended _ response _ <- map (.event) (toList events)
+            ]
     stamps = fmap (.ts) events
     -- Free text a spawn named: its line breaks as spaces, and a blank one names none.
     modelName model =

@@ -3,6 +3,7 @@
 # `permission` holds the rules it adds to the shared ones; a rule both set is
 # an eval error. `env` holds the variables it adds to the wrapper's
 # environment. `gh` is the gh its agents and kernel run: a check passes a fake.
+# `snapshots` keeps OpenCode's per-step snapshots, which /undo and revert need.
 #
 # codegen/ renders the profiles into one read-only config dir in the store,
 # which the wrapper hands OpenCode as OPENCODE_CONFIG_DIR. So there is no
@@ -21,6 +22,7 @@
   permission ? { },
   env ? { },
   gh ? pkgs.gh,
+  snapshots ? true,
 }:
 
 let
@@ -141,6 +143,7 @@ let
       # skip. Found searching up to the worktree root, beside its AGENTS.md.
       instructions = [ "CLAUDE.md" ];
       permission = shared // permission;
+      inherit snapshots;
     }
   );
 

@@ -17,6 +17,7 @@ import Data.Foldable (for_, toList)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
+import Data.Maybe (isJust)
 import Data.Payload.Event (
     Decoded (..),
     RetiredEvent (..),
@@ -65,7 +66,9 @@ import State.Artifact qualified as Registry (Artifact (Url))
 import State.Category.Flow (scopePath, unqualify)
 import State.Category.Fuel (Fuel (..), fuelName)
 import State.Golden (golden)
+import State.LineCounts (LineCounts (..), Lines (..))
 import State.Requirement (Version (..))
+import State.Review.Cause qualified as Cause
 import State.Review.Finding (
     Location (..),
     atLine,
@@ -80,10 +83,15 @@ import State.Review.Handback (Concern (..))
 import State.Review.Log (changeCaseText, sourceKindText, sourceOriginText)
 import State.Review.Log qualified as Log
 import State.Review.Render (Hunk (..))
-import State.Review.Reviewer (Lane (..), ReviewerId (..))
+import State.Review.Reviewer (
+    Lane (..),
+    LockedReviewer (..),
+    Reviewer (..),
+    ReviewerId (..),
+ )
 import State.Review.Seed (Tier (..), Tiered (..), Triviality (..), noFacts)
 import State.Review.Skip (Filter (..))
-import State.Review.Slot (Slot (..))
+import State.Review.Slot (Placed (..), Slot (..))
 import State.Run.Ask (
     Above (..),
     Basis (..),
@@ -116,6 +124,7 @@ import State.Run.Event (
     Base (..),
     Branch (..),
     Check (..),
+    Checkout (..),
     Child (..),
     Commit (..),
     DepsEdit (..),
@@ -135,6 +144,7 @@ import State.Run.Event (
     Label (..),
     LedFlow (..),
     Model (..),
+    ModelId (..),
     Need (..),
     Note (..),
     Op (..),
@@ -144,6 +154,7 @@ import State.Run.Event (
     RefusalCode (..),
     Reply (..),
     Repo (..),
+    Response (..),
     ReviewTarget (..),
     ReviewerMove (..),
     RunFlow (..),
@@ -151,6 +162,7 @@ import State.Run.Event (
     Session (..),
     Sha (..),
     Shape (..),
+    SliceMove (..),
     Source (..),
     SpanEnding (..),
     SpanId (..),
@@ -178,6 +190,7 @@ import State.Run.EventGen (
     aWait,
     absolutePath,
     bareGap,
+    causeId,
     corrected,
     epicNamed,
     gapText,
@@ -185,9 +198,9 @@ import State.Run.EventGen (
     genItem,
     genJson,
     genObject,
+    genResponse,
     genTaskState,
     genText,
-    genUsage,
     ijson,
     line,
     listedOf,
@@ -197,6 +210,7 @@ import State.Run.EventGen (
     runId,
     runLabels,
     shardId,
+    sliceId,
     stopgapKey,
     titled,
     unlabelled,
@@ -218,8 +232,9 @@ import State.Run.Gap (
     severityText,
  )
 import State.Run.Gap qualified as Gap
+import State.Run.HandbackRefusal (Refusal (..), refusalCaseText)
 import State.Run.IJson (repeatedKeys)
-import State.Run.Id (EventRef (..), Key (..))
+import State.Run.Id (EventRef (..), Key (..), parseShardId, parseSliceId)
 import State.Run.Observation (
     ErrorKind (..),
     Observation (..),
@@ -419,7 +434,7 @@ spec = describe "Data.Payload.Event" $ do
     describe "span_ended" $ do
         let ended =
                 eventRow
-                    (line 2 (SpanEnded (SpanId 1) NoHandback unreported))
+                    (line 2 (SpanEnded (SpanId 1) (NoHandback Nothing) unreported Nothing))
             reads' payload =
                 either
                     (const False)
@@ -461,7 +476,12 @@ spec = describe "Data.Payload.Event" $ do
             endedAs
                 "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"failed\",\"handback\":\"FAILED x\"}"
                 `shouldBe` Right
-                    (SpanEnded (SpanId 1) (WithHandback (Told FailedWord) "FAILED x") unreported)
+                    ( SpanEnded
+                        (SpanId 1)
+                        (WithHandback (Told FailedWord) "FAILED x")
+                        unreported
+                        Nothing
+                    )
         it
             "reads handback_error beside failed as the kernel's rejection, with its reason"
             $ endedAs
@@ -471,6 +491,7 @@ spec = describe "Data.Payload.Event" $ do
                         (SpanId 1)
                         (WithHandback (Rejected (titled "no Coverage")) "READY")
                         unreported
+                        Nothing
                     )
         it "refuses handback_error beside any token but failed, or beside no hand-back" $
             map
@@ -490,7 +511,8 @@ spec = describe "Data.Payload.Event" $ do
                 , "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"ready\",\"handback_dropped\":[],\"handback\":\"READY\"}"
                 ]
                 `shouldSatisfy` \case
-                    [ Right (SpanEnded _ (WithHandback (Trimmed ReadyWord ("F2 :3" :| [])) "READY") _)
+                    [ Right
+                            (SpanEnded _ (WithHandback (Trimmed ReadyWord ("F2 :3" :| [])) "READY") _ _)
                         , Left _
                         , Left _
                         ] -> True
@@ -513,6 +535,7 @@ spec = describe "Data.Payload.Event" $ do
                                             "BLOCKED"
                                         )
                                     _
+                                    _
                                 )
                         , Left _
                         , Left _
@@ -520,25 +543,117 @@ spec = describe "Data.Payload.Event" $ do
                         ] -> True
                     _ -> False
 
-        it "a_count_not_reported_is_left_out_never_0" . hedgehog $ do
-            usage <- forAll genUsage
-            let counts =
+        it
+            "reads the model that answered, a line from before it none, an empty one refused"
+            $ map
+                endedAs
+                [ "{\"span\":1,\"status_code\":\"error\",\"error_type\":\"no_handback\",\"response_model\":\"claude-opus-4-5\"}"
+                , "{\"span\":1,\"status_code\":\"error\",\"error_type\":\"no_handback\"}"
+                , "{\"span\":1,\"status_code\":\"error\",\"error_type\":\"no_handback\",\"response_model\":\"\"}"
+                ]
+                `shouldSatisfy` \case
+                    [ Right
+                            (SpanEnded _ _ Response {responseModel = Just (ModelId "claude-opus-4-5")} _)
+                        , Right (SpanEnded _ _ Response {responseModel = Nothing} _)
+                        , Left _
+                        ] -> True
+                    _ -> False
+
+        it
+            "reads the commit its checkout ended at, a line from before it none, a malformed one refused"
+            $ map
+                endedAs
+                [ "{\"span\":1,\"status_code\":\"error\",\"error_type\":\"no_handback\",\"head_revision\":\"0123456789abcdef0123456789abcdef01234567\"}"
+                , "{\"span\":1,\"status_code\":\"error\",\"error_type\":\"no_handback\"}"
+                , "{\"span\":1,\"status_code\":\"error\",\"error_type\":\"no_handback\",\"head_revision\":\"main\"}"
+                ]
+                `shouldSatisfy` \case
+                    [ Right
+                            (SpanEnded _ _ _ (Just (Sha "0123456789abcdef0123456789abcdef01234567")))
+                        , Right (SpanEnded _ _ _ Nothing)
+                        , Left _
+                        ] -> True
+                    _ -> False
+
+        it "a_count_or_model_not_reported_is_left_out_never_0" . hedgehog $ do
+            response <- forAll genResponse
+            let usage = response.usage
+                counts =
                     [ key
-                    | (key, Just _) <-
-                        [ ("input_tokens", usage.inputTokens)
-                        , ("output_tokens", usage.outputTokens)
-                        , ("cache_read_input_tokens", usage.cacheReadTokens)
-                        , ("cache_write_input_tokens", usage.cacheWriteTokens)
-                        , ("context_peak_tokens", usage.contextPeakTokens)
+                    | (key, True) <-
+                        [ ("input_tokens", isJust usage.inputTokens)
+                        , ("output_tokens", isJust usage.outputTokens)
+                        , ("cache_read_input_tokens", isJust usage.cacheReadTokens)
+                        , ("cache_write_input_tokens", isJust usage.cacheWriteTokens)
+                        , ("context_peak_tokens", isJust usage.contextPeakTokens)
+                        , ("response_model", isJust response.responseModel)
                         ]
                     ]
-            case payloadValue (eventRow (line 2 (SpanEnded (SpanId 1) NoHandback usage))).payload of
+            case payloadValue
+                (eventRow (line 2 (SpanEnded (SpanId 1) (NoHandback Nothing) response Nothing))).payload of
                 Object obj ->
                     Set.fromList (map Key.toText (KeyMap.keys obj))
                         === Set.fromList (["span", "status_code", "error_type"] <> counts)
                 other -> do
                     annotate ("a payload that is no object: " <> show other)
                     failure
+
+    describe "span_started" $ do
+        let spawnedIn step checkout =
+                SpanStarted
+                    ( SpanStart
+                        (AgentRole "implementer")
+                        (AgentRole "implementer")
+                        (Harness "claude-code")
+                        "build"
+                        Nothing
+                        Nothing
+                        step
+                        checkout
+                    )
+            spawnedAt step = spawnedIn step NoRepo
+            startedAs payload =
+                (.event)
+                    <$> known
+                        ( decodeRow
+                            shipped
+                            (eventRow (line 1 (spawnedAt Nothing))) {Row.payload = payload}
+                        )
+        it "reads the step the run was at, and a line from before steps as none" $
+            map
+                startedAs
+                [ "{\"agent_role\":\"implementer\",\"harness\":\"claude-code\",\"brief\":\"build\",\"step\":\"build/implement\"}"
+                , "{\"agent_role\":\"implementer\",\"harness\":\"claude-code\",\"brief\":\"build\"}"
+                ]
+                `shouldBe` [ Right (spawnedAt (Just (StateName "build/implement")))
+                           , Right (spawnedAt Nothing)
+                           ]
+        it
+            "reads a worktree with its base revision, a line from before them in no repository, one alone refused"
+            $ let spawned =
+                    "{\"agent_role\":\"implementer\",\"harness\":\"claude-code\",\"brief\":\"build\""
+                  base = "\"base_revision\":\"89abcdef0123456789abcdef0123456789abcdef\""
+                  worktree = "\"worktree\":\"/work/p3-parser\""
+               in ( map
+                        startedAs
+                        [spawned <> "," <> worktree <> "," <> base <> "}", spawned <> "}"]
+                  , map
+                        (isRight . startedAs)
+                        [spawned <> "," <> worktree <> "}", spawned <> "," <> base <> "}"]
+                  )
+                    `shouldBe` (
+                                   [ Right
+                                        ( spawnedIn
+                                            Nothing
+                                            ( InRepo
+                                                (absolutePath "/work/p3-parser")
+                                                (Sha "89abcdef0123456789abcdef0123456789abcdef")
+                                            )
+                                        )
+                                   , Right (spawnedAt Nothing)
+                                   ]
+                               , [False, False]
+                               )
 
     describe "finding" $ do
         let raised =
@@ -548,14 +663,29 @@ spec = describe "Data.Payload.Event" $ do
                     Review.Blocker
             range = Review.spanning (Review.line 42) (Review.line 44)
             row =
-                eventRow (line 2 (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff)) raised))
+                eventRow
+                    (line 2 (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff Nothing)) raised))
             decoded payload = (.event) <$> known (decodeRow shipped row {Row.payload = payload})
             fields =
                 "\"finding\":\"1.blockers.1\",\"location\":\"src/Main.hs:42\",\"severity\":\"blocker\",\"title\":\"the limiter resets on restart\",\"why\":\"its count lives in memory\",\"fix\":\"keep the count in the store\""
         it
             "reads a finding logged before the posted and from_concern keys as raised this round by a reviewer"
             $ decoded ("{" <> fields <> "}")
-                `shouldBe` Right (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff)) raised)
+                `shouldBe` Right (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff Nothing)) raised)
+        it "reads the span of the reviewer that raised a finding this round" $
+            decoded ("{" <> fields <> ",\"shard\":\"api\",\"span\":5}")
+                `shouldBe` Right
+                    ( FindingRaised
+                        (Log.At (Log.ThisRound (Log.Planned (shardId "api")) (Just (SpanId 5))))
+                        raised
+                    )
+        it "refuses a span beside a posted round or a concern" $
+            map
+                (isRight . decoded)
+                [ "{" <> fields <> ",\"posted\":3,\"span\":5}"
+                , "{" <> fields <> ",\"from_concern\":\"1.blockers.c2\",\"span\":5}"
+                ]
+                `shouldBe` [False, False]
         it
             "reads the concern a finding was raised from, a shard beside it as the first kernel to write it logged"
             $ map
@@ -589,7 +719,7 @@ spec = describe "Data.Payload.Event" $ do
                     ( line
                         2
                         ( FindingRaised
-                            (Log.At (Log.ThisRound Log.WholeDiff))
+                            (Log.At (Log.ThisRound Log.WholeDiff Nothing))
                             raised {Review.location = AtLines (Review.path "src/Main.hs") range}
                         )
                     )
@@ -599,7 +729,7 @@ spec = describe "Data.Payload.Event" $ do
             decoded ("{" <> fields <> ",\"end_line\":44}")
                 `shouldBe` Right
                     ( FindingRaised
-                        (Log.At (Log.ThisRound Log.WholeDiff))
+                        (Log.At (Log.ThisRound Log.WholeDiff Nothing))
                         raised {Review.location = AtLines (Review.path "src/Main.hs") range}
                     )
         it "refuses an end_line not past the start, or on a whole file" $
@@ -612,6 +742,47 @@ spec = describe "Data.Payload.Event" $ do
                     <> ",\"end_line\":44}"
                 ]
                 `shouldBe` [False, False, False]
+
+    it
+        "reads a slice or shard id that reads as none, alone or in an after slot, as a kernel logged before refusing it"
+        $ do
+            let ids = ["none", "Nothing", "none.1"]
+                decodedAs payload event =
+                    (.event)
+                        <$> known
+                            (decodeRow shipped (eventRow (line 2 event)) {Row.payload = payload})
+                decoded event key raw = decodedAs ("{\"" <> key <> "\":\"" <> raw <> "\"}") event
+                waitingOn shard =
+                    ReviewerPlanted
+                        ( Placed
+                            (Locked DataModel)
+                            Log.WholeDiff
+                            [Slot (LaneId BlockersLane) (Log.Planned shard)]
+                        )
+                planted raw =
+                    decodedAs
+                        ( Text.replace
+                            "blockers@api"
+                            ("blockers@" <> raw)
+                            (eventRow (line 2 (waitingOn (shardId "api")))).payload
+                        )
+                        (waitingOn (shardId "api"))
+            concat
+                [ [ decoded (SliceDropped (sliceId "s1")) "slice" raw
+                  , decoded (ShardDropped (shardId "api")) "shard" raw
+                  , planted raw
+                  ]
+                | raw <- ids
+                ]
+                `shouldBe` concat
+                    [ [ Right (SliceDropped slice)
+                      , Right (ShardDropped shard)
+                      , Right (waitingOn shard)
+                      ]
+                    | raw <- ids
+                    , Right slice <- [parseSliceId raw]
+                    , Right shard <- [parseShardId raw]
+                    ]
 
     it "reads a row of a newer payload version as unknown" $
         decodeRow shipped (eventRow refused) {Row.schemaVersion = 2}
@@ -727,7 +898,7 @@ spec = describe "Data.Payload.Event" $ do
                     { event =
                         ReviewGathered
                             Log.Gathered
-                            (Log.DiffIndex (Log.Diff Nothing Nothing Nothing files))
+                            (Log.DiffIndex (Log.Diff Nothing Nothing Nothing files Nothing))
                     }
               file raw filtered = Log.DiffFile (Review.path raw) Log.Modified filtered []
            in (.event)
@@ -744,6 +915,108 @@ spec = describe "Data.Payload.Event" $ do
                     )
                 `shouldBe` Right
                     (gatheredDiff [file "a.lock" (Just Generated), file "src/A.hs" Nothing]).event
+
+    describe "a diff index's line counts" $ do
+        let gatheredDiff lines' =
+                reviewRows
+                    { event =
+                        ReviewGathered
+                            Log.Gathered
+                            (Log.DiffIndex (Log.Diff Nothing Nothing Nothing [] lines'))
+                    }
+            decodedWith payload =
+                decodeRow shipped (eventRow (gatheredDiff Nothing)) {Row.payload = payload}
+        it "reads lines added and removed" $
+            (.event)
+                <$> known
+                    ( decodedWith
+                        "{\"source\":\"diff_index\",\"origin\":\"gathered\",\"files\":[],\"lines_added\":7,\"lines_removed\":2}"
+                    )
+                `shouldBe` Right (gatheredDiff (Just (Lines 7 2))).event
+        it "reads a diff index an older kernel wrote, with no counts, as none" $
+            (.event)
+                <$> known
+                    (decodedWith "{\"source\":\"diff_index\",\"origin\":\"gathered\",\"files\":[]}")
+                `shouldBe` Right (gatheredDiff Nothing).event
+        it
+            "refuses lines added with no lines removed, and lines removed with no lines added"
+            $ map
+                decodedWith
+                [ "{\"source\":\"diff_index\",\"origin\":\"gathered\",\"files\":[],\"lines_added\":7}"
+                , "{\"source\":\"diff_index\",\"origin\":\"gathered\",\"files\":[],\"lines_removed\":2}"
+                ]
+                `shouldSatisfy` all
+                    ( \case
+                        Unknown _ -> True
+                        Known _ -> False
+                        Retired _ -> False
+                    )
+
+    describe "a shard's scope" $ do
+        let shard scope =
+                ShardPlanned
+                    ( Log.Shard
+                        (shardId "api")
+                        (titled "the API")
+                        (titled "it changes")
+                        (Review.path "src" :| [])
+                        []
+                        []
+                        []
+                        scope
+                    )
+            decodedWith keys =
+                (.event)
+                    <$> known
+                        ( decodeRow
+                            shipped
+                            (eventRow (line 2 (shard Log.Whole)))
+                                { Row.payload =
+                                    "{\"shard\":\"api\",\"title\":\"the API\",\"why\":\"it changes\",\"assigned\":[\"src\"],\"context\":[],\"after\":[]"
+                                        <> keys
+                                        <> "}"
+                                }
+                        )
+        it
+            "reads a shard an older kernel wrote, with no tests key, and one of tests false, as whole"
+            $ map decodedWith ["", ",\"tests\":false", ",\"tests\":true"]
+                `shouldBe` map (Right . shard) [Log.Whole, Log.Whole, Log.TestsOnly]
+
+    describe "a slice's worktree and size" $ do
+        let merged counted = SliceMoved (sliceId "s1") (SliceMerged mergeHead counted)
+            mergeHead = Sha "0123456789abcdef0123456789abcdef01234567"
+            cut = SliceMoved (sliceId "s1") (WorktreeCut (absolutePath "/work/p3-parser"))
+            decodedAs event payload =
+                (.event)
+                    <$> known
+                        (decodeRow shipped (eventRow (line 2 event)) {Row.payload = payload})
+            mergedWith keys =
+                decodedAs
+                    (merged Nothing)
+                    ( "{\"slice\":\"s1\",\"head_sha\":\"0123456789abcdef0123456789abcdef01234567\""
+                        <> keys
+                        <> "}"
+                    )
+        it "reads a slice's worktree as the lead cut it, and refuses a relative one" $
+            ( decodedAs cut "{\"slice\":\"s1\",\"worktree\":\"/work/p3-parser\"}"
+            , isRight (decodedAs cut "{\"slice\":\"s1\",\"worktree\":\"p3-parser\"}")
+            )
+                `shouldBe` (Right cut, False)
+        it "reads a merge's files and lines, and one an older kernel wrote as unsized" $
+            map
+                mergedWith
+                [",\"files\":3,\"lines_added\":7,\"lines_removed\":2", ""]
+                `shouldBe` [ Right (merged (Just (LineCounts 3 (Lines 7 2))))
+                           , Right (merged Nothing)
+                           ]
+        it "refuses files with no lines, and lines with no files" $
+            map
+                (isRight . mergedWith)
+                [ ",\"files\":3"
+                , ",\"lines_added\":7,\"lines_removed\":2"
+                , ",\"files\":3,\"lines_added\":7"
+                ]
+                `shouldBe` [False, False, False]
 
     it
         "reads a review plan's sweep hit off docs-only, as a tier before its refusal held it, as dropped"
@@ -762,8 +1035,9 @@ spec = describe "Data.Payload.Event" $ do
                     )
                 `shouldBe` Right plannedTier.event
 
-    it "reads a tier, group or judge row, steps the review run dropped, as retired" $
-        map
+    it
+        "reads a tier, group or judge row, steps the review run dropped, and a cleanup row, the step the engineer dropped, as retired"
+        $ map
             ( \kind ->
                 case decodeRow
                     shipped
@@ -772,8 +1046,8 @@ spec = describe "Data.Payload.Event" $ do
                     Known _ -> False
                     Unknown _ -> False
             )
-            ["tier.done", "group.done", "judge.done"]
-            `shouldBe` [True, True, True]
+            ["tier.done", "group.done", "judge.done", "cleanup.done"]
+            `shouldBe` [True, True, True, True]
 
     it "reads a gap logged before gaps named their source as the harness's" $
         let gap = Gapped (bareGap "slow")
@@ -814,6 +1088,15 @@ spec = describe "Data.Payload.Event" $ do
               misfits = [file "pr" "/a", url "plan", file "plan" "a/b"]
            in map (decodeRow shipped . row) misfits
                 `shouldBe` map (Unknown . unknownOf . row) misfits
+
+    it
+        "reads a cause_owned row naming a group's slot as unknown: an owner is a lane's"
+        $ let row =
+                (eventRow refused)
+                    { Row.eventType = "cause_owned"
+                    , Row.payload = "{\"cause\":\"C1\",\"reviewer\":\"G1\"}"
+                    }
+           in decodeRow shipped row `shouldBe` Unknown (unknownOf row)
 
     it "reads a ruling and a READY logged before weights came as routine" $
         [ e.event
@@ -1229,6 +1512,7 @@ enumSpellings =
         , map sessionEndReasonText [minBound ..]
         , map spawnRefusalText [minBound ..]
         , map relayRefusalText [minBound ..]
+        , map refusalCaseText [minBound ..]
         , map sourceOriginText [minBound ..]
         , map sourceKindText [minBound ..]
         , map changeCaseText [minBound ..]
@@ -1508,6 +1792,11 @@ eventGoldens =
             "Build slice A.\nFuel: Max."
             (Just (SpanId 3))
             (Just (Model "opus" (Just (Provider "anthropic"))))
+            (Just (StateName "build/implement"))
+            ( InRepo
+                (absolutePath "/work/p3-parser")
+                (Sha "89abcdef0123456789abcdef0123456789abcdef")
+            )
         )
         :| [ SpanStarted
                 ( SpanStart
@@ -1517,6 +1806,8 @@ eventGoldens =
                     "find the codec"
                     Nothing
                     Nothing
+                    Nothing
+                    NoRepo
                 )
            , SpanStarted
                 ( SpanStart
@@ -1526,20 +1817,28 @@ eventGoldens =
                     "find the codec"
                     Nothing
                     (Just (Model "deepseek-v4" Nothing))
+                    Nothing
+                    NoRepo
                 )
            ]
     , SpanEnded
         (SpanId 5)
         (WithHandback (Told ReadyWord) "READY built\nTouches: none")
-        (Usage (Just 1200) (Just 300) (Just 800) (Just 100) (Just 900))
+        ( Response
+            (Usage (Just 1200) (Just 300) (Just 800) (Just 100) (Just 900))
+            (Just (ModelId "claude-opus-4-5"))
+        )
+        (Just (Sha "0123456789abcdef0123456789abcdef01234567"))
         :| [ SpanEnded
                 (SpanId 5)
                 (WithHandback (Told BlockedWord) "BLOCKED no access")
-                (Usage (Just 10) Nothing Nothing Nothing Nothing)
+                (Response (Usage (Just 10) Nothing Nothing Nothing Nothing) Nothing)
+                Nothing
            , SpanEnded
                 (SpanId 8)
                 (WithHandback (Rejected (titled "no ## Coverage section")) "READY\nOk.")
                 unreported
+                Nothing
            , SpanEnded
                 (SpanId 9)
                 ( WithHandback
@@ -1547,6 +1846,7 @@ eventGoldens =
                     "READY\n## Coverage\nsrc/Main.hs\n## Findings\nF2 :3 Major no path\n   Why.\n   Fix: Fix."
                 )
                 unreported
+                Nothing
            , SpanEnded
                 (SpanId 10)
                 ( WithHandback
@@ -1557,11 +1857,13 @@ eventGoldens =
                     "BLOCKED no access\nNo shell."
                 )
                 unreported
-           , SpanEnded (SpanId 6) NoHandback unreported
+                Nothing
+           , SpanEnded (SpanId 6) (NoHandback Nothing) unreported Nothing
            , SpanEnded
                 (SpanId 7)
-                (FinalMessage "Built it.\nAll green.")
-                (Usage (Just 50) Nothing Nothing Nothing Nothing)
+                (NoHandback (Just "Built it.\nAll green."))
+                (Response (Usage (Just 50) Nothing Nothing Nothing Nothing) Nothing)
+                Nothing
            ]
     , EpicMoved payments (Opens (Repo "o" "r") (Branch "epic/payments")) :| []
     , EpicMoved payments (Readies pr) :| []
@@ -1628,6 +1930,25 @@ eventGoldens =
     , Observed (HandoverContext (Tokens 312480)) :| []
     , Observed (ResumeContext (Tokens 41210)) :| []
     , Observed (ItemLoaded 17 (Tokens 2304)) :| []
+    , Observed
+        ( HandbackRefused
+            (AgentKey agent)
+            implementer
+            (Just (SpanId 191))
+            (NoArea "kernel src")
+            "READY fixed"
+        )
+        :| map
+            ( Observed
+                . (\refusal -> HandbackRefused Main implementer Nothing refusal "AWAIT a review")
+            )
+            [ NoToken
+            , NoSimplified Nothing
+            , NoSimplified (Just (Sha "0123456789abcdef0123456789abcdef01234567"))
+            , NotAwaitable "a review" Nothing
+            , NotAwaitable "a review" (Just child)
+            , Why "the run stopped"
+            ]
     , SelfResumed (HardStopCrossed (Tokens 300000)) :| []
     , SelfResumed (DrainStarted (Tokens 400123)) :| []
     , SelfResumed (SpawnRefused (Just (AgentRole "engineer")) Draining)
@@ -1655,11 +1976,12 @@ eventGoldens =
                 (Just (Sha "0123456789abcdef0123456789abcdef01234567"))
                 (Just (Review.round' 2))
                 [Log.DiffFile (Review.path "src/new.hs") Log.Added Nothing [Hunk 1 12]]
+                (Just (Lines 12 0))
             )
         )
         :| ReviewGathered
             Log.Gathered
-            ( Log.DiffIndex . Log.Diff Nothing Nothing Nothing $
+            ( Log.DiffIndex . flip (Log.Diff Nothing Nothing Nothing) Nothing $
                 [ Log.DiffFile (Review.path "src/new.hs") Log.Added Nothing [Hunk 1 12]
                 , Log.DiffFile
                     (Review.path "src/Main.hs")
@@ -1696,6 +2018,22 @@ eventGoldens =
                 (Log.Inherited, Log.EarlierThreads, "")
                     : [(Log.Gathered, kind, "the text gathered") | kind <- [minBound ..]]
           ]
+    , CausesListed
+        ( Cause.Listing
+            [titled "an empty body drops the request - verified, src/Api.hs:40"]
+            1
+        )
+        :| [CausesListed (Cause.Listing [] 0)]
+    , CauseOwned
+        (causeId 1)
+        (Cause.OwnedBy (Cause.LaneSlot BlockersLane (Log.Planned (shardId "api"))))
+        :| [ CauseOwned
+                (causeId 2)
+                (Cause.OwnedBy (Cause.LaneSlot BlockersLane Log.WholeDiff))
+           , CauseOwned
+                (causeId 3)
+                (Cause.Settled (titled "no lane reads the deploy script"))
+           ]
     , ShardPlanned
         ( Log.Shard
             (shardId "api")
@@ -1705,8 +2043,20 @@ eventGoldens =
             [Review.path "src/Db.hs"]
             [Review.path "src/OldApi.hs"]
             [shardId "db"]
+            Log.Whole
         )
-        :| []
+        :| [ ShardPlanned
+                ( Log.Shard
+                    (shardId "specs")
+                    (titled "the API's tests")
+                    (titled "they pin the handlers")
+                    (Review.path "test/Api" :| [])
+                    []
+                    []
+                    []
+                    Log.TestsOnly
+                )
+           ]
     , ShardDropped (shardId "api") :| []
     , FileDeferred
         (Review.path "vendor")
@@ -1719,10 +2069,10 @@ eventGoldens =
                 (Review.path "src/Api.hs")
            ]
     , FindingRaised
-        (Log.At (Log.ThisRound Log.WholeDiff))
+        (Log.At (Log.ThisRound Log.WholeDiff Nothing))
         (raisedAt "1.blockers.1" (atLine (Review.path "src/Main.hs") (Review.line 42)))
         :| [ FindingRaised
-                (Log.At (Log.ThisRound Log.WholeDiff))
+                (Log.At (Log.ThisRound Log.WholeDiff Nothing))
                 ( raisedAt
                     "1.blockers.2"
                     ( AtLines
@@ -1731,7 +2081,7 @@ eventGoldens =
                     )
                 )
            , FindingRaised
-                (Log.At (Log.ThisRound (Log.Planned (shardId "api"))))
+                (Log.At (Log.ThisRound (Log.Planned (shardId "api")) Nothing))
                 (raisedAt "2.G1.3" (InFile (Review.path "src/Api.hs")))
            , FindingRaised
                 (Log.At (Log.PostedIn (Review.round' 2)))

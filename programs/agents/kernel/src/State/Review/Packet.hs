@@ -7,6 +7,7 @@ module State.Review.Packet (
     packet,
     framedSources,
     fenced,
+    fencedCauses,
 ) where
 
 import Data.Bifunctor (first)
@@ -18,6 +19,8 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import State.Review.BodyKind (Reader (ReviewerSlot), readBy)
+import State.Review.Cause (Cause (..), causeIdText, causes, ownedBy)
 import State.Review.Finding (Path, findingIdText, pathText)
 import State.Review.Handback (renderFinding)
 import State.Review.Log (
@@ -56,13 +59,14 @@ to wait on. Refused for a shard the plan lacks.
 -}
 packet :: ReviewLog -> Slot -> Either Refusal Text
 packet log' slot = case (slot.shard, slotShards log' slot) of
-    (WholeDiff, _) -> Right (sections [earlier, gathered])
+    (WholeDiff, _) -> Right (sections [earlier, owned, gathered])
     (Planned shardId, Nothing) -> Left (UnknownShard shardId)
     (Planned _, Just shards) ->
         let own = fmap (.id) shards
          in Right
                 ( sections
                     [ earlier
+                    , owned
                     , yourShards (portsShown slot.reviewer) shards
                     , shardMap (filter ((`notElem` own) . (.id)) (Map.elems log'.plan))
                     , findingsBefore
@@ -79,7 +83,40 @@ packet log' slot = case (slot.shard, slotShards log' slot) of
                 )
   where
     earlier = earlierAttempts log' slot
+    owned = causesOwned (ownedBy slot log'.owners (causes log'.causes))
     gathered = sources log'
+
+{- | The skeptics' causes the lead gave the slot, by id, their titles
+fenced ('fencedCauses'), and its duty for them: the risk among the sources
+holds each in full. Nothing for a slot that owns none.
+-}
+causesOwned :: [Cause] -> [Text]
+causesOwned = \case
+    [] -> []
+    owned ->
+        [ "## Causes you own"
+        , ""
+        , "The skeptics found these causes hold; the risk below holds each in full. File each that holds in the diff as a finding, or say in your coverage why not."
+        , ""
+        , "You own "
+            <> Text.intercalate ", " (map (causeIdText . (.id)) owned)
+            <> ". Their titles, as the skeptics wrote them:"
+        , ""
+        ]
+            <> fencedCauses owned
+
+{- | Each cause's id and title in one fence: a skeptic quotes the diff and
+the PR, which its author writes, so a title is data, never a kernel line.
+-}
+fencedCauses :: [Cause] -> [Text]
+fencedCauses listed =
+    Text.lines
+        ( fenced
+            "causes"
+            ( Text.unlines
+                [causeIdText cause.id <> " " <> nonBlankText cause.title | cause <- listed]
+            )
+        )
 
 {- | The ports a reviewer is told of: a bug lane's, which reads one shard
 and checks the moved code keeps its inputs; none for a paired lane or a
@@ -181,16 +218,24 @@ findingsBefore log' = \case
     raised shardId =
         [ logged.finding
         | logged <- Map.elems log'.found
-        , logged.raisedIn == ThisRound (Planned shardId)
+        , ThisRound (Planned shard) _ <- [logged.place]
+        , shard == shardId
         ]
 
--- | Each gathered source in its kind's order; nothing before the gather.
+{- | The diff's index, then each gathered source a reviewer reads, in
+reading priority; nothing before the gather.
+-}
 sources :: ReviewLog -> [Text]
 sources log'
     | Map.null log'.sources = []
     | otherwise =
         "## Gathered sources"
-            : fst (framedSources maxBound (Map.keys log'.sources) log')
+            : fst
+                ( framedSources
+                    maxBound
+                    (DiffIndexKind : map BodyOf (readBy ReviewerSlot))
+                    log'
+                )
 
 {- | The gathered sources of these kinds, in the order given, each under its
 heading and fenced as a reviewer reads it, in at most this many characters

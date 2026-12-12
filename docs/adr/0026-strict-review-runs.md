@@ -80,3 +80,5 @@ Test paths are under `programs/agents/kernel/`.
 ## History
 
 - #805: strict top-level review runs, no dead ends, bounded respawn.
+- #838: amended by [ADR 0028](0028-review-core.md): the strict gather
+  needs one skeptic hand-back with facts, no separate research one.

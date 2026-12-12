@@ -39,8 +39,7 @@ spec = describe "State.Cli.Render" $ do
                                 , "| slice | you | done: implement_slice |"
                                 , "| implement_slice | implementer | each_done: implementers; spawned: implement_slice |"
                                 , "| implementers | await | done: implement; handed_back: implementers |"
-                                , "| implement | join | done: cleanup |"
-                                , "| cleanup | cleaner | done: skip_refactor |"
+                                , "| implement | join | done: skip_refactor |"
                                 ]
 
         it "names a route's hub as the lead's own, each pick going into its branch" $
@@ -99,8 +98,7 @@ spec = describe "State.Cli.Render" $ do
                            ,
                                ( "review-lead"
                                ,
-                                   [ "Researchers"
-                                   , "Derisk researchers"
+                                   [ "Derisk researchers"
                                    , "Regroups"
                                    , "Reviewers per plan"
                                    , "Attempts per reviewer"
@@ -132,7 +130,7 @@ spec = describe "State.Cli.Render" $ do
                     , "| Skippable when trivial | `refine`, `refactor` | none | none |"
                     , "| Refactor | unless trivial | above about 100 changed lines | always |"
                     , "| Skill dry run | new or rewritten skill | new or rewritten skill | any skill change |"
-                    , "| Slices per plan | up to 8 | up to 20 | up to 100 |"
+                    , "| Slices per plan | up to 36 | up to 48 | up to 150 |"
                     , "| Retries per slice | up to 1 | up to 2 | up to 5 |"
                     , "| Successors per slice | up to 3 | up to 6 | up to 20 |"
                     , "| Full review of a fix to | data model, auth | data model, auth | interface, data model, auth |"

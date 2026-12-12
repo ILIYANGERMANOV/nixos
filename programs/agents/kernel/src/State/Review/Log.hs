@@ -37,6 +37,7 @@ module State.Review.Log (
     handedBack,
     shardPath,
     shardOrder,
+    OrderedShard (..),
     reviewed,
     raised,
     raisedBy,
@@ -45,6 +46,7 @@ module State.Review.Log (
     ConcernState (..),
     concerned,
     concernDropped,
+    causeOwned,
     openConcerns,
     triaged,
     TriageRefusal (..),
@@ -67,8 +69,11 @@ module State.Review.Log (
     ShardRef (..),
     shardRefText,
     Shard (..),
+    ShardScope (..),
     ReadOf (..),
     SourceOrigin (..),
+    researchOrigin,
+    shardsWait,
     sourceOriginText,
     Source (..),
     SourceKind (..),
@@ -97,8 +102,11 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import State.Category.Fuel (Fuel)
+import State.LineCounts (Lines)
 import State.Requirement.Id (RequirementId)
 import State.Review.BodyKind (BodyKind (..), bodyKindText)
+import State.Review.Cause (CauseId, Listing, Owner, noListing)
+import State.Review.Cause qualified as Cause
 import State.Review.Finding (
     Category (Requirement),
     ConcernId (..),
@@ -134,7 +142,7 @@ import State.Review.Reviewer (ReviewerId (..))
 import State.Review.Seed (Tiered, reachOf)
 import State.Review.Skip (Filter, Skip (..))
 import State.Review.Slot (ShardRef (..), Slot (..), shardRefText, slotReads)
-import State.Run.Id (ShardId, seamsShard)
+import State.Run.Id (ShardId, SpanId, seamsShard)
 import State.Step.Artifact (Branch, Judgement, NonBlank, Sha, Url)
 
 -- | A review run's log of its review: empty before its first review event.
@@ -154,6 +162,10 @@ data ReviewLog = ReviewLog
     -- ^ What reviewers' hand-backs said that the kernel did not read: apart from 'found', as a concern has no place nor severity.
     , judged :: Map RequirementId (Judgement, NonBlank)
     -- ^ The latest reviewer's judgement of each requirement, and its reason.
+    , causes :: Listing
+    -- ^ The causes the risk's skeptics listed: none in a log older than causes.
+    , owners :: Map CauseId Owner
+    -- ^ The latest owner the lead gave each listed cause ('causeOwned').
     }
     deriving stock (Eq, Show)
 
@@ -168,6 +180,8 @@ empty =
         , found = Map.empty
         , concerns = Map.empty
         , judged = Map.empty
+        , causes = noListing
+        , owners = Map.empty
         }
 
 -- | A reviewer's concern as its hand-back left it, in the slot it came from, and how the lead settled it.
@@ -181,13 +195,17 @@ data ConcernState = Open | RaisedAs (NonEmpty FindingId) | DroppedFor Discard
     deriving stock (Eq, Show)
 
 -- | A finding as raised, where it was raised, and the lead's call on it.
-data Logged = Logged {finding :: Finding FindingId, raisedIn :: RaisedIn, triage :: Triage}
+data Logged = Logged {finding :: Finding FindingId, place :: RaisedIn, triage :: Triage}
     deriving stock (Eq, Show)
 
 {- | Where a finding was raised: in a shard this round, or by an earlier
 round, the latest that posted it, as gather reads it back from the PR.
+This round's names the span of the reviewer's worker that raised it, as
+the writer knew it: none for one the lead raised from a concern, a
+hand-back piped in by hand or an older log. An earlier round's names no
+span of this run.
 -}
-data RaisedIn = ThisRound ShardRef | PostedIn Round
+data RaisedIn = ThisRound ShardRef (Maybe SpanId) | PostedIn Round
     deriving stock (Eq, Show)
 
 {- | Who raised a finding: a reviewer or an earlier round, where it says
@@ -229,12 +247,15 @@ data Refusal
       Unmatched (NonEmpty Path)
     | -- | A plan of these two or more shards with no 'seamsShard' to review where they meet.
       SeamsMissing (NonEmpty Shard)
-    | {- | A 'seamsShard' planned after named shards: it starts with the first
-      reviewers ('waitsOn'), so it names none.
+    | {- | A shard that 'startsFirst' planned after named shards: it starts
+      with the first reviewers, so it names none. The name predates
+      headless reviews, whose shards all start first.
       -}
       SeamsAfter Shard
     | -- | A shard planned after 'seamsShard', which reviews alongside every shard: none waits on it.
       AfterSeams Shard
+    | -- | A 'seamsShard' planned tests-only: it reviews where shards meet, whole.
+      SeamsTests Shard
     | {- | A read of these files of the diff to plan ('toPlan'), more than
       'maxShardFiles': a shard's, or the whole diff's while no shard is
       planned. Its reviewers could not read them all.
@@ -269,6 +290,8 @@ data Refusal
       UnknownConcern ConcernId
     | -- | A raise from or a drop of a concern the lead settled already: it is settled once.
       ConcernSettled ConcernId
+    | -- | An owner given to a cause the review's skeptics never listed.
+      UnknownCause CauseId
     deriving stock (Eq, Show)
 
 {- | The source joins the log under its kind. The same source of the same
@@ -303,26 +326,47 @@ planned shard log'
   where
     readWhole =
         any ((== WholeDiff) . (.shard)) (Map.keys log'.coverage)
-            || any ((== ThisRound WholeDiff) . (.raisedIn)) log'.found
+            || any (wholeDiff . (.place)) log'.found
+    wholeDiff = \case
+        ThisRound ref _ -> ref == WholeDiff
+        PostedIn _ -> False
 
-{- | Refused for a shard @state shard add@ must not plan: a 'seamsShard'
-after named shards, a shard after 'seamsShard', one covering more than
-'maxShardFiles' files of the diff to plan ('shardFiles'), or one porting
-from a path neither in the checkout, as the caller read it (@onDisk@), nor
-covering a file the diff deletes. Checked as the shard is added, never in the fold,
-so an older log, whose seams named its @--after@ and whose shards held any
-number of files, replays.
+{- | Refused for a shard @state shard add@ must not plan: one that
+'startsFirst' after named shards, a shard after 'seamsShard', a tests-only
+'seamsShard', one covering more than 'maxShardFiles' files of the diff to
+plan ('shardFiles'), or one porting from a path neither in the checkout,
+as the caller read it (@onDisk@), nor covering a file the diff deletes.
+Checked as the shard is added, never in the fold, so an older log, whose
+shards named any @--after@ and held any number of files, replays.
 -}
 plannable :: (Path -> Bool) -> Shard -> ReviewLog -> Either Refusal ()
 plannable onDisk shard log'
-    | shard.id == seamsShard, not (null shard.after) = Left (SeamsAfter shard)
+    | startsFirst log' shard.id, not (null shard.after) = Left (SeamsAfter shard)
     | seamsShard `elem` shard.after = Left (AfterSeams shard)
+    | shard.id == seamsShard, TestsOnly <- shard.scope = Left (SeamsTests shard)
     | Just missing <- nonEmpty (filter (not . ported) shard.ports) =
         Left (PortsMissing shard missing)
     | otherwise = readable (ReadShard shard) (shardFiles log' shard)
   where
     ported path = onDisk path || any (covers path) deleted
     deleted = [file.path | file <- diffFiles log', file.change == Deleted]
+
+{- | Whether a shard starts with the first reviewers, so @state shard add@
+refuses its @--after@: 'seamsShard' always, any shard where 'shardsWait'
+does not hold.
+-}
+startsFirst :: ReviewLog -> ShardId -> Bool
+startsFirst log' shard = shard == seamsShard || not (shardsWait log')
+
+{- | Whether this review's shards may wait on the findings of others
+(@--after@): only under an engineer run, whose research it inherits
+('researchOrigin'). A headless review's waiting slots cost minutes and
+kept no finding (#838), so there every shard starts first.
+-}
+shardsWait :: ReviewLog -> Bool
+shardsWait log' = case researchOrigin log' of
+    Inherited -> True
+    Gathered -> False
 
 {- | Refused when a read holds more than 'maxShardFiles' files. A deferral
 only shrinks a read, as none is undone, so a read that fits stays so.
@@ -434,7 +478,7 @@ slotShards log' slot =
         planned'
         ( slotReads
             (reachOf slot.reviewer)
-            (map fst (toList (shardOrder log')))
+            [ordered.ref | ordered <- toList (shardOrder log')]
             slot.shard
         )
   where
@@ -504,23 +548,35 @@ shardPath raw
   where
     trimmed = fromMaybe raw (Text.stripSuffix "/" raw)
 
-{- | The review's shards in dependency order, each after the shards it
-waits on and with them: the whole diff alone while the plan has none.
+{- | The review's shards in dependency order, each with its scope, after
+the shards it waits on and with them: the whole diff alone while the plan
+has none.
 -}
-shardOrder :: ReviewLog -> NonEmpty (ShardRef, [ShardRef])
+shardOrder :: ReviewLog -> NonEmpty OrderedShard
 shardOrder log' =
     case nonEmpty
         ( concatMap
             flattenSCC
             ( stronglyConnComp
-                [ ((Planned shard.id, map Planned waits), shard.id, waits)
+                [ ( OrderedShard (Planned shard.id) shard.scope (map Planned waits)
+                  , shard.id
+                  , waits
+                  )
                 | shard <- Map.elems log'.plan
                 , let waits = waitsOn shard
                 ]
             )
         ) of
-        Nothing -> (WholeDiff, []) :| []
+        Nothing -> OrderedShard WholeDiff Whole [] :| []
         Just ordered -> ordered
+
+-- | A shard as 'shardOrder' lists it: its slot reference, scope and the shards it waits on.
+data OrderedShard = OrderedShard
+    { ref :: ShardRef
+    , shardScope :: ShardScope
+    , waitsFor :: [ShardRef]
+    }
+    deriving stock (Eq, Show)
 
 {- | The round this review is: one past the latest round that posted on the
 PR, its summary or an earlier finding, else the first. An older kernel's log
@@ -532,7 +588,7 @@ currentRound log' =
         firstRound
         nextRound
         ( maximumMay
-            ( [posted | Logged {raisedIn = PostedIn posted} <- Map.elems log'.found]
+            ( [posted | Logged {place = PostedIn posted} <- Map.elems log'.found]
                 <> [posted | Just diff <- [diffOf log'], Just posted <- [diff.lastPosted]]
             )
         )
@@ -629,8 +685,8 @@ handedBack slot rejection log' =
 {- | The finding joins the log untriaged: raised by a reviewer in a shard
 this round, the whole diff while none is planned or a planned one, or
 posted by an earlier round, which no shard of this one holds. The same
-finding again, as a retried write logs it, is a no-op: it keeps its
-decision.
+finding raised the same way again, as a retried write logs it, is a no-op:
+it keeps its decision.
 -}
 raised :: RaisedIn -> Finding FindingId -> ReviewLog -> Either Refusal ReviewLog
 raised raisedIn finding log' =
@@ -638,21 +694,21 @@ raised raisedIn finding log' =
         *> ( (\found -> log' {found})
                 <$> loggedOnce
                     (FindingTaken finding.id)
-                    (\logged -> (logged.finding, logged.raisedIn))
+                    (\logged -> (logged.finding, logged.place))
                     finding.id
                     (Logged finding raisedIn Untriaged)
                     log'.found
            )
   where
     inThisRound = case raisedIn of
-        ThisRound shard
+        ThisRound shard _
             | finding.id.round /= currentRound log' -> Left (NotThisRound finding.id)
             | otherwise -> inPlan shard log'.plan
         PostedIn _ -> Right ()
 
 {- | The finding joins the log as the raise says: as 'raised' logs it, or
 from a concern in its slot's shard, which settles the concern
-('raisedFrom'). Refused for a concern no hand-back left.
+('raisedFrom'), by no span. Refused for a concern no hand-back left.
 -}
 raisedBy :: Raise -> Finding FindingId -> ReviewLog -> Either Refusal ReviewLog
 raisedBy raise finding log' = case raise of
@@ -660,7 +716,8 @@ raisedBy raise finding log' = case raise of
     FromConcern n -> case Map.lookup cid log'.concerns of
         Nothing -> Left (UnknownConcern cid)
         Just logged ->
-            raised (ThisRound logged.slot.shard) finding log' >>= raisedFrom cid finding.id
+            raised (ThisRound logged.slot.shard Nothing) finding log'
+                >>= raisedFrom cid finding.id
       where
         cid = raisedConcern finding.id n
 
@@ -728,6 +785,15 @@ concernDropped cid reason = settlingConcern cid $ \case
     RaisedAs _ -> Left (ConcernSettled cid)
     DroppedFor _ -> Left (ConcernSettled cid)
 
+{- | The lead gives a listed cause this owner, in place of any before.
+Refused for a cause the skeptics never listed.
+-}
+causeOwned :: CauseId -> Owner -> ReviewLog -> Either Refusal ReviewLog
+causeOwned cid owner log'
+    | cid `elem` map (.id) (Cause.causes log'.causes) =
+        Right log' {owners = Map.insert cid owner log'.owners}
+    | otherwise = Left (UnknownCause cid)
+
 -- | The concern's state moved so; refused for a concern no hand-back left.
 settlingConcern ::
     ConcernId ->
@@ -760,8 +826,8 @@ triaged fid decision log' = case Map.lookup fid log'.found of
     Nothing -> Left (UnknownFinding fid)
     Just logged ->
         (\call -> log' {found = Map.insert fid logged {triage = Triaged call} log'.found})
-            <$> case logged.raisedIn of
-                ThisRound _ -> maybe (Left (NotNew fid)) (Right . newDecision) (parseNewDecision decision)
+            <$> case logged.place of
+                ThisRound _ _ -> maybe (Left (NotNew fid)) (Right . newDecision) (parseNewDecision decision)
                 PostedIn _ -> Right decision
 
 {- | Why a triage's decisions do not hold, checked by the command before it
@@ -1038,12 +1104,31 @@ data Shard = Shard
     , ports :: [Path]
     -- ^ The files or directories whose code the shard's moves or rewrites: the bug lanes check it keeps their inputs.
     , after :: [ShardId]
+    , scope :: ShardScope
     }
     deriving stock (Eq, Show)
+
+{- | What of a shard's code its reviewers judge: all of it, or only its
+tests, which the single lanes skip ("State.Run.Work.Reviewer.plants"), as
+tests hold none of their bugs. The lead judges a shard tests-only: one
+holding goldens, schemas, fixtures that encode behaviour, seed data or
+credential-like files is not, as the blockers lane's sweep would skip them.
+-}
+data ShardScope = Whole | TestsOnly
+    deriving stock (Eq, Show, Enum, Bounded)
 
 -- | Gathered by this run, or inherited from its parent engineer run.
 data SourceOrigin = Gathered | Inherited
     deriving stock (Eq, Show, Enum, Bounded)
+
+{- | Where the review's code context came from: 'Inherited' only under an
+engineer run, whose gather writes it ("State.Run.Fold.gatherWrite"). A
+review that gathered none yet has research of its own to come.
+-}
+researchOrigin :: ReviewLog -> SourceOrigin
+researchOrigin log' = case Map.lookup (BodyOf CodeContext) log'.sources of
+    Just (origin, _) -> origin
+    Nothing -> Gathered
 
 sourceOriginText :: SourceOrigin -> Text
 sourceOriginText = \case
@@ -1066,6 +1151,10 @@ data Diff = Diff
     , lastPosted :: Maybe Round
     -- ^ None before any round posted, and on a diff with no PR.
     , files :: [DiffFile]
+    , lines :: Maybe Lines
+    {- ^ From the base to the head, as @git diff --numstat@ counts them. None
+    when git could not count them, and in a log an older kernel wrote.
+    -}
     }
     deriving stock (Eq, Show)
 

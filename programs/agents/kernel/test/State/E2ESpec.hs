@@ -992,7 +992,7 @@ spec = describe "the state binary" $ do
                 `shouldBe` ( 2
                            ,
                                [ "state override: override to nowhere - the flow has no single state of that name"
-                               , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview derisk derisk/researchers derisk/notes derisk/derisk_research derisk_interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement cleanup skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready gaps"
+                               , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview derisk derisk/researchers derisk/notes derisk/derisk_research derisk_interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready gaps"
                                ]
                            )
 
@@ -3338,6 +3338,49 @@ spec = describe "the state binary" $ do
                     shown `shouldContain` ["step: pick"]
 
             it
+                "briefs an engineer's review run's first group to check for unasked scope, its requirements headed by the engineer's plan"
+                $ \repo -> do
+                    _ <- drive bin repo (Record ["fuel.set", "balanced"] : toImplement)
+                    _ <-
+                        succeeded
+                            =<< state bin repo ["requirement", "add", "--source", "plan", "The change holds"]
+                    engineer <- runOf bin repo
+                    -- Of the diff from main: a PR's gather asks GitHub for its threads, which the fake gh lacks.
+                    lead <-
+                        state
+                            bin
+                            repo
+                            [ "init"
+                            , "--notes"
+                            , repo.root </> "review-notes"
+                            , "--parent"
+                            , Text.unpack engineer
+                            , "--flow"
+                            , "review"
+                            , "--base"
+                            , "main"
+                            ]
+                            >>= succeeded
+                            >>= \case
+                                [_, _, next]
+                                    | Just top <- ownWorktreeNamed next ->
+                                        pure repo {work = Text.unpack top, notes = repo.root </> "review-notes"}
+                                other -> fail ("not started in a worktree of its own: " <> show other)
+                    for_
+                        [ ["record", "fuel.set", "low"]
+                        , ["next"]
+                        , ["record", "review_plan.done", "code", "R1"]
+                        ]
+                        (succeeded <=< state bin lead)
+                    brief <- succeeded =<< state bin lead ["brief", "reviewer", "--reviewer", "G1"]
+                    listed <- succeeded =<< state bin lead ["requirements"]
+
+                    filter ("Unasked scope: " `Text.isPrefixOf`) brief
+                        `shouldSatisfy` ((== 1) . length)
+                    take 1 listed `shouldBe` ["plan: " <> Text.pack (repo.notes </> "plan.md")]
+                    listed `shouldContain` ["- R1 (v1): The change holds"]
+
+            it
                 "runs a user's review where it starts and keeps that worktree"
                 $ \repo -> do
                     _ <-
@@ -3345,6 +3388,23 @@ spec = describe "the state binary" $ do
                     done <- strictlyReviewed bin repo
                     take 1 done `shouldBe` ["DONE R1=met findings: none"]
                     doesDirectoryExist repo.work `shouldReturn` True
+
+            it
+                "cuts a risk too long for review_plan's advice and names the state sql that prints it whole"
+                $ \repo -> do
+                    let facts = Text.replicate 2000 "the facts "
+                    _ <-
+                        startedIn bin repo ["--notes", repo.notes, "--flow", "review", "--base", "main"]
+                    advice <- strictlyAtPlan bin repo ("READY\n" <> facts <> "\n")
+                    let cut = filter (Text.isInfixOf " cut to fit, whole in: ") advice
+                    rows <-
+                        traverse
+                            (\sql -> drop 1 <$> (succeeded =<< state bin repo ["sql", Text.unpack sql]))
+                            (mapMaybe sqlLoaded cut)
+                    ( map (Text.takeWhile (/= ' ')) cut
+                        , [Text.takeWhile (/= '\t') row | row <- concat rows, facts `Text.isInfixOf` row]
+                        )
+                        `shouldBe` (["risk,"], ["risk"])
 
             it "syncs the PR a review names on a detached HEAD" $ \repo -> do
                 git repo ["checkout", "-q", "--detach"]
@@ -3491,6 +3551,111 @@ spec = describe "the state binary" $ do
                                    , ["span_started", "slice_handed_back", "span_ended"]
                                    , 1
                                    )
+
+            it
+                "record a worker's commits in its slice's worktree, and the slice's size at its merge"
+                $ \repo -> do
+                    _ <- drive bin repo (Record ["fuel.set", "balanced"] : atImplement)
+                    git repo ["worktree", "add", "-q", "-b", "s1", repo.root </> "s1"]
+                    tree <- canonicalizePath (repo.root </> "s1")
+                    let inTree = repo {work = tree}
+                        headOf = fmap (takeWhile (/= '\n')) (gitOut inTree ["rev-parse", "HEAD"])
+                    base <- headOf
+                    _ <- succeeded =<< state bin repo ["slice", "worktree", "s1", tree]
+                    brief <- succeeded =<< state bin repo ["brief", "implementer", "--slice", "s1"]
+                    _ <-
+                        succeeded
+                            =<< hook
+                                hookBin
+                                repo
+                                "spawn"
+                                (spawnedWith repo "implementer" "i1" (Text.unlines brief))
+                    _ <-
+                        succeeded
+                            =<< hook hookBin repo "bind" (spawnResult repo Null "implementer" "i1")
+                    commitLine inTree
+                    commitLine inTree
+                    head' <- headOf
+                    _ <- succeeded =<< hook hookBin repo "handback" (implementerBack repo)
+                    _ <- succeeded =<< state bin repo ["slice", "merged", "s1", head']
+                    spans <-
+                        succeeded
+                            =<< state
+                                bin
+                                repo
+                                [ "sql"
+                                , "SELECT step, worktree, base_revision, head_revision, no_op FROM v_spans WHERE agent_role = 'implementer'"
+                                ]
+                    merges <-
+                        succeeded
+                            =<< state
+                                bin
+                                repo
+                                ["sql", "SELECT slice, files, lines_added, lines_removed FROM v_slice_merges"]
+                    (spans, merges)
+                        `shouldBe` (
+                                       [ "step\tworktree\tbase_revision\thead_revision\tno_op"
+                                       , Text.intercalate
+                                            "\t"
+                                            ["implementers", Text.pack tree, Text.pack base, Text.pack head', "0"]
+                                       ]
+                                   , ["slice\tfiles\tlines_added\tlines_removed", "s1\t1\t2\t0"]
+                                   )
+
+            it "record no checkout for a worker whose worktree is gone" $ \repo -> do
+                _ <- drive bin repo (Record ["fuel.set", "balanced"] : atImplement)
+                _ <-
+                    succeeded =<< state bin repo ["slice", "worktree", "s1", repo.root </> "gone"]
+                brief <- succeeded =<< state bin repo ["brief", "implementer", "--slice", "s1"]
+                _ <-
+                    succeeded
+                        =<< hook
+                            hookBin
+                            repo
+                            "spawn"
+                            (spawnedWith repo "implementer" "i1" (Text.unlines brief))
+                _ <-
+                    succeeded
+                        =<< hook hookBin repo "bind" (spawnResult repo Null "implementer" "i1")
+                _ <- succeeded =<< hook hookBin repo "handback" (implementerBack repo)
+                _ <- succeeded =<< state bin repo ["slice", "merged", "s1", replicate 40 'a']
+                ( succeeded
+                        =<< state
+                            bin
+                            repo
+                            [ "sql"
+                            , "SELECT worktree, base_revision, head_revision, (SELECT files FROM v_slice_merges) AS files FROM v_spans WHERE agent_role = 'implementer'"
+                            ]
+                    )
+                    `shouldReturn` ["worktree\tbase_revision\thead_revision\tfiles", "\\N\t\\N\t\\N\t\\N"]
+
+            it "record no head for a worker whose worktree is removed before it ends" $ \repo -> do
+                _ <- drive bin repo (Record ["fuel.set", "balanced"] : atImplement)
+                git repo ["worktree", "add", "-q", "-b", "s1", repo.root </> "s1"]
+                tree <- canonicalizePath (repo.root </> "s1")
+                _ <- succeeded =<< state bin repo ["slice", "worktree", "s1", tree]
+                brief <- succeeded =<< state bin repo ["brief", "implementer", "--slice", "s1"]
+                _ <-
+                    succeeded
+                        =<< hook
+                            hookBin
+                            repo
+                            "spawn"
+                            (spawnedWith repo "implementer" "i1" (Text.unlines brief))
+                _ <-
+                    succeeded
+                        =<< hook hookBin repo "bind" (spawnResult repo Null "implementer" "i1")
+                git repo ["worktree", "remove", "--force", tree]
+                _ <- succeeded =<< hook hookBin repo "handback" (implementerBack repo)
+                ( succeeded
+                        =<< state
+                            bin
+                            repo
+                            [ "sql"
+                            , "SELECT worktree IS NOT NULL, head_revision, status_code FROM v_spans WHERE agent_role = 'implementer'"
+                            ]
+                    )
+                    `shouldReturn` ["worktree IS NOT NULL\thead_revision\tstatus_code", "1\t\\N\tok"]
 
             it "are silent off the branch the draft PR bound the run to" $ \repo -> do
                 _ <- drive bin repo (Record ["fuel.set", "balanced"] : atImplement)
@@ -5908,16 +6073,7 @@ strictlyReviewed bin repo = do
     hookBin <- getEnv "STATE_HOOK_BIN"
     let run = succeeded <=< state bin repo
         hooked name = succeeded <=< hook hookBin repo name
-    mapM_ run [["record", "fuel.set", "low"], ["next"]]
-    -- Each loop's researcher hands back READY with facts, by its hooks: a strict review plans on research.
-    for_ [("context", "researcher"), ("risk", "skeptic")] $ \(loop, role) -> do
-        let agent = "a-" <> role
-        _ <- run ["record", loop <> ".research"]
-        _ <- hooked "spawn" (spawnedWith repo role agent "Research it.\n")
-        _ <- hooked "bind" (spawnResult repo Null role agent)
-        _ <-
-            hooked "handback" (reportedBy repo (worker agent role) "READY\nThe facts.\n")
-        mapM_ run [["record", loop <> ".enough"], ["record", loop <> "/notes.done"]]
+    _ <- strictlyAtPlan bin repo "READY\nThe facts.\n"
     -- A review with no parent plans on a live requirement.
     _ <- run ["requirement", "add", "--source", "plan", "The change holds"]
     _ <- run ["record", "review_plan.done", "code", "R1"]
@@ -5936,6 +6092,23 @@ strictlyReviewed bin repo = do
     mapM_
         run
         [["record", "triage.done", "--verdict", "R1=met"], ["record", "handback.done"]]
+    run ["next"]
+
+{- | A review run the user started here, past its start, at Low, moved by
+legal moves alone to @review_plan@: its risk loop's skeptic hands back
+this report by its hooks, a strict review planning on research. What its
+@state next@ then prints.
+-}
+strictlyAtPlan :: FilePath -> Repo -> Text -> IO [Text]
+strictlyAtPlan bin repo report = do
+    hookBin <- getEnv "STATE_HOOK_BIN"
+    let run = succeeded <=< state bin repo
+        hooked name = succeeded <=< hook hookBin repo name
+    mapM_ run [["record", "fuel.set", "low"], ["next"], ["record", "risk.research"]]
+    _ <- hooked "spawn" (spawnedWith repo "skeptic" "a-skeptic" "Research it.\n")
+    _ <- hooked "bind" (spawnResult repo Null "skeptic" "a-skeptic")
+    _ <- hooked "handback" (reportedBy repo (worker "a-skeptic" "skeptic") report)
+    mapM_ run [["record", "risk.enough"], ["record", "risk/notes.done"]]
     run ["next"]
 
 unstated :: Text -> Text
@@ -5977,13 +6150,13 @@ recorded = concatMap $ \line -> case Text.words line of
 researched :: Text
 researched = "The Index, ranked\n1. src/State.hs:12 - the fold\n"
 
--- | From the start through the draft PR, a first commit on it, one slice built and merged, and the diff cleaned.
+-- | From the start through the draft PR, a first commit on it, one slice built and merged.
 toImplement :: [Act]
-toImplement = atImplement <> built <> cleaned
+toImplement = atImplement <> built
 
 -- | One slice drawn, its implementer sent, done and merged: from @slice@ past the slices' await.
 oneSlice :: [Act]
-oneSlice = drawn <> built <> cleaned
+oneSlice = drawn <> built
 
 -- | Slice s1 drawn and its implementer sent: from @slice@ to the slices' await.
 drawn :: [Act]
@@ -5996,10 +6169,6 @@ drawn =
 -- | Slice s1's implementer done and its branch merged.
 built :: [Act]
 built = [SliceHandback "s1" ready, Merged "s1"]
-
--- | The cleaner's hand-back: the diff cut to what the plan asks.
-cleaned :: [Act]
-cleaned = [Handback "cleaner" ready]
 
 -- | From the start to the slices' await: the draft PR, a first commit, one slice drawn and its implementer sent.
 atImplement :: [Act]

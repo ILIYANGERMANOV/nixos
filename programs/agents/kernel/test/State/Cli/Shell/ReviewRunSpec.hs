@@ -13,7 +13,11 @@ import Data.ByteString.Lazy qualified as LBS
 import Data.Entity.Event (EventRow (..))
 import Data.Foldable (for_, toList)
 import Data.IORef (IORef, modifyIORef', readIORef)
+import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (fromMaybe)
+import Data.Projection.Registry qualified as Registry
+import Data.Table (Insert (..), Value (..))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8, encodeUtf8)
@@ -29,11 +33,24 @@ import State.Review.Finding (
 import State.Review.Fixtures qualified as Review
 import State.Review.Log qualified as Log
 import State.Review.Render (Hunk (..))
-import State.Run.Event (
-    Event (FindingRaised, ShardPlanned),
+import State.Review.Reviewer (Reviewer (Grouped))
+import State.Review.Seed (
+    Tier (Code),
+    Tiered (..),
+    Triviality (NotTrivial),
+    noFacts,
  )
-import State.Run.EventGen (plannedShard, shardId)
+import State.Review.Slot (wholeDiff)
+import State.Run.Event (
+    AgentRole (..),
+    Envelope (..),
+    Event (FindingRaised, ReviewerPlanted, ShardPlanned, SpanStarted),
+    SpanStart (..),
+    stepTook,
+ )
+import State.Run.EventGen (plannedShard, requirementId, shardId)
 import State.Step.Artifact (Sha (..), shaText)
+import State.Step.ReviewRun (Outcome (ReviewPlanDone))
 import System.FilePath ((</>))
 import Test.Hspec (
     Spec,
@@ -67,6 +84,12 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
         advice
             `shouldContain` [ "  the tier and facts you record seed the locked reviewers, never dropped: state reviewers with the same --tier and switches names them first"
                             ]
+
+    it
+        "state next at review_plan of a review with no engineer parent offers no --after"
+        $ \world -> do
+            advice <- atPlan world ["--pr", prUrl]
+            filter ("--after" `Text.isInfixOf`) advice `shouldBe` []
 
     it "refuses a review run with no target, logging no run" $ \world -> do
         refused <- state world ["init", "--notes", "/notes", "--flow", "review"]
@@ -199,9 +222,78 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             (refused.code, take 1 refused.err)
                 `shouldBe` ( 2
                            ,
-                               [ "state record: the requirement groups - 2 groups, past the cap of 1 at the run's Fuel"
+                               [ "state record: the requirement groups - 2 groups, past the cap of 1 for 2 live requirements at the run's Fuel"
                                ]
                            )
+
+        it "at Balanced, refuses a second group for 5 requirements, and a fifth for 21" $ \world -> do
+            _ <- atPlan world ["--pr", prUrl]
+            requirementsAdded world 5
+            few <- state world ["record", "review_plan.done", "code", "R1,R2", "R3,R4,R5"]
+            requirementsAdded world 16
+            many <-
+                state
+                    world
+                    [ "record"
+                    , "review_plan.done"
+                    , "code"
+                    , "R1,R2,R3"
+                    , "R4,R5"
+                    , "R6,R7"
+                    , "R8,R9"
+                    , "R10,R11,R12,R13,R14,R15,R16,R17,R18,R19,R20,R21"
+                    ]
+            map (\r -> (r.code, take 1 r.err)) [few, many]
+                `shouldBe` [
+                               ( 2
+                               ,
+                                   [ "state record: the requirement groups - 2 groups, past the cap of 1 for 5 live requirements at the run's Fuel"
+                                   ]
+                               )
+                           ,
+                               ( 2
+                               ,
+                                   [ "state record: the requirement groups - 5 groups, past the cap of 4 for 21 live requirements at the run's Fuel"
+                                   ]
+                               )
+                           ]
+
+        it "at Max, allows a group per 5 requirements and refuses one more" $ \world -> do
+            _ <- atPlanAt "max" world ["--pr", prUrl]
+            requirementsAdded world 6
+            advice <- succeeded =<< state world ["next"]
+            over <-
+                state world ["record", "review_plan.done", "code", "R1,R2", "R3,R4", "R5,R6"]
+            _ <-
+                succeeded
+                    =<< state world ["record", "review_plan.done", "code", "R1,R2,R3", "R4,R5,R6"]
+            (over.code, take 1 over.err)
+                `shouldBe` ( 2
+                           ,
+                               [ "state record: the requirement groups - 3 groups, past the cap of 2 for 6 live requirements at the run's Fuel"
+                               ]
+                           )
+            filter ("requirement groups:" `Text.isInfixOf`) advice
+                `shouldBe` ["  requirement groups: up to 2 for 6 live requirements"]
+
+        it "replays an older log whose plan drew more groups than today's cap" $ \world -> do
+            -- Balanced allowed 4 groups whatever the count: 2 requirements allow 1 now.
+            atPlanWithRequirements world
+            editLog
+                world
+                ( appendEvent
+                    ( stepTook
+                        ( ReviewPlanDone
+                            (Tiered (Code NotTrivial) noFacts)
+                            [requirementId 1 :| [], requirementId 2 :| []]
+                        )
+                    )
+                    . appendEvent (ReviewerPlanted (wholeDiff (Grouped 2 (requirementId 2 :| []))))
+                    . appendEvent (ReviewerPlanted (wholeDiff (Grouped 1 (requirementId 1 :| []))))
+                )
+            ran <- state world ["show"]
+
+            (ran.code, ran.err) `shouldBe` (0, [])
 
         it
             "at Low on a trivial diff, refuses any group, plants house-rules alone and still judges every requirement"
@@ -251,6 +343,11 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                , "  at review_agents: 2 of 3 reviewers done"
                                , "  next: the await ends by itself once every reviewer is done"
                                ]
+                drop 3 waiting
+                    `shouldSatisfy` any
+                        ( "  spawn every reviewer SPAWN names, as many per message as the harness allows"
+                            `Text.isPrefixOf`
+                        )
                 take 1 judging
                     `shouldBe` [triageAdvice]
 
@@ -374,7 +471,9 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 succeeded =<< state world (["record", "triage.done"] <> decisions <> verdicts)
             editLog
                 world
-                (appendEvent (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff)) raisedLate))
+                ( appendEvent
+                    (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff Nothing)) raisedLate)
+                )
             _ <-
                 succeeded =<< state world ["override", "triage", "a finding was raised late"]
             ran <-
@@ -481,7 +580,9 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     succeeded =<< state world (["record", "triage.done"] <> decisions <> verdicts)
                 editLog
                     world
-                    (appendEvent (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff)) raisedLate))
+                    ( appendEvent
+                        (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff Nothing)) raisedLate)
+                    )
                 refused <- state world ["record", "handback.done"]
 
                 (refused.code, take 1 refused.err) `shouldBe` (2, [unsettledLine "2.G1.1"])
@@ -585,6 +686,35 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                , "reviewer blockers@api (locked, standard): planned"
                                ]
 
+        it "plants no blockers on a --tests shard, house-rules still reading it" $ \world -> do
+            atShards world
+            _ <- succeeded =<< state world ["shard", "drop", "ui"]
+            _ <-
+                succeeded
+                    =<< state
+                        world
+                        [ "shard"
+                        , "add"
+                        , "ui"
+                        , "--title"
+                        , "the ui"
+                        , "--why"
+                        , "it changes"
+                        , "--assign"
+                        , "src/Ui.hs"
+                        , "--tests"
+                        ]
+            _ <- succeeded =<< planShards world
+            listed <- reviewerLines world
+
+            listed
+                `shouldBe` [ "reviewer house-rules@ui (locked): planned"
+                           , "reviewer house-rules@seams (locked): planned"
+                           , "reviewer blockers@seams (locked, standard): planned"
+                           , "reviewer G1@seams (group of R1 R2): planned"
+                           , "reviewer blockers@api (locked, standard): planned"
+                           ]
+
         it "advises the seams slots with the first reviewers" $ \world -> do
             atShards world
             _ <- succeeded =<< planShards world
@@ -651,14 +781,14 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                )
 
         it
-            "refuses seams after named shards, and a shard after seams, each fix dropping the edge"
+            "refuses seams, or any shard of a review with no engineer parent, after named shards, each fix dropping --after"
             $ \world -> do
                 atShards world
                 _ <- succeeded =<< state world ["shard", "drop", "seams"]
                 seamsAfter <- addShard world "seams" ["src/Wire.hs"] ["api"]
-                afterSeams <- addShard world "wire" ["src/Wire.hs"] ["api", "seams"]
+                wireAfter <- addShard world "wire" ["src/Wire.hs"] ["api"]
 
-                map (\ran -> (ran.code, ran.err)) [seamsAfter, afterSeams]
+                map (\ran -> (ran.code, ran.err)) [seamsAfter, wireAfter]
                     `shouldBe` [
                                    ( 2
                                    ,
@@ -669,8 +799,8 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                ,
                                    ( 2
                                    ,
-                                       [ "state shard: wire - shard seams reviews alongside every shard, so none waits on it"
-                                       , "fix: state shard add wire --title 'the wire' --why 'it changes' --assign 'src/Wire.hs' --after api  # without seams in --after"
+                                       [ "state shard: wire - it starts with the first reviewers, so it names no --after"
+                                       , "fix: state shard add wire --title 'the wire' --why 'it changes' --assign 'src/Wire.hs'  # without --after"
                                        ]
                                    )
                                ]
@@ -718,7 +848,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             refusedPlanOf
                 world
                 ["--changes-model", "--changes-tests"]
-                "state record: review_plan.done - its plants leave 14 live reviewers, past the cap of 8 at the run's Fuel: 12 files fit, in 1 shard of 12"
+                "state record: review_plan.done - its plants leave 11 live reviewers, past the cap of 8 at the run's Fuel: 12 files fit, in 1 shard of 12"
 
         it
             "refuses a port outside the checkout, tells blockers a shard's ports and house-rules both its shards"
@@ -778,21 +908,6 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     , any ("Ports: " `Text.isPrefixOf`) pairedBrief
                     )
                     `shouldBe` (["## Your shards: ui, api"], False)
-
-        it
-            "refuses to drop a shard another waits on, and drops one seams alone waits on"
-            $ \world -> do
-                atShards world
-                _ <- succeeded =<< addShard world "wire" ["src/Wire.hs"] ["api"]
-                refused <- state world ["shard", "drop", "api"]
-                _ <- succeeded =<< state world ["shard", "drop", "ui"]
-
-                (refused.code, take 1 refused.err)
-                    `shouldBe` ( 2
-                               ,
-                                   [ "state shard: api - these shards wait on it: wire. A shard is dropped once none waits on it"
-                                   ]
-                               )
 
         it "refuses, on a regroup, to drop a shard its planted reviewers sit on" $ \world -> do
             atShards world
@@ -863,7 +978,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                    , "</untrusted-data>"
                                    ]
                                , -- The researcher's and skeptic's hand-backs, each under its role, in their sources.
-                                 ["## Gathered sources", "## researcher", "## skeptic", "## review_group"]
+                                 ["## Gathered sources", "## skeptic", "## review_group"]
                                )
 
         it
@@ -897,6 +1012,22 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
 
             briefs <- traverse (briefOf world) ["blockers", "G1"]
             [first, second] `shouldBe` map Just briefs
+
+        it
+            "gives a lane reviewer spawned as a member of the reviewer family its lane's brief"
+            $ \world -> do
+                joinFamily world "blockers-reviewer" "reviewer"
+                grouped world
+                _ <-
+                    hook
+                        world
+                        "spawn"
+                        (spawnedWith "blockers-reviewer" "r1" "Reviewer: blockers\nReview it.\n")
+                said <-
+                    contextOf <$> hook world "begin" (agentStartedAs "blockers-reviewer" "r1")
+
+                brief <- briefOf world "blockers"
+                said `shouldBe` Just brief
 
         it
             "gives a reviewer started while two reviewers' spans are open the line naming state brief --self"
@@ -989,6 +1120,37 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     `shouldBe` ["file_reviewed", "finding", "file_reviewed", "file_reviewed", "file_reviewed"]
                 (undecided.code, take 1 undecided.err)
                     `shouldBe` (2, [unsettledLine "1.blockers.1"])
+
+        it "names the span of the reviewer's worker that raised each finding" $ \world -> do
+            grouped world
+            spawnReviewer world "a1" "blockers"
+            _ <-
+                succeeded
+                    =<< hook world "handback" (handedBackBy "blockers-reviewer" "a1" withFinding)
+            events <- logged world
+
+            [a1] <- pure (blockersSpans events)
+            findingSpans events `shouldBe` [(Just (SqlText "1.blockers.1"), Just a1)]
+
+        it "names the span that raised a finding, not the slot's newer respawn" $ \world -> do
+            grouped world
+            spawnReviewer world "a1" "blockers"
+            spawnReviewer world "a2" "blockers"
+            _ <-
+                succeeded
+                    =<< hook world "handback" (handedBackBy "blockers-reviewer" "a1" withFinding)
+            events <- logged world
+
+            [a1, _a2] <- pure (blockersSpans events)
+            findingSpans events `shouldBe` [(Just (SqlText "1.blockers.1"), Just a1)]
+
+        it "names no span for a finding of a hand-back the lead piped in" $ \world -> do
+            groupedLenient world
+            spawnReviewer world "a1" "blockers"
+            _ <- leadHandsBack world "blockers" withFinding
+            events <- logged world
+
+            findingSpans events `shouldBe` [(Just (SqlText "1.blockers.1"), Just SqlNull)]
 
         it
             "takes a READY with no block, its end keeping what did not read as its concern"
@@ -1258,16 +1420,41 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             taken <- researchedEnough world ["--child"] "READY\n\n"
             taken.code `shouldBe` 0
 
-    describe "a review's gather at its caps" $ do
-        it "stops the run once its 3 respawns across both loops gave no facts" $ \world -> do
+    describe "a review's risk loop" $ do
+        it
+            "takes its enough in a strict run once its skeptic needs a decision, with facts"
+            $ \world -> do
+                gatherAt world [] "balanced"
+                researchedIn
+                    world
+                    "risk"
+                    "skeptic"
+                    "skeptic-1"
+                    "NEEDS_DECISION\nWhich store holds it?\n"
+                enough <- state world ["record", "risk.enough"]
+                enough.code `shouldBe` 0
+
+        it "lists a skeptic again, alone, once its skeptic handed back FAILED" $ \world -> do
             gatherAt world [] "balanced"
-            for_ ["researcher-1", "researcher-2"] $ \agent ->
-                researchedIn world "context" "researcher" agent "FAILED\nNo access.\n"
-            researchedIn world "context" "researcher" "researcher-3" "READY\nThe facts.\n"
-            for_
-                [["context.enough"], ["context/notes.done"]]
-                (succeeded <=< state world . ("record" :))
-            researchedIn world "risk" "skeptic" "skeptic-1" "READY\n\n"
+            researchedIn world "risk" "skeptic" "skeptic-1" "FAILED\nNo access.\n"
+            tookOutcome world "risk.research"
+            -- The lead triages the FAILED hand-back before any spawn.
+            qid <-
+                askedQId world ["--kind", "Fact", "--from", "skeptic", "why", "no", "access?"]
+            _ <-
+                succeeded
+                    =<< state
+                        world
+                        ["rule", qid, "--answer", "retry", "--why", "a flake", "--cost", "none"]
+            listed <- readyList world
+            readyRoles listed `shouldBe` ["skeptic"]
+
+    describe "a review's gather at its caps" $ do
+        it "stops the run once its 3 respawns gave no facts" $ \world -> do
+            gatherAt world [] "balanced"
+            for_ ["skeptic-1", "skeptic-2"] $ \agent ->
+                researchedIn world "risk" "skeptic" agent "FAILED\nNo access.\n"
+            researchedIn world "risk" "skeptic" "skeptic-3" "READY\n\n"
             researchedIn world "risk" "researcher" "researcher-4" "FAILED\nNo access.\n"
             advised <- state world ["next"]
             again <- state world ["record", "risk.research"]
@@ -1286,7 +1473,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             "goes on past misses of researchers spawned at once, as one of them qualifies"
             $ \world -> do
                 gatherAt world [] "balanced"
-                _ <- succeeded =<< state world ["record", "context.research"]
+                _ <- succeeded =<< state world ["record", "risk.research"]
                 spawnedAtOnce
                     world
                     "researcher"
@@ -1296,10 +1483,6 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                         <> [("researcher-5", "READY\nThe facts.\n")]
                     )
                 advised <- state world ["next"]
-                for_
-                    [["context.enough"], ["context/notes.done"]]
-                    (succeeded <=< state world . ("record" :))
-                researchedIn world "risk" "skeptic" "skeptic-1" "READY\nThe risks.\n"
                 enough <- state world ["record", "risk.enough"]
 
                 take 1 advised.out
@@ -1310,9 +1493,9 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             "offers the stop alone, not a question, once a loop's researchers are used up with no facts"
             $ \world -> do
                 gatherAt world [] "low"
-                researchedIn world "context" "researcher" "researcher-1" "READY\n\n"
+                researchedIn world "risk" "skeptic" "skeptic-1" "READY\n\n"
                 advised <- state world ["next"]
-                again <- state world ["record", "context.research"]
+                again <- state world ["record", "risk.research"]
 
                 optionsOf advised `shouldBe` [stopAdvised]
                 any ("go on?" `Text.isInfixOf`) advised.out `shouldBe` False
@@ -1323,11 +1506,11 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             "offers enough in a review a subagent started, its one researcher READY with no facts"
             $ \world -> do
                 gatherAt world ["--child"] "low"
-                researchedIn world "context" "researcher" "researcher-1" "READY\n\n"
+                researchedIn world "risk" "skeptic" "skeptic-1" "READY\n\n"
                 advised <- state world ["next"]
 
                 optionsOf advised
-                    `shouldBe` ["    state record context.enough - on to context/researchers", stopAdvised]
+                    `shouldBe` ["    state record risk.enough - on to risk/researchers", stopAdvised]
 
     describe "state next --json, the ready list" $ do
         it
@@ -1469,11 +1652,11 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 _ <- startedIn world ["--flow", "review", "--pr", prUrl]
                 _ <- succeeded =<< state world ["record", "fuel.set", "balanced"]
                 _ <- succeeded =<< state world ["next"]
-                _ <- succeeded =<< state world ["record", "context.research"]
+                _ <- succeeded =<< state world ["record", "risk.research"]
                 strictHatchRefused
                     world
                     ""
-                    ["record", "context/research.spawned"]
+                    ["record", "risk/derisk_research.spawned"]
                     "a spawn recorded by hand"
                     "spawn the agent its SPAWN names: the spawn hook records it"
 
@@ -1886,29 +2069,19 @@ with how the run gets there.
 readyScenes :: [(Text, IORef World -> IO ())]
 readyScenes =
     [
-        ( "at the context loop's research, in a run whose harness names a spawner and a deadline"
+        ( "at the risk loop's research, in a run whose harness names a spawner and a deadline: SPAWN names the step's runner, the list its skeptic, first and alone"
         , \world -> do
             spawnerHarness world
             gatherAt world [] "balanced"
-            tookOutcome world "context.research"
+            tookOutcome world "risk.research"
         )
     ,
-        ( "at it again, its first researcher back with no facts: each spawn now a respawn"
+        ( "at it again, its skeptic back with no facts: each spawn now a respawn"
         , \world -> do
             spawnerHarness world
             gatherAt world [] "balanced"
-            researchedIn world "context" "researcher" "researcher-1" "READY\n\n"
-            tookOutcome world "context.research"
-        )
-    ,
-        ( "at the risk loop's research: SPAWN names the step's runner, the list its skeptic, first and alone"
-        , \world -> do
-            spawnerHarness world
-            gatherAt world [] "balanced"
-            researchedIn world "context" "researcher" "researcher-1" "READY\nThe code.\n"
-            for_
-                ["context.enough", "context/notes.done", "risk.research"]
-                (tookOutcome world)
+            researchedIn world "risk" "skeptic" "skeptic-1" "READY\n\n"
+            tookOutcome world "risk.research"
         )
     ,
         ( "at review_agents, in a run whose harness names a spawner and a deadline"
@@ -2008,6 +2181,15 @@ readySpawns =
                         )
             )
 
+-- | The role of each spawn of a ready list, in its order.
+readyRoles :: Aeson.Value -> [Text]
+readyRoles =
+    fromMaybe []
+        . parseMaybe
+            ( withObject "ready list" $ \top ->
+                top .: "spawns" >>= traverse (withObject "spawn" (.: "role"))
+            )
+
 -- | What this @state brief@ call prints, once it succeeded.
 briefPrinted :: IORef World -> [Text] -> IO Text
 briefPrinted world argv = do
@@ -2057,7 +2239,7 @@ atTriageIn plant world = do
         (appendEvent (FindingRaised (Log.At (Log.PostedIn (Review.round' 1))) earlier))
     editLog
         world
-        (appendEvent (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff)) found))
+        (appendEvent (FindingRaised (Log.At (Log.ThisRound Log.WholeDiff Nothing)) found))
 
 {- | At @triage@: 'grouped', every reviewer sent and handed back clean but
 blockers, whose hand-back holds a line the kernel does not read: its
@@ -2120,7 +2302,7 @@ atReportedTriage world = do
                 ( FindingRaised
                     ( Log.At
                         ( if finding.id.round == Review.round' 2
-                            then Log.ThisRound Log.WholeDiff
+                            then Log.ThisRound Log.WholeDiff Nothing
                             else Log.PostedIn finding.id.round
                         )
                     )
@@ -2213,6 +2395,26 @@ reviewOf files slot =
             ["## Requirements", "R1 Met it holds", "R2 Not met the id drops"]
         | otherwise = []
 
+-- | Each finding's id and span as the projection writes them to @findings@.
+findingSpans :: [Envelope] -> [(Maybe Value, Maybe Value)]
+findingSpans events = case NonEmpty.nonEmpty events of
+    Just log' ->
+        [ (lookup "finding_id" columns, lookup "span_id" columns)
+        | insert <- Registry.rows log'
+        , insert.table == "findings"
+        , let columns = toList insert.values
+        ]
+    Nothing -> []
+
+-- | The spans of blockers' workers, oldest first, as @findings.span_id@ names them.
+blockersSpans :: [Envelope] -> [Value]
+blockersSpans events =
+    [ SqlInteger (fromIntegral line.seq)
+    | line <- events
+    , SpanStarted start <- [line.event]
+    , start.role == AgentRole "blockers-reviewer"
+    ]
+
 -- | The value under this key of a row's payload, if it has one.
 payloadAt :: KeyMap.Key -> EventRow -> Maybe Aeson.Value
 payloadAt key row = Aeson.decodeStrictText @Aeson.Object row.payload >>= KeyMap.lookup key
@@ -2273,14 +2475,14 @@ atPlan :: IORef World -> [Text] -> IO [Text]
 atPlan = atPlanAt "balanced"
 
 {- | A Balanced review of the PR started with these further init
-arguments, its context loop's one researcher handing back this report;
-then its @context.enough@.
+arguments, its risk loop's skeptic handing back this report; then its
+@risk.enough@.
 -}
 researchedEnough :: IORef World -> [Text] -> Text -> IO Ran
 researchedEnough world argv report = do
     gatherAt world argv "balanced"
-    researchedIn world "context" "researcher" "researcher-1" report
-    state world ["record", "context.enough"]
+    researchedIn world "risk" "skeptic" "skeptic-1" report
+    state world ["record", "risk.enough"]
 
 -- | A review of the PR started with these further init arguments, at this Fuel, past its @gather@.
 gatherAt :: IORef World -> [Text] -> Text -> IO ()
@@ -2315,7 +2517,7 @@ stopAdvised = "    state stop rounds <why> - stops the run: the budget is used u
 -- | The fix of a strict review's enough with no research to plan on.
 unreadyFix :: Text
 unreadyFix =
-    "fix: state next  # no research yet: record context.research to spawn a researcher, or end your turn while one runs"
+    "fix: state next  # no research yet: record risk.research to spawn a researcher, or end your turn while one runs"
 
 -- | GitHub holding our round 1 summary of the PR, with no finding.
 postedRound1 :: World -> World

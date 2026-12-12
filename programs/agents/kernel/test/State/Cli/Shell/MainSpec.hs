@@ -389,12 +389,16 @@ spec = describe "state over the doubles" $ do
             it "says the changed lines are unknown when origin lacks the PR's base" $ \world -> do
                 _ <- drive world [Record ["fuel.set", "balanced"]]
                 modifyIORef' world (\w -> w {pr = prOn "gone" IsDraft})
+                Sha head' <- headOf . (.commits) <$> readIORef world
 
                 advice <- succeeded =<< state world ["next"]
 
                 advice
                     `shouldSatisfy` any
-                        ( "  changed lines unknown - git diff --numstat origin/gone...HEAD: "
+                        ( ( "  changed lines unknown - git diff --numstat -M origin/gone..."
+                                <> head'
+                                <> ": "
+                          )
                             `Text.isPrefixOf`
                         )
 
@@ -747,7 +751,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state override: override to nowhere - the flow has no single state of that name"
-                                   , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview derisk derisk/researchers derisk/notes derisk/derisk_research derisk_interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement cleanup skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready gaps"
+                                   , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview derisk derisk/researchers derisk/notes derisk/derisk_research derisk_interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready gaps"
                                    ]
                                )
 
@@ -2518,7 +2522,7 @@ spec = describe "state over the doubles" $ do
                         `shouldBe` [
                                        ( 0
                                        ,
-                                           [ "locked reviewers: house-rules, blockers (deep), regressions, data-model, scream"
+                                           [ "locked reviewers: house-rules, blockers (deep), regressions, data-model"
                                            ]
                                        )
                                    , (0, ["locked reviewers: house-rules, blockers"])

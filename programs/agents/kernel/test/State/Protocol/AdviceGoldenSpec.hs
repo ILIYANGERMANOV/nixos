@@ -44,7 +44,7 @@ import State.Protocol.Printed (printed)
 import State.Protocol.Record (commandOption)
 import State.Protocol.Relay (Crossing (..), crossingText)
 import State.Review.Log (
-    BodyKind (PrBody, RepoRules),
+    BodyKind (CodeContext, PrBody, RepoRules, Risk, SimilarPrs),
     Source (Body),
     SourceOrigin (Gathered),
  )
@@ -59,6 +59,7 @@ import State.Review.Slot (wholeDiff)
 import State.Run.Ask (Kind (..), Op (Spawner), QId (..), Question (..))
 import State.Run.Event (
     AgentRole (..),
+    Checkout (..),
     Event (..),
     Harness (..),
     LedFlow (..),
@@ -221,6 +222,13 @@ spec = describe "the advice at every state" $ do
                         :| [ fuelSet Balanced
                            , ReviewGathered Gathered (Body PrBody "# Limit requests\n\nAdds a limiter.")
                            , ReviewGathered Gathered (Body RepoRules "CLAUDE.md\n")
+                           , ReviewGathered
+                                Gathered
+                                (Body CodeContext "## researcher\n\nThe limiter wraps every handler.")
+                           , ReviewGathered
+                                Gathered
+                                (Body Risk "## skeptic\n\nREADY\nA restart resets the count.")
+                           , ReviewGathered Gathered (Body SimilarPrs "#12 Add a rate limit")
                            , Overridden (StateName "review_plan") "the sources are gathered"
                            , ReviewerPlanted (wholeDiff (Locked HouseRules))
                            , ReviewerPlanted (wholeDiff (Locked (Blockers Standard)))
@@ -352,7 +360,7 @@ sliceScenes =
     sent slice version = SliceMoved (sliceId slice) (WorkerSent version)
     sentDone slice = [sent slice 1, SliceMoved (sliceId slice) (WorkerEnded 1 BriefDone)]
     failed slice = SliceMoved (sliceId slice) (WorkerEnded 1 BriefFailed)
-    merged slice = SliceMoved (sliceId slice) (SliceMerged mergeSha)
+    merged slice = SliceMoved (sliceId slice) (SliceMerged mergeSha Nothing)
     spanFor slice = implementerSpan ("Slice: " <> slice <> "\nBrief: v1\n\nBuild it.\n")
     implementerSpan brief =
         SpanStarted
@@ -363,14 +371,17 @@ sliceScenes =
                 brief
                 Nothing
                 Nothing
+                Nothing
+                NoRepo
             )
     -- The span the events end with ends with no hand-back: its seq follows the start, the Fuel and 'toSlice'.
     endedSilently events =
         events
             <> [ SpanEnded
                     (SpanId (fromIntegral (1 + length toSlice + length events)))
-                    NoHandback
+                    (NoHandback Nothing)
                     unreported
+                    Nothing
                ]
 
 {- | Each line 'deliver' prints for an action, under its arm's name, its

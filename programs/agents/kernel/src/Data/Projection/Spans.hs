@@ -28,17 +28,24 @@ import Data.Projection (
 import Data.Projection.Column (runIdValue, timeValue)
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Data.Time (UTCTime)
 import Numeric.Natural (Natural)
+import State.Artifact (absPathText)
 import State.Category.Flow (roleText)
+import State.Category.Step (stateNameText)
 import State.Run.Codec (tokenWordName)
 import State.Run.Event (
+    Checkout (..),
     Envelope (..),
     Event (..),
     Harness (..),
     Model (..),
+    ModelId (..),
     Provider (..),
+    Response (..),
     RunId,
+    Sha,
     SpanEnding (..),
     SpanStart (..),
     Usage (..),
@@ -46,18 +53,19 @@ import State.Run.Event (
  )
 import State.Run.Fold (RunState)
 import State.Run.Id (SpanId (..))
+import State.Step.Artifact (shaText)
 
 projection :: Projection
 projection =
     Projection
         { name = "spans"
-        , version = 3
+        , version = 6
         , tables = spans :| []
         }
 
 {- | Each span the trace starts, ended by the last line that names it, if
 any: the fold takes one end per span, but for a real hand-back replacing a
-closing message ('State.Run.Fold.endSpan').
+hand-back-less end ('State.Run.Fold.endSpan').
 -}
 rows :: NonEmpty (Envelope, RunState) -> [Insert]
 rows trace =
@@ -78,9 +86,9 @@ rows trace =
     started = Set.fromList [e.seq | e <- lines', SpanStarted _ <- [e.event]]
     ends =
         Map.fromList
-            [ (ended, SpanEnd e.ts ending usage)
+            [ (ended, SpanEnd e.ts ending response head')
             | e <- lines'
-            , SpanEnded ended ending usage <- [e.event]
+            , SpanEnded ended ending response head' <- [e.event]
             ]
 
 -- | A span, by the seq of its @span_started@ line, and its end once seen.
@@ -93,8 +101,15 @@ data SpanRow = SpanRow
     }
     deriving stock (Eq, Show)
 
--- | How and when a span ended, and the tokens its agent's own requests used.
-data SpanEnd = SpanEnd {endedAt :: UTCTime, ending :: SpanEnding, usage :: Usage}
+{- | How and when a span ended, what its agent's own requests got back, and
+the commit its checkout was at.
+-}
+data SpanEnd = SpanEnd
+    { endedAt :: UTCTime
+    , ending :: SpanEnding
+    , response :: Response
+    , headRevision :: Maybe Sha
+    }
     deriving stock (Eq, Show)
 
 -- | OpenTelemetry's span status, as its row spells it.
@@ -126,6 +141,7 @@ spanInsert row =
                , ("parent_span_id", nullable (integer . (.spanSeq)) row.start.parent)
                , ("operation_name", SqlText (operationName InvokeAgent))
                , ("agent_role", SqlText (roleText row.start.role))
+               , ("step", nullable (SqlText . stateNameText) row.start.step)
                , ("harness", SqlText harness)
                , ("harness_agent_id", SqlNull)
                ,
@@ -133,6 +149,12 @@ spanInsert row =
                    , nullable (\(Provider name) -> SqlText name) ((.provider) =<< row.start.model)
                    )
                , ("request_model", nullable (SqlText . (.name)) row.start.model)
+               ,
+                   ( "response_model"
+                   , nullable
+                        (\(ModelId name) -> SqlText name)
+                        ((.responseModel) . (.response) =<< row.end)
+                   )
                , ("started_at", timeValue row.startedAt)
                , ("ended_at", nullable (timeValue . (.endedAt)) row.end)
                , ("status_code", nullable (SqlText . statusCodeName) status)
@@ -143,20 +165,28 @@ spanInsert row =
                , ("cache_read_input_tokens", count (.cacheReadTokens))
                , ("cache_write_input_tokens", count (.cacheWriteTokens))
                , ("context_peak_tokens", count (.contextPeakTokens))
+               , ("worktree", nullable (SqlText . Text.pack . absPathText . fst) checkout)
+               , ("base_revision", nullable (SqlText . shaText . snd) checkout)
+               , ("head_revision", nullable (SqlText . shaText) head')
                , ("brief", SqlText row.start.brief)
                , ("handback", nullable SqlText handback)
                ]
         )
   where
     Harness harness = row.start.harness
-    count field = nullable integer (field . (.usage) =<< row.end)
+    checkout = case row.start.checkout of
+        NoRepo -> Nothing
+        InRepo worktree base -> Just (worktree, base)
+    {- A head is a commit of the start's checkout: none without one, as the
+    shell reads none (a log line the fold takes may still carry one). -}
+    head' = checkout *> ((.headRevision) =<< row.end)
+    count field = nullable integer (field . (.usage) . (.response) =<< row.end)
     (status, token, errorType, handback) = case (.ending) <$> row.end of
         Nothing -> (Nothing, Nothing, Nothing, Nothing)
         Just (WithHandback told text) -> (Just Ok, Just (toldWord told), Nothing, Just text)
-        -- The payload's own error type for a span with no hand-back.
-        Just NoHandback -> (Just Error, Nothing, Just "no_handback", Nothing)
-        -- Still none, but its closing message is what the lead pipes in.
-        Just (FinalMessage text) -> (Just Error, Nothing, Just "no_handback", Just text)
+        {- The payload's own error type for a span with no hand-back. Its
+        closing message, if any, is what the lead pipes in. -}
+        Just (NoHandback message) -> (Just Error, Nothing, Just "no_handback", message)
 
 spans :: Table
 spans =
@@ -179,6 +209,9 @@ spans =
             <> "),"
         , "  -- The subagent's role, such as researcher or fixer. gen_ai.agent.name."
         , "  agent_role               TEXT    NOT NULL,"
+        , "  -- The step the run was at when it was spawned, inside its scopes, as step_visits.step spells it."
+        , "  -- NULL: logged before spans recorded their step."
+        , "  step                     TEXT,"
         , "  -- The harness that ran the agent, such as claude-code or opencode."
         , "  harness                  TEXT    NOT NULL,"
         , "  -- The id the harness gave this agent. Not unique: a continued agent keeps it in a new span."
@@ -189,6 +222,9 @@ spans =
         , "  provider_name            TEXT,"
         , "  -- gen_ai.request.model: the model asked for."
         , "  request_model            TEXT,"
+        , "  -- gen_ai.response.model: the model that answered, the last the agent's requests name."
+        , "  -- NULL: the harness did not report it."
+        , "  response_model           TEXT,"
         , "  -- The time of the span_started event."
         , "  started_at               TEXT    NOT NULL,"
         , "  -- The time of the span_ended event. NULL: still running, or its end was never seen."
@@ -218,6 +254,14 @@ spans =
         , "  -- The most context one of the agent's requests sent, cached tokens included: how full its context got."
         , "  -- Not a GenAI attribute: GenAI counts each request's input_tokens and names no peak."
         , "  context_peak_tokens      INTEGER,"
+        , "  -- The top of the git worktree the agent worked in, as it was spawned. NULL: in no repository,"
+        , "  -- or logged before spans recorded it."
+        , "  worktree                 TEXT,"
+        , "  -- vcs.ref.base.revision: the commit that worktree was at as the agent was spawned. Set only with worktree."
+        , "  base_revision            TEXT,"
+        , "  -- vcs.ref.head.revision: the commit it was at as the agent ended; equal to base_revision, it committed"
+        , "  -- nothing. NULL: running, in no repository, or its end was not the kernel's to read (died with no hand-back)."
+        , "  head_revision            TEXT,"
         , "  -- The brief the agent was given, in full."
         , "  brief                    TEXT    NOT NULL,"
         , "  -- The agent's hand-back text, in full. NULL while running, and when it ended with none."
@@ -230,5 +274,8 @@ spans =
         , "  CONSTRAINT spans_status_code_iff_ended CHECK ((status_code IS NOT NULL) = (ended_at IS NOT NULL)),"
         , "  CONSTRAINT spans_error_type_iff_error CHECK ((error_type IS NOT NULL) = (status_code IS 'error')),"
         , "  CONSTRAINT spans_handback_token_only_when_ended CHECK (handback_token IS NULL OR ended_at IS NOT NULL),"
-        , "  CONSTRAINT spans_handback_only_when_ended CHECK (handback IS NULL OR ended_at IS NOT NULL)"
+        , "  CONSTRAINT spans_handback_only_when_ended CHECK (handback IS NULL OR ended_at IS NOT NULL),"
+        , "  CONSTRAINT spans_worktree_iff_base CHECK ((worktree IS NULL) = (base_revision IS NULL)),"
+        , "  CONSTRAINT spans_head_only_when_ended CHECK (head_revision IS NULL OR ended_at IS NOT NULL),"
+        , "  CONSTRAINT spans_head_only_with_base CHECK (head_revision IS NULL OR base_revision IS NOT NULL)"
         ]

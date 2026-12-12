@@ -1,6 +1,6 @@
 ---
 name: engineer
-description: Delivers a feature end to end as a senior software engineer - plans its own research, interviews, confirms the plan, opens a draft PR with it, implements through subagents, refactors and reviews as its Fuel says, and delivers a ready PR with green CI. Driven by the `state` kernel. Follows the grilling skill, spawns the skeptic, the cleaner, the refactorer, the review-lead and the pr-describer, pr-visualizer and pr-simplifier roles, and sends every question through `state ask`. Use when asked to build, fix or change something end to end and deliver it as a PR.
+description: Delivers a feature end to end as a senior software engineer - plans its own research, interviews, confirms the plan, opens a draft PR with it, implements through subagents, refactors and reviews as its Fuel says, and delivers a ready PR with green CI. Driven by the `state` kernel. Follows the grilling skill, spawns the skeptic, the refactorer, the review-lead and the pr-describer, pr-visualizer and pr-simplifier roles, and sends every question through `state ask`. Use when asked to build, fix or change something end to end and deliver it as a PR.
 argument-hint: "[feature or task] | resume <run>"
 ---
 
@@ -50,7 +50,7 @@ who owns each decision.
 
   | Line | You |
   |---|---|
-  | `SPAWN <role> background: yes\|no` | spawn `subagent_type: <role>`, in the background or not as it says; its prompt is the step's own part below, plus a `Slice: <id>` line for `--slice <id>`; the worker gets its `state brief` at its start, so the prompt never repeats it |
+  | `SPAWN <role> background: yes\|no` | spawn `subagent_type: <role>`, as many per message as the harness allows. Each call takes its own SPAWN line's background: `background: no` is `run_in_background: false`. Its prompt is the step's own part below. For `--slice <id>`, run `state slice worktree <id> <path>` first. Then add a `Slice: <id>` line, run `state brief implementer --slice <id>` and paste its output: it holds the `Worktree:` line. The worker may also get its brief at its start; never paste it twice. A spawn the harness refuses for its cap on agents running at once (Claude Code: "Concurrent subagent limit reached"): respawn it in the next batch. A spawn the kernel refuses: run its `fix:` line instead |
   | `ASK <Kind> <what>` | the Ask rule above |
   | `ASK <Kind> <qid>: <q>` | asked and the user's: the `ASK user` rule |
   | `RUN <command>` | do the step, then run the command, placeholders filled |
@@ -124,7 +124,7 @@ which steps run, by the Fuel your run records.
 | Skippable when trivial | `refine`, `refactor` | none | none |
 | Refactor | unless trivial | above about 100 changed lines | always |
 | Skill dry run | new or rewritten skill | new or rewritten skill | any skill change |
-| Slices per plan | up to 8 | up to 20 | up to 100 |
+| Slices per plan | up to 36 | up to 48 | up to 150 |
 | Retries per slice | up to 1 | up to 2 | up to 5 |
 | Successors per slice | up to 3 | up to 6 | up to 20 |
 | Full review of a fix to | data model, auth | data model, auth | interface, data model, auth |
@@ -161,8 +161,7 @@ in its await: `slice.done` lands at `implementers`, which prints the `SPAWN`s.
 | slice | you | done: implement_slice |
 | implement_slice | implementer | each_done: implementers; spawned: implement_slice |
 | implementers | await | done: implement; handed_back: implementers |
-| implement | join | done: cleanup |
-| cleanup | cleaner | done: skip_refactor |
+| implement | join | done: skip_refactor |
 | skip_refactor | you | run: refactor; skip: spawn_review |
 | refactor | refactorer | done: spawn_review |
 | spawn_review | fan-out | spawned: review |
@@ -179,7 +178,7 @@ in its await: `slice.done` lands at `implementers`, which prints the `SPAWN`s.
 | ready | you | done: gaps; skipped: gaps |
 | gaps | you | done: end |
 
-Every Fuel keeps Confirm, derisk, cleanup, the security review, fact-gap
+Every Fuel keeps Confirm, derisk, the security review, fact-gap
 research and describe's fix of the final rows.
 
 ## State hooks
@@ -231,11 +230,18 @@ each fact no one can settle now as a known unknown for the plan.
 
 ### Propose: plan, refine, present, confirm
 
-Write the plan, one `plan.md`: goals, the approach and the standards it
-follows, decisions, trade-offs & gaps (`references/present.md`), Fuel, the
-tests per layer, and a file tree of the files it adds or changes. A brief or
+Write the plan, one `plan.md`: goals, the approach and its standards,
+decisions, trade-offs & gaps (`references/present.md`), Fuel and the tests
+per layer. It lists the files it adds or changes as a file tree. A brief or
 design issue's Goal, Decisions, Trade-offs & gaps (or an older issue's Out of
 scope) and Acceptance criteria carry over as they stand.
+
+Its `## Slices` section gives each slice an id, its `--after` ids with why,
+and its brief. The brief says exactly what the slice does, its targeted checks (never
+the full check) and the notes sections it needs. A slice is one concern with
+its tests: about 300 changed lines and 10 files at most, golden fixtures
+aside. A larger concern splits along its seams. A slice waits only on slices
+whose merged work it needs or whose files it edits. The rest run in parallel.
 
 The refine passes (simplify, generalize, standards, align) run unless Low
 skips them: each hands back findings, never a plan. A plan with no clean
@@ -247,7 +253,7 @@ in the plan, never in the PR body.
 On the user's yes at `confirm`, add the requirements as
 `references/review.md` says. An adjust keeps all you learned and the Fuel.
 
-### Build: draft, slice, implement, cleanup, refactor
+### Build: draft, slice, implement, refactor
 
 **Draft.** Open it as `state next` says; `<base>` is `main` unless your
 brief names one. The draft PR's body is the agreed plan: goals, decisions,
@@ -258,21 +264,18 @@ from `ci`, `auth`, `database`, `secrets`. A round (`--pr`,
 a `Round on PR:` brief) stays on the PR's branch, opens no PR:
 `state next` records the draft.
 
-**Slice.** A slice's one-line brief names the targeted checks (never the full check) and the
-notes sections it needs. Slices editing the same files get an edge.
-
 **Implement.** Each slice's prompt also names its worktree and branch, cut from
 the PR branch once all it waits on merged, and its sha before they merged.
-Once a slice is merged, remove its worktree and branch. Resolve a conflict there or in a new slice. To steer a
-running slice: `state slice change <id> "<brief>"`, then message its worker
+After `git worktree add`, run `state slice worktree <id> <path>` with its
+absolute path, before the spawn: the kernel reads its workers' commits there.
+Once a slice is merged, remove its worktree and branch. Resolve a conflict
+there or in a new slice. To steer a running slice:
+`state slice change <id> "<brief>"`, then message its worker
 the new brief and "hand back with `Brief: v<n>`". To drop one: stop its
 worker (`state slice stopped <id>` if unrecorded), `state slice change` its
 dependents' `--after`, then `state slice drop`. A respawn spends a retry,
 unless for a new brief version. Add a security-sensitive topic a worker
 reports to the plan's line.
-
-**Cleanup.** At every Fuel, one cleaner cuts the merged diff to what
-`plan.md` asks, before refactor polishes it.
 
 **Refactor.** Keep only the refactorer's hand-back. Its `Scope` question
 offers each bigger refactor in this PR, as a follow-up, or dropped.

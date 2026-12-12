@@ -78,6 +78,7 @@ unmatched_paths
 seams_missing
 seams_after
 after_seams
+seams_tests
 shard_too_large
 ports_missing
 nothing_to_defer
@@ -89,6 +90,7 @@ not_new
 findings_unsettled
 unknown_concern
 concern_settled
+unknown_cause
 requirement_unjudged
 grouped_not_live
 groups_overlap
@@ -118,7 +120,9 @@ sql_error
 re_review_left
 no_requirement
 reviewers_past_cap
+unowned_causes
 shard_outside_plan
+owner_outside_plan
 strict_hatch
 unready_research
 research_spent

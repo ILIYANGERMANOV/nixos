@@ -8,7 +8,6 @@ module State.Protocol.Advice (
     nothingRead,
     known,
     requirementsPath,
-    changedLinesOf,
     PullRequest (..),
     Readiness (..),
     PrView (..),
@@ -82,7 +81,6 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Text.Read (decimal)
 import Data.Time (UTCTime)
 import Numeric.Natural (Natural)
 import State.Category.Effect (KnownOps)
@@ -151,6 +149,8 @@ import State.Protocol.Record (
     Slot (..),
     Starts (..),
     capRecords,
+    causeOwnerCommand,
+    causeSettledCommand,
     commandOption,
     concernDropFlag,
     concernRaiseCommand,
@@ -172,16 +172,15 @@ import State.Protocol.Record (
  )
 import State.Protocol.Relay (childLeadRoom)
 import State.Protocol.Relay qualified as Relay
+import State.Requirement qualified as Requirement
 import State.Requirement.Id (requirementIdText)
-import State.Review.BodyKind (
-    BodyKind (LinkedIssue, PrBody, RepoRules),
-    bodyKindText,
- )
+import State.Review.BodyKind (Reader (PlanLead), readBy)
+import State.Review.Cause qualified as Cause
 import State.Review.Finding (concernIdText, findingIdText)
 import State.Review.Handback (concernItems, renderFinding)
 import State.Review.Log (ReviewLog)
 import State.Review.Log qualified as Log
-import State.Review.Packet (framedSources)
+import State.Review.Packet (fencedCauses, framedSources)
 import State.Review.Seed (
     Tier (Code),
     Triviality (Trivial),
@@ -315,7 +314,7 @@ import State.Run.Work.Slice (
 import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
-import State.Show (firstLine, tshow)
+import State.Show (firstLine, sqlLoad, sqlText, tshow)
 import State.Step.Artifact (
     Label (..),
     Picks (..),
@@ -323,6 +322,7 @@ import State.Step.Artifact (
     VerdictKey (..),
     judgementText,
     named,
+    nonBlankText,
     parseSha,
     shaText,
     verdictKeyText,
@@ -339,8 +339,6 @@ import State.Step.Plan (
  )
 import State.Step.ReviewRun (
     Sing (ReviewGroup, ReviewPlanS, TriageS),
-    loopSource,
-    researchLoops,
  )
 import State.Step.Ship (Outcome (..), Sing (Ready))
 import State.Table (
@@ -409,6 +407,7 @@ known facts state = \case
     VerdictSlot -> Nothing
     StateSlot -> Nothing
     DropReasonSlot -> Nothing
+    LaneSlot -> Nothing
   where
     draft = (.draft) <$> facts.pr <|> state.drafted
 
@@ -450,25 +449,6 @@ filledIn fill advice =
         same@(AwaitMerge _) -> same
         same@(Stopped _) -> same
         same@(Done _) -> same
-
-{- | @git diff --numstat@'s added plus deleted lines, as the Quality table
-counts them: generated lockfiles and binary files add none.
--}
-changedLinesOf :: Text -> Natural
-changedLinesOf = sum . map counted . Text.lines
-  where
-    counted line = case Text.splitOn "\t" line of
-        [added, deleted, path] | not (lockfile path) -> number added + number deleted
-        _ -> 0
-    number raw = case decimal raw of
-        Right (n, "") -> n
-        -- A binary file's row reads @-@.
-        _ -> 0
-    lockfile path = case reverse (Text.splitOn "/" path) of
-        name : _ ->
-            name `elem` ["flake.lock", "package-lock.json", "pnpm-lock.yaml"]
-                || ".lock" `Text.isSuffixOf` name
-        [] -> False
 
 data PullRequest = PullRequest
     { draft :: DraftPr
@@ -2495,7 +2475,9 @@ atLine steps g state action more = case state.at of
                         <> tshow (length slices)
                         <> " slices merged"
                     )
-                    :| ["next: the await ends by itself once every live slice is merged or dropped"]
+                    :| ( "next: the await ends by itself once every live slice is merged or dropped"
+                            : batchLines Slice.kind.noun
+                       )
                 , Just
                     ( missedHook
                         id
@@ -2507,7 +2489,15 @@ atLine steps g state action more = case state.at of
         | place.name == stepName ReviewPlanS ->
             stepLines
                 place
-                (reviewsLines state.start.flow <> seededLines (fuelOf state) <> shardsLines)
+                ( reviewsLines state.start.flow
+                    <> seededLines (fuelOf state)
+                    <> [ groupsCapLine
+                            (fuelOf state)
+                            (genericLength (Requirement.live state.requirements))
+                       ]
+                    <> shardsLines (Log.shardsWait state.review)
+                    <> causesLines state.review.causes state.review.owners
+                )
         | place.name == stepName TriageS -> stepLines place (triageLines state.review)
         | place.name == reviewersAwait ->
             ( atPlace
@@ -2518,14 +2508,15 @@ atLine steps g state action more = case state.at of
                     <> tshow (length reviewers)
                     <> " reviewers done"
                 )
-                :| [ "next: the await ends by itself once every reviewer is done"
-                   , "spawn every reviewer SPAWN names as its line says, all in one message, and wait for each: a background child dies when you hand back"
-                   , "each reviewer's brief holds, after the shared block, the line "
-                        <> Reviewer.briefPrefix
-                        <> " "
-                        <> slotName IdSlot
-                        <> ", the id SPAWN names: its spawn and hand-back move that reviewer"
-                   ]
+                :| ( "next: the await ends by itself once every reviewer is done"
+                        : batchLines Reviewer.kind.noun
+                            <> [ "each reviewer's brief holds, after the shared block, the line "
+                                    <> Reviewer.briefPrefix
+                                    <> " "
+                                    <> slotName IdSlot
+                                    <> ", the id SPAWN names: its spawn and hand-back move that reviewer"
+                               ]
+                   )
             , Just
                 ( missedHook
                     id
@@ -2533,7 +2524,7 @@ atLine steps g state action more = case state.at of
                     (spawnedRole <> " --reviewer " <> spawnedId "")
                 )
             )
-    At place -> stepLines place (inheritedLines state.review.sources place.name)
+    At place -> stepLines place []
     Out -> ("at the end: the flow is done" :| [], Nothing)
     Exit -> ("at the end: the flow is done" :| [], Nothing)
   where
@@ -2595,6 +2586,19 @@ atLine steps g state action more = case state.at of
     -- A slice's merge is the status that frees the slices waiting on it.
     merged slice = Work.enabled Slice.kind state.slices slice.id
 
+{- | How an await's ready units, named by the noun, are spawned: all at once,
+in as few messages as the harness's cap on concurrent agents allows. The cap
+is the harness's, so no number is named here. Only a refusal for that cap is
+respawned: a kernel refusal carries its own @fix:@ line.
+-}
+batchLines :: Text -> [Text]
+batchLines noun =
+    [ "spawn every "
+        <> noun
+        <> " SPAWN names, as many per message as the harness allows; respawn one the harness refused for its cap in the next batch"
+    , "each call takes its own SPAWN line's background; wait for each: a background child dies when you hand back"
+    ]
+
 -- | Whether the action waits on CI or a merge: the run awaits it, or hands it up.
 awaits :: Action -> Bool
 awaits = \case
@@ -2637,25 +2641,14 @@ seededLines fuel =
           | takesNoGroup fuel (Code Trivial)
           ]
 
-{- | At the pick of a review's research loop, a line when the source it
-gathers was inherited from the parent engineer run ('Fold.inheritedSources'):
-its notes write nothing then, so a researcher's work would be dropped.
--}
-inheritedLines ::
-    Map Log.SourceKind (Log.SourceOrigin, Log.Source) -> StateName -> [Text]
-inheritedLines sources name =
-    [ line
-    | loop <- researchLoops
-    , namedState loop == name
-    , Just kind <- [loopSource loop]
-    , line <- case Map.lookup (Log.BodyOf kind) sources of
-        Just (Log.Inherited, _) ->
-            [ bodyKindText kind
-                <> " is inherited from the parent engineer run's research: take enough and spawn no researcher"
-            ]
-        Just (Log.Gathered, _) -> []
-        Nothing -> []
-    ]
+-- | The requirement-groups cap for the live requirements now: it moves as they do.
+groupsCapLine :: Fuel -> Natural -> Text
+groupsCapLine fuel live =
+    "requirement groups: up to "
+        <> tshow (atFuel fuel (Requirement.requirementGroups live))
+        <> " for "
+        <> tshow live
+        <> " live requirements"
 
 {- | The findings the triage still decides, each by the id its @--decide@
 names; the reviewers' hand-backs logged them ('Log.raised'). Then the
@@ -2685,18 +2678,24 @@ triageLines review =
             : map ("  " <>) (toList (concernItems logged.concern))
 
 {- | How a review splits its diff, at @review_plan@, and the laws its plan
-keeps ("State.Review.Log.planHolds").
+keeps ("State.Review.Log.planHolds"), naming @--after@ only where its
+shards wait ("State.Review.Log.shardsWait").
 -}
-shardsLines :: [Text]
-shardsLines =
-    [ "shard the diff by context: " <> shardAddUsage
+shardsLines :: Bool -> [Text]
+shardsLines waits =
+    [ "shard the diff by context: " <> shardAddUsage waits
     , "with no shard one reviewer reads the diff whole, "
         <> tshow Log.maxShardFiles
-        <> " files at most; every picked lane reviews every shard"
+        <> " files at most; every picked lane reviews every shard but a --tests one"
+    , "--tests marks a shard of tests alone: the "
+        <> Reviewer.skippingTests
+        <> " lanes skip it"
+    , "a shard holding goldens, schemas, behaviour-encoding fixtures, seed data or credential-like files is not tests-only"
     , "every changed file but a filtered, deferred or deleted one is in a shard"
     , "two or more shards hold shard "
         <> shardIdText seamsShard
-        <> ", with no --after: it waits on no shard; at most "
+        <> (if waits then ", with no --after: it waits on no shard" else "")
+        <> "; at most "
         <> tshow Log.maxShardFiles
         <> " files of the diff a shard; "
         <> shardDropUsage
@@ -2705,10 +2704,45 @@ shardsLines =
         <> " leaves files no reviewer needs out of the plan; they still count as unread"
     ]
 
+{- | At @review_plan@, each cause the risk's skeptics listed, by its id,
+with its owner, then their titles fenced ('fencedCauses'), and a loud line
+when a skeptic listed none in the @C<n>@ format: its causes are in the risk
+alone. None for a review whose skeptics never handed back.
+-}
+causesLines :: Cause.Listing -> Map Cause.CauseId Cause.Owner -> [Text]
+causesLines listed owners =
+    ( case Cause.causes listed of
+        [] -> []
+        causes ->
+            "the skeptics' causes that hold, each to be owned by one reviewer:"
+                : map causeLine causes
+                    <> [ "own each: "
+                            <> causeOwnerCommand (slotName IdSlot)
+                            <> "[@<shard>], or "
+                            <> causeSettledCommand (slotName IdSlot)
+                            <> " when no lane fits: review_plan.done is refused while one has neither"
+                       , "their titles, as the skeptics wrote them:"
+                       ]
+                    <> fencedCauses causes
+    )
+        <> [ "LOUD: "
+                <> tshow listed.silent
+                <> " skeptic hand-back(s) listed no C<n>. line: read their causes in the risk below, as no id lists them"
+           | listed.silent > 0
+           ]
+  where
+    causeLine cause =
+        "  "
+            <> Cause.causeIdText cause.id
+            <> " - "
+            <> maybe "owner: none" ownerText (Map.lookup cause.id owners)
+    ownerText = \case
+        Cause.OwnedBy owner -> "owner: " <> slotText (Cause.laneSlotOf owner)
+        Cause.Settled why -> "settled: " <> nonBlankText why
+
 {- | At @review_plan@, the sources the lead writes requirements and shards
-from: the PR's title, text and trusted conversation, its linked issues and
-the repo's rule files, fenced as a reviewer's packet fences them
-("State.Review.Packet"). Nothing anywhere else.
+from ('PlanLead'), in reading priority, fenced as a reviewer's packet
+fences them ("State.Review.Packet"). Nothing anywhere else.
 -}
 planSources :: RunState -> [Text]
 planSources state = case (state.stopped, state.at) of
@@ -2722,15 +2756,28 @@ planSources state = case (state.stopped, state.at) of
                         kinds ->
                             [ ""
                             , Text.intercalate ", " (map Log.sourceKindText kinds)
-                                <> " cut to fit: gh pr view holds the PR's whole text"
+                                <> " cut to fit, whole in: "
+                                <> gatheredLoad state.run kinds
                             ]
     _ -> []
   where
     shown =
         framedSources
             planSourcesCap
-            (map Log.BodyOf [PrBody, LinkedIssue, RepoRules])
+            (map Log.BodyOf (readBy PlanLead))
             state.review
+
+-- | The @state sql@ that prints the run's gathered sources of these kinds whole.
+gatheredLoad :: RunId -> [Log.SourceKind] -> Text
+gatheredLoad run kinds =
+    sqlLoad
+        ( "select data ->> '$.source' as source, data ->> '$.body' as body"
+            <> " from events where run_id = "
+            <> sqlText (runIdText run)
+            <> " and type = 'gathered' and data ->> '$.source' in ("
+            <> Text.intercalate ", " (map (sqlText . Log.sourceKindText) kinds)
+            <> ") order by seq"
+        )
 
 {- | The most characters of source lines 'planSources' prints: a harness
 that cuts a long output keeps its tail (OpenCode past 50 KiB), so the

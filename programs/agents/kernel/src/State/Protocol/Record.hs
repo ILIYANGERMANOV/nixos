@@ -39,6 +39,8 @@ module State.Protocol.Record (
     concernRaiseCommand,
     concernDropFlag,
     shardDropCommand,
+    causeOwnerCommand,
+    causeSettledCommand,
     requirementAddUsage,
     gapSourceUsage,
     Slot (..),
@@ -427,6 +429,8 @@ data Slot
       VerdictSlot
     | -- | A state of the flow, as @state override@ names it.
       StateSlot
+    | -- | A review lane's name, as @state show@ lists its reviewers.
+      LaneSlot
     deriving stock (Eq, Show, Enum, Bounded)
 
 -- | The slot's placeholder, @<why>@, as the reader sees it in a fix.
@@ -460,6 +464,7 @@ slotName = \case
     UrlSlot -> "<url>"
     VerdictSlot -> "<verdict>"
     StateSlot -> "<state>"
+    LaneSlot -> "<lane>"
 
 -- | The line with each slot filled by its value, where it has one.
 fillWith :: (Slot -> Maybe Text) -> Text -> Text
@@ -521,10 +526,14 @@ slot s = "\"" <> slotName s <> "\""
 sliceAddUsage :: Text
 sliceAddUsage = "state slice add <id> [--after <id>,...] \"<brief>\""
 
--- | @state shard add@ as the advice and a fix name it.
-shardAddUsage :: Text
-shardAddUsage =
-    "state shard add <id> --title \"<title>\" --why \"<why>\" --assign <path>... [--context <path>]... [--port <path>]... [--after <id>,...]"
+{- | @state shard add@ as the advice names it: @--after@ only where the
+review's shards wait ("State.Review.Log.shardsWait").
+-}
+shardAddUsage :: Bool -> Text
+shardAddUsage waits =
+    "state shard add <id> --title \"<title>\" --why \"<why>\" --assign <path>... [--context <path>]... [--port <path>]..."
+        <> (if waits then " [--after <id>,...]" else "")
+        <> " [--tests]"
 
 shardDropUsage :: Text
 shardDropUsage = shardDropCommand "<id>"
@@ -535,6 +544,16 @@ shardDeferUsage = shardDeferCommand "<path>"
 -- | @state shard defer@ of a path, already a shell word or a slot, for a reason the agent gives.
 shardDeferCommand :: Text -> Text
 shardDeferCommand path = "state shard defer " <> path <> " --why " <> slot WhySlot
+
+{- | @state cause@ giving one cause, its id already a shell word or a slot,
+a lane's reviewer as its owner.
+-}
+causeOwnerCommand :: Text -> Text
+causeOwnerCommand cid = "state cause " <> cid <> " --owner " <> slot LaneSlot
+
+-- | @state cause@ settling one cause, its id already a shell word or a slot, for a reason the agent gives.
+causeSettledCommand :: Text -> Text
+causeSettledCommand cid = "state cause " <> cid <> " --settled --why " <> slot WhySlot
 
 -- | @state shard drop@ of one shard, its id already a shell word or a slot.
 shardDropCommand :: Text -> Text
@@ -892,7 +911,6 @@ recordables =
                             )
                     _ -> Left "the PR's url, base and branch"
            , nothing SliceDone
-           , atHead Cleanup CleanupDone
            , atHead Refactor RefactorDone
            , picks PickRows PickFinal Picking
            , picks PickRows PickLoop Picking

@@ -33,8 +33,6 @@ module State.Cli.Command (
     failureText,
     initFix,
     pathWord,
-    sqlLoad,
-    sqlText,
     resumeInit,
     reopenInit,
     rerunWith,
@@ -86,6 +84,7 @@ import State.Artifact (
     FileKind,
     Uri,
     UrlKind,
+    absPath,
     absPathText,
     fileKindText,
     parseUri,
@@ -150,6 +149,8 @@ import State.Protocol.Record (
     Recording (..),
     Slot (..),
     capFixes,
+    causeOwnerCommand,
+    causeSettledCommand,
     commented,
     concernDropFlag,
     concernRaiseCommand,
@@ -174,6 +175,7 @@ import State.Protocol.Record (
     usageOf,
  )
 import State.Requirement qualified as Requirement
+import State.Review.Cause qualified as Cause
 import State.Review.Finding (
     ConcernId,
     LineCount (..),
@@ -236,6 +238,7 @@ import State.Run.Event (
     Asking (..),
     Child (..),
     Event (
+        CauseOwned,
         FedBack,
         FileDeferred,
         RequirementChanged,
@@ -316,7 +319,7 @@ import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task qualified as Task
-import State.Show (tshow)
+import State.Show (sqlLoad, sqlText, tshow)
 import State.Step.Artifact (
     Base,
     Branch (..),
@@ -401,6 +404,10 @@ data Command
     | OnRun RunCommand
     | -- | The findings on stdin raised from this concern ('RaiseFrom').
       ConcernRaise ConcernId
+    | {- | The slice's branch merged into the PR branch at this commit, its
+      size read from git before the run records it ('SliceMerged').
+      -}
+      MergeSlice SliceId Artifact.Sha
     | -- | A fixed report over every run, its rows in this window, as TSV.
       Report Report Window
     | -- | The report of the review run started last on this PR, in this format.
@@ -618,20 +625,6 @@ pathWord path = case shellPath path of
 -- | Text as one word of a POSIX shell line: single-quoted, each quote in it escaped.
 quotedWord :: Text -> Text
 quotedWord text = "'" <> Text.replace "'" "'\\''" text <> "'"
-
-{- | @state sql "<query>"@, quoted for a POSIX shell's double quotes: the
-query's own quotes stay SQL's single ones.
--}
-sqlLoad :: Text -> Text
-sqlLoad query = "state sql \"" <> Text.concatMap escape query <> "\""
-  where
-    escape c
-        | c `elem` ['"', '\\', '$', '`'] = Text.pack ['\\', c]
-        | otherwise = Text.singleton c
-
--- | A SQL string literal: single quotes, one doubled inside.
-sqlText :: Text -> Text
-sqlText raw = "'" <> Text.replace "'" "''" raw <> "'"
 
 -- | The 10x lead's @state init@ line, run in the run directory its skill names.
 tenXInitFix :: Text
@@ -1004,11 +997,12 @@ commandInfo steps scope argv =
                 (Optparse.hsubparser (taskAdd <> taskChange <> taskDrop))
             , sub
                 "slice"
-                "Add, change or drop a slice; record its worker or its merge"
+                "Add, change or drop a slice; record its worktree, its worker or its merge"
                 ( Optparse.hsubparser
                     ( sliceAdd
                         <> sliceChange
                         <> sliceDrop
+                        <> sliceWorktree
                         <> sliceMerged
                         <> sliceMove
                             "spawned"
@@ -1028,6 +1022,10 @@ commandInfo steps scope argv =
                 "concern"
                 "Raise findings from a reviewer's concern, at triage"
                 (Optparse.hsubparser concernRaise)
+            , sub
+                "cause"
+                "Give a skeptic's cause, C<n>, the lane's reviewer that answers for it, or settle it for a reason"
+                causeOwned
             , sub
                 "requirement"
                 "Add, change or drop a requirement, by its id R<number>"
@@ -1388,10 +1386,25 @@ commandInfo steps scope argv =
     sliceDrop =
         sub "drop" "Drop a slice no implementer runs on and no live slice waits on" $
             fmap (OnRun . Record . Plain . SliceDropped) . sliceIdOf <$> textArgument "<id>"
+    sliceWorktree =
+        sub
+            "worktree"
+            "The slice's worktree, cut by git worktree add before its implementer is spawned: its workers' commits are read there"
+            $ ( \raw path ->
+                    ( \slice worktree -> OnRun (Record (MovesSlice slice (const (WorktreeCut worktree))))
+                    )
+                        <$> sliceIdOf raw
+                        <*> parsedOr
+                            ("worktree " <> path)
+                            "a worktree is an absolute path, such as /work/p3-parser"
+                            (absPath (Text.unpack path))
+              )
+                <$> textArgument "<id>"
+                <*> textArgument "<path>"
     sliceMerged =
         sub "merged" "The slice's branch merged into the PR branch, at this commit" $
             ( \raw sha ->
-                (\slice merge -> OnRun (Record (MovesSlice slice (const (SliceMerged merge)))))
+                MergeSlice
                     <$> sliceIdOf raw
                     <*> parsedOr ("sha " <> sha) shaRule (parseSha sha)
             )
@@ -1405,7 +1418,7 @@ commandInfo steps scope argv =
         sub
             "add"
             "Add a shard at review_plan: its reviewers wait on those of its --after shards"
-            $ ( \raw title why assigned context ports after ->
+            $ ( \raw title why assigned context ports after scope' ->
                     OnRun . Record . Plain . ShardPlanned
                         <$> ( Log.Shard
                                 <$> shardIdOf raw
@@ -1415,6 +1428,7 @@ commandInfo steps scope argv =
                                 <*> traverse shardPathOf context
                                 <*> traverse shardPathOf ports
                                 <*> maybe (Right []) (afterOf newShardId) after
+                                <*> pure scope'
                             )
               )
                 <$> textArgument "<id>"
@@ -1444,6 +1458,16 @@ commandInfo steps scope argv =
                         "<id>,...|none"
                         "the shards added already whose findings its reviewers read first"
                     )
+                <*> Optparse.flag
+                    Log.Whole
+                    Log.TestsOnly
+                    ( Optparse.long "tests"
+                        <> Optparse.help
+                            ( "its files are tests alone: the "
+                                <> Text.unpack Reviewer.skippingTests
+                                <> " lanes skip it"
+                            )
+                    )
     concernRaise =
         sub
             "raise"
@@ -1456,6 +1480,36 @@ commandInfo steps scope argv =
                             (parseConcernId raw)
               )
                 <$> textArgument "<concern-id>"
+    causeOwned =
+        ( \raw owner ->
+            OnRun . Record . Plain
+                <$> ( CauseOwned
+                        <$> parsedOr
+                            ("cause " <> raw)
+                            "a cause's id is C<n>, as state next lists it at review_plan"
+                            (Cause.parseCauseId raw)
+                        <*> owner
+                    )
+        )
+            <$> textArgument "<id>"
+            <*> ( ( \raw ->
+                        Cause.OwnedBy
+                            <$> parsedOr
+                                ("--owner " <> raw)
+                                "an owner is a lane's reviewer, then @<shard> on a planned shard, as state show lists it: never a group's G<n>"
+                                (Cause.laneSlot =<< parseSlot raw)
+                  )
+                    <$> textOption
+                        "owner"
+                        "<lane>[@<shard>]"
+                        "the lane's reviewer that files the cause as a finding, or says in its coverage why not"
+                    <|> fmap Cause.Settled . whyOf
+                        <$> ( Optparse.flag'
+                                ()
+                                (Optparse.long "settled" <> Optparse.help "no lane answers for it")
+                                *> textOption "why" "<why>" "why no reviewer needs to"
+                            )
+                )
     shardDrop =
         sub "drop" "Drop a shard at review_plan, while no shard waits on it" $
             fmap (OnRun . Record . Plain . ShardDropped) . shardIdOf
@@ -2300,11 +2354,21 @@ data CommandRefusal
       today's cap still replays.
       -}
       ReviewersPastCap Reviewer.PastCap Natural
+    | {- | A @review_plan.done@ that leaves these skeptics' causes with no
+      reviewer to answer for them ('Cause.unownedCauses'). The fold takes
+      it, so a log older than owners still replays.
+      -}
+      UnownedCauses (NonEmpty Cause.Unowned)
     | {- | A shard added or dropped, or a path deferred, away from
       @review_plan@: its reviewers are planted as that step ends, so a plan
       changed later has none.
       -}
       ShardOutsidePlan
+    | {- | A cause's owner named away from @review_plan@: @review_plan.done@
+      checks each owner against its plants, so an owner named later is
+      never checked.
+      -}
+      OwnerOutsidePlan
     | -- | An escape hatch ('hatchOf') in a strict run: its hooks and edges alone move it.
       StrictHatch Hatch
     | {- | A strict review's research loop's @enough@ while none of its
@@ -2376,6 +2440,7 @@ hatchOf = \case
     Sql {} -> Nothing
     Reviewers {} -> Nothing
     ConcernRaise {} -> Nothing
+    MergeSlice {} -> Nothing
 
 -- | The hatch a @state record@ is: a worker's spawn or hand-back the hook records.
 recordingHatch :: Recording -> Maybe Hatch
@@ -2385,7 +2450,8 @@ recordingHatch = \case
         WorkerSent _ -> Just HandSpawn
         WorkerEnded {} -> Just PipedHandback
         WorkerStopped -> Nothing
-        SliceMerged _ -> Nothing
+        SliceMerged _ _ -> Nothing
+        WorktreeCut _ -> Nothing
     AtHead {} -> Nothing
     NamesFile _ _ event -> eventHatch event
     Filing {} -> Nothing
@@ -2470,6 +2536,8 @@ eventHatch = \case
     Event.ReviewerPlanted {} -> Nothing
     Event.ReviewerDropped {} -> Nothing
     Event.ReviewGathered {} -> Nothing
+    Event.CausesListed {} -> Nothing
+    Event.CauseOwned {} -> Nothing
     Event.ShardPlanned {} -> Nothing
     Event.ShardDropped {} -> Nothing
     Event.FileDeferred {} -> Nothing
@@ -2600,12 +2668,34 @@ explainRefusal g strict fuel at = \case
                         `commented` "fewer shards, as each takes every lane; then record review_plan.done again"
                    ]
             )
+    UnownedCauses unowned ->
+        Failure
+            BadInput
+            "review_plan.done"
+            ( "each skeptic's cause needs a planted lane's reviewer to answer for it, or a reason none does, and these lack one: "
+                <> Text.intercalate ", " (map unownedText (toList unowned))
+            )
+            ( unowned >>= \cause ->
+                let cid = Cause.causeIdText (unownedId cause)
+                 in ( causeOwnerCommand cid
+                        `commented` "a lane state show lists, @shard after it on a planned shard; then record review_plan.done again"
+                    )
+                        :| [ causeSettledCommand cid
+                                `commented` "when no lane answers for it; then record review_plan.done again"
+                           ]
+            )
     ShardOutsidePlan ->
         Failure
             BadInput
             "a shard or deferral"
             "a review adds, drops and defers at review_plan, before review_plan.done plants its reviewers"
             (pure (goOn `commented` "a plan changed later gets no reviewer"))
+    OwnerOutsidePlan ->
+        Failure
+            BadInput
+            "a cause's owner"
+            "a review names each cause's owner at review_plan, where review_plan.done checks it against the planted reviewers"
+            (pure (goOn `commented` "an owner named later is never checked"))
     UnreadyResearch loop ->
         Failure
             BadInput
@@ -2626,6 +2716,21 @@ explainRefusal g strict fuel at = \case
             (Fold.researchSpentText respawns <> ": it spawns none again")
             (pure (stopOption slot).command)
     TriageRefused refusal -> triageRefused at refusal
+
+-- | An unowned cause as the refusal names it: @C2@, @C4 (blockers\@api not planted)@.
+unownedText :: Cause.Unowned -> Text
+unownedText = \case
+    Cause.NoOwner cid -> Cause.causeIdText cid
+    Cause.NotPlanted cid owner ->
+        Cause.causeIdText cid
+            <> " ("
+            <> slotText (Cause.laneSlotOf owner)
+            <> " not planted)"
+
+unownedId :: Cause.Unowned -> Cause.CauseId
+unownedId = \case
+    Cause.NoOwner cid -> cid
+    Cause.NotPlanted cid _ -> cid
 
 -- | A hatch as the refusal names it.
 hatchText :: Hatch -> Text
@@ -3179,6 +3284,11 @@ explain g strict fuel at = \case
                 ( shardAddOf shard {Log.after = filter (/= seamsShard) shard.after}
                     `commented` ("without " <> shardIdText seamsShard <> " in --after")
                 )
+        Log.SeamsTests shard ->
+            refused
+                (shardIdText shard.id)
+                "it reviews whole where the shards meet, so it is never tests-only"
+                (shardAddOf shard {Log.scope = Log.Whole} `commented` "without --tests")
         Log.ShardTooLarge read' files ->
             let (subject, holding, split) = case read' of
                     Log.ReadWhole ->
@@ -3273,6 +3383,11 @@ explain g strict fuel at = \case
                 (concernIdText cid)
                 "the lead settled this concern already: it is raised or dropped once"
                 goOn
+        Log.UnknownCause cid ->
+            refused
+                (Cause.causeIdText cid)
+                "the review's skeptics listed no such cause: state next lists each one at review_plan"
+                goOn
     -- The command that judges them varies by step: the requirements file names each to judge.
     Unjudged event missing ->
         refused
@@ -3308,7 +3423,13 @@ explain g strict fuel at = \case
         Requirement.TooManyGroups count cap ->
             refused
                 "the requirement groups"
-                (tshow count <> " groups, past the cap of " <> tshow cap <> " at the run's Fuel")
+                ( tshow count
+                    <> " groups, past the cap of "
+                    <> tshow cap
+                    <> " for "
+                    <> tshow (length live)
+                    <> " live requirements at the run's Fuel"
+                )
                 (regroupFix live)
     GroupsOnTrivial ->
         refused
@@ -3567,6 +3688,9 @@ explain g strict fuel at = \case
                 <> [ "--after " <> Text.intercalate "," (map shardIdText shard.after)
                    | not (null shard.after)
                    ]
+                <> case shard.scope of
+                    Log.Whole -> []
+                    Log.TestsOnly -> ["--tests"]
             )
     firstFiles (file :| rest) = file :| take (Log.maxShardFiles - 1) rest
     requirementIds = Text.unwords . map Requirement.requirementIdText . toList
@@ -3974,6 +4098,7 @@ refusalCode =
                 Log.SeamsMissing {} -> "seams_missing"
                 Log.SeamsAfter {} -> "seams_after"
                 Log.AfterSeams {} -> "after_seams"
+                Log.SeamsTests {} -> "seams_tests"
                 Log.ShardTooLarge {} -> "shard_too_large"
                 Log.PortsMissing {} -> "ports_missing"
                 Log.NothingToDefer {} -> "nothing_to_defer"
@@ -3985,6 +4110,7 @@ refusalCode =
                 Log.Unsettled {} -> "findings_unsettled"
                 Log.UnknownConcern {} -> "unknown_concern"
                 Log.ConcernSettled {} -> "concern_settled"
+                Log.UnknownCause {} -> "unknown_cause"
             Unjudged {} -> "requirement_unjudged"
             Ungroupable _ inner -> case inner of
                 Requirement.NotLive {} -> "grouped_not_live"
@@ -4017,7 +4143,9 @@ refusalCode =
         ReReviewLeft {} -> "re_review_left"
         NoRequirement -> "no_requirement"
         ReviewersPastCap {} -> "reviewers_past_cap"
+        UnownedCauses {} -> "unowned_causes"
         ShardOutsidePlan -> "shard_outside_plan"
+        OwnerOutsidePlan -> "owner_outside_plan"
         StrictHatch {} -> "strict_hatch"
         UnreadyResearch {} -> "unready_research"
         ResearchSpent {} -> "research_spent"

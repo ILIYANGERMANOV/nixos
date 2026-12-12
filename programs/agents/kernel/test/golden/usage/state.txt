@@ -32,11 +32,13 @@ Available commands:
   note                     Note context for a fresh agent, under a topic
   epic                     Open an epic, mark it ready for review, or merged
   task                     Add a task to the breakdown, change one, or drop one
-  slice                    Add, change or drop a slice; record its worker or its
-                           merge
+  slice                    Add, change or drop a slice; record its worktree, its
+                           worker or its merge
   shard                    Add or drop a shard of the review's plan, at
                            review_plan
   concern                  Raise findings from a reviewer's concern, at triage
+  cause                    Give a skeptic's cause, C<n>, the lane's reviewer
+                           that answers for it, or settle it for a reason
   requirement              Add, change or drop a requirement, by its id
                            R<number>
   requirements             Print the run's requirements (a review child: its
@@ -63,7 +65,7 @@ Available commands:
 
 kinds: Fact|Pick|Design|Scope|Confirm|Security|Stuck
 stop reasons: blocked|failed|replan|rounds
-roles: researcher simplify-plan generalizer standards-plan align-plan implementer cleaner refactorer fixer review-lead reviewer pr-describer pr-visualizer pr-simplifier ci-fixer
+roles: researcher simplify-plan generalizer standards-plan align-plan implementer refactorer fixer review-lead reviewer pr-describer pr-visualizer pr-simplifier ci-fixer
 areas (--touches): interface|data-model|auth
 
 Exit 0 ok; 2 bad usage, a bad log line or a refused event; 1 a git or disk failure.

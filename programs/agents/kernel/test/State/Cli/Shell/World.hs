@@ -24,6 +24,7 @@ module State.Cli.Shell.World (
     startedRun,
     startedIn,
     addRequirements,
+    requirementsAdded,
     atPlanAt,
     atPlanOf,
     atPlanWithDiff,
@@ -171,6 +172,7 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as LBS
 import Data.Entity.Event (EventRow (..))
 import Data.Entity.Event qualified as Row
+import Data.Foldable (for_)
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
 import Data.List (find, isPrefixOf)
 import Data.Map.Strict (Map)
@@ -229,6 +231,7 @@ import State.Run.Codec (eventType)
 import State.Run.Event (
     AgentRole (..),
     Branch (..),
+    Checkout (..),
     DraftPr (..),
     Envelope (..),
     Event (..),
@@ -413,11 +416,13 @@ worktreeOf w =
         , head = Just (headOf w.commits)
         , branch = w.branch
         , numstats =
-            [ ( since
-              , if w.commits == 0 then "" else Text.pack (show w.commits) <> "\t0\tchange.txt\n"
-              )
-            | since <- [OriginBranch (Branch "main"), BaseCommit (headOf 0)]
-            ]
+            ((BaseCommit prBase, prHead), prNumstat)
+                : [ ( (since, headOf w.commits)
+                    , if w.commits == 0 then "" else Text.pack (show w.commits) <> "\t0\tchange.txt\n"
+                    )
+                  | since <-
+                        [OriginBranch (Branch "main"), BaseCommit (headOf 0), NamedRef (Branch "main")]
+                  ]
         , origin = w.origin
         , history = map headOf [0 .. w.commits - 1]
         , onOrigin = w.originShas
@@ -540,6 +545,15 @@ addRequirements world = do
     _ <- succeeded =<< state world ["requirement", "add", "--source", "plan", "Two"]
     pure ()
 
+-- | This many more requirements from the plan, each taking the next id.
+requirementsAdded :: IORef World -> Int -> IO ()
+requirementsAdded world n =
+    for_ [1 .. n] $ \i ->
+        succeeded
+            =<< state
+                world
+                ["requirement", "add", "--source", "plan", "Holds " <> Text.pack (show i)]
+
 {- | A review run of this target at this Fuel, in the world 'onGitHub'
 gives, ctx giving the same diff of the branch from @main@; @state next@'s
 advice at @review_plan@ ('atPlanOf').
@@ -549,8 +563,8 @@ atPlanAt = atPlanOf id
 
 {- | 'atPlanAt' in the world 'onGitHub' gives, ctx giving the same diff of
 the branch from @main@, then changed by this: @state next@ gathers, then the
-context and risk loops each take a researcher's READY with facts and end by
-their records.
+risk loop takes a skeptic's READY with facts and ends by its records
+('researchedLoops').
 -}
 atPlanOf :: (World -> World) -> Text -> IORef World -> [Text] -> IO [Text]
 atPlanOf edit fuel world target = do
@@ -807,23 +821,17 @@ researched world role agent report = do
     _ <- succeeded =<< hook world "handback" (handedBackBy role agent report)
     pure ()
 
-{- | A review's research loops, context then risk, each walked as a strict
-run plans on: its research, one researcher 'researched' with READY and
-facts, its enough and its notes.done. The output of each of those two last
-records, in order.
+{- | A review's risk loop walked as a strict run plans on: its research,
+its skeptic 'researched' with READY and facts, its enough and its
+notes.done. The output of each of those two last records, in order.
 -}
 researchedLoops :: IORef World -> IO [[Text]]
-researchedLoops world =
-    concat
-        <$> traverse
-            ( \(loop, role, agent) -> do
-                _ <- succeeded =<< state world ["record", loop <> ".research"]
-                researched world role agent "READY\nThe facts.\n"
-                traverse
-                    (succeeded <=< state world . ("record" :))
-                    [[loop <> ".enough"], [loop <> "/notes.done"]]
-            )
-            [("context", "researcher", "researcher-1"), ("risk", "skeptic", "skeptic-1")]
+researchedLoops world = do
+    _ <- succeeded =<< state world ["record", "risk.research"]
+    researched world "skeptic" "skeptic-1" "READY\nThe facts.\n"
+    traverse
+        (succeeded <=< state world . ("record" :))
+        [["risk.enough"], ["risk/notes.done"]]
 
 -- | The role a reviewer of this slot runs as, as its SPAWN names it.
 reviewerRole :: Text -> Text
@@ -1016,6 +1024,10 @@ prBase = Sha hexBase
 prHead :: Sha
 prHead = Sha hexHead
 
+-- | @git diff --numstat@ of the PR's head against its base: a binary file and a lockfile change no line.
+prNumstat :: Text
+prNumstat = "12\t3\tsrc/Config.hs\n-\t-\tlogo.png\n40\t40\tflake.lock\n"
+
 -- | Edit the log of the worktree's notes' run by hand, row by row, as a store's rows are.
 editLog :: IORef World -> ([EventRow] -> [EventRow]) -> IO ()
 editLog world = editLogIn world notes
@@ -1055,6 +1067,8 @@ appendSpan role =
                 ("brief of " <> role)
                 Nothing
                 Nothing
+                Nothing
+                NoRepo
             )
         )
 
@@ -1427,27 +1441,28 @@ typedSkill skill args =
 
 -- | A subagent of this role and id stops, these agents running in the session.
 agentStop :: Text -> Text -> [Text] -> LBS.ByteString
-agentStop role agent = agentStopUsing role agent Null
+agentStop role agent = agentStopUsing role agent Null Null
 
--- | 'agentStop', having used these tokens (@Null@: unknown).
-agentStopUsing :: Text -> Text -> Value -> [Text] -> LBS.ByteString
-agentStopUsing role agent usage = stopOf (subagentOf role agent) usage Null
+-- | 'agentStop', having used these tokens, answered by this model (@Null@: unknown).
+agentStopUsing :: Text -> Text -> Value -> Value -> [Text] -> LBS.ByteString
+agentStopUsing role agent usage model = stopOf (subagentOf role agent) usage model Null
 
 -- | 'agentStop', none running, its agent leaving this closing message.
 agentStopSaying :: Text -> Text -> Text -> LBS.ByteString
-agentStopSaying role agent message = stopOf (subagentOf role agent) Null (String message) []
+agentStopSaying role agent message = stopOf (subagentOf role agent) Null Null (String message) []
 
 -- | The lead stops, these agents running in the session.
 leadStop :: [Text] -> LBS.ByteString
-leadStop = stopOf Null Null Null
+leadStop = stopOf Null Null Null Null
 
-stopOf :: Value -> Value -> Value -> [Text] -> LBS.ByteString
-stopOf agent usage message running =
+stopOf :: Value -> Value -> Value -> Value -> [Text] -> LBS.ByteString
+stopOf agent usage model message running =
     hookEvent
         agent
         [ "event" .= String "agentStop"
         , "running" .= running
         , "usage" .= usage
+        , "response_model" .= model
         , "final_message" .= message
         , "waits" .= ([] :: [Value])
         ]
@@ -1549,9 +1564,9 @@ simplified sha = "READY\nSimplified: " <> sha <> "\n"
 atReview :: [Act]
 atReview = [Record ["fuel.set", "balanced"], Override "spawn_review"]
 
--- | From the start through the draft PR, a first commit on it, one slice built and merged, and the diff cleaned.
+-- | From the start through the draft PR, a first commit on it, one slice built and merged.
 toImplement :: [Act]
-toImplement = atImplement <> built <> cleaned
+toImplement = atImplement <> built
 
 -- | A Balanced run to its first Simplify of the PR.
 toSimplifyPr :: [Act]
@@ -1575,9 +1590,9 @@ balancedPath =
 
 -- | One slice drawn, its implementer sent, done and merged: from @slice@ past the slices' await.
 oneSlice :: [Act]
-oneSlice = drawn <> built <> cleaned
+oneSlice = drawn <> built
 
--- | 'oneSlice''s path, from the draft PR's done, the merge leaving the slices' await and its join by itself, then the cleanup.
+-- | 'oneSlice''s path, from the draft PR's done to the merge leaving the slices' await and its join by itself.
 oneSliceTranscript :: [Text]
 oneSliceTranscript =
     [ "draft.done -> slice"
@@ -1585,8 +1600,7 @@ oneSliceTranscript =
     , "slice.done -> implementers"
     , "slice_spawned -> implementers"
     , "slice_handed_back -> implementers"
-    , "slice_merged -> cleanup"
-    , "cleanup.done -> skip_refactor"
+    , "slice_merged -> skip_refactor"
     ]
 
 -- | Slice s1 drawn and its implementer sent: from @slice@ to the slices' await.
@@ -1600,10 +1614,6 @@ drawn =
 -- | Slice s1's implementer done and its branch merged.
 built :: [Act]
 built = [SliceHandback "s1" ready, Merged "s1"]
-
--- | The cleaner's hand-back: the diff cut to what the plan asks.
-cleaned :: [Act]
-cleaned = [Handback "cleaner" ready]
 
 -- | From the start to the slices' await: the draft PR, a first commit, one slice drawn and its implementer sent.
 atImplement :: [Act]

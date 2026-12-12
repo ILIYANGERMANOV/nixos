@@ -4,8 +4,15 @@ itself only once every slice is merged.
 -}
 module State.Cli.Shell.SliceSpec (spec) where
 
+import Data.IORef (modifyIORef')
 import Data.Text qualified as Text
 import State.Cli.Shell.World
+import State.Run.Event (
+    Envelope (..),
+    Event (SliceMoved),
+    SliceMove (SliceMerged),
+ )
+import State.Step.Artifact (shaText)
 import Test.Hspec (
     Spec,
     before,
@@ -59,7 +66,8 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
                            , "slice_merged -> implementers"
                            , "slice_spawned -> implementers"
                            , "slice_handed_back -> implementers"
-                           , "slice_merged -> cleanup"
+                           , "slice_merged -> skip_refactor"
+                           , "skip_refactor.skip -> spawn_review"
                            ]
 
     it "sends both of two independent slices at once" $ \world -> do
@@ -235,7 +243,8 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
                                , "slice_handed_back -> implementers"
                                , "slice_merged -> implementers"
                                , "slice_handed_back -> implementers"
-                               , "slice_merged -> cleanup"
+                               , "slice_merged -> skip_refactor"
+                               , "skip_refactor.skip -> spawn_review"
                                ]
                 filter (`elem` ["overridden", "implement.done"]) events `shouldBe` []
 
@@ -248,7 +257,7 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
                 said <- succeeded =<< state world ["next"]
 
                 recorded (merged <> said)
-                    `shouldBe` ["slice_merged -> cleanup"]
+                    `shouldBe` ["slice_merged -> skip_refactor", "skip_refactor.skip -> spawn_review"]
                 count "slice_handed_back" world `shouldReturn` 0
 
     describe "a worker that ended with no hand-back recorded" $ do
@@ -344,6 +353,31 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
 
             (,) <$> count "slice_stopped" world <*> count "span_ended" world
                 `shouldReturn` (0, 1)
+
+    describe "a slice's merge" $
+        it "warns and logs no size when git cannot count the slice's lines" $ \world -> do
+            _ <- drive world drawnOnly
+            -- Its worker starts past main's commit, the one base the git double counts from.
+            modifyIORef' world (\w -> w {commits = 1})
+            sentByHook world
+            _ <-
+                succeeded
+                    =<< hook world "handback" (handedBackBy "implementer" "a1" "READY\nDone.\n")
+            let range = shaText (headOf 1) <> "..." <> shaText (headOf 1)
+
+            merged <-
+                succeeded =<< state world ["slice", "merged", "s1", shaText (headOf 1)]
+            events <- logged world
+
+            take 1 merged
+                `shouldBe` [ "changed lines unknown - git diff --numstat -M "
+                                <> range
+                                <> ": fatal: ambiguous argument '"
+                                <> range
+                                <> "': unknown revision or path not in the working tree."
+                           ]
+            [counted | SliceMoved _ (SliceMerged _ counted) <- map (.event) events]
+                `shouldBe` [Nothing]
   where
     -- Slice s1 drawn and the run at the slices' await, no worker sent.
     drawnOnly = atSliceStep <> [Slicing ["add", "s1", "Build", "it"], Record ["slice.done"]]

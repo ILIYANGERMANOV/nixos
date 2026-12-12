@@ -86,11 +86,7 @@ Loop `state next`, do what it says and record the outcome, until `DONE` or
 | State | Run by | Arrows out |
 |---|---|---|
 | fuel | you | set: gather |
-| gather | you | done: context |
-| context | you | enough: context/researchers; research: context/research |
-| context/researchers | await | done: context/notes; handed_back: context/researchers |
-| context/notes | you | done: risk |
-| context/research | researcher | spawned: context |
+| gather | you | done: risk |
 | risk | you | enough: risk/researchers; research: risk/derisk_research |
 | risk/researchers | await | done: risk/notes; handed_back: risk/researchers |
 | risk/notes | you | done: review_plan |
@@ -105,11 +101,11 @@ Loop `state next`, do what it says and record the outcome, until `DONE` or
 `review_agents`, whose `state next` prints the SPAWN lines: spawn them as
 review_group says.
 
-The `context` and `risk` loops research what a decision still needs,
-within your Researchers and Derisk researchers rows: `enough` when nothing
-is open. At a row's cap, or once 3 respawns of researchers or skeptics
-handed back no facts, `state next` offers `state stop rounds <why>`: the
-run stops.
+The `risk` loop spawns the skeptic, within your Derisk researchers row:
+`enough` when nothing is open. In a child of an engineer run the kernel
+takes it with the parent's sources: no turn of yours. At the row's cap,
+or once 3 respawns handed back no facts, `state next` offers
+`state stop rounds <why>`: the run stops.
 
 **Without a run.** With no `state init` line, `--fixes` included, you run
 no run. A `--fixes` prompt is a re-review, below. Otherwise run gather,
@@ -121,7 +117,7 @@ the locked lanes. Your Output is the report.
 
 In a run, `state next` reads the PR, the diff and the repo's rules, logs
 each as a source for the reviewers and records `gather.done` itself. Once
-it has passed gather, before the first researcher, write `$D` as below.
+it has passed gather, before the skeptic, write `$D` as below.
 Write the diff once with `ctx`, for every agent to read; none derives it
 again. Name `$D` in each researcher's and skeptic's `known`: its `stat`,
 `index` and `diff` are the PR's changes. `gh pr diff` has no `--stat` or
@@ -219,11 +215,10 @@ change is for, in two or three sentences of your own.
 7. **Shards**, for a large diff only: split it by context, so each agent
    keeps a small one, within your Files per shard row. Lanes times shards
    counts against your Reviewers per plan row: draw few, and fit them to
-   it. With two or more, add shard `seams` for the files where they meet,
-   with no `--after`: it starts with the first reviewers. Bug lanes take
-   one shard each, house-rules and tests two adjacent ones. Past the cap,
-   `state shard defer` files no reviewer needs, with a reason. Name the
-   code a shard moves or rewrites with `--port`.
+   it. With two or more, add shard `seams` for the files where they meet.
+   Bug lanes take one shard each, house-rules and tests two adjacent ones.
+   Past the cap, `state shard defer` files no reviewer needs, with a
+   reason. Name the code a shard moves or rewrites with `--port`.
 
 The kernel seeds the locked reviewers from the tier and facts, house-rules
 always: never drop one.
@@ -409,21 +404,20 @@ its budgets included; a sensitive re-review runs on the DEEP budget.
 
 Your Fuel rows: how many review agents you spawn, by the Fuel in your
 prompt. Your caller applies the Full review row: it sends no `--fixes`.
-The two researcher rows cap a review run's `context` and `risk` loops.
+The Derisk researchers row caps a review run's `risk` loop.
 The per-plan, per-reviewer and in-flight rows cap the reviewers of one
 review: how many, how often each one is respawned, and how many run at
 once. A slot is one reviewer on one shard.
 
 | Step | Low | Balanced | Max |
 |---|---|---|---|
-| Researchers | 1 for all | up to 5 | one per group |
 | Derisk researchers | the skeptic alone | up to 5 | half the open groups |
 | Regroups | up to 1 | up to 2 | up to 3 |
 | Reviewers per plan | up to 8 | up to 24 | up to 80 |
 | Attempts per reviewer | 4 attempts (1 + 3 respawns) | 4 attempts (1 + 3 respawns) | 4 attempts (1 + 3 respawns) |
 | Reviewers in flight | up to 24 | up to 24 | up to 24 |
 | Files per shard | up to 12 | up to 12 | up to 12 |
-| Requirement groups | up to 1 | up to 4 | all |
+| Requirement groups | up to 1 | 1 per 5 requirements, at most 4 | 1 per 5 requirements |
 | Review agents | `state reviewers`, one per group unless trivial | `state reviewers`, one per group | `state reviewers`, one per group |
 | Full review of a fix to | data model, auth | data model, auth | interface, data model, auth |
 | Large fix widens on | rewritten history | rewritten history | history, size, file count |

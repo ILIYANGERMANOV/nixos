@@ -24,7 +24,13 @@ import Effectful.Exception (finally, throwIO)
 import Effectful.State.Static.Local (State, gets, modify)
 import Effects.FileSystem (RoFileSystem (..), WrFileSystem (..))
 import State.Artifact (Contents (..), absPath, absPathText)
-import System.FilePath (normalise, splitDirectories, takeDirectory, (</>))
+import System.FilePath (
+    dropTrailingPathSeparator,
+    normalise,
+    splitDirectories,
+    takeDirectory,
+    (</>),
+ )
 import System.IO.Error (
     IOErrorType,
     doesNotExistErrorType,
@@ -116,9 +122,9 @@ runWrFileSystemInMemory = interpret $ \_ -> \case
         existingDirectory file
         modify @Disk (\d -> d {files = Map.insert file (encodeUtf8 text) d.files})
 
--- | The path against the current directory.
+-- | The path against the current directory: @.@ is the directory itself, as @/work/.@ is @/work@.
 absolute :: (State Disk :> es) => FilePath -> Eff es FilePath
-absolute path = gets @Disk (\d -> normalise (d.cwd </> path))
+absolute path = gets @Disk (\d -> dropTrailingPathSeparator (normalise (d.cwd </> path)))
 
 -- | Throws, as opening the file would, unless the file's directory exists.
 existingDirectory :: (State Disk :> es) => FilePath -> Eff es ()

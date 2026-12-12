@@ -3,7 +3,7 @@
 # pr-review workflow starts it, end to end under $review_kategory, the review
 # flavor with harness-dry-run's fake gh, against the scripted model. Its
 # spawns all go through the spawner tool ($spawner), which starts what the
-# kernel's ready list holds: a researcher, a skeptic, then the two locked
+# kernel's ready list holds: the skeptic alone, then the two locked
 # reviewers of a docs-only diff at Balanced. One reviewer hangs and the other
 # fails at once. Asserts:
 #
@@ -44,8 +44,8 @@ git -C "$work/repo" checkout -q --detach origin/say-bye
 
 # The lead's turns, as the pr-review workflow's prompt asks: init, then each
 # bash call walks the flow to its next spawn, which the spawner tool starts.
-# Its own task call between is denied. A researcher's and the skeptic's
-# brief hold the lead's topic; each reviewer's names its slot.
+# Its own task call between is denied. The skeptic's brief holds the lead's
+# topic; each reviewer's names its slot.
 hung=house-rules
 failed=blockers
 lead_task=HEADLESS-LEAD-TASK
@@ -58,10 +58,8 @@ spawn_turn() {
 }
 turns=(
   "$(bash_turn "$init")"
-  "$(bash_turn "state record fuel.set balanced && state next && state record context.research && state next")"
-  "$(jq -cn --arg prompt "$lead_task" '{tool: "task", args: {description: "a lead spawn", prompt: $prompt, subagent_type: "researcher"}}')"
-  "$(spawn_turn '[{"role": "researcher", "prompt": "Topic: what hello.txt says."}]')"
-  "$(bash_turn "state next && state record context.enough && state next && state record context/notes.done && state next && state record risk.research && state next")"
+  "$(bash_turn "state record fuel.set balanced && state next && state record risk.research && state next")"
+  "$(jq -cn --arg prompt "$lead_task" '{tool: "task", args: {description: "a lead spawn", prompt: $prompt, subagent_type: "skeptic"}}')"
   "$(spawn_turn '[{"role": "skeptic", "prompt": "Topic: the risk in hello.txt."}]')"
   "$(bash_turn "state next && state record risk.enough && state next && state record risk/notes.done && state next && state requirement add --source pr_body 'hello.txt says bye.' && state record review_plan.done docs-only R1 --sweep-hit && state next")"
   "$(spawn_turn '[]')"
@@ -96,12 +94,12 @@ jq -e --arg hung "$hung" --arg failed "$failed" \
   "$work/report.json" >/dev/null || fail "the review did not end incomplete on its two failed reviewers: $(cat "$work/report.json")"
 
 # Every spawn but the lead's own task call came from the spawner, the
-# researcher, the skeptic and each reviewer among them; the lead's call
-# never reached a model.
+# skeptic and each reviewer among them, no researcher; the lead's call never
+# reached a model.
 spawned=$(kernel_events spawn | jq -sc '[.[] | select(.event == "beforeTool") | {origin, role: .input.subagent_type}]')
-jq -e '[.[] | select(.origin == "agent")] == [{origin: "agent", role: "researcher"}]' <<<"$spawned" >/dev/null ||
+jq -e '[.[] | select(.origin == "agent")] == [{origin: "agent", role: "skeptic"}]' <<<"$spawned" >/dev/null ||
   fail "the lead's own spawn did not reach the kernel once: $spawned"
-jq -e '[.[] | select(.origin == "spawner") | .role] | unique == ["blockers-reviewer", "house-rules-reviewer", "requirement-reviewer", "researcher", "skeptic"]' \
+jq -e '[.[] | select(.origin == "spawner") | .role] | unique == ["blockers-reviewer", "house-rules-reviewer", "requirement-reviewer", "skeptic"]' \
   <<<"$spawned" >/dev/null || fail "the spawner did not start each agent: $spawned"
 jq -se --arg task "$lead_task" 'all(.[]; .brief | contains($task) | not)' "$work/requests" >/dev/null ||
   fail "the lead's own spawn ran: the kernel did not deny it"

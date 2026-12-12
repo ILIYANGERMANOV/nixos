@@ -669,6 +669,9 @@ CREATE TABLE spans (
                            CONSTRAINT spans_operation_name_enum CHECK (operation_name IN ('invoke_agent')),
   -- The subagent's role, such as researcher or fixer. gen_ai.agent.name.
   agent_role               TEXT    NOT NULL,
+  -- The step the run was at when it was spawned, inside its scopes, as step_visits.step spells it.
+  -- NULL: logged before spans recorded their step.
+  step                     TEXT,
   -- The harness that ran the agent, such as claude-code or opencode.
   harness                  TEXT    NOT NULL,
   -- The id the harness gave this agent. Not unique: a continued agent keeps it in a new span.
@@ -679,6 +682,9 @@ CREATE TABLE spans (
   provider_name            TEXT,
   -- gen_ai.request.model: the model asked for.
   request_model            TEXT,
+  -- gen_ai.response.model: the model that answered, the last the agent's requests name.
+  -- NULL: the harness did not report it.
+  response_model           TEXT,
   -- The time of the span_started event.
   started_at               TEXT    NOT NULL,
   -- The time of the span_ended event. NULL: still running, or its end was never seen.
@@ -704,6 +710,14 @@ CREATE TABLE spans (
   -- The most context one of the agent's requests sent, cached tokens included: how full its context got.
   -- Not a GenAI attribute: GenAI counts each request's input_tokens and names no peak.
   context_peak_tokens      INTEGER,
+  -- The top of the git worktree the agent worked in, as it was spawned. NULL: in no repository,
+  -- or logged before spans recorded it.
+  worktree                 TEXT,
+  -- vcs.ref.base.revision: the commit that worktree was at as the agent was spawned. Set only with worktree.
+  base_revision            TEXT,
+  -- vcs.ref.head.revision: the commit it was at as the agent ended; equal to base_revision, it committed
+  -- nothing. NULL: running, in no repository, or its end was not the kernel's to read (died with no hand-back).
+  head_revision            TEXT,
   -- The brief the agent was given, in full.
   brief                    TEXT    NOT NULL,
   -- The agent's hand-back text, in full. NULL while running, and when it ended with none.
@@ -716,7 +730,10 @@ CREATE TABLE spans (
   CONSTRAINT spans_status_code_iff_ended CHECK ((status_code IS NOT NULL) = (ended_at IS NOT NULL)),
   CONSTRAINT spans_error_type_iff_error CHECK ((error_type IS NOT NULL) = (status_code IS 'error')),
   CONSTRAINT spans_handback_token_only_when_ended CHECK (handback_token IS NULL OR ended_at IS NOT NULL),
-  CONSTRAINT spans_handback_only_when_ended CHECK (handback IS NULL OR ended_at IS NOT NULL)
+  CONSTRAINT spans_handback_only_when_ended CHECK (handback IS NULL OR ended_at IS NOT NULL),
+  CONSTRAINT spans_worktree_iff_base CHECK ((worktree IS NULL) = (base_revision IS NULL)),
+  CONSTRAINT spans_head_only_when_ended CHECK (head_revision IS NULL OR ended_at IS NOT NULL),
+  CONSTRAINT spans_head_only_with_base CHECK (head_revision IS NULL OR base_revision IS NOT NULL)
 ) STRICT;
 CREATE TABLE feedback (
   -- What the user said of a run's work, and where the run stood when they said it.
@@ -770,6 +787,9 @@ CREATE TABLE findings (
   -- The latest earlier round that posted it on the PR, from 1. Set only when no shard is.
   posted          INTEGER
                   CONSTRAINT findings_posted_positive CHECK (posted > 0),
+  -- The span of the reviewer's worker that raised it this round, as spans.id names it.
+  -- Optional: none for one the lead raised from a concern, or an earlier round posted.
+  span_id         INTEGER,
   -- The file it sits in.
   path            TEXT    NOT NULL,
   -- The line on the diff's new side, from 1. Optional: none for a finding on the whole file.
@@ -793,7 +813,9 @@ CREATE TABLE findings (
   -- What is wrong, in a line.
   title           TEXT    NOT NULL,
   PRIMARY KEY (run_id, finding_id),
+  FOREIGN KEY (run_id, span_id) REFERENCES spans (run_id, id),
   CONSTRAINT findings_shard_xor_posted CHECK ((shard IS NULL) = (posted IS NOT NULL)),
+  CONSTRAINT findings_span_only_shard CHECK (span_id IS NULL OR shard IS NOT NULL),
   CONSTRAINT findings_triage_severity_iff_kept CHECK ((triage_severity IS NOT NULL) = (decision IS 'kept')),
   CONSTRAINT findings_category_iff_kept CHECK ((category IS NOT NULL) = (decision IS 'kept')),
   CONSTRAINT findings_drop_reason_iff_dropped CHECK ((drop_reason IS NOT NULL) = (decision IS 'dropped'))
@@ -864,6 +886,9 @@ CREATE VIEW v_spans AS
 -- Each subagent span with the conversation it belongs to. The columns of spans, then:
 SELECT
   spans.*,
+  spans.head_revision = spans.base_revision AS no_op,
+                                        -- 1: the agent ended at the commit it started at, so committed nothing.
+                                        -- NULL: no head_revision
   events.session_id AS conversation_id  -- gen_ai.conversation.id: the run's root harness session.
                                         -- NULL: the line that started it named no session
 FROM spans
@@ -885,6 +910,8 @@ SELECT
   reviewer,                             -- the reviewer that raised it
   shard,                                -- the shard it was raised in this round: a shard id, or 'whole diff'
   posted,                               -- the latest earlier round that posted it. NULL: raised this round
+  span_id,                              -- the span of the reviewer's worker that raised it, as v_spans.id.
+                                        -- NULL: the lead raised it from a concern, or an earlier round posted it
   path,                                 -- the file it sits in
   line,                                 -- the line on the diff's new side. NULL: the whole file
   severity,                             -- how bad the reviewer said it is
@@ -894,3 +921,42 @@ SELECT
   drop_reason,                          -- why the lead dropped it. Set only when dropped
   title                                 -- what is wrong, in a line
 FROM findings;
+CREATE VIEW v_reviews AS
+-- One row per review run: what it reviews, and the size of the diff its gather read.
+SELECT
+  started.run_id,                       -- the run
+  started.data ->> '$.review_pr' AS review_pr,
+                                        -- the PR's URL. NULL: a review of a diff with no PR
+  substr(started.data ->> '$.review_pr', instr(started.data ->> '$.review_pr', '/pull/') + 6) AS change_id,
+                                        -- vcs.change.id: the PR's number. NULL: no PR
+  started.data ->> '$.review_base' AS review_base,
+                                        -- the base a diff with no PR runs from. NULL: a PR's review
+  diff.data ->> '$.lines_added' AS lines_added,
+                                        -- lines the diff adds, from its base to its head, lockfiles and binaries
+                                        -- not counted. NULL: no gather yet, or git could not count them
+  diff.data ->> '$.lines_removed' AS lines_removed
+                                        -- lines it removes, counted alike
+FROM events AS started
+LEFT JOIN events AS diff ON diff.run_id = started.run_id AND diff.seq = (
+  SELECT max(seq) FROM events
+  WHERE run_id = started.run_id AND type = 'gathered'
+    AND data ->> '$.source' = 'diff_index' AND data ->> '$.origin' = 'gathered'
+)
+WHERE started.type = 'started'
+  AND (started.data ->> '$.review_pr' IS NOT NULL OR started.data ->> '$.review_base' IS NOT NULL);
+CREATE VIEW v_slice_merges AS
+-- One row per slice merged into the PR branch, and what its workers changed.
+SELECT
+  run_id,                               -- the run
+  seq,                                  -- the slice_merged event's seq
+  time,                                 -- when the lead recorded the merge
+  data ->> '$.slice' AS slice,          -- the slice's id
+  data ->> '$.head_sha' AS head_sha,    -- the PR branch's commit after the merge
+  data ->> '$.files' AS files,          -- files changed from the slice's first worker's base_revision to its
+                                        -- last one's head_revision. NULL: no worker's commits were recorded
+  data ->> '$.lines_added' AS lines_added,
+                                        -- lines added in that range, lockfiles and binaries not counted
+  data ->> '$.lines_removed' AS lines_removed
+                                        -- lines removed, counted alike
+FROM events
+WHERE type = 'slice_merged';
