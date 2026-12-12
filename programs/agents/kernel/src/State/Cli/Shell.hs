@@ -322,6 +322,7 @@ import State.Protocol.Relay (ContextLimits)
 import State.Protocol.Relay qualified as Relay
 import State.Requirement (Requirements)
 import State.Requirement qualified as Requirement
+import State.Review.Cause qualified as Cause
 import State.Review.Finding (ConcernId, concernIdText)
 import State.Review.Finding qualified as Finding
 import State.Review.Gather qualified as Gather
@@ -3824,8 +3825,9 @@ raisedFrom review cid input = case findingBlocks diffPaths input of
 
 {- | Why a @review_plan.done@ planting these reviewers is refused: its plan
 of shards breaks a law ('ReviewLog.planHolds'), a review with no parent
-has no live requirement to judge, or its plants leave more live reviewers
-than the cap at the run's Fuel.
+has no live requirement to judge, its plants leave more live reviewers
+than the cap at the run's Fuel, or a skeptic's cause has no reviewer to
+answer for it among the slots planted so far and these plants.
 -}
 planRefusal ::
     RequirementsAt a -> RunState -> Fold.Plants -> Maybe CommandRefusal
@@ -3836,8 +3838,23 @@ planRefusal reviewing state plants = case ReviewLog.planHolds state.review of
         , null (Requirement.live state.requirements) ->
             Just NoRequirement
         | otherwise ->
-            (`ReviewersPastCap` plants.shardsFit)
+            ( (`ReviewersPastCap` plants.shardsFit)
                 <$> Reviewer.pastCap (Fold.fuelOf state) plants.events state.reviewers
+            )
+                <|> ( UnownedCauses
+                        <$> nonEmpty
+                            ( Cause.unownedCauses
+                                (Cause.causes state.review.causes)
+                                state.review.owners
+                                planted
+                            )
+                    )
+  where
+    planted =
+        Set.fromList
+            ( Reviewer.liveSlots state.reviewers
+                <> [Review.placedSlot placed | ReviewerPlanted placed <- plants.events]
+            )
 
 -- | A slice's move as @state slice@ spells it, its version after a spawn.
 sliceMoveText :: SliceMove -> Text

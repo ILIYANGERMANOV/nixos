@@ -1,5 +1,7 @@
 module State.Review.CauseSpec (spec) where
 
+import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Hedgehog (Gen, forAll, (===))
@@ -8,10 +10,25 @@ import Hedgehog.Range qualified as Range
 import State.Review.Cause (
     Cause (..),
     Listing (..),
+    Owner (..),
+    Unowned (..),
     causeIdText,
     causeTitles,
     causes,
     listing,
+    ownedBy,
+    parseCauseId,
+    unownedCauses,
+ )
+import State.Review.Reviewer (Lane (BlockersLane), ReviewerId (LaneId))
+import State.Review.Slot (ShardRef (Planned), Slot (..))
+import State.Run.EventGen (
+    causeId,
+    genCauseId,
+    genNonBlank,
+    genSlot,
+    shardId,
+    titled,
  )
 import State.Step.Artifact (nonBlankText)
 import Test.Hspec (Spec, describe, it, shouldBe)
@@ -85,8 +102,86 @@ spec = do
             map (causeIdText . (.id)) numbered
                 === ["C" <> Text.pack (show k) | k <- [1 .. length numbered]]
             length numbered === sum (map (length . causeTitles) handbacks)
+    describe "parseCauseId" $ do
+        it "reads back each id it renders" . hedgehog $ do
+            cid <- forAll genCauseId
+            parseCauseId (causeIdText cid) === Just cid
+        it "reads no other spelling" $
+            map parseCauseId ["C0", "c1", "R1", "C", "C1.", " C1"]
+                `shouldBe` replicate 6 Nothing
+    describe "unownedCauses" $ do
+        it "names a cause with no owner, and one whose owner no plant made" $
+            unownedCauses
+                (twoCauses <> [Cause (causeId 3) (titled "the token leaks")])
+                ( Map.fromList
+                    [ (causeId 1, OwnedBy blockersApi)
+                    , (causeId 3, OwnedBy blockersUi)
+                    ]
+                )
+                (Set.singleton blockersApi)
+                `shouldBe` [NoOwner (causeId 2), NotPlanted (causeId 3) blockersUi]
+        it "takes a settled cause as answered for, whatever is planted" $
+            unownedCauses
+                twoCauses
+                ( Map.fromList
+                    [ (causeId 1, Settled (titled "no lane reads the deploy script"))
+                    , (causeId 2, OwnedBy blockersApi)
+                    ]
+                )
+                (Set.singleton blockersApi)
+                `shouldBe` []
+        it
+            "is empty exactly when every cause is settled or owned by a planted slot, and names the others in order"
+            . hedgehog
+            $ do
+                fates <-
+                    forAll (Gen.list (Range.linear 0 6) (Gen.element [minBound .. maxBound]))
+                others <- forAll (Set.fromList <$> Gen.list (Range.linear 0 4) genSlot)
+                outside <- forAll (Gen.filter (`Set.notMember` others) genSlot)
+                inside <- forAll (Gen.filter (/= outside) genSlot)
+                settledWhy <- forAll genNonBlank
+                let ids = map causeId [1 ..]
+                    listed = zipWith (\cid _ -> Cause cid (titled "a cause")) ids fates
+                    planted = Set.insert inside others
+                    -- Each fate, the owner it gives its cause and what the check names it.
+                    given = \case
+                        Unowned' -> (Nothing, Just . NoOwner)
+                        Settled' -> (Just (Settled settledWhy), const Nothing)
+                        Planted' -> (Just (OwnedBy inside), const Nothing)
+                        Unplanted' -> (Just (OwnedBy outside), \cid -> Just (NotPlanted cid outside))
+                    owners =
+                        Map.fromList
+                            [(cid, owner) | (cid, fate) <- zip ids fates, Just owner <- [fst (given fate)]]
+                    named =
+                        [unowned | (cid, fate) <- zip ids fates, Just unowned <- [snd (given fate) cid]]
+                unownedCauses listed owners planted === named
+    describe "ownedBy"
+        $ it
+            "lists the causes this slot owns, in order, and none another slot or a settling owns"
+        $ map
+            ( \slot -> map (causeIdText . (.id)) (ownedBy slot mixedOwners (twoCauses <> [third]))
+            )
+            [blockersApi, blockersUi]
+            `shouldBe` [["C1", "C3"], []]
   where
     titlesOf = map nonBlankText . causeTitles
+    twoCauses =
+        [ Cause (causeId 1) (titled "the cache never expires")
+        , Cause (causeId 2) (titled "the lock is taken twice")
+        ]
+    third = Cause (causeId 3) (titled "the token leaks")
+    mixedOwners =
+        Map.fromList
+            [ (causeId 1, OwnedBy blockersApi)
+            , (causeId 2, Settled (titled "no lane fits"))
+            , (causeId 3, OwnedBy blockersApi)
+            ]
+    blockersApi = Slot (LaneId BlockersLane) (Planned (shardId "api"))
+    blockersUi = Slot (LaneId BlockersLane) (Planned (shardId "ui"))
+
+-- | What the lead did with a cause: nothing, settled it, or gave it a planted or an unplanted slot.
+data Fate = Unowned' | Settled' | Planted' | Unplanted'
+    deriving stock (Bounded, Enum, Show)
 
 -- | A cause's title as a skeptic writes it: words, none of them markup.
 genTitle :: Gen Text

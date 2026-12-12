@@ -622,6 +622,13 @@ goingOn =
             fixedAfterIn world code raisedBlock ["concern", "raise", "1.blockers.c1"]
         )
     ,
+        ( "unknown_cause"
+        , \code world -> do
+            -- A review whose skeptics never handed back lists no cause.
+            atPlanWithDiff "balanced" world []
+            fixedAfter world code ["cause", "C1", "--owner", "blockers"]
+        )
+    ,
         ( "not_at_fan"
         , \code world -> do
             _ <- startedRun world

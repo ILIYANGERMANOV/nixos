@@ -43,3 +43,4 @@ filler = \case
     VerdictSlot -> "met"
     StateSlot -> "plan"
     DropReasonSlot -> "outside_diff"
+    LaneSlot -> "blockers"

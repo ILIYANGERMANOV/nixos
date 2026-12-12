@@ -15,6 +15,7 @@ import Hedgehog (Gen, annotateShow, assert, cover, failure, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Fuel (Fuel (..))
+import State.Review.Cause qualified as Cause
 import State.Review.Finding (
     Category (..),
     ConcernId (..),
@@ -80,6 +81,7 @@ import State.Review.Log (
     SourceOrigin (..),
     Staffing (..),
     Triage (..),
+    causeOwned,
     concernDropped,
     concerned,
     covers,
@@ -138,7 +140,9 @@ import State.Review.Slot (Slot (..), placedSlot)
 import State.Run.Event (Event (ReviewerPlanted))
 import State.Run.EventGen (
     Split (..),
+    causeId,
     genNonBlank,
+    genOwner,
     genSplitRef,
     shardId,
     splitPlan,
@@ -507,6 +511,27 @@ spec = describe "State.Review.Log" $ do
                 `shouldBe` ( Left (UnknownConcern (cid (GroupId 1) 1))
                            , Left (UnknownConcern (cid (GroupId 1) 1))
                            )
+
+    describe "a cause's owner" $ do
+        let listed n = empty {ReviewLog.causes = Cause.Listing (replicate n (titled "a cause")) 0}
+        it "keeps the latest owner per cause, whatever came before" . hedgehog $ do
+            owned <-
+                forAll
+                    ( Gen.list
+                        (Range.linear 0 8)
+                        ((,) . causeId <$> Gen.integral (Range.linear 1 3) <*> genOwner)
+                    )
+            ( (.owners)
+                    <$> foldM (\log' (cause, owner) -> causeOwned cause owner log') (listed 3) owned
+                )
+                -- Map.fromList keeps the last value of a key.
+                === Right (Map.fromList owned)
+        it
+            "refuses a cause the skeptics never listed, and any in a log older than causes"
+            $ map
+                (causeOwned (causeId 3) (Cause.Settled (titled "no lane fits")))
+                [listed 2, empty]
+                `shouldBe` replicate 2 (Left (UnknownCause (causeId 3)))
 
     describe "the round" $ do
         let postedIn n fid = raised (PostedIn (round' n)) (findingAt fid (InFile api) Minor)

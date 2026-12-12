@@ -6,29 +6,45 @@ them across every skeptic, so two skeptics' @C1@ never clash.
 module State.Review.Cause (
     CauseId,
     causeIdText,
+    parseCauseId,
     Cause (..),
     Listing (..),
     noListing,
     listing,
     causes,
     causeTitles,
+    Owner (..),
+    Unowned (..),
+    unownedCauses,
+    ownedBy,
 ) where
 
 import Data.List (genericLength)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
 import Data.Maybe (mapMaybe)
+import Data.Set (Set)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
 import State.Review.Handback (numberedHeader)
-import State.Show (tshow)
+import State.Review.Slot (Slot)
+import State.Show (parsePositive, tshow)
 import State.Step.Artifact (NonBlank, parseNonBlank)
 
--- | @C<n>@, n from 1: built by 'causes' alone, so a listing's ids are C1..Cm in order.
+{- | @C<n>@, n from 1: a listing's ids are C1..Cm in order ('causes'); one
+parsed from a command may name none of them.
+-}
 newtype CauseId = CauseId Natural
     deriving stock (Eq, Ord, Show)
 
 causeIdText :: CauseId -> Text
 causeIdText (CauseId n) = "C" <> tshow n
+
+-- | One spelling per id: 'causeIdText''s.
+parseCauseId :: Text -> Maybe CauseId
+parseCauseId raw = CauseId <$> (Text.stripPrefix "C" raw >>= parsePositive)
 
 -- | One cause a skeptic found that holds: its id in the review and its line as written.
 data Cause = Cause {id :: CauseId, title :: NonBlank}
@@ -73,3 +89,36 @@ causeTitle line = do
   where
     afterId = Text.stripStart . snd . Text.breakOn " "
     separators = ['-', '–', ':'] :: [Char]
+
+{- | Who answers for a cause: a lane's reviewer on a shard, which files the
+cause as a finding when it holds or says in its coverage why not; or no
+reviewer, settled for this reason, as for a cause no lane fits.
+-}
+data Owner = OwnedBy Slot | Settled NonBlank
+    deriving stock (Eq, Show)
+
+-- | A cause the plan leaves with no reviewer to answer for it.
+data Unowned
+    = -- | No owner and not settled.
+      NoOwner CauseId
+    | -- | Owned by a slot no plant made.
+      NotPlanted CauseId Slot
+    deriving stock (Eq, Show)
+
+{- | Each of these causes left with no reviewer by these owners, the latest
+per cause, over these planted slots: every slot planted so far and the
+plan's own plants, so a re-plan keeps the owners of slots it keeps.
+-}
+unownedCauses :: [Cause] -> Map CauseId Owner -> Set Slot -> [Unowned]
+unownedCauses listed owners planted = mapMaybe unowned listed
+  where
+    unowned cause = case Map.lookup cause.id owners of
+        Nothing -> Just (NoOwner cause.id)
+        Just (Settled _) -> Nothing
+        Just (OwnedBy slot)
+            | Set.member slot planted -> Nothing
+            | otherwise -> Just (NotPlanted cause.id slot)
+
+-- | The causes of a listing this slot owns, in their order.
+ownedBy :: Slot -> Map CauseId Owner -> [Cause] -> [Cause]
+ownedBy slot owners = filter ((== Just (OwnedBy slot)) . (`Map.lookup` owners) . (.id))
