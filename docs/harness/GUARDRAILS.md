@@ -55,7 +55,7 @@ The twelve meters, and one cap of the whole run:
 | Plan rounds | `adjust.done` | engineer, 10x, architect | 5 | 10 | 30 | Stop |
 | Re-reviews | `pick.loop` | engineer | 1 | 6 | 8 | Refuse: only `pick.final` is left |
 | CI fixes | `fix_pr.done` | engineer | 5 | 5 | 5 | Stop |
-| Researchers, Derisk researchers | `research` (context, risk) | review | 1, the skeptic alone | 5, 5 | one per group, half the open groups | Stop: a review asks no user to go on, as a headless one has none |
+| Derisk researchers | `research` (risk) | review | 1, the skeptic alone | 5 | half the open groups | Stop: a review asks no user to go on, as a headless one has none |
 | Regroups | `triage.regroup` | review | 1 | 2 | 3 | Stop: at the cap a stale plan's `triage.done` is refused too, so refusing the regroup would leave no way out |
 | Rounds | `merge.next_round` | 10x | 9 | 15 | 50 | Stop: one more round in all than the cap |
 
@@ -79,7 +79,7 @@ The caps by Fuel:
 | Reviewers in flight | 24 | 24 | 24 | the advice spawns no more; a spawn by hand is still recorded |
 | Files per shard | 12 | 12 | 12 | a `state shard add` covering more files of the diff, filtered, deferred or deleted ones aside, is refused, and so is a `review_plan.done` with no shard over more, or a shard whose `--port` is neither in the checkout nor deleted by the diff; replay never refuses an old log |
 | Requirement groups | 1 | 4 | all | a `review_plan.done` with more groups is refused |
-| Gather respawns per review | 3 | 3 | 3 | a researcher or skeptic spawned after another of its loop handed back no READY with facts after line 1 is a respawn, one count over the context and risk loops; a loop's first researchers are none. Past 3 a respawn's `research` pick is refused, and once a loop's researchers all ended with no facts `state next` offers only `state stop rounds <why>`. A loop with a researcher that has facts never stops. Counted from the log |
+| Gather respawns per review | 3 | 3 | 3 | a researcher or skeptic spawned after another of its loop handed back no READY with facts after line 1 is a respawn, one count over the risk loop; a loop's first researchers are none. Past 3 a respawn's `research` pick is refused, and once a loop's researchers all ended with no facts `state next` offers only `state stop rounds <why>`. A loop with a researcher that has facts never stops. Counted from the log |
 
 They sit in each kind of work, under
 [`Run/Work/`](../../programs/agents/kernel/src/State/Run/Work), and the
