@@ -402,7 +402,6 @@ import State.Run.Event (
     runFlowName,
     runIdText,
     spansOf,
-    tookIn,
     verbatimText,
  )
 import State.Run.Event qualified as Event
@@ -6370,8 +6369,8 @@ changedSince flow pr = case flow of
 
 {- | The write @state next@ logs at a review's @gather@, read before the
 lock, as GitHub may take its whole timeout: none when the run here stands
-elsewhere, or there is no run here, which the locked read tells. A review
-started by a run inherits what that run's log holds ('Fold.inheritedSources'):
+elsewhere, or there is no run here, which the locked read tells. What a
+review started by a run inherits is by that run's log ('Fold.gatherWrite'):
 a parent log that does not read refuses, and nothing is written. Beside
 the write, the lines the gather tells ('gatherSources').
 -}
@@ -6386,20 +6385,21 @@ gatheredHere =
                         Right state -> case gatherAt state of
                             Nothing -> pure (Right mempty)
                             Just at ->
-                                inheritedBy (parentRun start.principal) >>= \case
+                                parentLog (parentRun start.principal) >>= \case
                                     Left failure -> pure (Left failure)
-                                    Right inherited ->
-                                        fmap (Bifunctor.first (inherited <>)) <$> gatherSources at
+                                    Right parent ->
+                                        fmap (Bifunctor.first (Fold.gatherWrite at.scope parent))
+                                            <$> gatherSources at
                         -- The locked read tells a log that does not replay.
                         Left _ -> pure (Right mempty)
                 Just Start {flow = Leads _} -> pure (Right mempty)
                 Nothing -> pure (Right mempty)
 
--- | The sources a review inherits from the run that started it, read without the lock: none with no parent.
-inheritedBy :: (Log :> es) => Maybe RunId -> Eff es (Either Failure [Event])
-inheritedBy = \case
+-- | The log of the run that started a review, read without the lock: none with no parent.
+parentLog :: (Log :> es) => Maybe RunId -> Eff es (Either Failure [Envelope])
+parentLog = \case
     Nothing -> pure (Right [])
-    Just parent -> fmap (Fold.inheritedSources . toList) <$> wholeLog parent
+    Just parent -> fmap toList <$> wholeLog parent
 
 {- | The gather's write as the lock finds the run: none once another
 @state next@ took it past @gather@, which logged it then.
@@ -6422,10 +6422,10 @@ gatherAt state = case state.start.flow of
         Exit -> Nothing
 
 {- | Every source a review's gather reads itself, then the earlier findings
-of its PR, then its @gather.done@: the events @state next@ logs at
-@gather@, in one write. A PR's sources come from GitHub, its base and head
-fetched first when the repo lacks them; a diff with no PR has none of a
-PR's, and asks GitHub nothing. A read that fails is an outage, and nothing
+of its PR: the events @state next@ logs at @gather@, in one write
+('Fold.gatherWrite' adds the rest). A PR's sources come from GitHub, its
+base and head fetched first when the repo lacks them; a diff with no PR
+has none of a PR's, and asks GitHub nothing. A read that fails is an outage, and nothing
 is logged. The one exception is an optional source GitHub refuses to show
 while the rest of its reply reads, its linked issues or its similar PRs:
 that source is an empty body with a note saying it was not readable.
@@ -6436,9 +6436,7 @@ gatherSources ::
     (Gh :> es, Git :> es, Ctx :> es) =>
     AtGather -> Eff es (Either Failure ([Event], [Text]))
 gatherSources at =
-    ( Right . Bifunctor.first (<> [tookIn at.scope ReviewRun.GatherSourcesDone])
-        <$> gathering at.target
-    )
+    (Right <$> gathering at.target)
         `catches` [ Handler (\(Gh.GhOutage why) -> failed why)
                   , Handler (\(Ctx.CtxFailed why) -> failed why)
                   , Handler (\(GatherFailed why) -> failed why)

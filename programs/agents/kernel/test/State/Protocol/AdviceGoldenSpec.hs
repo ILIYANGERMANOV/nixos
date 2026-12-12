@@ -44,7 +44,7 @@ import State.Protocol.Printed (printed)
 import State.Protocol.Record (commandOption)
 import State.Protocol.Relay (Crossing (..), crossingText)
 import State.Review.Log (
-    BodyKind (PrBody, RepoRules),
+    BodyKind (CodeContext, PrBody, RepoRules, Risk, SimilarPrs),
     Source (Body),
     SourceOrigin (Gathered),
  )
@@ -222,6 +222,13 @@ spec = describe "the advice at every state" $ do
                         :| [ fuelSet Balanced
                            , ReviewGathered Gathered (Body PrBody "# Limit requests\n\nAdds a limiter.")
                            , ReviewGathered Gathered (Body RepoRules "CLAUDE.md\n")
+                           , ReviewGathered
+                                Gathered
+                                (Body CodeContext "## researcher\n\nThe limiter wraps every handler.")
+                           , ReviewGathered
+                                Gathered
+                                (Body Risk "## skeptic\n\nREADY\nA restart resets the count.")
+                           , ReviewGathered Gathered (Body SimilarPrs "#12 Add a rate limit")
                            , Overridden (StateName "review_plan") "the sources are gathered"
                            , ReviewerPlanted (wholeDiff (Locked HouseRules))
                            , ReviewerPlanted (wholeDiff (Locked (Blockers Standard)))

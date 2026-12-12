@@ -609,22 +609,22 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
 
     describe "its gather under an engineer" $ do
         it
-            "inherits the engineer's research as code context and risk, gathers the rest, and its loops' notes keep them"
+            "inherits the engineer's research as code context and risk, gathers the rest, and reaches review_plan with no lead record"
             $ \world -> do
                 engineer <- engineerResearchedAtReview world
                 baseReview world engineer
                 gathered <- succeeded =<< state world ["next"]
-                notesDone <-
-                    traverse
-                        (state world . ("record" :))
-                        [ ["context.enough"]
-                        , ["context/notes.done"]
-                        , ["risk.enough"]
-                        , ["risk/notes.done"]
-                        ]
                 sources <- childSources world
 
-                map (.code) notesDone `shouldBe` [0, 0, 0, 0]
+                filter
+                    ( \line -> "recorded" `Text.isPrefixOf` line && not ("gathered" `Text.isInfixOf` line)
+                    )
+                    gathered
+                    `shouldBe` [ "recorded 11 gather.done -> risk"
+                               , "recorded 12 risk.enough -> risk/notes"
+                               , "recorded 13 risk/notes.done -> review_plan"
+                               ]
+                gathered `shouldContain` ["  at review_plan: a step you run"]
                 [(kind, origin) | (kind, origin, _) <- sources]
                     `shouldBe` [ ("code_context", Log.Inherited)
                                , ("risk", Log.Inherited)
@@ -638,9 +638,6 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                 [body | (kind, _, body) <- sources, kind `elem` ["code_context", "risk"]]
                     `shouldBe` [ "## researcher\n\nREADY callers of parse"
                                , "## skeptic\n\nREADY it breaks on empty input"
-                               ]
-                filter ("inherited" `Text.isInfixOf`) gathered
-                    `shouldBe` [ "  code_context is inherited from the parent engineer run's research: take enough and spawn no researcher"
                                ]
 
         it "refuses its gather, writing nothing, when the parent's log does not read" $ \world -> do

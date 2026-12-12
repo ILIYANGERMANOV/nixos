@@ -514,7 +514,7 @@ constructorSamples given =
            , ReviewersPastCap (Reviewer.PastCap 9 8) 1
            , ShardOutsidePlan
            , StrictHatch Override
-           , UnreadyResearch (Name "context")
+           , UnreadyResearch (Name "risk")
            , ResearchSpent 4
            , TriageRefused
                 ( Log.NoLiveRequirement

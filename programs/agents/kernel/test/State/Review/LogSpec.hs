@@ -883,8 +883,8 @@ spec = describe "State.Review.Log" $ do
             (gathered Gathered index empty >>= gathered Gathered pr >>= gatherComplete)
                 `shouldBe` Left
                     ( GatherIncomplete
-                        ( BodyOf LinkedIssue
-                            :| map BodyOf [RepoRules, SimilarPrs, EarlierThreads, CodeContext, Risk]
+                        ( BodyOf Risk
+                            :| map BodyOf [RepoRules, CodeContext, LinkedIssue, SimilarPrs, EarlierThreads]
                         )
                     )
         it "gives each file's hunks of the diff it gathered, none before" $ do

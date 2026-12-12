@@ -98,6 +98,7 @@ module State.Run.EventGen (
     genRunFlow,
     genArtifact,
     genSpanEnding,
+    genTold,
     genUsage,
     genResponse,
     genModel,

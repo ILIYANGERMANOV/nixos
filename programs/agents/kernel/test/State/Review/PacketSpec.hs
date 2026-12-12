@@ -13,6 +13,7 @@ import Hedgehog qualified
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Golden (golden)
+import State.Review.BodyKind (Reader (PlanLead), readBy)
 import State.Review.Finding (Location (..), Severity (..), atLine)
 import State.Review.Fixtures (findingAt, line, path, text)
 import State.Review.Log (
@@ -145,9 +146,9 @@ spec = describe "State.Review.Packet" $ do
                 ]
 
     it
-        "fences every gathered source that holds text, the repo's rules and the researchers' too"
+        "fences every gathered source that holds text, the repo's rules and the researchers' too, the diff index first, then in reading priority"
         $ fencedSources <$> packet (logged gathers) (blockersOn WholeDiff)
-            `shouldBe` Right ["diff_index", "pr_body", "repo_rules", "code_context", "risk"]
+            `shouldBe` Right ["diff_index", "pr_body", "risk", "repo_rules", "code_context"]
 
     it "fences any text with exactly one closing tag" . hedgehog $ do
         pieces <- forAll (Gen.list (Range.linear 0 12) genPiece)
@@ -158,7 +159,7 @@ spec = describe "State.Review.Packet" $ do
         "fits the sources it frames in the characters given, each fence closed once, and cuts only what does not fit"
         . hedgehog
         $ do
-            budget <- forAll (Gen.int (Range.linear 0 1500))
+            budget <- forAll (Gen.int (Range.linear 0 2500))
             texts <-
                 forAll
                     ( traverse
@@ -178,7 +179,7 @@ spec = describe "State.Review.Packet" $ do
 
 -- | The sources the lead reads at review_plan.
 kinds :: [BodyKind]
-kinds = [PrBody, LinkedIssue, RepoRules]
+kinds = readBy PlanLead
 
 -- | The blockers lane's slot on this shard.
 blockersOn :: ShardRef -> Slot

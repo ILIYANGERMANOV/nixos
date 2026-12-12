@@ -15,8 +15,8 @@ module State.Flow.Block (
     RiskS,
     reviewRun,
     ReviewRunS,
-    reviewGather,
-    ReviewGatherS,
+    reviewCore,
+    ReviewCoreS,
     researchLoop,
     ResearchLoopS,
     discuss,
@@ -75,7 +75,6 @@ import State.Step.Review (ReviewStep (..), Sing (..))
 import State.Step.ReviewRun (
     ReviewRunStep (..),
     Sing (..),
-    contextLoop,
     riskLoop,
  )
 import State.Step.Ship (ShipStep (..), Sing (..))
@@ -162,61 +161,56 @@ type RiskS :: [(Symbol, Ty)] -> [Shape] -> Shape
 type RiskS ss bs = ResearchLoopS DeriskResearch ss bs
 
 {- | The review flow, led by the review-lead: on a PR or a diff from a base,
-at the Fuel given it, it gathers the review's sources, plans the review (the
-diff's tier and facts, and the requirement groups, which seed the locked
-reviewers, "State.Review.Seed"), forks a reviewer per locked lane and per
-group, triages their findings once every reviewer is done and hands back
-once. It stands alone or runs as a child ('review'). Its gather's picks are
-its own, handled here.
+at the Fuel given it, @gather@, which @state next@ takes itself, logs every
+source the shell reads, and a pre-mortem asks how the change could fail:
+its notes log its researchers' hand-backs as the risk ("State.Run.Fold"'s
+'State.Run.Fold.gatheredBy') and end the gather, every kind of source
+logged. Its cap is half the engineer's gathering, and at the cap the run
+stops: a review asks no user to extend, as a headless one has none to ask.
+Then the 'reviewCore'. It stands alone or runs as a child ('review'), each
+the same graph: a child of an engineer run inherits its parent's research,
+and the kernel takes the pre-mortem's end in the gather's write. Its picks
+are its own, handled here.
 -}
 reviewRun :: Flow ReviewRunS 'Ctx 'Nothing 'Findings
 reviewRun =
     Handle PickHandler $
         Do Fuel
-            :> reviewGather
-            :> Loop
-                "regroup"
-                ( Do ReviewPlanS
-                    :> parallel reviewers (Do ReviewGroup)
-                    -- Stop, not Refuse: at the cap a stale plan's triage.done
-                    -- is refused too, so refusing the regroup is a dead end.
-                    :> Capped (upToByFuel 1 2 3) Stop (Step TriageS)
-                )
-            :> Do HandBack
+            :> Do GatherSources
+            :> risk riskLoop Stop End
+            :> reviewCore
+
+type ReviewRunS =
+    HandleS PickE (DoS Fuel :>> DoS GatherSources :>> RiskS '[] '[] :>> ReviewCoreS)
+
+{- | A review once its sources are gathered: the lead plans it (the diff's
+tier and facts, and the requirement groups, which seed the locked
+reviewers, "State.Review.Seed"), a reviewer forks per locked lane and per
+group, the lead triages their findings once every reviewer is done, and
+hands back once.
+-}
+reviewCore :: Flow ReviewCoreS 'Ctx 'Nothing 'Findings
+reviewCore =
+    Loop
+        "regroup"
+        ( Do ReviewPlanS
+            :> parallel reviewers (Do ReviewGroup)
+            -- Stop, not Refuse: at the cap a stale plan's triage.done
+            -- is refused too, so refusing the regroup is a dead end.
+            :> Capped (upToByFuel 1 2 3) Stop (Step TriageS)
+        )
+        :> Do HandBack
   where
     -- The run's reviewers: the await waits on them too ('Fan.awaitedNamed').
     reviewers = Group Fan.reviewAgents (Agents Fan.reviewer)
 
-type ReviewRunS =
-    HandleS
-        PickE
-        ( DoS Fuel
-            :>> ReviewGatherS
-            :>> LoopS
-                    ( DoS ReviewPlanS
-                        :>> ParallelS (DoS ReviewGroup)
-                        :>> CappedS (DoS TriageS)
-                    )
-            :>> DoS HandBack
+type ReviewCoreS =
+    LoopS
+        ( DoS ReviewPlanS
+            :>> ParallelS (DoS ReviewGroup)
+            :>> CappedS (DoS TriageS)
         )
-
-{- | A review's gather: @gather@, which @state next@ takes itself, logs
-every source the shell reads; researchers then read the code around the
-change, and a pre-mortem asks how the change could fail. Each loop's notes
-log its researchers' hand-backs as a source ("State.Run.Fold"'s
-'State.Run.Fold.gatheredBy'), and the pre-mortem's end the gather: every
-kind of source logged. Both loops' caps are half the engineer's gathering,
-and at a cap the run stops: a review asks no user to extend, as a headless
-one has none to ask.
--}
-reviewGather :: Flow ReviewGatherS 'Ctx 'Nothing 'Ctx
-reviewGather =
-    Do GatherSources
-        :> researchLoop contextLoop Research (halved 1 gatherResearchers) Stop End
-        :> risk riskLoop Stop End
-
-type ReviewGatherS =
-    DoS GatherSources :>> ResearchLoopS Research '[] '[] :>> RiskS '[] '[]
+        :>> DoS HandBack
 
 {- | Half of each level's cap, never below @least@. A per-group cap stays
 per group: the kernel counts no groups, so its row's prose says the half.

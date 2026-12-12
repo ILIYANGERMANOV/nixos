@@ -138,6 +138,12 @@ spec = describe "an in-flight log, as stored" $ do
     -}
     oldIssue <- runIO (stored "architect-old-issue")
     oldArchitectSpec oldIssue
+    {- A review run from before its gather lost the context loop, written by
+    hand in the dump's shape: past gather, it took the context loop's
+    enough and notes.
+    -}
+    oldContext <- runIO (stored "review-old-context")
+    oldContextSpec oldContext
     {- A review run as #805's run C logged it, through the commands and hooks
     over the doubles: an override past review_plan before any plan, its
     shards dropped, two reviewers whose briefs name no slot handing back READY
@@ -395,6 +401,32 @@ oldArchitectSpec old = describe "a log of the architect before finalize" $ do
         (\state -> (state.at, state.ticket, Map.size state.tiers))
             <$> replayLenient architectGraph (logOf old)
             `shouldBe` Right (Out, Nothing, 1)
+
+{- | A log of a review whose gather ran a @context@ loop: its
+@context.enough@ is a pick no flow draws, which still reads typed
+('historicalSteps'), as does its scoped @notes.done@. A strict replay
+refuses it; a lenient one drops both, and stands at the risk loop.
+-}
+oldContextSpec :: Text -> Spec
+oldContextSpec old = describe "a log of a review with a context loop" $ do
+    it "reads every row typed, the old pick under its own name" $
+        map (Codec.eventType . (.event)) (toList (logOf old))
+            `shouldBe` [ "started"
+                       , "fuel.set"
+                       , "gather.done"
+                       , "context.enough"
+                       , "context/notes.done"
+                       ]
+    it "is refused at the old pick on a strict replay" $
+        ( \case
+            Left (NoEdge _ event) -> Just (eventText event)
+            _ -> Nothing
+        )
+            (replay reviewGraph (logOf old))
+            `shouldBe` Just "context.enough"
+    it "replays leniently past the old loop, to the risk loop's pick" $
+        nodeName . (.at) <$> replayLenient reviewGraph (logOf old)
+            `shouldBe` Right (StateName "risk")
 
 {- | A review run of the tier, group and judge steps: their rows are retired
 (ADR 0023), so each reads and the fold skips it. Its reviewers' rows then

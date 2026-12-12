@@ -21,7 +21,8 @@ import State.Flow.Block (
     gather,
     propose,
     review,
-    reviewGather,
+    reviewCore,
+    reviewRun,
     risk,
     ship,
  )
@@ -39,7 +40,8 @@ spec = Hspec.describe "State.Flow.Block" $ do
             , ("gather", graph gather)
             , ("derisk", graph derisk)
             , ("risk", graph (risk "risk" Stop End))
-            , ("reviewGather", graph reviewGather)
+            , ("reviewRun", graph reviewRun)
+            , ("reviewCore", graph reviewCore)
             , ("propose", graph propose)
             , ("build", graph build)
             , ("fixReReview", graph fixReReview)

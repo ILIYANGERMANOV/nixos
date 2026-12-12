@@ -964,12 +964,11 @@ def review_run(
     command: JsonObject = {"command": shlex.join(["state", *init])}
     _ = answer(after("bash", command, started, directory=repo))
     step("fuel.set", "balanced")
-    # A strict run plans on research: each loop's agent hands back READY with facts.
-    for loop, role in [("context", "researcher"), ("risk", "skeptic")]:
-        step(f"{loop}.research")
-        research(repo, role)
-        step(f"{loop}.enough")
-        step(f"{loop}/notes.done")
+    # A strict run plans on research: the risk loop's skeptic hands back READY with facts.
+    step("risk.research")
+    research(repo, "skeptic")
+    step("risk.enough")
+    step("risk/notes.done")
     _ = state("requirement", "add", "--source", "pr_body", "a is 2")
     for shard, path in SHARDS.items():
         add = ["shard", "add", shard, "--title", shard, "--why", shard]
@@ -992,7 +991,7 @@ def review_run(
 
 
 def research(repo: Path, role: str) -> None:
-    """A research loop's agent of `role` spawned by its task call, then
+    """The risk loop's agent of `role` spawned by its task call, then
     handing back READY with facts after its line 1."""
     args: JsonObject = {
         "description": role,

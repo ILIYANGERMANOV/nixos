@@ -3346,6 +3346,23 @@ spec = describe "the state binary" $ do
                     take 1 done `shouldBe` ["DONE R1=met findings: none"]
                     doesDirectoryExist repo.work `shouldReturn` True
 
+            it
+                "cuts a risk too long for review_plan's advice and names the state sql that prints it whole"
+                $ \repo -> do
+                    let facts = Text.replicate 2000 "the facts "
+                    _ <-
+                        startedIn bin repo ["--notes", repo.notes, "--flow", "review", "--base", "main"]
+                    advice <- strictlyAtPlan bin repo ("READY\n" <> facts <> "\n")
+                    let cut = filter (Text.isInfixOf " cut to fit, whole in: ") advice
+                    rows <-
+                        traverse
+                            (\sql -> drop 1 <$> (succeeded =<< state bin repo ["sql", Text.unpack sql]))
+                            (mapMaybe sqlLoaded cut)
+                    ( map (Text.takeWhile (/= ' ')) cut
+                        , [Text.takeWhile (/= '\t') row | row <- concat rows, facts `Text.isInfixOf` row]
+                        )
+                        `shouldBe` (["risk,"], ["risk"])
+
             it "syncs the PR a review names on a detached HEAD" $ \repo -> do
                 git repo ["checkout", "-q", "--detach"]
                 _ <-
@@ -6013,16 +6030,7 @@ strictlyReviewed bin repo = do
     hookBin <- getEnv "STATE_HOOK_BIN"
     let run = succeeded <=< state bin repo
         hooked name = succeeded <=< hook hookBin repo name
-    mapM_ run [["record", "fuel.set", "low"], ["next"]]
-    -- Each loop's researcher hands back READY with facts, by its hooks: a strict review plans on research.
-    for_ [("context", "researcher"), ("risk", "skeptic")] $ \(loop, role) -> do
-        let agent = "a-" <> role
-        _ <- run ["record", loop <> ".research"]
-        _ <- hooked "spawn" (spawnedWith repo role agent "Research it.\n")
-        _ <- hooked "bind" (spawnResult repo Null role agent)
-        _ <-
-            hooked "handback" (reportedBy repo (worker agent role) "READY\nThe facts.\n")
-        mapM_ run [["record", loop <> ".enough"], ["record", loop <> "/notes.done"]]
+    _ <- strictlyAtPlan bin repo "READY\nThe facts.\n"
     -- A review with no parent plans on a live requirement.
     _ <- run ["requirement", "add", "--source", "plan", "The change holds"]
     _ <- run ["record", "review_plan.done", "code", "R1"]
@@ -6041,6 +6049,23 @@ strictlyReviewed bin repo = do
     mapM_
         run
         [["record", "triage.done", "--verdict", "R1=met"], ["record", "handback.done"]]
+    run ["next"]
+
+{- | A review run the user started here, past its start, at Low, moved by
+legal moves alone to @review_plan@: its risk loop's skeptic hands back
+this report by its hooks, a strict review planning on research. What its
+@state next@ then prints.
+-}
+strictlyAtPlan :: FilePath -> Repo -> Text -> IO [Text]
+strictlyAtPlan bin repo report = do
+    hookBin <- getEnv "STATE_HOOK_BIN"
+    let run = succeeded <=< state bin repo
+        hooked name = succeeded <=< hook hookBin repo name
+    mapM_ run [["record", "fuel.set", "low"], ["next"], ["record", "risk.research"]]
+    _ <- hooked "spawn" (spawnedWith repo "skeptic" "a-skeptic" "Research it.\n")
+    _ <- hooked "bind" (spawnResult repo Null "skeptic" "a-skeptic")
+    _ <- hooked "handback" (reportedBy repo (worker "a-skeptic" "skeptic") report)
+    mapM_ run [["record", "risk.enough"], ["record", "risk/notes.done"]]
     run ["next"]
 
 unstated :: Text -> Text

@@ -104,8 +104,6 @@ Available commands:
   prompt_kind.10x          no arguments
   prompt_how.give          no arguments
   prompt_how.spawn         no arguments
-  context.enough           no arguments
-  context.research         no arguments
   risk.enough              no arguments
   risk.research            no arguments
   stopgap                  <key> <json> | <key> [--unset] [--task <id>] --reason
