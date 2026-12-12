@@ -337,12 +337,10 @@ One review of a PR, or of the diff from a base, led by the review-lead:
    ...) in groups. A child run reads its parent's requirements. A
    standalone run adds them first, with `state requirement add`.
    - For a large diff, split it into shards by context with
-     `state shard add <id> --assign <path>...`. In a child of an engineer
-     run, `--after <id>,...` makes a shard read another's findings. A
-     headless review refuses it: every shard starts first.
+     `state shard add <id> --assign <path>...`. Every shard starts with
+     the first reviewers.
    - Every file must sit in some shard, at most 12 files of the diff a
-     shard. Two or more shards hold the `seams` shard, with no `--after`:
-     it starts with the first reviewers.
+     shard. Two or more shards hold the `seams` shard.
    - `state record review_plan.done <tier> <groups>` records the tier and
      facts. The kernel seeds the locked reviewers from them by one rule,
      house-rules always.
@@ -350,9 +348,8 @@ One review of a PR, or of the diff from a base, led by the review-lead:
      alone, so blockers, regressions and data-model skip it. Requirement groups go on
      `seams`, or the only shard. The slots per plan are capped
      ([ADR 0025](../adr/0025-review-shards-on-the-work-graph.md)).
-4. **Fork** one reviewer per slot, a lane or group on a shard. Slots with
-   no edge run in parallel, up to the in-flight cap, `seams` among
-   them. The kernel parses each hand-back into coverage,
+4. **Fork** one reviewer per slot, a lane or group on a shard. All slots
+   run in parallel, up to the in-flight cap, `seams` among them. The kernel parses each hand-back into coverage,
    findings and verdicts. Their await goes on by itself once every slot
    is done.
 5. **Triage** at `triage`: `state record triage.done` with one
