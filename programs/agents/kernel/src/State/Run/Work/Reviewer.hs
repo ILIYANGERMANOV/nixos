@@ -453,19 +453,17 @@ endingOf told = case toldWord told of
     AwaitWord -> HandedOver
 
 {- | The slots to send a worker to now, in the plan's order: none of its
-workers runs, none completed it, and it has not taken its cap of workers. No more than the kind's
-'inFlight' less the workers running.
+workers runs, none completed it, and it has not taken its cap of
+workers. No more than the kind's 'inFlight' less the workers running.
 -}
 sendable :: Fuel -> ReviewerWork -> [Placed]
 sendable fuel work =
     trimmed
         [ placed
-        | placed <- Work.readyWhen released kind [] work
+        | placed <- Work.ready kind [] work
         , isNothing (closedAt fuel work (placedSlot placed))
         ]
   where
-    -- A failed slot frees its dependents, as a finished one does.
-    released slot = Work.enabled kind work slot || failed fuel work slot
     trimmed = case kind.runsAs.inFlight of
         Unbounded -> id
         AtMost most -> take (fromIntegral most - length (Work.busy kind work))

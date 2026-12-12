@@ -1,6 +1,6 @@
 {- | A reviewer's packet: what its brief carries besides its task. Its
-shard, the other shards and the sources the review gathered. Pure, so the same log gives the same
-packet.
+shard, the other shards and the sources the review gathered. Pure, so the
+same log gives the same packet.
 -}
 module State.Review.Packet (
     packet,
@@ -48,7 +48,8 @@ import State.Step.Artifact (nonBlankText)
 
 {- | The packet of a slot: what its earlier attempts left it, then its
 shards, a paired lane's two ('slotShards'). A whole-diff slot gets the
-sources alone: no shard is planned, so it has no other shard to map. Refused for a shard the plan lacks.
+sources alone: no shard is planned, so it has no other shard to map.
+Refused for a shard the plan lacks.
 -}
 packet :: ReviewLog -> Slot -> Either Refusal Text
 packet log' slot = case (slot.shard, slotShards log' slot) of
