@@ -998,7 +998,7 @@ spec = describe "State.Cli.Command" $ do
                 `shouldBe` Left "no handover reason bored"
 
     describe "other commands" $ do
-        it "plans a shard tests-only with --tests, whole without" $
+        describe "state shard add" $ do
             let add =
                     [ "shard"
                     , "add"
@@ -1014,8 +1014,12 @@ spec = describe "State.Cli.Command" $ do
                     Right (OnRun (Record (Plain (ShardPlanned shard)))) -> Right shard.scope
                     Right _ -> Left "not a shard"
                     Left why -> Left why
-             in map scopeOf [add, add <> ["--tests"]]
+            it "plans a shard tests-only with --tests, whole without" $
+                map scopeOf [add, add <> ["--tests"]]
                     `shouldBe` [Right Log.Whole, Right Log.TestsOnly]
+
+            it "refuses --after: no shard waits on another" $
+                scopeOf (add <> ["--after", "ui"]) `shouldBe` Left "Invalid option `--after'"
 
         it "renders a role's Fuel rows by its name, for every role" $
             [ fuelRole

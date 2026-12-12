@@ -326,7 +326,6 @@ spec = describe "State.Run.Fold" $ do
                         (Review.path file :| [])
                         []
                         []
-                        []
                         Log.Whole
                     )
         it "refuses another shard under a planned shard's id" $

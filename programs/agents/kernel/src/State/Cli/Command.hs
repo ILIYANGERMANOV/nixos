@@ -1433,8 +1433,8 @@ commandInfo steps scope argv =
     shardAdd =
         sub
             "add"
-            "Add a shard at review_plan: its reviewers wait on those of its --after shards"
-            $ ( \raw title why assigned context ports after scope' ->
+            "Add a shard at review_plan"
+            $ ( \raw title why assigned context ports scope' ->
                     OnRun . Record . Plain . ShardPlanned
                         <$> ( Log.Shard
                                 <$> shardIdOf raw
@@ -1443,7 +1443,6 @@ commandInfo steps scope argv =
                                 <*> traverse shardPathOf assigned
                                 <*> traverse shardPathOf context
                                 <*> traverse shardPathOf ports
-                                <*> maybe (Right []) (afterOf newShardId) after
                                 <*> pure scope'
                             )
               )
@@ -1467,12 +1466,6 @@ commandInfo steps scope argv =
                         "port"
                         "<path>"
                         "a file or directory, in the checkout or deleted by the diff, whose code the shard moves or rewrites; repeatable"
-                    )
-                <*> optional
-                    ( textOption
-                        "after"
-                        "<id>,...|none"
-                        "the shards added already whose findings its reviewers read first"
                     )
                 <*> Optparse.flag
                     Log.Whole
@@ -1527,7 +1520,7 @@ commandInfo steps scope argv =
                             )
                 )
     shardDrop =
-        sub "drop" "Drop a shard at review_plan, while no shard waits on it" $
+        sub "drop" "Drop a shard at review_plan" $
             fmap (OnRun . Record . Plain . ShardDropped) . shardIdOf
                 <$> textArgument "<id>"
     shardDefer =
@@ -1662,10 +1655,8 @@ commandInfo steps scope argv =
             "a requirement is one line, not blank"
             (parseNonBlank raw)
     sliceAfter = textOption "after" "<id>,...|none" "the slices it waits on to merge"
-    sliceDeps = afterOf newSliceId
-    -- The ids an @--after@ lists, by the id's own rule.
-    afterOf newId raw =
-        first (usage ("--after " <> raw)) (toList <$> parseNamesOrNone newId raw)
+    sliceDeps raw =
+        first (usage ("--after " <> raw)) (toList <$> parseNamesOrNone newSliceId raw)
     briefOf raw =
         parsedOr ("brief " <> raw) "a brief is one line, not blank" (parseNonBlank raw)
     baseOption =
@@ -3374,16 +3365,6 @@ explain g strict fuel at = \case
                 "the whole diff"
                 "the review reads the diff whole or in planned shards, never both"
                 goOn
-        Log.ShardNeeded shard waiting ->
-            refused
-                (shardIdText shard)
-                ( "these shards wait on it: "
-                    <> shardIds waiting
-                    <> ". A shard is dropped once none waits on it"
-                )
-                ( shardDropCommand (shardIdText (NonEmpty.head waiting))
-                    `commented` "each shard that waits on it first, then this one"
-                )
         Log.ShardReviewed shard sitting ->
             refused
                 (shardIdText shard)
@@ -3421,22 +3402,7 @@ explain g strict fuel at = \case
                 ( shardAddAs
                     (shardIdText seamsShard)
                     (NonEmpty.head (NonEmpty.head others).assigned :| [])
-                    `commented` "an --assign per file where the shards meet, this one a path the plan assigns; it starts with the first reviewers, with no --after"
-                )
-        Log.SeamsAfter shard ->
-            refused
-                (shardIdText shard.id)
-                "it starts with the first reviewers, so it names no --after"
-                (shardAddOf shard {Log.after = []} `commented` "without --after")
-        Log.AfterSeams shard ->
-            refused
-                (shardIdText shard.id)
-                ( "shard "
-                    <> shardIdText seamsShard
-                    <> " reviews alongside every shard, so none waits on it"
-                )
-                ( shardAddOf shard {Log.after = filter (/= seamsShard) shard.after}
-                    `commented` ("without " <> shardIdText seamsShard <> " in --after")
+                    `commented` "an --assign per file where the shards meet, this one a path the plan assigns"
                 )
         Log.SeamsTests shard ->
             refused
@@ -3839,9 +3805,6 @@ explain g strict fuel at = \case
                    ]
                 <> ["--context " <> Artifact.shellWord (pathText path) | path <- shard.context]
                 <> ["--port " <> Artifact.shellWord (pathText path) | path <- shard.ports]
-                <> [ "--after " <> Text.intercalate "," (map shardIdText shard.after)
-                   | not (null shard.after)
-                   ]
                 <> case shard.scope of
                     Log.Whole -> []
                     Log.TestsOnly -> ["--tests"]
@@ -4243,13 +4206,10 @@ refusalCode =
                 Log.ShardTaken {} -> "shard_id_taken"
                 Log.UnknownShard {} -> "unknown_shard"
                 Log.MixedShards -> "mixed_shards"
-                Log.ShardNeeded {} -> "shard_needed"
                 Log.ShardReviewed {} -> "shard_reviewed"
                 Log.Unassigned {} -> "unassigned_files"
                 Log.Unmatched {} -> "unmatched_paths"
                 Log.SeamsMissing {} -> "seams_missing"
-                Log.SeamsAfter {} -> "seams_after"
-                Log.AfterSeams {} -> "after_seams"
                 Log.SeamsTests {} -> "seams_tests"
                 Log.ShardTooLarge {} -> "shard_too_large"
                 Log.PortsMissing {} -> "ports_missing"

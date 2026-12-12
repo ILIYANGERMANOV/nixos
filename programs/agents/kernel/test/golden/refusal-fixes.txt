@@ -157,8 +157,6 @@ unknown_shard
   fix: state next
 mixed_shards
   fix: state next
-shard_needed
-  fix: state shard drop seams  # each shard that waits on it first, then this one
 shard_reviewed
   fix: state next  # keep it: a locked reviewer is never dropped, so its shard stays
 unassigned_files
@@ -166,11 +164,7 @@ unassigned_files
 unmatched_paths
   fix: state shard drop "<id>"  # the shard assigning one, then add it again with paths the diff index lists
 seams_missing
-  fix: state shard add seams --title "<title>" --why "<why>" --assign 'src/Api.hs'  # an --assign per file where the shards meet, this one a path the plan assigns; it starts with the first reviewers, with no --after
-seams_after
-  fix: state shard add seams --title 'the seams' --why 'its files change together' --assign 'src/Wire.hs'  # without --after
-after_seams
-  fix: state shard add ui --title 'the ui' --why 'its files change together' --assign 'src/Ui.hs' --after api  # without seams in --after
+  fix: state shard add seams --title "<title>" --why "<why>" --assign 'src/Api.hs'  # an --assign per file where the shards meet, this one a path the plan assigns
 seams_tests
   fix: state shard add seams --title 'the seams' --why 'its files change together' --assign 'src/Wire.hs'  # without --tests
 shard_too_large

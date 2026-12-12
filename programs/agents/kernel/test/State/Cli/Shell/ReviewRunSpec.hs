@@ -739,7 +739,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
 
         it "refuses a plan assigning a path no file of the diff lies under" $ \world -> do
             atShards world
-            _ <- succeeded =<< addShard world "docs" ["docs"] []
+            _ <- succeeded =<< addShard world "docs" ["docs"]
 
             refusedPlan
                 world
@@ -750,14 +750,14 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             $ \world -> do
                 atShards world
                 _ <- succeeded =<< state world ["shard", "drop", "seams"]
-                _ <- succeeded =<< addShard world "wire" ["src/Wire.hs"] []
+                _ <- succeeded =<< addShard world "wire" ["src/Wire.hs"]
                 refused <- planShards world
 
                 (refused.code, refused.err)
                     `shouldBe` ( 2
                                ,
                                    [ "state record: review_plan.done - a plan of two or more shards holds shard seams for the files where they meet, and it has none beside: api, ui, wire"
-                                   , "fix: state shard add seams --title \"<title>\" --why \"<why>\" --assign 'src/Api.hs'  # an --assign per file where the shards meet, this one a path the plan assigns; it starts with the first reviewers, with no --after"
+                                   , "fix: state shard add seams --title \"<title>\" --why \"<why>\" --assign 'src/Api.hs'  # an --assign per file where the shards meet, this one a path the plan assigns"
                                    ]
                                )
 
@@ -766,7 +766,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             $ \world -> do
                 let files = ["src/F" <> Text.pack (show n) <> ".hs" | n <- [1 .. 13 :: Int]]
                 atPlanWithDiff "balanced" world files
-                refused <- addShard world "core" ["src"] []
+                refused <- addShard world "core" ["src"]
 
                 (refused.code, refused.err)
                     `shouldBe` ( 2
@@ -779,31 +779,6 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                    , "fix: state shard defer 'src/F13.hs' --why \"<why>\"  # this or another file or directory no reviewer needs to read, so it leaves the plan"
                                    ]
                                )
-
-        it
-            "refuses seams, or any shard of a review with no engineer parent, after named shards, each fix dropping --after"
-            $ \world -> do
-                atShards world
-                _ <- succeeded =<< state world ["shard", "drop", "seams"]
-                seamsAfter <- addShard world "seams" ["src/Wire.hs"] ["api"]
-                wireAfter <- addShard world "wire" ["src/Wire.hs"] ["api"]
-
-                map (\ran -> (ran.code, ran.err)) [seamsAfter, wireAfter]
-                    `shouldBe` [
-                                   ( 2
-                                   ,
-                                       [ "state shard: seams - it starts with the first reviewers, so it names no --after"
-                                       , "fix: state shard add seams --title 'the seams' --why 'it changes' --assign 'src/Wire.hs'  # without --after"
-                                       ]
-                                   )
-                               ,
-                                   ( 2
-                                   ,
-                                       [ "state shard: wire - it starts with the first reviewers, so it names no --after"
-                                       , "fix: state shard add wire --title 'the wire' --why 'it changes' --assign 'src/Wire.hs'  # without --after"
-                                       ]
-                                   )
-                               ]
 
         it
             "refuses no shard over more files than a reviewer reads, and takes it once a deferral leaves the rest"
@@ -1384,8 +1359,8 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             $ \world -> do
                 atShards world
                 for_ ["seams", "ui", "api"] $ \shard -> succeeded =<< state world ["shard", "drop", shard]
-                _ <- succeeded =<< addShard world "api" ["src/Api.hs", "src/Ui.hs"] []
-                _ <- succeeded =<< addShard world "seams" ["src/Wire.hs"] []
+                _ <- succeeded =<< addShard world "api" ["src/Api.hs", "src/Ui.hs"]
+                _ <- succeeded =<< addShard world "seams" ["src/Wire.hs"]
                 _ <- succeeded =<< planShards world
                 spawnReviewer world "a1" "blockers@api"
                 _ <-
@@ -1988,17 +1963,14 @@ atShardsAt fuel world = do
         , ("ui", ["src/Ui.hs"])
         , ("seams", ["src/Wire.hs"])
         ]
-        $ \(shard, assigned) -> succeeded =<< addShard world shard assigned []
+        $ \(shard, assigned) -> succeeded =<< addShard world shard assigned
 
--- | @state shard add@ of this shard, assigning these paths, after these shards.
-addShard :: IORef World -> Text -> [Text] -> [Text] -> IO Ran
-addShard world shard assigned after =
+-- | @state shard add@ of this shard, assigning these paths.
+addShard :: IORef World -> Text -> [Text] -> IO Ran
+addShard world shard assigned =
     state world $
         ["shard", "add", shard, "--title", "the " <> shard, "--why", "it changes"]
             <> concatMap (\path -> ["--assign", path]) assigned
-            <> concatMap (\ids -> ["--after", Text.intercalate "," ids]) (nonEmpty' after)
-  where
-    nonEmpty' ids = [ids | not (null ids)]
 
 -- | @review_plan.done@ of a code tier over R1 and R2.
 planShards :: IORef World -> IO Ran

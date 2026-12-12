@@ -2541,7 +2541,7 @@ atLine steps g state action more = case state.at of
                             (fuelOf state)
                             (genericLength (Requirement.live state.requirements))
                        ]
-                    <> shardsLines (Log.shardsWait state.review)
+                    <> shardsLines
                     <> causesLines state.review.causes state.review.owners
                 )
         | place.name == stepName TriageS -> stepLines place (triageLines state.review)
@@ -2729,12 +2729,11 @@ triageLines review =
             : map ("  " <>) (toList (concernItems logged.concern))
 
 {- | How a review splits its diff, at @review_plan@, and the laws its plan
-keeps ("State.Review.Log.planHolds"), naming @--after@ only where its
-shards wait ("State.Review.Log.shardsWait").
+keeps ("State.Review.Log.planHolds").
 -}
-shardsLines :: Bool -> [Text]
-shardsLines waits =
-    [ "shard the diff by context: " <> shardAddUsage waits
+shardsLines :: [Text]
+shardsLines =
+    [ "shard the diff by context: " <> shardAddUsage
     , "with no shard one reviewer reads the diff whole, "
         <> tshow Log.maxShardFiles
         <> " files at most; every picked lane reviews every shard but a --tests one"
@@ -2745,7 +2744,6 @@ shardsLines waits =
     , "every changed file but a filtered, deferred or deleted one is in a shard"
     , "two or more shards hold shard "
         <> shardIdText seamsShard
-        <> (if waits then ", with no --after: it waits on no shard" else "")
         <> "; at most "
         <> tshow Log.maxShardFiles
         <> " files of the diff a shard; "

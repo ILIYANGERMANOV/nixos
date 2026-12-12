@@ -71,13 +71,10 @@ finding_id_taken
 shard_id_taken
 unknown_shard
 mixed_shards
-shard_needed
 shard_reviewed
 unassigned_files
 unmatched_paths
 seams_missing
-seams_after
-after_seams
 seams_tests
 shard_too_large
 ports_missing

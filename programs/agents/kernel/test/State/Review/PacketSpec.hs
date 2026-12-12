@@ -50,23 +50,15 @@ import Test.Hspec.Hedgehog (hedgehog)
 spec :: Spec
 spec = describe "State.Review.Packet" $ do
     it
-        "gives a seams slot the same packet from the same log: its shard and the map, no findings as it waits on none"
+        "gives a seams slot the same packet from the same log: its shard and the map"
         $ golden
             "packet/seams.md"
             (either (error . show) id (packet (logged sharded) (blockersOn (Planned seams))))
 
-    it "gives a slot the findings raised on the shards its shard waits on" $
-        findingsOf (packet (logged sharded) (blockersOn (Planned ui)))
-            `shouldBe` Right
-                [ "## Findings on the shards before yours"
-                , ""
-                , "### api"
-                , ""
-                , "1.blockers.1 src/Api.hs:3 Major the limiter resets on restart"
-                , "   its count lives in memory"
-                , "   Fix: keep the count in the store"
-                , ""
-                ]
+    it "gives a slot none of the findings raised on other shards" $
+        Text.isInfixOf "1.blockers.1"
+            <$> packet (logged sharded) (blockersOn (Planned ui))
+            `shouldBe` Right False
 
     it
         "gives a whole-diff slot the sources a shard's packet ends with, and no shard nor shard map"
@@ -112,23 +104,23 @@ spec = describe "State.Review.Packet" $ do
                            ]
 
     it
-        "gives a paired lane's slot both its shards, maps only the others, and leaves the files of both to read, waiting on neither"
+        "gives a paired lane's slot both its shards, maps only the others, and leaves the files of both to read"
         $ let read' =
                 logged
                     ( sharded
-                        <> [FileReviewed (LaneId HouseRulesLane) (Planned api) (path "src/Ui.hs")]
+                        <> [FileReviewed (LaneId HouseRulesLane) (Planned ui) (path "src/Ui.hs")]
                     )
               headings =
                 filter (\l -> any (`Text.isPrefixOf` l) ["## ", "### ", "- ", "Files still"])
                     . Text.lines
            in takeWhile (/= "## Gathered sources") . headings
-                <$> packet read' (houseRulesOn (Planned api))
+                <$> packet read' (houseRulesOn (Planned ui))
                 `shouldBe` Right
                     [ "## Your slot's earlier attempts"
                     , "Files still to read, the others read already: src/Api.hs"
-                    , "## Your shards: api, ui"
-                    , "### api"
+                    , "## Your shards: ui, api"
                     , "### ui"
+                    , "### api"
                     , "## The other shards"
                     , "- seams: the seams. Why: the API and the UI meet here. Assigned: src/Api.hs, src/Ui.hs"
                     ]
@@ -219,15 +211,6 @@ houseRulesOn = Slot (LaneId HouseRulesLane)
 earlierOf :: Either Refusal Text -> Either Refusal [Text]
 earlierOf = fmap (take 3 . Text.lines)
 
--- | A packet's findings section, up to the next section.
-findingsOf :: Either Refusal Text -> Either Refusal [Text]
-findingsOf =
-    fmap
-        ( takeWhile (/= "## Gathered sources")
-            . dropWhile (/= "## Findings on the shards before yours")
-            . Text.lines
-        )
-
 -- | A packet's causes section, up to the gathered sources.
 causesOf :: Either Refusal Text -> Either Refusal [Text]
 causesOf =
@@ -256,9 +239,7 @@ ownedCause =
 logged :: [Event] -> ReviewLog
 logged events = either (error . show) (.review) (replay g (logOf (started :| events)))
 
-{- | Shards api, ui after api, and seams, which waits on none, with a
-finding raised on each of the two.
--}
+-- | Shards api, ui and seams, with a finding raised on each of the first two.
 sharded :: [Event]
 sharded = shardedPorting []
 
@@ -273,7 +254,6 @@ shardedPorting from =
                     "its handlers change together"
                     ["src/Api.hs"]
                     ["src/Types.hs"]
-                    []
                 )
                     { ports = map path from
                     }
@@ -284,7 +264,6 @@ shardedPorting from =
                     "its screens share one store"
                     ["src/Ui.hs", "src/Ui/Store.hs"]
                     []
-                    [api]
                 )
            , ShardPlanned
                 ( shard
@@ -292,7 +271,6 @@ shardedPorting from =
                     "the seams"
                     "the API and the UI meet here"
                     ["src/Api.hs", "src/Ui.hs"]
-                    []
                     []
                 )
            , FindingRaised
@@ -303,7 +281,7 @@ shardedPorting from =
                 (findingAt "1.tests.1" (InFile (path "src/Ui.hs")) Minor)
            ]
   where
-    shard id' title why (assigned : more) context after =
+    shard id' title why (assigned : more) context =
         Shard
             id'
             (titled title)
@@ -311,9 +289,8 @@ shardedPorting from =
             (path assigned :| map path more)
             (map path context)
             []
-            after
             Whole
-    shard _ _ _ [] _ _ = error "a test's shard assigns a file"
+    shard _ _ _ [] _ = error "a test's shard assigns a file"
 
 -- | Every kind gathered, a PR body that tries to close its fence among them.
 gathers :: [Event]

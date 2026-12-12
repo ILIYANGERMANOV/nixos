@@ -118,7 +118,7 @@ import State.Review.Reviewer (
     reviewerIdText,
  )
 import State.Review.Skip (filterName)
-import State.Review.Slot (Placed (..), Slot (..), parseSlot, slotText)
+import State.Review.Slot (Placed (..), Slot (..))
 import State.Role (FlowName, drawnDecoders, flowText)
 import State.Run.Ask (
     Above (..),
@@ -585,9 +585,7 @@ eventData = \case
     FedBack sentiment text ->
         "sentiment" .= sentimentText sentiment <> "text" .= Artifact.nonBlankText text
     ReviewerPlanted placed ->
-        reviewerData placed.reviewer
-            <> shardRefData placed.shard
-            <> afterSlotsData placed.after
+        reviewerData placed.reviewer <> shardRefData placed.shard
     ReviewerDropped slot -> slotData slot
     ReviewerMoved slot move ->
         slotData slot <> case move of
@@ -621,7 +619,6 @@ eventData = \case
             <> case shard.ports of
                 [] -> mempty
                 ports -> "ports" .= map Review.pathText ports
-            <> "after" .= map shardIdText shard.after
             <> shardScopeData shard.scope
     ShardDropped shard -> "shard" .= shardIdText shard
     FileDeferred path reason ->
@@ -848,9 +845,12 @@ eventOf kind obj = case kind of
         FedBack
             <$> (obj .: "sentiment" >>= named "sentiment" (parseByName sentimentText))
             <*> nonBlankAt "text"
+    {- @after@ is retired (v2, #838) with the shards' second wave. Old rows
+    still hold it, so the key never comes back with another meaning.
+    -}
     "reviewer_planted" ->
         ReviewerPlanted
-            <$> (Placed <$> reviewerOf obj <*> shardRefAt obj <*> afterSlotsAt obj)
+            <$> (Placed <$> reviewerOf obj <*> shardRefAt obj)
     "reviewer_dropped" -> ReviewerDropped <$> slotAt obj
     "reviewer_spawned" -> ReviewerMoved <$> slotAt obj <*> pure ReviewerSent
     "reviewer_handed_back" ->
@@ -890,6 +890,7 @@ eventOf kind obj = case kind of
                                 (pure . Cause.OwnedBy)
                                 . Cause.laneSlot
                 )
+    -- @after@ is retired here too, as on @reviewer_planted@.
     "shard" ->
         ShardPlanned
             <$> ( Shard
@@ -899,7 +900,6 @@ eventOf kind obj = case kind of
                     <*> (obj .: "assigned" >>= traverse pathNamed)
                     <*> (obj .: "context" >>= traverse pathNamed)
                     <*> (obj .:? "ports" .!= [] >>= traverse pathNamed)
-                    <*> (obj .: "after" >>= traverse shardIdNamed)
                     <*> shardScopeOf obj
                 )
     "shard_dropped" -> ShardDropped <$> (obj .: "shard" >>= shardIdNamed)
@@ -1369,19 +1369,6 @@ slotData slot = reviewerIdData slot.reviewer <> shardRefData slot.shard
 
 slotAt :: Object -> Parser Slot
 slotAt obj = Slot <$> reviewerIdAt obj <*> shardRefAt obj
-
--- | The slots a planted one waits on: none leaves the @after@ key out, as every reviewer logged before shards was.
-afterSlotsData :: [Slot] -> Series
-afterSlotsData = \case
-    [] -> mempty
-    slots -> "after" .= map slotText slots
-
-afterSlotsAt :: Object -> Parser [Slot]
-afterSlotsAt obj =
-    fromMaybe []
-        <$> ( obj .:? "after"
-                >>= traverse (traverse (named "slot, <reviewer>[@<shard>]" parseSlot))
-            )
 
 findingIdData :: Review.FindingId -> Series
 findingIdData fid = "finding" .= Review.findingIdText fid

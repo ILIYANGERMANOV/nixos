@@ -73,10 +73,8 @@ parseSlot raw =
 separator :: Text
 separator = "@"
 
-{- | A slot as its reviewer is planted: the reviewer, its shard, and the
-slots it waits on, those of its shard's @after@ shards.
--}
-data Placed = Placed {reviewer :: Reviewer, shard :: ShardRef, after :: [Slot]}
+-- | A slot as its reviewer is planted: the reviewer and its shard.
+data Placed = Placed {reviewer :: Reviewer, shard :: ShardRef}
     deriving stock (Eq, Show)
 
 placedSlot :: Placed -> Slot
@@ -84,13 +82,13 @@ placedSlot placed = Slot (reviewerId placed.reviewer) placed.shard
 
 -- | The reviewer planted on the whole diff, as a review that plans no shards plants it.
 wholeDiff :: Reviewer -> Placed
-wholeDiff reviewer = Placed reviewer WholeDiff []
+wholeDiff reviewer = Placed reviewer WholeDiff
 
 {- | The shards each slot of this reach reads, over the plan's shards in
 this order, the slot on the first: each shard alone, or for 'Paired' two
 consecutive named ones together. 'seamsShard' and an odd last named shard
-stay alone. Seams pairs with none and splits no pair: it waits on no shard,
-so the plan's order may put it anywhere. Each shard sits in exactly one.
+stay alone. Seams pairs with none and splits no pair, wherever the plan's
+order puts it. Each shard sits in exactly one.
 Derived, so slot ids and the store hold a slot's first shard alone.
 -}
 readings :: Reach -> [ShardRef] -> [NonEmpty ShardRef]

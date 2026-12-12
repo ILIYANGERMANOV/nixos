@@ -51,6 +51,7 @@ import Hedgehog (
     (===),
  )
 import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
 import State.Artifact (
     Artifact (File),
     FileArtifact (..),
@@ -201,13 +202,16 @@ import State.Run.EventGen (
     genItem,
     genJson,
     genObject,
+    genPlaced,
     genResponse,
+    genShard,
     genTaskState,
     genText,
     ijson,
     line,
     listedOf,
     oneLine,
+    plannedShard,
     replacing,
     requirementId,
     runId,
@@ -747,41 +751,26 @@ spec = describe "Data.Payload.Event" $ do
                 `shouldBe` [False, False, False]
 
     it
-        "reads a slice or shard id that reads as none, alone or in an after slot, as a kernel logged before refusing it"
+        "reads a slice or shard id that reads as none, as a kernel logged before refusing it"
         $ do
             let ids = ["none", "Nothing", "none.1"]
-                decodedAs payload event =
+                decoded event key raw =
                     (.event)
                         <$> known
-                            (decodeRow shipped (eventRow (line 2 event)) {Row.payload = payload})
-                decoded event key raw = decodedAs ("{\"" <> key <> "\":\"" <> raw <> "\"}") event
-                waitingOn shard =
-                    ReviewerPlanted
-                        ( Placed
-                            (Locked DataModel)
-                            Log.WholeDiff
-                            [Slot (LaneId BlockersLane) (Log.Planned shard)]
-                        )
-                planted raw =
-                    decodedAs
-                        ( Text.replace
-                            "blockers@api"
-                            ("blockers@" <> raw)
-                            (eventRow (line 2 (waitingOn (shardId "api")))).payload
-                        )
-                        (waitingOn (shardId "api"))
+                            ( decodeRow
+                                shipped
+                                (eventRow (line 2 event))
+                                    { Row.payload = "{\"" <> key <> "\":\"" <> raw <> "\"}"
+                                    }
+                            )
             concat
                 [ [ decoded (SliceDropped (sliceId "s1")) "slice" raw
                   , decoded (ShardDropped (shardId "api")) "shard" raw
-                  , planted raw
                   ]
                 | raw <- ids
                 ]
                 `shouldBe` concat
-                    [ [ Right (SliceDropped slice)
-                      , Right (ShardDropped shard)
-                      , Right (waitingOn shard)
-                      ]
+                    [ [Right (SliceDropped slice), Right (ShardDropped shard)]
                     | raw <- ids
                     , Right slice <- [parseSliceId raw]
                     , Right shard <- [parseShardId raw]
@@ -965,7 +954,6 @@ spec = describe "Data.Payload.Event" $ do
                         (Review.path "src" :| [])
                         []
                         []
-                        []
                         scope
                     )
             decodedWith keys =
@@ -975,7 +963,7 @@ spec = describe "Data.Payload.Event" $ do
                             shipped
                             (eventRow (line 2 (shard Log.Whole)))
                                 { Row.payload =
-                                    "{\"shard\":\"api\",\"title\":\"the API\",\"why\":\"it changes\",\"assigned\":[\"src\"],\"context\":[],\"after\":[]"
+                                    "{\"shard\":\"api\",\"title\":\"the API\",\"why\":\"it changes\",\"assigned\":[\"src\"],\"context\":[]"
                                         <> keys
                                         <> "}"
                                 }
@@ -984,6 +972,36 @@ spec = describe "Data.Payload.Event" $ do
             "reads a shard an older kernel wrote, with no tests key, and one of tests false, as whole"
             $ map decodedWith ["", ",\"tests\":false", ",\"tests\":true"]
                 `shouldBe` map (Right . shard) [Log.Whole, Log.Whole, Log.TestsOnly]
+
+    describe
+        "a shard's and a planted reviewer's payload, version 2 since their after key is retired"
+        $ do
+            it "writes a shard and a planted reviewer at version 2" $
+                map
+                    (\event -> (eventRow (line 2 event)).schemaVersion)
+                    [ ShardPlanned (plannedShard (shardId "api"))
+                    , ReviewerPlanted (Placed (Locked DataModel) Log.WholeDiff)
+                    ]
+                    `shouldBe` [2, 2]
+
+            it
+                "law: reads every version 1 shard and planted reviewer, whatever its after, as the same event (AfterRetired)"
+                . hedgehog
+                $ do
+                    event <-
+                        forAll
+                            (Gen.choice [ShardPlanned <$> genShard, ReviewerPlanted <$> genPlaced])
+                    after <- forAll (Gen.list (Range.linear 0 3) genText)
+                    let row = eventRow (line 2 event)
+                        v1Payload =
+                            "{\"after\":"
+                                <> Lazy.toStrict (Lazy.decodeUtf8 (encode after))
+                                <> ","
+                                <> Text.drop 1 row.payload
+                    fmap
+                        (.event)
+                        (known (decodeRow shipped row {Row.schemaVersion = 1, Row.payload = v1Payload}))
+                        === Right event
 
     describe "a slice's worktree and size" $ do
         let merged counted = SliceMoved (sliceId "s1") (SliceMerged mergeHead counted)
@@ -2070,7 +2088,6 @@ eventGoldens =
             (Review.path "src/Api.hs" :| [Review.path "src/Api/Auth.hs"])
             [Review.path "src/Db.hs"]
             [Review.path "src/OldApi.hs"]
-            [shardId "db"]
             Log.Whole
         )
         :| [ ShardPlanned
@@ -2079,7 +2096,6 @@ eventGoldens =
                     (titled "the API's tests")
                     (titled "they pin the handlers")
                     (Review.path "test/Api" :| [])
-                    []
                     []
                     []
                     Log.TestsOnly
