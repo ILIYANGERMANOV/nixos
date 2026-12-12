@@ -18,6 +18,9 @@ lead's part of that log.
   yourself only when that hand-back was not recorded.
 - Refusals, overrides, voids and stuck questions are logged as events, not as
   gaps.
+- The idle wake `No run event for <n>m. Run state next.` is a feature, not a
+  gap. Run `state next`, check the workers it names, act on a stuck one, else
+  end your turn.
 
 ## Handover
 
