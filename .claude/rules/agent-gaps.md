@@ -30,6 +30,14 @@ refactors, DRY and large files do not.
   tokens or round trips or adds reliability; it uses the strongest rung of
   the logic ladder (`agents-logic-ladder.md`); the kernel stays vendor-free.
 
+### Idle wake
+
+The Stop hook's `No run event for <n>m. Run state next.` is a feature, not
+a gap. It keeps the prompt cache warm. It also unsticks a lead that waits on
+work that never finishes: CI, a subagent or a child run. On it, run `state next`,
+check the workers it names, act if one is stuck, else end the turn. Never
+log it as a gap.
+
 ### Other facts
 
 A fact that is no gap takes its typed row first: `user_needed` the moment
