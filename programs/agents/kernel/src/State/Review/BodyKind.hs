@@ -56,8 +56,8 @@ readsSource = \case
         RepoRules -> True
         CodeContext -> True
         LinkedIssue -> True
-        -- Reviewers weigh the diff against these; planning needs neither.
-        SimilarPrs -> False
+        SimilarPrs -> True
+        -- Reviewers weigh the diff against these; planning does not.
         EarlierThreads -> False
     ReviewerSlot -> \case
         PrBody -> True
@@ -65,5 +65,6 @@ readsSource = \case
         RepoRules -> True
         CodeContext -> True
         LinkedIssue -> True
-        SimilarPrs -> True
+        -- Planning reads them; in a reviewer's packet they cost tokens and found nothing (#838).
+        SimilarPrs -> False
         EarlierThreads -> True

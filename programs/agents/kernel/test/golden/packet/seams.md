@@ -59,10 +59,6 @@ The store is read by both screens.
 
 None found.
 
-### similar_prs
-
-None found.
-
 ### earlier_threads
 
 None found.

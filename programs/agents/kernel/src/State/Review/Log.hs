@@ -70,6 +70,7 @@ module State.Review.Log (
     ReadOf (..),
     SourceOrigin (..),
     researchOrigin,
+    shardsWait,
     sourceOriginText,
     Source (..),
     SourceKind (..),
@@ -235,8 +236,9 @@ data Refusal
       Unmatched (NonEmpty Path)
     | -- | A plan of these two or more shards with no 'seamsShard' to review where they meet.
       SeamsMissing (NonEmpty Shard)
-    | {- | A 'seamsShard' planned after named shards: it starts with the first
-      reviewers ('waitsOn'), so it names none.
+    | {- | A shard that 'startsFirst' planned after named shards: it starts
+      with the first reviewers, so it names none. The name predates
+      headless reviews, whose shards all start first.
       -}
       SeamsAfter Shard
     | -- | A shard planned after 'seamsShard', which reviews alongside every shard: none waits on it.
@@ -314,8 +316,8 @@ planned shard log'
         ThisRound ref _ -> ref == WholeDiff
         PostedIn _ -> False
 
-{- | Refused for a shard @state shard add@ must not plan: a 'seamsShard'
-after named shards, a shard after 'seamsShard', one covering more than
+{- | Refused for a shard @state shard add@ must not plan: one that
+'startsFirst' after named shards, a shard after 'seamsShard', one covering more than
 'maxShardFiles' files of the diff to plan ('shardFiles'), or one porting
 from a path neither in the checkout, as the caller read it (@onDisk@), nor
 covering a file the diff deletes. Checked as the shard is added, never in the fold,
@@ -324,7 +326,7 @@ number of files, replays.
 -}
 plannable :: (Path -> Bool) -> Shard -> ReviewLog -> Either Refusal ()
 plannable onDisk shard log'
-    | shard.id == seamsShard, not (null shard.after) = Left (SeamsAfter shard)
+    | startsFirst log' shard.id, not (null shard.after) = Left (SeamsAfter shard)
     | seamsShard `elem` shard.after = Left (AfterSeams shard)
     | Just missing <- nonEmpty (filter (not . ported) shard.ports) =
         Left (PortsMissing shard missing)
@@ -332,6 +334,23 @@ plannable onDisk shard log'
   where
     ported path = onDisk path || any (covers path) deleted
     deleted = [file.path | file <- diffFiles log', file.change == Deleted]
+
+{- | Whether a shard starts with the first reviewers, so @state shard add@
+refuses its @--after@: 'seamsShard' always, any shard where 'shardsWait'
+does not hold.
+-}
+startsFirst :: ReviewLog -> ShardId -> Bool
+startsFirst log' shard = shard == seamsShard || not (shardsWait log')
+
+{- | Whether this review's shards may wait on the findings of others
+(@--after@): only under an engineer run, whose research it inherits
+('researchOrigin'). A headless review's waiting slots cost minutes and
+kept no finding (#838), so there every shard starts first.
+-}
+shardsWait :: ReviewLog -> Bool
+shardsWait log' = case researchOrigin log' of
+    Inherited -> True
+    Gathered -> False
 
 {- | Refused when a read holds more than 'maxShardFiles' files. A deferral
 only shrinks a read, as none is undone, so a read that fits stays so.
