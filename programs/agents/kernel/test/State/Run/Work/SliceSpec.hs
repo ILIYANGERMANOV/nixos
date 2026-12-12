@@ -6,6 +6,7 @@ import Data.Function ((&))
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Hedgehog (Gen, PropertyT, cover, forAll, (===))
@@ -16,18 +17,28 @@ import Numeric.Natural (Natural)
 import State.Category.Fuel (Fuel (..), atFuel)
 import State.Run.Event (
     AgentRole (..),
+    Checkout (..),
     Envelope (..),
-    Event (SliceAdded, SliceMoved, Started),
+    Event (SliceAdded, SliceMoved, SpanEnded, SpanStarted, Started),
+    Harness (..),
+    Problem (..),
     Sha (..),
     Slice (..),
     SliceEnding (..),
     SliceId,
+    SliceJob (..),
     SliceMove (..),
     Source (..),
+    SpanEnding (..),
+    SpanId (..),
+    SpanStart (..),
+    unreported,
  )
 import State.Run.EventGen (
+    absolutePath,
     fuelSet,
     genSha,
+    genSlice,
     genSliceId,
     line,
     logOf,
@@ -53,6 +64,8 @@ import State.Run.Work (
 import State.Run.Work qualified as Work
 import State.Run.Work.Slice (SliceWork)
 import State.Run.Work.Slice qualified as Slice
+import State.Step.Artifact (Label (..))
+import State.Step.Fan qualified as Fan
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
 
@@ -64,14 +77,30 @@ spec = describe "State.Run.Work.Slice" $ do
             version <- forAll (Gen.integral (Range.linear 1 50))
             above <- forAll (Gen.element ["", "Spawned for the plan.\n"])
             let prompt = above <> Text.unlines (Slice.briefHead slice version) <> "\nBuild it.\n"
-            Slice.briefSlice Slice.kind.worker prompt === Just slice
+            Slice.briefSlice implementer prompt === Just slice
             Slice.briefVersion prompt === Just version
         it "names no slice for another role, or a prompt with no Slice: line" $
             ( Slice.briefSlice (AgentRole "refactorer") "Slice: s1\nBrief: v1\n"
-            , Slice.briefSlice Slice.kind.worker "Build it.\nBrief: v1\n"
+            , Slice.briefSlice implementer "Build it.\nBrief: v1\n"
             , Slice.briefVersion "Slice: s1\nBrief: two\n"
             )
                 `shouldBe` (Nothing, Nothing, Nothing)
+
+    describe "a slice's job" $ do
+        it "takes a worker of its kind's families" $ hedgehog $ do
+            slice <- forAll genSlice
+            Hedgehog.assert (Set.member (Slice.roleOf slice.job) Slice.kind.workers)
+        it "is worked by its own role alone: an implementer builds, a fixer fixes" $ do
+            let work = planned [add "s1" [], Slice.added Low 1 fixS2]
+                briefed slice = "Slice: " <> slice <> "\nBrief: v1\n"
+                worked role slice = (\plan -> Slice.sliceWorked plan role (briefed slice)) <$> work
+            map
+                (uncurry worked)
+                [(implementer, "s1"), (fixer, "s2"), (fixer, "s1"), (implementer, "s2")]
+                `shouldBe` map Right [Just (s "s1"), Just (s "s2"), Nothing, Nothing]
+        it "still names a slice the plan lacks, for its record to be refused by name" $
+            Slice.sliceWorked Work.empty fixer "Slice: s9\nBrief: v1\n"
+                `shouldBe` Just (s "s9")
     describe "the plan" $ do
         it "takes slices in the order added, each waiting on the ones it names" $
             map (\slice -> (slice.id, slice.deps)) . Work.nodesOf Slice.kind
@@ -102,8 +131,8 @@ spec = describe "State.Run.Work.Slice" $ do
                         | n <- [1 .. cap + 1 :: Int]
                         ]
                 )
-                [(Low, 8), (Balanced, 20), (Max, 100)]
-                `shouldBe` map (Left . Full) [8, 20, 100]
+                [(Low, 36), (Balanced, 48), (Max, 150)]
+                `shouldBe` map (Left . Full) [36, 48, 150]
 
     describe "a slice's brief" $ do
         it "changes in place before a worker was sent, and makes its next version after" $
@@ -125,7 +154,7 @@ spec = describe "State.Run.Work.Slice" $ do
                 ( fmap
                     ( \work ->
                         [ Slice.holds Low (s "s1") move work
-                        | move <- [WorkerSent 1, WorkerStopped, SliceMerged sha]
+                        | move <- [WorkerSent 1, WorkerStopped, SliceMerged sha Nothing]
                         ]
                     )
                     . planned
@@ -139,6 +168,47 @@ spec = describe "State.Run.Work.Slice" $ do
                 )
                 [Low, Balanced]
                 `shouldBe` [Left (OutOfRetries (s "s1") (Revision 1)), Right ()]
+
+    describe "a slice's checkouts" $ do
+        let cut slice path = Slice.moved Low (Stamp 1) (s slice) (WorktreeCut (absolutePath path))
+            revision c = Sha (Text.replicate 40 c)
+            spawned slice version base =
+                SpanStarted
+                    ( SpanStart
+                        implementer
+                        implementer
+                        (Harness "claude-code")
+                        (Text.unlines (Slice.briefHead (s slice) version))
+                        Nothing
+                        Nothing
+                        Nothing
+                        (InRepo (absolutePath "/work/slice") base)
+                    )
+            endedAt seq' = SpanEnded (SpanId seq') (NoHandback Nothing) unreported
+        it "is the worktree the lead cut last for the slice" $
+            (\work -> map (Slice.worktreeOf work) [s "s1", s "s2", s "s3"])
+                <$> planned
+                    [ add "s1" []
+                    , add "s2" []
+                    , add "s3" []
+                    , cut "s1" "/work/a"
+                    , cut "s2" "/work/b"
+                    , cut "s1" "/work/c"
+                    ]
+                `shouldBe` Right [Just (absolutePath "/work/c"), Just (absolutePath "/work/b"), Nothing]
+        it "runs from its first worker's base to the head its last ended worker left" $
+            let logged =
+                    logOf
+                        ( spawned "s1" 1 (revision "a")
+                            :| [ endedAt 0 (Just (revision "b"))
+                               , spawned "s2" 1 (revision "c")
+                               , spawned "s1" 2 (revision "b")
+                               , endedAt 3 (Just (revision "d"))
+                               , endedAt 2 Nothing
+                               ]
+                        )
+             in map (`Slice.revisionsIn` logged) [s "s1", s "s2", s "s3"]
+                    `shouldBe` [Just (revision "a", revision "d"), Nothing, Nothing]
 
     describe "the slices' join" $ do
         it
@@ -290,14 +360,17 @@ spec = describe "State.Run.Work.Slice" $ do
     planned = foldM (&) Work.empty
     add slice deps = Slice.added Low 1 (sliceOf slice deps)
     change slice deps = Slice.changed (sliceOf slice deps)
-    rebrief slice brief = Slice.changed (Slice (s slice) [] (titled brief))
+    rebrief slice brief = Slice.changed (Slice (s slice) [] (titled brief) Builds)
+    fixS2 = Slice (s "s2") [] (titled "fix A") (Fixes (Row (Label "A") :| []))
+    implementer = Fan.implementer
+    fixer = Fan.fixer
     send = movedBy Low . Send
     sendAt fuel = movedBy fuel (Send "s1")
     stop = movedBy Low (Stop "s1")
     merge = movedBy Low . Merge
     done slice work =
         Work.ended Slice.kind (s slice) (Work.versionOf work (s slice)) Completed work
-    merged n (slice, sha') = fromRight' . Slice.moved Low (Stamp n) (s slice) (SliceMerged sha')
+    merged n (slice, sha') = fromRight' . Slice.moved Low (Stamp n) (s slice) (SliceMerged sha' Nothing)
     ringOf = either (Left . sortedRing) Right
     sortedRing = \case
         SpanGraph (Cycle ring) -> NonEmpty.toList (NonEmpty.sort ring)
@@ -385,11 +458,11 @@ movedBy fuel move work = case move of
             fuel
             (Stamp 9)
             (sliceId slice)
-            (WorkerEnded (Slice.briefedAt work (sliceId slice)) ending)
+            (WorkerEnded (Slice.briefedAt work (sliceId slice)) ending Set.empty)
             work
     Stop slice -> Slice.moved fuel (Stamp 9) (sliceId slice) WorkerStopped work
-    Merge slice -> Slice.moved fuel (Stamp 9) (sliceId slice) (SliceMerged sha) work
-    Rebrief slice brief -> Slice.changed (Slice (sliceId slice) [] (titled brief)) work
+    Merge slice -> Slice.moved fuel (Stamp 9) (sliceId slice) (SliceMerged sha Nothing) work
+    Rebrief slice brief -> Slice.changed (Slice (sliceId slice) [] (titled brief) Builds) work
 
 -- | A worker sent to the slice at its live version.
 sent :: SliceWork -> SliceId -> SliceMove

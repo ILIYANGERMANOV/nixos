@@ -154,6 +154,7 @@ waits = st.builds(
     st.integers(min_value=100, max_value=599),
 ).map(lambda wait: replace(wait, end=max(wait.start, wait.end)))
 models = st.builds(Model, texts.map(ModelId), st.none() | texts.map(ProviderName))
+response_models = st.none() | st.text(min_size=1).map(ModelId)
 
 
 def spawned(event: BeforeTool, model: Model | None) -> BeforeTool:
@@ -195,6 +196,7 @@ events: st.SearchStrategy[Event] = st.one_of(
             launch_dir=st.none() | abs_paths,
             call=calls,
             usage=usages,
+            response_model=response_models,
             origin=st.sampled_from(Origin),
         ),
         st.none() | models,
@@ -243,6 +245,7 @@ events: st.SearchStrategy[Event] = st.one_of(
         transcript=st.none() | abs_paths,
         launch_dir=st.none() | abs_paths,
         usage=usages,
+        response_model=response_models,
         final_message=st.none() | st.text(),
         waits=st.lists(waits).map(tuple),
     ),
@@ -524,6 +527,10 @@ def without(wire: dict[str, Json], key: str) -> Json:
             BEFORE_SHELL | {"provider_name": "deepseek"},
             id="a tool call provider with no model",
         ),
+        pytest.param(AGENT_STOP | {"response_model": ""}, id="an empty response model"),
+        pytest.param(
+            AGENT_STOP | {"response_model": 7}, id="response model not a string"
+        ),
         pytest.param(BEFORE_SHELL | {"origin": "plugin"}, id="an unknown origin"),
         pytest.param(BEFORE_SHELL | {"origin": 7}, id="origin not a string"),
     ],
@@ -559,6 +566,7 @@ def test_a_hand_back_reads_its_usage_a_count_left_out_staying_unknown() -> None:
         "input": {"message": "READY"},
         "history": [],
         "usage": {"input_tokens": 1200, "cache_read_input_tokens": 1000},
+        "response_model": "claude-opus-4-5",
     }
 
     assert parse_event(json.dumps(wire)) == BeforeTool(
@@ -571,7 +579,15 @@ def test_a_hand_back_reads_its_usage_a_count_left_out_staying_unknown() -> None:
         transcript=TRANSCRIPT,
         call=CallId("toolu_02"),
         usage=Usage(input=1200, cache_read=1000),
+        response_model=ModelId("claude-opus-4-5"),
     )
+
+
+def test_a_stop_from_an_adapter_older_than_the_response_model_reads_none() -> None:
+    stop = parse_event(json.dumps(without(AGENT_STOP, "response_model")))
+
+    assert isinstance(stop, AgentStop)
+    assert stop.response_model is None
 
 
 def test_a_count_left_out_is_left_out_on_the_wire_never_zero() -> None:

@@ -9,6 +9,7 @@ module State.Review.Reviewer (
     Depth (..),
     depthText,
     Lane (..),
+    spawnable,
     laneText,
     laneRole,
     groupRole,
@@ -46,7 +47,10 @@ data LockedReviewer
     | Regressions
     | HouseRules
     | DataModel
-    | Scream
+    | {- | Retired: old logs name it, so it still decodes. No seed plants it
+      and its name is never reused (protobuf's "reserved").
+      -}
+      Scream
     | Tests
     deriving stock (Eq, Show)
 
@@ -65,9 +69,22 @@ data Lane
     | RegressionsLane
     | HouseRulesLane
     | DataModelLane
-    | ScreamLane
+    | -- | Retired, decode only: see 'Scream' and 'spawnable'.
+      ScreamLane
     | TestsLane
     deriving stock (Eq, Ord, Show, Enum, Bounded)
+
+{- | Whether a lane's reviewer can run in a new review: a retired lane
+decodes from old logs but has no role.
+-}
+spawnable :: Lane -> Bool
+spawnable = \case
+    BlockersLane -> True
+    RegressionsLane -> True
+    HouseRulesLane -> True
+    DataModelLane -> True
+    ScreamLane -> False
+    TestsLane -> True
 
 laneText :: Lane -> Text
 laneText = \case
@@ -79,7 +96,7 @@ laneText = \case
     TestsLane -> "tests"
 
 {- | The role a lane's reviewer runs as: @<lane>-reviewer@. TableSpec pins
-each in the roles list.
+each 'spawnable' lane's in the roles list.
 -}
 laneRole :: Lane -> AgentRole
 laneRole lane = AgentRole (laneText lane <> "-reviewer")

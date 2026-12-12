@@ -46,6 +46,7 @@ module State.Run.EventGen (
     genTaskRef,
     genSliceId,
     genSlice,
+    genFixProblem,
     genShardId,
     genShardRef,
     genRaisedIn,
@@ -55,6 +56,9 @@ module State.Run.EventGen (
     genShard,
     genSource,
     genSourceOf,
+    genLines,
+    genLineCounts,
+    genCheckout,
     shardId,
     shardIds,
     plannedShard,
@@ -62,6 +66,10 @@ module State.Run.EventGen (
     genRequirement,
     genReviewer,
     genSlot,
+    causeId,
+    genCauseId,
+    genOwner,
+    genLaneSlot,
     genPlaced,
     requirementId,
     sliceId,
@@ -95,7 +103,9 @@ module State.Run.EventGen (
     genRunFlow,
     genArtifact,
     genSpanEnding,
+    genTold,
     genUsage,
+    genResponse,
     genModel,
     genObservation,
     genWakeDecision,
@@ -149,11 +159,13 @@ import State.Artifact qualified as Registry (Artifact (Url))
 import State.Category.FlowGen (genScopePath)
 import State.Category.Fuel (Fuel (..))
 import State.Category.Step (EventName, Outcome, SomeOutcome (..))
+import State.LineCounts (LineCounts (..), Lines (..))
 import State.Protocol.Advice (Action, Assignment (..), End (..))
 import State.Protocol.Advice qualified as Advice
 import State.Protocol.Record (Option, commandOption)
 import State.Requirement (Version (..))
 import State.Requirement qualified as Requirement
+import State.Review.Cause qualified as Cause
 import State.Review.FindingGen (requirementId)
 import State.Review.FindingGen qualified as Review
 import State.Review.Fixtures qualified as ReviewFixture
@@ -196,6 +208,7 @@ import State.Run.Gap (
     gapTextText,
     parseGapText,
  )
+import State.Run.HandbackRefusal qualified as HandbackRefusal
 import State.Run.IJson (IJson, ijsonOf, parseIJson)
 import State.Run.Id (
     EventRef (..),
@@ -322,8 +335,14 @@ genEvent =
                         <*> genText
                         <*> Gen.maybe (SpanId <$> genIJsonNatural)
                         <*> Gen.maybe genModel
+                        <*> Gen.maybe (StateName <$> genText)
+                        <*> genCheckout
                     )
-        , SpanEnded . SpanId <$> genIJsonNatural <*> genSpanEnding <*> genUsage
+        , SpanEnded . SpanId
+            <$> genIJsonNatural
+            <*> genSpanEnding
+            <*> genResponse
+            <*> Gen.maybe genSha
         , EpicMoved <$> genEpicName <*> genEpicMove
         , TaskHead <$> genTaskRef <*> genSha
         , TaskDropped <$> genTaskRef
@@ -349,8 +368,12 @@ genEvent =
             <*> Gen.choice
                 [ WorkerSent <$> genIJsonNatural
                 , pure WorkerStopped
-                , WorkerEnded <$> genIJsonNatural <*> Gen.enumBounded
-                , SliceMerged <$> genSha
+                , WorkerEnded
+                    <$> genIJsonNatural
+                    <*> Gen.enumBounded
+                    <*> Gen.set (Range.linear 0 3) Gen.enumBounded
+                , SliceMerged <$> genSha <*> Gen.maybe genLineCounts
+                , WorktreeCut <$> genAbsPath
                 ]
         , RequirementAdded <$> genRequirementId <*> genRequirement
         , RequirementChanged <$> genRequirementId <*> genNonBlank
@@ -365,6 +388,12 @@ genEvent =
                 , ReviewerHandedBack <$> genTold <*> Gen.maybe genText
                 ]
         , ReviewGathered <$> Gen.enumBounded <*> genSource
+        , CausesListed
+            <$> ( Cause.Listing
+                    <$> Gen.list (Range.linear 0 3) genNonBlank
+                    <*> Gen.integral (Range.linear 0 2)
+                )
+        , CauseOwned <$> genCauseId <*> genOwner
         , ShardPlanned <$> genShard
         , ShardDropped <$> genShardId
         , FileDeferred <$> Review.genPath <*> genNonBlank
@@ -401,7 +430,7 @@ genObservation :: Gen Observation
 genObservation =
     Gen.choice
         [ AgentErrored
-            <$> Gen.choice [pure Main, AgentKey . AgentId <$> genText]
+            <$> genKey
             <*> Gen.enumBounded
             <*> genText
         , SessionEnded <$> Gen.enumBounded <*> Gen.maybe genIJsonNatural
@@ -411,6 +440,27 @@ genObservation =
         , HandoverContext <$> genTokens
         , ResumeContext <$> genTokens
         , ItemLoaded <$> genIJsonNatural <*> genTokens
+        , HandbackRefused
+            <$> genKey
+            <*> genAgentRole
+            <*> Gen.maybe (SpanId <$> genIJsonNatural)
+            <*> genHandbackRefusal
+            <*> genText
+        ]
+
+-- | The main agent or a subagent.
+genKey :: Gen Key
+genKey = Gen.choice [pure Main, AgentKey . AgentId <$> genText]
+
+-- | Any hand-back refusal, of every case.
+genHandbackRefusal :: Gen HandbackRefusal.Refusal
+genHandbackRefusal =
+    Gen.choice
+        [ pure HandbackRefusal.NoToken
+        , HandbackRefusal.NoArea <$> genText
+        , HandbackRefusal.NoSimplified <$> Gen.maybe genSha
+        , HandbackRefusal.NotAwaitable <$> genText <*> Gen.maybe genRunId
+        , HandbackRefusal.Why <$> genText
         ]
 
 -- | Any wake decision, of every case.
@@ -590,13 +640,13 @@ genGapMove =
         , Close . WontFix <$> genOneLine
         ]
 
--- | Each way a span ends: a hand-back of any token, none, or a closing message alone.
+-- | Each way a span ends: a hand-back of any token, or none with or without a closing message.
 genSpanEnding :: Gen SpanEnding
 genSpanEnding =
     Gen.choice
         [ WithHandback <$> genTold <*> genText
-        , pure NoHandback
-        , FinalMessage <$> genText
+        , pure (NoHandback Nothing)
+        , NoHandback . Just <$> genText
         ]
 
 -- | A hand-back as told: by any token, or rejected with a reason.
@@ -619,6 +669,10 @@ genUsage =
         <*> Gen.maybe genIJsonNatural
         <*> Gen.maybe genIJsonNatural
         <*> Gen.maybe genIJsonNatural
+
+-- | Token counts and the model that answered, each reported or not.
+genResponse :: Gen Response
+genResponse = Response <$> genUsage <*> Gen.maybe (Gen.mapMaybe parseModelId genText)
 
 -- | A model, its provider told or not.
 genModel :: Gen Model
@@ -729,10 +783,21 @@ genWorker =
 genSliceId :: Gen SliceId
 genSliceId = sliceId <$> Gen.element ["s1", "s2", "s3", "s4", "s5"]
 
--- | A slice waiting on none to a few others, its brief one line.
+-- | A slice waiting on none to a few others, its brief one line, building or fixing.
 genSlice :: Gen Slice
 genSlice =
-    Slice <$> genSliceId <*> Gen.list (Range.linear 0 3) genSliceId <*> genNonBlank
+    Slice
+        <$> genSliceId
+        <*> Gen.list (Range.linear 0 3) genSliceId
+        <*> genNonBlank
+        <*> Gen.choice
+            [pure Builds, Fixes <$> Gen.nonEmpty (Range.linear 1 3) genFixProblem]
+
+-- | A problem a fix slice fixes: a review row or an unmet requirement, never a failing check.
+genFixProblem :: Gen Problem
+genFixProblem =
+    Gen.choice
+        [Row . Label <$> Gen.element ["A", "B", "C"], Unmet <$> genVerdictKey]
 
 genShardId :: Gen ShardId
 genShardId = Gen.element shardIds
@@ -741,7 +806,7 @@ genShardId = Gen.element shardIds
 shardIds :: [ShardId]
 shardIds = map shardId ["api", "ui", "db", "docs"]
 
--- | A shard planned under the id: one file, after none.
+-- | A shard planned under the id: one file.
 plannedShard :: ShardId -> Log.Shard
 plannedShard shard =
     Log.Shard
@@ -751,7 +816,7 @@ plannedShard shard =
         (ReviewFixture.path "src/Main.hs" :| [])
         []
         []
-        []
+        Log.Whole
 
 shardId :: Text -> ShardId
 shardId = either (error . show) id . newShardId
@@ -760,7 +825,11 @@ genShardRef :: Gen Log.ShardRef
 genShardRef = Gen.choice [pure Log.WholeDiff, Log.Planned <$> genShardId]
 
 genRaisedIn :: Gen Log.RaisedIn
-genRaisedIn = Gen.choice [Log.ThisRound <$> genShardRef, Log.PostedIn <$> Review.genRound]
+genRaisedIn =
+    Gen.choice
+        [ Log.ThisRound <$> genShardRef <*> Gen.maybe (SpanId <$> genIJsonNatural)
+        , Log.PostedIn <$> Review.genRound
+        ]
 
 genRaise :: Gen Log.Raise
 genRaise = Gen.choice [Log.At <$> genRaisedIn, Log.FromConcern <$> Review.genFindingNo]
@@ -781,7 +850,7 @@ genSplitRef = \case
     Whole -> pure Log.WholeDiff
     Sharded -> Log.Planned <$> genShardId
 
--- | A shard of one to three files, reading a few more, porting from none to a few, after none to a few others.
+-- | A shard of one to three files, reading a few more, porting from none to a few, of either scope.
 genShard :: Gen Log.Shard
 genShard =
     Log.Shard
@@ -791,7 +860,7 @@ genShard =
         <*> Gen.nonEmpty (Range.linear 1 3) Review.genPath
         <*> Gen.list (Range.linear 0 2) Review.genPath
         <*> Gen.list (Range.linear 0 2) Review.genPath
-        <*> Gen.list (Range.linear 0 2) genShardId
+        <*> Gen.enumBounded
 
 -- | The diff's index of a few files, or a text of any kind, empty too.
 genSource :: Gen Log.Source
@@ -807,8 +876,20 @@ genSourceOf = \case
                     <*> Gen.maybe genSha
                     <*> Gen.maybe Review.genRound
                     <*> Gen.list (Range.linear 0 3) genDiffFile
+                    <*> Gen.maybe genLines
                 )
     Log.BodyOf kind -> Log.Body kind <$> genText
+
+genLineCounts :: Gen LineCounts
+genLineCounts = LineCounts <$> Gen.integral (Range.linear 0 50) <*> genLines
+
+genCheckout :: Gen Checkout
+genCheckout = Gen.choice [pure NoRepo, InRepo <$> genAbsPath <*> genSha]
+
+genLines :: Gen Lines
+genLines = Lines <$> count <*> count
+  where
+    count = Gen.integral (Range.linear 0 5000)
 
 genDiffFile :: Gen Log.DiffFile
 genDiffFile =
@@ -827,7 +908,7 @@ genDiffFile =
 
 -- | The slice of this id waiting on these, briefed to build it.
 sliceOf :: Text -> [Text] -> Slice
-sliceOf slice deps = Slice (sliceId slice) (map sliceId deps) (titled ("build " <> slice))
+sliceOf slice deps = Slice (sliceId slice) (map sliceId deps) (titled ("build " <> slice)) Builds
 
 -- | The slice of this id, which a test spells right.
 sliceId :: Text -> SliceId
@@ -858,10 +939,28 @@ genReviewer =
 genSlot :: Gen Slot
 genSlot = Slot . reviewerId <$> genReviewer <*> genShardRef
 
--- | A reviewer planted on a shard, waiting on none to a few slots.
+-- | @C<n>@, n from 1 ('Cause.parseCauseId').
+causeId :: Natural -> Cause.CauseId
+causeId n =
+    fromMaybe
+        (error "C<n> from 1 is an id")
+        (Cause.parseCauseId ("C" <> Text.pack (show n)))
+
+genCauseId :: Gen Cause.CauseId
+genCauseId = causeId <$> Gen.integral (Range.linear 1 6)
+
+-- | A cause's owner: a lane's slot, or settled for a reason.
+genOwner :: Gen Cause.Owner
+genOwner = Gen.choice [Cause.OwnedBy <$> genLaneSlot, Cause.Settled <$> genNonBlank]
+
+-- | A lane's reviewer on the whole diff or a planned shard.
+genLaneSlot :: Gen Cause.LaneSlot
+genLaneSlot = Cause.LaneSlot <$> Gen.enumBounded <*> genShardRef
+
+-- | A reviewer planted on a shard.
 genPlaced :: Gen Placed
 genPlaced =
-    Placed <$> genReviewer <*> genShardRef <*> Gen.list (Range.linear 0 2) genSlot
+    Placed <$> genReviewer <*> genShardRef
 
 -- | A requirement from any source, its text one line.
 genRequirement :: Gen Requirement.Requirement
@@ -1099,13 +1198,13 @@ templates =
     , outcome SliceDone
     , outcome ImplementSliceDone
     , outcome (ImplementDone (Commit (Sha "") Set.empty))
-    , outcome (CleanupDone (Sha ""))
     , outcome (RefactorDone (Sha ""))
     , outcome (ReviewClean (Sha ""))
     , outcome (ReviewRows (Sha ""))
     , outcome JudgedDone
     , outcome (PickFinal (Picks Set.empty Map.empty))
     , outcome (PickLoop (Picks Set.empty Map.empty))
+    , outcome FixSliceDone
     , outcome (FixDone (Commit (Sha "") Set.empty))
     , outcome (ReReviewClean (Sha ""))
     , outcome (ReReviewRows (Sha ""))
@@ -1196,7 +1295,6 @@ likeIn = \case
         SliceDone -> pure SliceDone
         ImplementSliceDone -> pure ImplementSliceDone
         ImplementDone _ -> ImplementDone <$> genCommit
-        CleanupDone _ -> CleanupDone <$> genSha
         RefactorDone _ -> RefactorDone <$> genSha
     ReviewLayer -> \case
         ReviewClean _ -> ReviewClean <$> genSha
@@ -1204,6 +1302,7 @@ likeIn = \case
         JudgedDone -> pure JudgedDone
         PickFinal _ -> PickFinal <$> genPicks
         PickLoop _ -> PickLoop <$> genPicks
+        FixSliceDone -> pure FixSliceDone
         FixDone _ -> FixDone <$> genCommit
         ReReviewClean _ -> ReReviewClean <$> genSha
         ReReviewRows _ -> ReReviewRows <$> genSha

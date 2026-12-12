@@ -54,7 +54,6 @@
       "spawn:align-plan"
       "spawn:checker"
       "spawn:ci-fixer"
-      "spawn:cleaner"
       "spawn:fixer"
       "spawn:generalizer"
       "spawn:implementer"
@@ -170,20 +169,6 @@
     skills = [ ];
     operations = [ ];
     prose = [ "topics/engineering.md" ];
-  };
-  cleaner = {
-    capabilities = [
-      "read"
-      "edit"
-      "shell"
-    ];
-    skills = [ ];
-    operations = [ ];
-    prose = [
-      "shared/building.md"
-      "topics/engineering.md"
-      "topics/glossary.md"
-    ];
   };
   refactorer = {
     capabilities = [
@@ -337,20 +322,6 @@
     prose = [
       "shared/bar.md"
       "shared/data-model.md"
-      "topics/engineering.md"
-      "topics/fuel.md"
-      "topics/glossary.md"
-    ];
-  };
-  scream-reviewer = {
-    capabilities = [
-      "read"
-      "shell"
-    ];
-    skills = [ ];
-    operations = [ ];
-    prose = [
-      "shared/bar.md"
       "topics/engineering.md"
       "topics/fuel.md"
       "topics/glossary.md"

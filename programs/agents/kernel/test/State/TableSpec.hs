@@ -24,7 +24,7 @@ import State.Category.Step (
     SomeStep (..),
     StateName (..),
  )
-import State.Review.Reviewer (groupRole, laneRole)
+import State.Review.Reviewer (groupRole, laneRole, spawnable)
 import State.Role (FlowName)
 import State.Run.RunGen (flowGraph, loadSteps, loadStepsWith)
 import State.Step.Catalog (AnyStep (..), stepNamed)
@@ -71,9 +71,9 @@ spec = describe "State.Table" $ do
             steps <- loadSteps
             for_ heads $ \head' -> lookup head' (families steps) `shouldBe` Just head'
 
-        it "lists each lane's role in the reviewer family" $ do
+        it "lists each spawnable lane's role in the reviewer family" $ do
             steps <- loadSteps
-            for_ [minBound .. maxBound] $ \lane ->
+            for_ (filter spawnable [minBound .. maxBound]) $ \lane ->
                 (laneRole lane, lookup (laneRole lane) (families steps))
                     `shouldBe` (laneRole lane, Just Fan.reviewer)
 
@@ -155,8 +155,9 @@ spec = describe "State.Table" $ do
             `shouldBe` ["plan: an inline step has no lead"]
 
     it "refuses a role's row without a lead" $
-        reparse (KeyMap.insert "fix" (dropField "lead" (rowNamed "fix")) rows)
-            `shouldBe` ["fix: a step run by fixer needs a lead"]
+        reparse
+            (KeyMap.insert "fix_slice" (dropField "lead" (rowNamed "fix_slice")) rows)
+            `shouldBe` ["fix_slice: a step run by fixer needs a lead"]
 
     it "refuses a row in no flow" $
         reparse
@@ -168,8 +169,9 @@ spec = describe "State.Table" $ do
             `shouldBe` ["fix: flows names qa, which is no flow"]
 
     it "refuses a row run by a role that leads a flow" $
-        reparse (KeyMap.insert "fix" (setField "runner" "10x" (rowNamed "fix")) rows)
-            `shouldBe` ["fix: 10x leads a flow, so it runs no step as a subagent"]
+        reparse
+            (KeyMap.insert "fix_slice" (setField "runner" "10x" (rowNamed "fix_slice")) rows)
+            `shouldBe` ["fix_slice: 10x leads a flow, so it runs no step as a subagent"]
 
     it "refuses a row for no step" $
         reparse (KeyMap.insert "deploy" (rowNamed "fix") rows)

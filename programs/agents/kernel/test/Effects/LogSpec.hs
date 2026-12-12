@@ -50,6 +50,7 @@ import Hedgehog (PropertyT, annotateShow, assert, evalIO, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Artifact (Blob (..), blobKey, sha256Of, sha256Text)
+import State.Review.Log qualified as ReviewLog
 import State.Run.Ask (ChildTask (..), Link (..), Parent (..), Principal (..))
 import State.Run.Codec (eventType)
 import State.Run.Event (
@@ -143,7 +144,9 @@ spec = describe "Effects.Log" $ do
                 "writes each event's row in the DDL's shape: 24-character time, the schema_version the codec ships for its type, 16-hex hook_digest"
                 . hedgehog
                 $ do
-                    events <- forAll (Gen.list (Range.linear 1 8) genEnvelope)
+                    events <-
+                        forAll
+                            (Gen.list (Range.linear 1 8) (Gen.filter (namesNoSpan . (.event)) genEnvelope))
                     let logged = started top : zipWith (\n e -> e {run = top, seq = n}) [2 ..] events
                     stored <- evalIO . withSystemTempDirectory "state-store" $ \dir -> do
                         atStore dir (locked top (const (logged, ())))
@@ -544,6 +547,15 @@ appendOne :: Either a Logged -> ([Envelope], ())
 appendOne = \case
     Right logged -> ([followed top (fromIntegral logged.rows + 1)], ())
     Left _ -> ([], ())
+
+{- | Whether the event names no worker's span: the span id a generated
+finding names is no span of its log, which the findings table's foreign key
+refuses.
+-}
+namesNoSpan :: Event -> Bool
+namesNoSpan = \case
+    FindingRaised (ReviewLog.At (ReviewLog.ThisRound _ (Just _))) _ -> False
+    _ -> True
 
 envelope :: RunId -> Integer -> Event -> Envelope
 envelope run n event =

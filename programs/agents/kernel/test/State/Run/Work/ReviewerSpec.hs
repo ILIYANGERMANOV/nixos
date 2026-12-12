@@ -1,6 +1,6 @@
 {- | A review run's reviewers: locked ones the kernel's rule seeds and no
 drop removes, group ones a regroup replaces under fresh ids, each slot's
-lifecycle off its workers, the slots it waits on, and its caps.
+lifecycle off its workers, and its caps.
 -}
 module State.Run.Work.ReviewerSpec (spec) where
 
@@ -10,6 +10,7 @@ import Data.Foldable (for_, toList)
 import Data.Function ((&))
 import Data.List (sortOn)
 import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (isJust)
 import Data.Ord (Down (..))
 import Data.Set qualified as Set
@@ -20,6 +21,7 @@ import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole (..))
 import State.Category.Fuel (Fuel (..))
 import State.Requirement.Id (RequirementId)
+import State.Review.Log (OrderedShard (..), ShardScope (..), SourceOrigin (..))
 import State.Review.Reviewer (
     Depth (..),
     Lane (..),
@@ -140,12 +142,12 @@ spec = describe "State.Run.Work.Reviewer" $ do
             "runs a lane's reviewer as the lane's role and a group's as the requirement reviewer"
             $ map
                 Reviewer.roleOf
-                [LaneId BlockersLane, LaneId DataModelLane, LaneId ScreamLane, GroupId 2]
+                [LaneId BlockersLane, LaneId DataModelLane, LaneId TestsLane, GroupId 2]
                 `shouldBe` map
                     AgentRole
                     [ "blockers-reviewer"
                     , "data-model-reviewer"
-                    , "scream-reviewer"
+                    , "tests-reviewer"
                     , "requirement-reviewer"
                     ]
 
@@ -180,24 +182,23 @@ spec = describe "State.Run.Work.Reviewer" $ do
         it "plants a lane on each shard, each its own slot" $
             map placedSlot . Work.nodesOf Reviewer.kind
                 <$> foldM
-                    (\work (n, shard) -> Reviewer.planted n (Placed (Locked Tests) shard []) work)
+                    (\work (n, shard) -> Reviewer.planted n (Placed (Locked Tests) shard) work)
                     Work.empty
                     (zip [1 ..] [api, ui])
                 `shouldBe` Right [Slot tests api, Slot tests ui]
 
         it
-            "plants a single lane on every shard, groups on seams, each after its shard's after shards' slots"
-            $ let shards = (api, []) :| [(ui, []), (seams, [api, ui])]
-                  lanes = [Slot scream api, Slot scream ui]
-               in Reviewer.planting shards [Scream] [r 1 :| []] Work.empty
-                    `shouldBe` [ ReviewerPlanted (Placed (Locked Scream) api [])
-                               , ReviewerPlanted (Placed (Locked Scream) ui [])
-                               , ReviewerPlanted (Placed (Locked Scream) seams lanes)
-                               , ReviewerPlanted (Placed (group 1 [1]) seams lanes)
+            "plants a single lane on every shard and groups on seams"
+            $ let shards = allWhole (api :| [ui, seams])
+               in Reviewer.planting shards [DataModel] [r 1 :| []] Work.empty
+                    `shouldBe` [ ReviewerPlanted (Placed (Locked DataModel) api)
+                               , ReviewerPlanted (Placed (Locked DataModel) ui)
+                               , ReviewerPlanted (Placed (Locked DataModel) seams)
+                               , ReviewerPlanted (Placed (group 1 [1]) seams)
                                ]
 
-        it "plants groups on seams alone, a shard planned after another too" $
-            let shards = (seams, []) :| [(api, []), (ui, [api])]
+        it "plants groups on seams alone, wherever it sits" $
+            let shards = allWhole (seams :| [api, ui])
              in [ placed.shard
                 | ReviewerPlanted placed@Placed {reviewer = Grouped _ _} <-
                     Reviewer.planting shards [Tests] [r 1 :| [], r 2 :| []] Work.empty
@@ -205,24 +206,16 @@ spec = describe "State.Run.Work.Reviewer" $ do
                     `shouldBe` [seams, seams]
 
         it
-            "plants a paired lane on the first of two shards, seams and an odd last alone, after both shards' after shards but its own"
-            $ let shards = (api, []) :| [(ui, [api]), (db, []), (seams, [api, ui, db])]
-                  before =
-                    [ Slot houseRules api
-                    , Slot scream api
-                    , Slot scream ui
-                    , Slot houseRules db
-                    , Slot scream db
-                    ]
-               in Reviewer.planting shards [HouseRules, Scream] [] Work.empty
-                    `shouldBe` [ ReviewerPlanted (Placed (Locked HouseRules) api [])
-                               , ReviewerPlanted (Placed (Locked Scream) api [])
-                               , ReviewerPlanted
-                                    (Placed (Locked Scream) ui [Slot houseRules api, Slot scream api])
-                               , ReviewerPlanted (Placed (Locked HouseRules) db [])
-                               , ReviewerPlanted (Placed (Locked Scream) db [])
-                               , ReviewerPlanted (Placed (Locked HouseRules) seams before)
-                               , ReviewerPlanted (Placed (Locked Scream) seams before)
+            "plants a paired lane on the first of two shards, seams and an odd last alone"
+            $ let shards = allWhole (api :| [ui, db, seams])
+               in Reviewer.planting shards [HouseRules, DataModel] [] Work.empty
+                    `shouldBe` [ ReviewerPlanted (Placed (Locked HouseRules) api)
+                               , ReviewerPlanted (Placed (Locked DataModel) api)
+                               , ReviewerPlanted (Placed (Locked DataModel) ui)
+                               , ReviewerPlanted (Placed (Locked HouseRules) db)
+                               , ReviewerPlanted (Placed (Locked DataModel) db)
+                               , ReviewerPlanted (Placed (Locked HouseRules) seams)
+                               , ReviewerPlanted (Placed (Locked DataModel) seams)
                                ]
 
         it
@@ -233,11 +226,10 @@ spec = describe "State.Run.Work.Reviewer" $ do
                 at <- forAll (Gen.int (Range.linear 0 count))
                 locked <- forAll genLocked
                 let named = [Slot.Planned (shardId ("s" <> tshow n)) | n <- [1 .. count]]
-                    -- Seams waits on no shard, so the plan's order may put it anywhere.
                     order = take at named <> [seams] <> drop at named
-                    shards = case fmap (,[]) order of
+                    shards = case fmap (`OrderedShard` Whole) order of
                         first : rest -> first :| rest
-                        [] -> (seams, []) :| []
+                        [] -> OrderedShard seams Whole :| []
                     placed = [p | ReviewerPlanted p <- Reviewer.planting shards locked [] Work.empty]
                     readsOf lane =
                         [ toList (Slot.slotReads (shardsPerReviewer lane) order p.shard)
@@ -257,19 +249,42 @@ spec = describe "State.Run.Work.Reviewer" $ do
                             for_ (readsOf lane) $ \read' ->
                                 assert (read' == [seams] || seams `notElem` read')
 
-        it "regroups on seams, after the slots planted before" $
-            let shards = (api, []) :| [(seams, [api])]
-                held =
-                    planting
-                        [Placed (Locked Tests) api [], Placed (group 1 [1]) seams [Slot tests api]]
+        it
+            "law: a plan with tests-only shards plants what the same plan all whole does, less the single lanes on the tests-only shards; paired lanes and groups alike"
+            . hedgehog
+            $ do
+                count <- forAll (Gen.int (Range.linear 1 6))
+                scopes <- forAll (Gen.list (Range.singleton count) Gen.enumBounded)
+                locked <- forAll genLocked
+                groups <- forAll (Gen.integral (Range.linear 0 2))
+                let named = [Slot.Planned (shardId ("s" <> tshow n)) | n <- [1 .. count]]
+                    testsOnly = [shard | (shard, TestsOnly) <- zip named scopes]
+                    slotsOf scopes' =
+                        [ (p.reviewer, p.shard)
+                        | ReviewerPlanted p <-
+                            Reviewer.planting
+                                ( OrderedShard seams Whole
+                                    :| zipWith OrderedShard named scopes'
+                                )
+                                locked
+                                [r n :| [] | n <- [1 .. groups]]
+                                Work.empty
+                        ]
+                    singleOnTests (reviewer, shard) = case reviewer of
+                        Locked lane -> shardsPerReviewer (laneOf lane) == Single && shard `elem` testsOnly
+                        Grouped {} -> False
+                cover 10 "a tests-only shard" (not (null testsOnly))
+                cover 10 "a single lane" (any ((== Single) . shardsPerReviewer . laneOf) locked)
+                slotsOf scopes
+                    === filter (not . singleOnTests) (slotsOf (map (const Whole) scopes))
+
+        it "regroups on seams, dropping the live groups first" $
+            let shards = allWhole (api :| [seams])
+                held = planting [Placed (Locked Tests) api, Placed (group 1 [1]) seams]
              in Reviewer.planting shards [] [r 2 :| []] held
                     `shouldBe` [ ReviewerDropped (Slot (GroupId 1) seams)
-                               , ReviewerPlanted (Placed (group 2 [2]) seams [Slot tests api])
+                               , ReviewerPlanted (Placed (group 2 [2]) seams)
                                ]
-
-        it "refuses a slot waiting on a slot the plan lacks" $
-            Reviewer.planted 1 (Placed (Locked Tests) ui [Slot tests api]) Work.empty
-                `shouldBe` Left (SpanRefused (SpanGraph (Unknown (Slot tests api))))
 
         it
             "plants past the cap, which is the record's to refuse: 8, 24 and 80 live slots"
@@ -307,38 +322,46 @@ spec = describe "State.Run.Work.Reviewer" $ do
                 cover 5 "past some cap only" (or past && not (and past))
                 past === sortOn Down past
 
-    describe "duties"
-        $ it
+    describe "duties" $ do
+        it
             "law: at code and sensitive the Regressions steps run once wherever a regressions reviewer or a group is, by the lowest group without one; the one running them asks for the red-first test without a tests reviewer"
             . hedgehog
-        $ do
-            fuel <- forAll Gen.enumBounded
-            tier <- forAll genTier
-            facts <- forAll genFacts
-            count <- forAll (Gen.integral (Range.linear 0 5))
-            firstGroup <- forAll (Gen.integral (Range.linear 1 5))
-            live <-
-                forAll
-                    ( Gen.shuffle
-                        ( [ whole (laneOf lane)
-                          | lane <- toList (lockedReviewers fuel tier facts (GroupCount count))
-                          ]
-                            <> [Slot (GroupId n) WholeDiff | n <- take (fromIntegral count) [firstGroup ..]]
-                        )
-                    )
-            let carrying duty = [slot | slot <- live, duty `elem` Reviewer.duties tier live slot]
-                onLane lane = [slot | slot <- live, slot.reviewer == LaneId lane]
-                running = onLane RegressionsLane <> carrying RegressionsSteps
-                atCode = do
-                    length running
-                        === (if null (onLane RegressionsLane) && count == 0 then 0 else 1)
-                    map (.reviewer) (carrying RegressionsSteps)
-                        === [GroupId firstGroup | null (onLane RegressionsLane), count > 0]
-                    carrying RedFirstTest === (if null (onLane TestsLane) then running else [])
-            case tier of
-                DocsOnly _ _ -> (carrying RegressionsSteps, carrying RedFirstTest) === ([], [])
-                Code _ -> atCode
-                Sensitive -> atCode
+            $ do
+                DutyPlan {tier, count, firstGroup, live} <- forAllDutyPlan
+                origin <- forAll Gen.enumBounded
+                let carrying duty = [slot | slot <- live, duty `elem` Reviewer.duties tier origin live slot]
+                    onLane lane = [slot | slot <- live, slot.reviewer == LaneId lane]
+                    running = onLane RegressionsLane <> carrying RegressionsSteps
+                    atCode = do
+                        length running
+                            === (if null (onLane RegressionsLane) && count == 0 then 0 else 1)
+                        map (.reviewer) (carrying RegressionsSteps)
+                            === [GroupId firstGroup | null (onLane RegressionsLane), count > 0]
+                        carrying RedFirstTest === (if null (onLane TestsLane) then running else [])
+                case tier of
+                    DocsOnly _ _ -> (carrying RegressionsSteps, carrying RedFirstTest) === ([], [])
+                    Code _ -> atCode
+                    Sensitive -> atCode
+
+        it
+            "law: at code and sensitive, a review that inherited its research from an engineer run has its lowest group check for unasked scope, and no other reviewer; any other review none"
+            . hedgehog
+            $ do
+                DutyPlan {tier, count, firstGroup, live} <- forAllDutyPlan
+                origin <- forAll Gen.enumBounded
+                let checking =
+                        [ slot.reviewer
+                        | slot <- live
+                        , UnaskedScope `elem` Reviewer.duties tier origin live slot
+                        ]
+                    underEngineer = case origin of
+                        Inherited -> [GroupId firstGroup | count > 0]
+                        Gathered -> []
+                cover 5 "the lowest group checks" (not (null checking))
+                case tier of
+                    DocsOnly _ _ -> checking === []
+                    Code _ -> checking === underEngineer
+                    Sensitive -> checking === underEngineer
 
     describe "the shards that fit the cap" $ do
         it
@@ -350,12 +373,13 @@ spec = describe "State.Run.Work.Reviewer" $ do
                 groups <- forAll (Gen.integral (Range.linear 0 4))
                 let groups' = [r n :| [] | n <- [1 .. groups]]
                     fit = Reviewer.shardsFit fuel locked groups'
-                    -- One shard alone, or named shards and seams after them all.
-                    plan count = case [Slot.Planned (shardId ("s" <> tshow n)) | n <- [1 .. count - 1]] of
-                        [] -> (Slot.Planned (shardId "seams"), []) :| []
-                        first : rest ->
-                            fmap (,[]) (first :| rest)
-                                <> ((Slot.Planned (shardId "seams"), first : rest) :| [])
+                    -- One shard alone, or named shards and seams.
+                    plan count =
+                        allWhole
+                            ( NonEmpty.prependList
+                                [Slot.Planned (shardId ("s" <> tshow n)) | n <- [1 .. count - 1]]
+                                (Slot.Planned (shardId "seams") :| [])
+                            )
                     past count =
                         isJust
                             ( Reviewer.pastCap
@@ -383,7 +407,7 @@ spec = describe "State.Run.Work.Reviewer" $ do
                 `shouldBe` 0
 
     describe "the slots the await waits on" $ do
-        let alone = planting [Placed (Locked Tests) api []]
+        let alone = planting [Placed (Locked Tests) api]
         it
             "settles a slot that took its 4 workers as dropped, and waits on one with a worker left"
             $ map (fmap (Reviewer.unsettled Max) . endedTimes Low Failed alone) [4, 3]
@@ -407,37 +431,27 @@ spec = describe "State.Run.Work.Reviewer" $ do
                 `shouldBe` ([Slot tests api], Right [])
 
     describe "the slots to send a worker to" $ do
-        it "waits on its after slots until each finished or dropped" $
-            let waiting =
+        it "sends every planted slot at once, seams too, and none completed" $
+            let three =
                     planting
-                        [ Placed (Locked Tests) api []
-                        , Placed (group 1 [1]) api []
-                        , Placed (Locked Tests) seams [Slot tests api, Slot (GroupId 1) api]
+                        [ Placed (Locked Tests) api
+                        , Placed (group 1 [1]) api
+                        , Placed (Locked Tests) seams
                         ]
                 sendable = map placedSlot . Reviewer.sendable Low
                 completed slot work =
                     Work.sent Reviewer.kind Low slot (Revision 1) work
                         >>= Work.ended Reviewer.kind slot (Revision 1) Completed
-                freed =
-                    Reviewer.dropped
-                        (Slot (GroupId 1) api)
-                        (fromRight' (completed (Slot tests api) waiting))
-             in ( sendable waiting
-                , sendable (fromRight' (completed (Slot tests api) waiting))
-                , sendable <$> freed
-                )
-                    `shouldBe` ( [Slot tests api, Slot (GroupId 1) api]
-                               , [Slot (GroupId 1) api]
-                               , Right [Slot tests seams]
+             in (sendable three, sendable <$> completed (Slot tests api) three)
+                    `shouldBe` ( [Slot tests api, Slot (GroupId 1) api, Slot tests seams]
+                               , Right [Slot (GroupId 1) api, Slot tests seams]
                                )
 
-        it "frees the slots waiting on one that failed, and sends it no worker again" $
-            let waiting =
-                    planting
-                        [Placed (Locked Tests) api [], Placed (Locked Tests) seams [Slot tests api]]
+        it "sends a slot that failed no worker again" $
+            let two = planting [Placed (Locked Tests) api, Placed (Locked Tests) seams]
                 sendable = map placedSlot . Reviewer.sendable Max
-             in map (fmap sendable . endedTimes Max Failed waiting) [4, 3]
-                    `shouldBe` [Right [Slot tests seams], Right [Slot tests api]]
+             in map (fmap sendable . endedTimes Max Failed two) [4, 3]
+                    `shouldBe` [Right [Slot tests seams], Right [Slot tests api, Slot tests seams]]
 
         it "sends at most 24 at once, less those running" $
             let thirty = planted (groupsTo 30)
@@ -526,7 +540,7 @@ spec = describe "State.Run.Work.Reviewer" $ do
                             ( replicate
                                 4
                                 [ Reviewer.sent Low testsSlot
-                                , Reviewer.ended testsSlot NoHandback
+                                , Reviewer.ended testsSlot (NoHandback Nothing)
                                 ]
                             )
                         )
@@ -631,26 +645,7 @@ spec = describe "State.Run.Work.Reviewer" $ do
             -- The agent's stop after the lead piped its hand-back in.
             sameWhereReached
                 (spawn work >>= handback)
-                (spawn work >>= handback >>= Reviewer.ended reviewer NoHandback)
-
-    it
-        "law: once a slot frees those waiting on it, no later operation holds them again"
-        . hedgehog
-        $ do
-            fuel <- forAll Gen.enumBounded
-            ops <- forAll (Gen.list (Range.linear 1 40) genOp)
-            let trail =
-                    scanl
-                        (\work (n, op) -> fromRight work (operated fuel n op work))
-                        Work.empty
-                        (zip [1 ..] ops)
-                freedIn work = Set.fromList (filter (Work.enabled Reviewer.kind work) slots)
-            cover 10 "a slot freed" (not (all (Set.null . freedIn) trail))
-            [ (before, after)
-              | (before, after) <- zip (map freedIn trail) (drop 1 (map freedIn trail))
-              , not (before `Set.isSubsetOf` after)
-              ]
-                === []
+                (spawn work >>= handback >>= Reviewer.ended reviewer (NoHandback Nothing))
 
     it "law: no sequence of operations drops a locked reviewer once planted"
         . hedgehog
@@ -746,14 +741,13 @@ data Op
       Restart
     deriving stock (Show)
 
--- | An op on a few slots, so plants wait on slots planted before, and ops meet them.
+-- | An op on a few slots, so ops meet the slots planted before.
 genOp :: Gen Op
 genOp =
     Gen.frequency
         [
             ( 3
-            , Plant
-                <$> (Placed <$> genSmallReviewer <*> genSmallShard <*> Gen.subsequence (take 3 slots))
+            , Plant <$> (Placed <$> genSmallReviewer <*> genSmallShard)
             )
         , (3, Drop <$> genId)
         , (1, Regroup <$> Gen.list (Range.linear 1 3) genGroup)
@@ -788,8 +782,8 @@ genAttemptOp =
     genSpanEnding =
         Gen.frequency
             [ (1, (`WithHandback` "") . Told <$> Gen.enumBounded)
-            , (2, pure NoHandback)
-            , (1, pure (FinalMessage "done"))
+            , (2, pure (NoHandback Nothing))
+            , (1, pure (NoHandback (Just "done")))
             ]
 
 -- | Whether the op starts a worker on a slot whose worker runs.
@@ -892,8 +886,32 @@ slots :: [Slot]
 slots =
     [ Slot reviewer shard
     | shard <- [WholeDiff, api, seams]
-    , reviewer <- [LaneId TestsLane, LaneId ScreamLane, GroupId 1, GroupId 2]
+    , reviewer <- [LaneId TestsLane, LaneId DataModelLane, GroupId 1, GroupId 2]
     ]
+
+{- | A review's tier and the live slots of its plan: the locked reviewers the
+seed rule gives at that tier, and @count@ groups numbered from @firstGroup@,
+as a regroup leaves them, shuffled.
+-}
+data DutyPlan = DutyPlan {tier :: Tier, count :: Natural, firstGroup :: Natural, live :: [Slot]}
+
+forAllDutyPlan :: PropertyT IO DutyPlan
+forAllDutyPlan = do
+    fuel <- forAll Gen.enumBounded
+    tier <- forAll genTier
+    facts <- forAll genFacts
+    count <- forAll (Gen.integral (Range.linear 0 5))
+    firstGroup <- forAll (Gen.integral (Range.linear 1 5))
+    live <-
+        forAll
+            ( Gen.shuffle
+                ( [ whole (laneOf lane)
+                  | lane <- toList (lockedReviewers fuel tier facts (GroupCount count))
+                  ]
+                    <> [Slot (GroupId n) WholeDiff | n <- take (fromIntegral count) [firstGroup ..]]
+                )
+            )
+    pure DutyPlan {tier, count, firstGroup, live}
 
 -- | A review's locked reviewers: one or more, in the order the lanes run.
 genLocked :: Gen [LockedReviewer]
@@ -901,12 +919,12 @@ genLocked =
     Gen.filter
         (not . null)
         ( Gen.subsequence
-            [HouseRules, Blockers Standard, Regressions, DataModel, Tests, Scream]
+            [HouseRules, Blockers Standard, Regressions, DataModel, Tests]
         )
 
 genSmallReviewer :: Gen Reviewer
 genSmallReviewer =
-    Gen.element [Locked Tests, Locked Scream, group 1 [1], group 2 [2]]
+    Gen.element [Locked Tests, Locked DataModel, group 1 [1], group 2 [2]]
 
 genSmallShard :: Gen ShardRef
 genSmallShard = Gen.frequency [(4, pure WholeDiff), (1, pure api), (1, pure seams)]
@@ -925,8 +943,12 @@ genSlot =
 {- | The slot of a lane's reviewer on the whole diff.
 | A review's shards when it plans none: the whole diff alone.
 -}
-wholeOnly :: NonEmpty (ShardRef, [ShardRef])
-wholeOnly = (WholeDiff, []) :| []
+wholeOnly :: NonEmpty OrderedShard
+wholeOnly = allWhole (WholeDiff :| [])
+
+-- | Shards in plan order, all of 'Whole' scope.
+allWhole :: NonEmpty ShardRef -> NonEmpty OrderedShard
+allWhole = fmap (`OrderedShard` Whole)
 
 whole :: Lane -> Slot
 whole lane = Slot (LaneId lane) WholeDiff
@@ -949,10 +971,8 @@ group n requirements = case map r requirements of
     first' : rest -> Grouped n (first' :| rest)
     [] -> error "a group reviews one requirement at least"
 
-tests, scream, houseRules :: ReviewerId
+tests :: ReviewerId
 tests = LaneId TestsLane
-scream = LaneId ScreamLane
-houseRules = LaneId HouseRulesLane
 
 -- | The slot of the tests lane's reviewer on the whole diff.
 testsSlot :: Slot

@@ -51,6 +51,10 @@ data Upcaster
       @filtered@ filter, @generated@ when true, none when false.
       -}
       FilesFiltered
+    | {- | @shard@ and @reviewer_planted@ v1 to v2: the @after@ key goes
+      with the shards' second wave (#838).
+      -}
+      AfterRetired
     deriving stock (Eq, Show)
 
 {- | What this kernel ships: @context_warned@ read as @hard_stop_crossed@,
@@ -59,7 +63,10 @@ retired, as the reviewers' await now goes on by itself and its row carried
 nothing; @focused@, @suspended@ and @target@ retired with the chief flow, the
 only one that wrote them; @tier.done@, @group.done@ and @judge.done@ retired
 with the review run's steps that wrote them, which @review_plan@ and
-@triage@ replace; the picks', @triaged@'s and the gathered diff's upcasters.
+@triage@ replace; @cleanup.done@ retired with the engineer's cleaner step
+(#810), which the review's unasked-scope duty replaces; the picks',
+@triaged@'s, the gathered diff's, and the shards' and planted reviewers'
+upcasters.
 -}
 shipped :: Upcasts
 shipped =
@@ -74,12 +81,15 @@ shipped =
                 , "tier.done"
                 , "group.done"
                 , "judge.done"
+                , "cleanup.done"
                 ]
         , upcasters =
             Map.fromList
                 [ ("gathered", [FilesFiltered])
                 , ("pick.final", [PickVerdictsByText])
                 , ("pick.loop", [PickVerdictsByText])
+                , ("reviewer_planted", [AfterRetired])
+                , ("shard", [AfterRetired])
                 , ("triaged", [TriagedWithCategory])
                 ]
         }
@@ -135,6 +145,7 @@ upcast = \case
     FilesFiltered -> \payload -> case KeyMap.lookup "files" payload of
         Just files -> KeyMap.insert "files" (overArray filtered files) payload
         Nothing -> payload
+    AfterRetired -> KeyMap.delete "after"
   where
     overArray f = \case
         Array verdicts -> Array (fmap (overObject f) verdicts)

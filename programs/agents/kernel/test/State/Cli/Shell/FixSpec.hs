@@ -16,7 +16,7 @@ import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString (ByteString)
 import Data.Foldable (for_)
 import Data.IORef (IORef, modifyIORef')
-import Data.List (sort)
+import Data.List (nub, sort)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
@@ -131,16 +131,39 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
                 "groups_overlap"
                 ["record", "review_plan.done", "code", "R1,R2", "R2"]
 
-        it "too_many_groups: the Fuel lowered under the groups' count" $ \world -> do
-            judgingIn world ["R1", "R2"]
+        it "too_many_groups: the Fuel lowered under the groups' count, then regrouped" $ \world -> do
+            groupedIn world twoGroups
             -- Fuel is set only at its step: the run moved there and back.
             for_
                 [ ["override", "fuel", "less", "time"]
                 , ["record", "fuel.set", "low"]
-                , ["override", "triage", "the", "reviews", "are", "in"]
+                , ["override", "review_plan", "regroup"]
                 ]
                 (succeeded <=< state world)
-            fixedAfter world "too_many_groups" judged
+            fixedAfter
+                world
+                "too_many_groups"
+                (["record", "review_plan.done", "code"] <> twoGroups)
+
+        it
+            "takes triage.done on groups planned before the Fuel was lowered: only a plan is capped"
+            $ \world -> do
+                judgingIn world twoGroups
+                for_
+                    [ ["override", "fuel", "less", "time"]
+                    , ["record", "fuel.set", "low"]
+                    , ["override", "triage", "the", "reviews", "are", "in"]
+                    ]
+                    (succeeded <=< state world)
+                triaged <-
+                    state
+                        world
+                        ( ["record", "triage.done"]
+                            <> concat
+                                [["--verdict", "R" <> Text.pack (show i) <> "=met"] | i <- [1 .. 6 :: Int]]
+                        )
+
+                (triaged.code, triaged.err) `shouldBe` (0, [])
 
     describe "carrying a value the run checks" $ do
         it "already_forwarded: the forwarded question answered" $ \world -> do
@@ -529,6 +552,12 @@ goingOn =
                 ]
         )
     ,
+        ( "owner_outside_plan"
+        , \code world -> do
+            _ <- startedRun world
+            fixedAfter world code ["cause", "C1", "--owner", "blockers"]
+        )
+    ,
         ( "strict_hatch"
         , \code world -> do
             _ <- startedIn world ["--flow", "review", "--pr", prUrl]
@@ -540,9 +569,9 @@ goingOn =
             modifyIORef' world onGitHub
             _ <- startedIn world ["--flow", "review", "--pr", prUrl]
             for_
-                [["record", "fuel.set", "balanced"], ["next"], ["record", "context.research"]]
+                [["record", "fuel.set", "balanced"], ["next"], ["record", "risk.research"]]
                 (succeeded <=< state world)
-            fixedAfter world code ["record", "context.enough"]
+            fixedAfter world code ["record", "risk.enough"]
         )
     ,
         ( "shard_reviewed"
@@ -613,6 +642,13 @@ goingOn =
             _ <-
                 succeeded =<< stateIn world raisedBlock ["concern", "raise", "1.blockers.c1"]
             fixedAfterIn world code raisedBlock ["concern", "raise", "1.blockers.c1"]
+        )
+    ,
+        ( "unknown_cause"
+        , \code world -> do
+            -- A review whose skeptics never handed back lists no cause.
+            atPlanWithDiff "balanced" world []
+            fixedAfter world code ["cause", "C1", "--owner", "blockers"]
         )
     ,
         ( "not_at_fan"
@@ -899,7 +935,8 @@ grouped :: IORef World -> IO ()
 grouped world = groupedIn world ["R1,R2"]
 
 {- | 'grouped' into these groups, in a review a subagent started: it keeps
-the hatches whose fix lines these cases run, which a strict run refuses.
+the hatches whose fix lines these cases run, which a strict run refuses. A
+requirement is added for each id the groups name, so they name R1 to Rn.
 -}
 groupedIn :: IORef World -> [Text] -> IO ()
 groupedIn world groups = do
@@ -909,10 +946,14 @@ groupedIn world groups = do
         , ["override", "review_plan", "the sources are gathered"]
         ]
         (succeeded <=< state world)
-    addRequirements world
+    requirementsAdded world (length (nub (concatMap (Text.splitOn ",") groups)))
     _ <-
         succeeded =<< state world (["record", "review_plan.done", "code"] <> groups)
     pure ()
+
+-- | Two groups of six requirements: Balanced allows two, Low one.
+twoGroups :: [Text]
+twoGroups = ["R1,R2,R3", "R4,R5,R6"]
 
 -- | The init of a review of the PR a subagent starts (@--child@): not strict, so it keeps its hatches.
 lenientReview :: [Text]

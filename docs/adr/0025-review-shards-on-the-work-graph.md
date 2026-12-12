@@ -164,3 +164,7 @@ Test paths are under `programs/agents/kernel/` unless named in full.
   nothing. Shards are capped at 12 files of the diff.
 - #805: `seams` starts with the first reviewers, not after every shard.
   Its packet no longer holds the other shards' findings.
+- #838: amended by [ADR 0028](0028-review-core.md): the review's risk
+  block needs no researcher after the skeptic, a headless review's
+  `--after` is refused, and a `--tests` shard skips the single lanes.
+- #838: wave removed, see [ADR 0028](0028-review-core.md).

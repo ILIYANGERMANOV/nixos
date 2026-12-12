@@ -389,12 +389,16 @@ spec = describe "state over the doubles" $ do
             it "says the changed lines are unknown when origin lacks the PR's base" $ \world -> do
                 _ <- drive world [Record ["fuel.set", "balanced"]]
                 modifyIORef' world (\w -> w {pr = prOn "gone" IsDraft})
+                Sha head' <- headOf . (.commits) <$> readIORef world
 
                 advice <- succeeded =<< state world ["next"]
 
                 advice
                     `shouldSatisfy` any
-                        ( "  changed lines unknown - git diff --numstat origin/gone...HEAD: "
+                        ( ( "  changed lines unknown - git diff --numstat -M origin/gone..."
+                                <> head'
+                                <> ": "
+                          )
                             `Text.isPrefixOf`
                         )
 
@@ -747,7 +751,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state override: override to nowhere - the flow has no single state of that name"
-                                   , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview derisk derisk/researchers derisk/notes derisk/derisk_research derisk_interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement cleanup skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready gaps"
+                                   , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview derisk derisk/researchers derisk/notes derisk/derisk_research derisk_interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix_slice fixers fix re_review describe visual simplify_pr await_ci fix_pr ready gaps"
                                    ]
                                )
 
@@ -1070,22 +1074,25 @@ spec = describe "state over the doubles" $ do
                         world
                         ( atReview
                             <> childRound
-                            <> [Handback "fixer" ready]
-                            <> reviewRound "1.blockers.1" []
+                            <> fixed "f1"
+                            <> reviewRound "f2" "1.blockers.1"
                         )
 
                 advice <- succeeded =<< state world ["next"]
 
                 take 1 advice
-                    `shouldBe` ["ASK Stuck the fix loop repeats 1.blockers.1: go on, change course, or stop?"]
+                    `shouldBe` [ "ASK Stuck the fix loop repeats row 1.blockers.1: go on, change course, or stop?"
+                               ]
 
             it "refuses a pick.loop past Balanced's 6 re-reviews, then exits by pick.final" $ \world -> do
                 let rounds =
                         concat
-                            [ pass <> [Handback "fixer" ready]
-                            | pass <-
-                                childRound
-                                    : map (`reviewRound` []) ["R2", "R3", "R4", "R5", "R6"]
+                            [ pass <> fixed slice
+                            | (slice, pass) <-
+                                ("f1", childRound)
+                                    : [ ("f" <> row, reviewRound ("f" <> row) row)
+                                      | row <- ["R2", "R3", "R4", "R5", "R6"]
+                                      ]
                             ]
                 _ <- drive world (atReview <> rounds <> [Handback "review-lead" reviewed])
 
@@ -2412,12 +2419,19 @@ spec = describe "state over the doubles" $ do
                             [ ("researcher", "research")
                             , ("implementer", "implement_slice")
                             , ("refactorer", "refactor")
-                            , ("fixer", "fix")
+                            , ("fixer", "fix_slice")
                             ]
 
-                    filter ("## " `Text.isPrefixOf`) fixer `shouldBe` ["## fix"]
+                    filter ("## " `Text.isPrefixOf`) fixer `shouldBe` ["## fix_slice"]
                     concat workers
                         `shouldSatisfy` (not . any (\line -> any (`Text.isInfixOf` line) ["state record", "state brief"]))
+
+            it "names a fix slice's problems in its fixer's brief" $ \world -> do
+                _ <- drive world (atReview <> childRound)
+
+                brief <- succeeded =<< state world ["brief", "fixer", "--slice", "f1"]
+
+                take 3 brief `shouldBe` ["Slice: f1", "Brief: v1", "Fixes: row 1.blockers.1"]
 
             it
                 "briefs an architect's engineer child to record its Fuel line after its init line"
@@ -2518,7 +2532,7 @@ spec = describe "state over the doubles" $ do
                         `shouldBe` [
                                        ( 0
                                        ,
-                                           [ "locked reviewers: house-rules, blockers (deep), regressions, data-model, scream"
+                                           [ "locked reviewers: house-rules, blockers (deep), regressions, data-model"
                                            ]
                                        )
                                    , (0, ["locked reviewers: house-rules, blockers"])
@@ -2746,17 +2760,23 @@ ranProposal = planned <> [Record ["skip_refine.run"]] <> proposed
 
 {- | The child review run's round: it keeps one finding, its row
 ('childFindings'), and the lead's pick, typing none, takes its judgement:
-a loop on the row.
+a loop on the row, drawn as fix slice f1.
 -}
 childRound :: [Act]
-childRound = [Commit, ChildReview [] 1 [], Record ["pick.loop"]]
+childRound =
+    [ Commit
+    , ChildReview [] 1 []
+    , fixSlice "f1" ["--row", "1.blockers.1"]
+    , Record ["pick.loop"]
+    ]
 
--- | A re-review back with its rows, and the lead's picks: a loop on this row.
-reviewRound :: Text -> [Text] -> [Act]
-reviewRound label verdicts =
+-- | A re-review back with its rows, and the lead's pick: a loop on this row, drawn as the fix slice of this id.
+reviewRound :: Text -> Text -> [Act]
+reviewRound slice label =
     [ Commit
     , Handback "review-lead" reviewed
-    , Record (["pick.loop", "--row", label] <> verdicts)
+    , fixSlice slice ["--row", label]
+    , Record ["pick.loop", "--row", label]
     ]
 
 -- | @state next@'s refusal with no run in the worktree, and its fix.

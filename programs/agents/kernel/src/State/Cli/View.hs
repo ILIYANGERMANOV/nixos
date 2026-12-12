@@ -37,7 +37,7 @@ import Data.Foldable (find, fold, toList)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust, listToMaybe)
+import Data.Maybe (isJust, listToMaybe, maybeToList)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -124,10 +124,12 @@ import State.Run.Event (
     RunLabel,
     Shape (..),
     Slice (..),
+    SliceJob (..),
     Start (..),
     Task (..),
     TaskId,
     labelsOf,
+    problemText,
     roleText,
     runFlowName,
     runIdText,
@@ -188,9 +190,7 @@ import State.Table (
     Steps,
     agentRoles,
     ciFixer,
-    cleaner,
     familyOf,
-    fixer,
     prDescriber,
     prSimplifier,
     prVisualizer,
@@ -492,9 +492,10 @@ brief steps g state worktree agent task = case (leads agent <|> forkedFlowOf g s
             Right
             (stepBrief steps g state agent)
 
-{- | An implementer's brief for a slice: the slice and its live version,
-which its hand-back names on a @Brief:@ line, the slice's own brief, then
-the step's where the run is. Refused for a slice the plan lacks.
+{- | A slice worker's brief: the slice and its live version, which its
+hand-back names on a @Brief:@ line, its worktree once the lead cut one, a fix
+slice's problems, the slice's own brief, then the step's where the run is.
+Refused for a slice the plan lacks.
 -}
 sliceBrief ::
     Steps ->
@@ -507,6 +508,8 @@ sliceBrief steps g state agent slice =
     ( \found ->
         Text.unlines
             ( Slice.briefHead slice version
+                <> map Work.worktreeLine (maybeToList (Slice.worktreeOf state.slices slice))
+                <> fixesLine found.job
                 <> [ "Hand back with the line `"
                         <> Slice.briefLine version
                         <> "`: it says which brief you built."
@@ -522,6 +525,9 @@ sliceBrief steps g state agent slice =
             (Work.known Slice.kind slice state.slices)
   where
     version = Slice.liveVersion state.slices slice
+    fixesLine = \case
+        Builds -> []
+        Fixes problems -> ["Fixes: " <> Text.intercalate ", " (map problemText (toList problems))]
 
 {- | A reviewer's brief for a reviewer of the plan: the @Reviewer:@ line its
 spawn and hand-back hooks read, what it reviews, where it reads the diff,
@@ -552,7 +558,10 @@ reviewerBrief steps g state agent slot = do
                 <> requirementsLine slot.reviewer
                 <> map
                     dutyLine
-                    (foldMap (\tiered -> Reviewer.duties tiered.tier live slot) state.tiered)
+                    ( foldMap
+                        (\tiered -> Reviewer.duties tiered.tier origin live slot)
+                        state.tiered
+                    )
                 <> [""]
             )
             <> packed
@@ -560,6 +569,7 @@ reviewerBrief steps g state agent slot = do
         )
   where
     live = Reviewer.liveSlots state.reviewers
+    origin = Log.researchOrigin state.review
     diffLine = \case
         Just Log.Diff {base = Just base, headSha = Just head'} ->
             [ "The review directory `$D`: line 1 of what `ctx diff "
@@ -579,6 +589,10 @@ reviewerBrief steps g state agent slot = do
             "No regressions reviewer runs: also follow the Regressions steps in your instructions, those findings under `regressions`."
         Reviewer.RedFirstTest ->
             "No tests reviewer runs: also ask whether each bug fix comes with a test that was red before it."
+        -- The categories follow Google's code review guide, "Complexity" and
+        -- "Comments": https://google.github.io/eng-practices/review/reviewer/looking-for.html
+        Reviewer.UnaskedScope ->
+            "Unasked scope: open the plan file the `plan:` line at the head of the requirements file names, then read the goal and decisions under that line and every requirement in the file, not only yours. Then read the whole `$D/diff`. Raise a Minor finding for each hunk that no goal, decision, requirement or ruling asks for and that adds an extra feature or option, unneeded back-compat, dead code, handling of one odd case, or a comment that narrates the change. Name the hunk and say why. Never flag tests of in-scope code, a generalization the plan chose, or what the repo's rules require. These findings may pass your word cap."
 
 {- | A brief for a child that takes no task, to fill in: the fields a task
 would give it, the request in the user's words, the plan it carries out and
@@ -826,7 +840,6 @@ ruleOf :: AgentRole -> Text
 ruleOf family
     | family
         `elem` [ Fan.implementer
-               , cleaner
                , refactorer
                , prDescriber
                , prVisualizer
@@ -834,7 +847,7 @@ ruleOf family
                , ciFixer
                ] =
         Render.stopRule
-    | family == fixer = Render.stopRule <> Render.touchesRule
+    | family == Fan.fixer = Render.stopRule <> Render.touchesRule
     | family == Fan.reviewLead = Render.planWrong
     | otherwise = ""
 

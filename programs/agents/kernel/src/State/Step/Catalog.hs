@@ -200,6 +200,10 @@ The architect's talk once picked @issue@ and @doc@ itself, and
 prompt writes the brief. Its pick keeps those labels here, so an old
 @architect.issue@ decodes typed: lenient replay drops it as an edge the
 graph lacks, and a strict resume refuses the run.
+
+A review's gather once ran a @context@ research loop before its risk loop;
+its pick keeps its labels here, so an old @context.enough@ decodes typed
+too (ADR 0028).
 -}
 historicalSteps :: [AnyStep]
 historicalSteps =
@@ -211,6 +215,9 @@ historicalSteps =
                 "architect"
             )
         )
+    , AnyStep
+        PickLayer
+        (SomeStep (Pick @'Ctx @'[ '("enough", 'Ctx), '("research", 'Ctx)] "context"))
     ]
 
 {- | The step outcomes no lead records: a forked child's done, which its

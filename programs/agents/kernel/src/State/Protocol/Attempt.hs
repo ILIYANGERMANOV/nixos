@@ -42,6 +42,7 @@ import State.Review.Slot (Placed (..), Slot (..))
 import State.Run.Event (
     AgentRole,
     Event (FileReviewed, FindingRaised, RequirementJudged),
+    SpanId,
     TokenWord (..),
  )
 import State.Run.Gap (GapArea)
@@ -61,14 +62,18 @@ data AttemptCtx = AttemptCtx
     -- ^ The ids its findings take, in their local @F<k>@ order ('Log.freshFindingIds').
     , handover :: Log.Remaining
     -- ^ The files its attempts left to read, before this one ('Log.remaining').
+    , by :: Maybe SpanId
+    -- ^ The span of the worker whose hand-back this is: none for one piped in by hand.
     }
     deriving stock (Eq, Show)
 
-{- | The context of the slot's next settled attempt, in this review: none for
-a slot the plan lacks, whose end the work graph refuses or ignores.
+{- | The context of the slot's next settled attempt, by the span given, in
+this review: none for a slot the plan lacks, whose end the work graph
+refuses or ignores.
 -}
-attemptCtx :: ReviewLog -> ReviewerWork -> Slot -> Maybe AttemptCtx
-attemptCtx log' work slot =
+attemptCtx ::
+    ReviewLog -> ReviewerWork -> Slot -> Maybe SpanId -> Maybe AttemptCtx
+attemptCtx log' work slot by =
     either (const Nothing) (Just . ctxOf) (Work.known Reviewer.kind slot work)
   where
     ctxOf placed =
@@ -80,6 +85,7 @@ attemptCtx log' work slot =
                 Grouped _ requirements -> Set.fromList (toList requirements)
             , freshIds = Log.freshFindingIds slot.reviewer log'
             , handover = Log.remaining slot log'
+            , by
             }
 
 {- | How an attempt settles: its hand-back taken, with the events its block
@@ -128,7 +134,7 @@ settleAttempt ctx here agent refusal message =
     trailers = either (pure . refusalText) (const []) (parseHandback message)
 
 {- | The block as events: each file read, each finding under its fresh id in
-its @F<k>@ order, then each requirement's verdict.
+its @F<k>@ order, raised by the attempt's span, then each requirement's verdict.
 -}
 blockEvents :: AttemptCtx -> ReviewBlock -> [Event]
 blockEvents ctx block =
@@ -136,7 +142,8 @@ blockEvents ctx block =
     | path <- Set.toList (Set.fromList block.coverage)
     ]
         <> zipWith
-            (\fid finding -> FindingRaised (At (ThisRound ctx.slot.shard)) finding {id = fid})
+            ( \fid finding -> FindingRaised (At (ThisRound ctx.slot.shard ctx.by)) finding {id = fid}
+            )
             ctx.freshIds
             (sortOn (.id) block.findings)
         <> [ RequirementJudged ctx.slot rid judgement why

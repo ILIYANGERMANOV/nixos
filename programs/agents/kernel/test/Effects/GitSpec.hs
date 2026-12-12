@@ -19,6 +19,8 @@ import Effects.FileSystem (
 import Effects.Git (
     Fetch (..),
     Git,
+    Since (..),
+    diffCounts,
     fetchCommit,
     fileAt,
     headBranch,
@@ -30,6 +32,7 @@ import Effects.Git (
     worktreeRemove,
  )
 import Effects.TempRepo (commitIn, gitIn, headIn)
+import State.LineCounts (LineCounts (..), Lines (..))
 import State.Review.Finding (FileAt (..), LineCount (..))
 import State.Review.Fixtures (path)
 import State.Run.Event (Branch (..), Sha (..))
@@ -58,6 +61,7 @@ spec = describe "Effects.Git" $ do
     worktrees
     around withOrigin fetches
     around withRepo filesAt
+    around withRepo counts
 
 filesAt :: SpecWith Repo
 filesAt = describe "fileAt" $ do
@@ -102,6 +106,38 @@ filesAt = describe "fileAt" $ do
   where
     contents =
         [("a.txt", "one\ntwo\nthree\n"), ("dir/b.txt", "one\ntwo"), ("empty.txt", "")]
+
+counts :: SpecWith Repo
+counts = describe "diffCounts" $ do
+    it
+        "counts a rename as one file whatever diff.renames says, and a binary file and a lockfile as files of no line"
+        $ \repo -> do
+            base <-
+                commitIn
+                    repo.work
+                    [("src/A.hs", "a\nb\nc\n"), ("src/B.hs", "x\ny\n"), ("logo.bin", "\0\1")]
+                    "base"
+            _ <- gitIn repo.work ["config", "diff.renames", "false"]
+            _ <- gitIn repo.work ["mv", "src/B.hs", "src/C.hs"]
+            head' <-
+                commitIn
+                    repo.work
+                    [ ("src/A.hs", "a\nB\nc\nd\ne\n")
+                    , ("logo.bin", "\0\2")
+                    , ("flake.lock", "1\n2\n3\n")
+                    ]
+                    "change"
+
+            inRepo repo (diffCounts (BaseCommit base) head')
+                `shouldReturn` Right (LineCounts {files = 4, lines = Lines {added = 3, removed = 1}})
+
+    it "fails as the double does from a base the repo lacks" $ \repo -> do
+        let program :: (Git :> es) => Eff es (Either Text.Text LineCounts)
+            program = diffCounts (OriginBranch (Branch "gone")) repo.head
+
+        real <- inRepo repo program
+
+        real `shouldBe` inDouble program
 
 fetches :: SpecWith Cloned
 fetches = describe "fetchCommit" $ do

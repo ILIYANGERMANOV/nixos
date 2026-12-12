@@ -33,8 +33,6 @@ module State.Cli.Command (
     failureText,
     initFix,
     pathWord,
-    sqlLoad,
-    sqlText,
     resumeInit,
     reopenInit,
     rerunWith,
@@ -86,6 +84,7 @@ import State.Artifact (
     FileKind,
     Uri,
     UrlKind,
+    absPath,
     absPathText,
     fileKindText,
     parseUri,
@@ -150,6 +149,8 @@ import State.Protocol.Record (
     Recording (..),
     Slot (..),
     capFixes,
+    causeOwnerCommand,
+    causeSettledCommand,
     commented,
     concernDropFlag,
     concernRaiseCommand,
@@ -174,6 +175,7 @@ import State.Protocol.Record (
     usageOf,
  )
 import State.Requirement qualified as Requirement
+import State.Review.Cause qualified as Cause
 import State.Review.Finding (
     ConcernId,
     LineCount (..),
@@ -236,6 +238,7 @@ import State.Run.Event (
     Asking (..),
     Child (..),
     Event (
+        CauseOwned,
         FedBack,
         FileDeferred,
         RequirementChanged,
@@ -245,14 +248,15 @@ import State.Run.Event (
         ReviewerMoved,
         ShardDropped,
         ShardPlanned,
-        SliceAdded,
         SliceDropped,
         TaskDropped,
         Took
     ),
     FlowName (..),
     Handover (..),
+    Label (..),
     Note (..),
+    Problem,
     RefusalCode (..),
     Repo,
     ReviewerMove (..),
@@ -261,6 +265,7 @@ import State.Run.Event (
     RunLabel,
     Slice (Slice),
     SliceId,
+    SliceJob (..),
     SliceMove (..),
     SpanId (..),
     Start (flow),
@@ -316,7 +321,7 @@ import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task qualified as Task
-import State.Show (tshow)
+import State.Show (sqlLoad, sqlText, tshow)
 import State.Step.Artifact (
     Base,
     Branch (..),
@@ -345,7 +350,6 @@ import State.Step.Artifact (
 import State.Step.Artifact qualified as Artifact
 import State.Step.Catalog (shownEdges)
 import State.Step.Catalog qualified as Catalog
-import State.Step.Fan (implementer)
 import State.Table (Steps, agentRoles, families, familyOf)
 import System.FilePath (dropTrailingPathSeparator, normalise)
 import Text.Read (readMaybe)
@@ -401,6 +405,10 @@ data Command
     | OnRun RunCommand
     | -- | The findings on stdin raised from this concern ('RaiseFrom').
       ConcernRaise ConcernId
+    | {- | The slice's branch merged into the PR branch at this commit, its
+      size read from git before the run records it ('SliceMerged').
+      -}
+      MergeSlice SliceId Artifact.Sha
     | -- | A fixed report over every run, its rows in this window, as TSV.
       Report Report Window
     | -- | The report of the review run started last on this PR, in this format.
@@ -489,7 +497,7 @@ data Review
 data NextFormat = NextLines | ReadyList
     deriving stock (Eq, Show)
 
--- | The plan's node a worker's hand-back ends: an implementer's slice, or a reviewer's reviewer.
+-- | The plan's node a worker's hand-back ends: a slice worker's slice, or a reviewer's reviewer.
 data Worked = WorkedSlice SliceId | WorkedReviewer Review.Slot
     deriving stock (Eq, Show)
 
@@ -618,20 +626,6 @@ pathWord path = case shellPath path of
 -- | Text as one word of a POSIX shell line: single-quoted, each quote in it escaped.
 quotedWord :: Text -> Text
 quotedWord text = "'" <> Text.replace "'" "'\\''" text <> "'"
-
-{- | @state sql "<query>"@, quoted for a POSIX shell's double quotes: the
-query's own quotes stay SQL's single ones.
--}
-sqlLoad :: Text -> Text
-sqlLoad query = "state sql \"" <> Text.concatMap escape query <> "\""
-  where
-    escape c
-        | c `elem` ['"', '\\', '$', '`'] = Text.pack ['\\', c]
-        | otherwise = Text.singleton c
-
--- | A SQL string literal: single quotes, one doubled inside.
-sqlText :: Text -> Text
-sqlText raw = "'" <> Text.replace "'" "''" raw <> "'"
 
 -- | The 10x lead's @state init@ line, run in the run directory its skill names.
 tenXInitFix :: Text
@@ -820,7 +814,7 @@ commandInfo steps scope argv =
                             "the child run handing back, when the hand-back names none"
                         )
                     <*> optional
-                        ( Left <$> textOption "slice" "<id>" "the slice an implementer worked"
+                        ( Left <$> textOption "slice" "<id>" "the slice its worker worked"
                             <|> Right
                                 <$> textOption
                                     "reviewer"
@@ -855,7 +849,7 @@ commandInfo steps scope argv =
                         <*> ( Right . Section . StateName
                                 <$> textOption "section" "<step>" "only the section of this step"
                                 <|> fmap OfSlice . sliceIdOf
-                                    <$> textOption "slice" "<id>" "the slice an implementer works"
+                                    <$> textOption "slice" "<id>" "the slice its worker works"
                                 <|> fmap OfReviewer . slotOf
                                     <$> textOption "reviewer" "<id>" "the reviewer a reviewer works"
                                 <|> Right . Whole . fmap TaskId
@@ -1004,19 +998,20 @@ commandInfo steps scope argv =
                 (Optparse.hsubparser (taskAdd <> taskChange <> taskDrop))
             , sub
                 "slice"
-                "Add, change or drop a slice; record its worker or its merge"
+                "Add, change or drop a slice; record its worktree, its worker or its merge"
                 ( Optparse.hsubparser
                     ( sliceAdd
                         <> sliceChange
                         <> sliceDrop
+                        <> sliceWorktree
                         <> sliceMerged
                         <> sliceMove
                             "spawned"
-                            "An implementer was sent to the slice, at its live version: when the spawn hook missed it"
+                            "A worker was sent to the slice, at its live version: when the spawn hook missed it"
                             WorkerSent
                         <> sliceMove
                             "stopped"
-                            "The slice's implementer was stopped: when the stop hook missed it"
+                            "The slice's worker was stopped: when the stop hook missed it"
                             (const WorkerStopped)
                     )
                 )
@@ -1028,6 +1023,10 @@ commandInfo steps scope argv =
                 "concern"
                 "Raise findings from a reviewer's concern, at triage"
                 (Optparse.hsubparser concernRaise)
+            , sub
+                "cause"
+                "Give a skeptic's cause, C<n>, the lane's reviewer that answers for it, or settle it for a reason"
+                causeOwned
             , sub
                 "requirement"
                 "Add, change or drop a requirement, by its id R<number>"
@@ -1361,37 +1360,67 @@ commandInfo steps scope argv =
                 <$> textArgument "<id>"
     sliceAdd =
         freeText "add" "Add a slice at any step: it joins the plan, last" $
-            ( \raw after brief ->
-                OnRun . Record . Plain . SliceAdded
-                    <$> (Slice <$> sliceIdOf raw <*> maybe (Right []) sliceDeps after <*> briefOf brief)
+            ( \raw after (rows, unmet) brief ->
+                ( \one deps given rids ->
+                    OnRun (Record (AddsSlice rows rids (Slice one deps given . maybe Builds Fixes)))
+                )
+                    <$> sliceIdOf raw
+                    <*> maybe (Right []) sliceDeps after
+                    <*> briefOf brief
+                    <*> unmet
             )
                 <$> textArgument "<id>"
                 <*> optional sliceAfter
+                <*> fixOptions
                 <*> sentence "<brief>"
     sliceChange =
         freeText
             "change"
             "Change a slice at any step: once a worker was sent, its brief's next version"
-            $ ( \raw after given ->
-                    ( \slice waits brief -> OnRun (Record (ChangesSlice slice (rebriefed waits brief)))
+            $ ( \raw after (rows, unmet) given ->
+                    ( \slice waits brief rids ->
+                        OnRun (Record (ChangesSlice slice rows rids (rebriefed waits brief)))
                     )
                         <$> sliceIdOf raw
                         <*> traverse sliceDeps after
                         <*> traverse (briefOf . Text.unwords) given
+                        <*> unmet
               )
                 <$> textArgument "<id>"
                 <*> optional sliceAfter
+                <*> fixOptions
                 <*> optional (some (textArgument "<brief>"))
     -- The slice with each part given in place of its own.
-    rebriefed waits brief (Slice one deps old) =
-        Slice one (fromMaybe deps waits) (fromMaybe old brief)
+    rebriefed waits brief fixes (Slice one deps old job) =
+        Slice one (fromMaybe deps waits) (fromMaybe old brief) (maybe job Fixes fixes)
+    -- Either flag makes a fix slice: the review rows and unmet requirements its fixer fixes.
+    fixOptions =
+        (\rows unmet -> (map Label rows, traverse requirementIdOf unmet))
+            <$> many (textOption "row" "<label>" "a review row the slice's fixer fixes")
+            <*> many
+                (textOption "unmet" "R<number>" "an unmet requirement the slice's fixer fixes")
     sliceDrop =
-        sub "drop" "Drop a slice no implementer runs on and no live slice waits on" $
+        sub "drop" "Drop a slice no worker runs on and no live slice waits on" $
             fmap (OnRun . Record . Plain . SliceDropped) . sliceIdOf <$> textArgument "<id>"
+    sliceWorktree =
+        sub
+            "worktree"
+            "The slice's worktree, cut by git worktree add before its worker is spawned: its workers' commits are read there"
+            $ ( \raw path ->
+                    ( \slice worktree -> OnRun (Record (MovesSlice slice (const (WorktreeCut worktree))))
+                    )
+                        <$> sliceIdOf raw
+                        <*> parsedOr
+                            ("worktree " <> path)
+                            "a worktree is an absolute path, such as /work/p3-parser"
+                            (absPath (Text.unpack path))
+              )
+                <$> textArgument "<id>"
+                <*> textArgument "<path>"
     sliceMerged =
         sub "merged" "The slice's branch merged into the PR branch, at this commit" $
             ( \raw sha ->
-                (\slice merge -> OnRun (Record (MovesSlice slice (const (SliceMerged merge)))))
+                MergeSlice
                     <$> sliceIdOf raw
                     <*> parsedOr ("sha " <> sha) shaRule (parseSha sha)
             )
@@ -1404,8 +1433,8 @@ commandInfo steps scope argv =
     shardAdd =
         sub
             "add"
-            "Add a shard at review_plan: its reviewers wait on those of its --after shards"
-            $ ( \raw title why assigned context ports after ->
+            "Add a shard at review_plan"
+            $ ( \raw title why assigned context ports scope' ->
                     OnRun . Record . Plain . ShardPlanned
                         <$> ( Log.Shard
                                 <$> shardIdOf raw
@@ -1414,7 +1443,7 @@ commandInfo steps scope argv =
                                 <*> traverse shardPathOf assigned
                                 <*> traverse shardPathOf context
                                 <*> traverse shardPathOf ports
-                                <*> maybe (Right []) (afterOf newShardId) after
+                                <*> pure scope'
                             )
               )
                 <$> textArgument "<id>"
@@ -1438,11 +1467,15 @@ commandInfo steps scope argv =
                         "<path>"
                         "a file or directory, in the checkout or deleted by the diff, whose code the shard moves or rewrites; repeatable"
                     )
-                <*> optional
-                    ( textOption
-                        "after"
-                        "<id>,...|none"
-                        "the shards added already whose findings its reviewers read first"
+                <*> Optparse.flag
+                    Log.Whole
+                    Log.TestsOnly
+                    ( Optparse.long "tests"
+                        <> Optparse.help
+                            ( "its files are tests alone: the "
+                                <> Text.unpack Reviewer.skippingTests
+                                <> " lanes skip it"
+                            )
                     )
     concernRaise =
         sub
@@ -1456,8 +1489,38 @@ commandInfo steps scope argv =
                             (parseConcernId raw)
               )
                 <$> textArgument "<concern-id>"
+    causeOwned =
+        ( \raw owner ->
+            OnRun . Record . Plain
+                <$> ( CauseOwned
+                        <$> parsedOr
+                            ("cause " <> raw)
+                            "a cause's id is C<n>, as state next lists it at review_plan"
+                            (Cause.parseCauseId raw)
+                        <*> owner
+                    )
+        )
+            <$> textArgument "<id>"
+            <*> ( ( \raw ->
+                        Cause.OwnedBy
+                            <$> parsedOr
+                                ("--owner " <> raw)
+                                "an owner is a lane's reviewer, then @<shard> on a planned shard, as state show lists it: never a group's G<n>"
+                                (Cause.laneSlot =<< parseSlot raw)
+                  )
+                    <$> textOption
+                        "owner"
+                        "<lane>[@<shard>]"
+                        "the lane's reviewer that files the cause as a finding, or says in its coverage why not"
+                    <|> fmap Cause.Settled . whyOf
+                        <$> ( Optparse.flag'
+                                ()
+                                (Optparse.long "settled" <> Optparse.help "no lane answers for it")
+                                *> textOption "why" "<why>" "why no reviewer needs to"
+                            )
+                )
     shardDrop =
-        sub "drop" "Drop a shard at review_plan, while no shard waits on it" $
+        sub "drop" "Drop a shard at review_plan" $
             fmap (OnRun . Record . Plain . ShardDropped) . shardIdOf
                 <$> textArgument "<id>"
     shardDefer =
@@ -1559,7 +1622,7 @@ commandInfo steps scope argv =
             $ fmap (\reviewer -> OnRun (Record (Plain (ReviewerMoved reviewer ReviewerSent))))
                 . slotOf
                 <$> textArgument "<id>"
-    -- Only the role a reviewer runs as works it; an implementer works a slice.
+    -- Only the role a reviewer runs as works it; a slice's job's role is checked as its hand-back records.
     workedBy role = \case
         Left raw -> WorkedSlice <$> sliceIdOf raw
         Right raw ->
@@ -1592,10 +1655,8 @@ commandInfo steps scope argv =
             "a requirement is one line, not blank"
             (parseNonBlank raw)
     sliceAfter = textOption "after" "<id>,...|none" "the slices it waits on to merge"
-    sliceDeps = afterOf newSliceId
-    -- The ids an @--after@ lists, by the id's own rule.
-    afterOf newId raw =
-        first (usage ("--after " <> raw)) (toList <$> parseNamesOrNone newId raw)
+    sliceDeps raw =
+        first (usage ("--after " <> raw)) (toList <$> parseNamesOrNone newSliceId raw)
     briefOf raw =
         parsedOr ("brief " <> raw) "a brief is one line, not blank" (parseNonBlank raw)
     baseOption =
@@ -1629,7 +1690,7 @@ commandInfo steps scope argv =
         [ "kinds: " <> choices kindName
         , "stop reasons: " <> choices reasonText
         , "roles: " <> Text.unwords (map roleText (agentRoles steps))
-        , "areas (--touches): " <> choices areaText
+        , "areas (a fixer's Touches: line): " <> choices areaText
         , ""
         , "Exit 0 ok; 2 bad usage, a bad log line or a refused event; 1 a git or disk failure."
         , "Exit 3: state report review's run is not finished, or no run reviews the PR."
@@ -2290,6 +2351,16 @@ data CommandRefusal
       is left. The fold takes it, so a log that holds one still replays.
       -}
       ReReviewLeft (NonEmpty Requirement.RequirementId)
+    | {- | A pick that does not fit the fix slices live now
+      ('Fold.fixSlicing'). The fold takes it, so a log that holds one still
+      replays.
+      -}
+      FixSliceRefused Fold.FixSlicing
+    | {- | A slice change to another worker's role once a worker was sent
+      to the slice ('Fold.jobChanged'). The fold takes it, so a log that
+      holds one still replays.
+      -}
+      SliceJobFixed Slice
     | {- | A @review_plan.done@ of a review run with no parent while no
       requirement is live: its verdict would judge nothing.
       -}
@@ -2300,11 +2371,21 @@ data CommandRefusal
       today's cap still replays.
       -}
       ReviewersPastCap Reviewer.PastCap Natural
+    | {- | A @review_plan.done@ that leaves these skeptics' causes with no
+      reviewer to answer for them ('Cause.unownedCauses'). The fold takes
+      it, so a log older than owners still replays.
+      -}
+      UnownedCauses (NonEmpty Cause.Unowned)
     | {- | A shard added or dropped, or a path deferred, away from
       @review_plan@: its reviewers are planted as that step ends, so a plan
       changed later has none.
       -}
       ShardOutsidePlan
+    | {- | A cause's owner named away from @review_plan@: @review_plan.done@
+      checks each owner against its plants, so an owner named later is
+      never checked.
+      -}
+      OwnerOutsidePlan
     | -- | An escape hatch ('hatchOf') in a strict run: its hooks and edges alone move it.
       StrictHatch Hatch
     | {- | A strict review's research loop's @enough@ while none of its
@@ -2376,6 +2457,7 @@ hatchOf = \case
     Sql {} -> Nothing
     Reviewers {} -> Nothing
     ConcernRaise {} -> Nothing
+    MergeSlice {} -> Nothing
 
 -- | The hatch a @state record@ is: a worker's spawn or hand-back the hook records.
 recordingHatch :: Recording -> Maybe Hatch
@@ -2385,7 +2467,8 @@ recordingHatch = \case
         WorkerSent _ -> Just HandSpawn
         WorkerEnded {} -> Just PipedHandback
         WorkerStopped -> Nothing
-        SliceMerged _ -> Nothing
+        SliceMerged _ _ -> Nothing
+        WorktreeCut _ -> Nothing
     AtHead {} -> Nothing
     NamesFile _ _ event -> eventHatch event
     Filing {} -> Nothing
@@ -2397,9 +2480,11 @@ recordingHatch = \case
     OnTasks {} -> Nothing
     NeedDone {} -> Nothing
     MovesTask {} -> Nothing
+    AddsSlice {} -> Nothing
     ChangesSlice {} -> Nothing
     AddsRequirement {} -> Nothing
     Judging {} -> Nothing
+    JoinsFix event -> eventHatch (event Set.empty)
     Picking {} -> Nothing
     Triaging {} -> Nothing
 
@@ -2470,6 +2555,8 @@ eventHatch = \case
     Event.ReviewerPlanted {} -> Nothing
     Event.ReviewerDropped {} -> Nothing
     Event.ReviewGathered {} -> Nothing
+    Event.CausesListed {} -> Nothing
+    Event.CauseOwned {} -> Nothing
     Event.ShardPlanned {} -> Nothing
     Event.ShardDropped {} -> Nothing
     Event.FileDeferred {} -> Nothing
@@ -2563,6 +2650,26 @@ explainRefusal g strict fuel at = \case
                         `commented` "with the same --row flags: a fixer fixes them, then a re_review checks the fix"
                     )
                 )
+    FixSliceRefused refusal -> fixSlicingRefused refusal
+    SliceJobFixed slice ->
+        Failure
+            BadInput
+            ("slice change " <> sliceIdText slice.id)
+            ( "a worker was sent to it, and this job takes a "
+                <> roleText (Slice.roleOf slice.job)
+                <> ": a slice keeps its worker's role once one was sent"
+            )
+            ( pure
+                ( Slice.dropCommand slice.id
+                    <> " && "
+                    <> Text.unwords
+                        ( ["state slice add", slot IdSlot]
+                            <> problemFlags (jobProblems slice.job)
+                            <> [slot BriefSlot]
+                        )
+                        `commented` "a new slice takes the new job"
+                )
+            )
     NoRequirement ->
         Failure
             BadInput
@@ -2600,12 +2707,34 @@ explainRefusal g strict fuel at = \case
                         `commented` "fewer shards, as each takes every lane; then record review_plan.done again"
                    ]
             )
+    UnownedCauses unowned ->
+        Failure
+            BadInput
+            "review_plan.done"
+            ( "each skeptic's cause needs a planted lane's reviewer to answer for it, or a reason none does, and these lack one: "
+                <> Text.intercalate ", " (map unownedText (toList unowned))
+            )
+            ( unowned >>= \cause ->
+                let cid = Cause.causeIdText (unownedId cause)
+                 in ( causeOwnerCommand cid
+                        `commented` "a lane state show lists, @shard after it on a planned shard; then record review_plan.done again"
+                    )
+                        :| [ causeSettledCommand cid
+                                `commented` "when no lane answers for it; then record review_plan.done again"
+                           ]
+            )
     ShardOutsidePlan ->
         Failure
             BadInput
             "a shard or deferral"
             "a review adds, drops and defers at review_plan, before review_plan.done plants its reviewers"
             (pure (goOn `commented` "a plan changed later gets no reviewer"))
+    OwnerOutsidePlan ->
+        Failure
+            BadInput
+            "a cause's owner"
+            "a review names each cause's owner at review_plan, where review_plan.done checks it against the planted reviewers"
+            (pure (goOn `commented` "an owner named later is never checked"))
     UnreadyResearch loop ->
         Failure
             BadInput
@@ -2626,6 +2755,21 @@ explainRefusal g strict fuel at = \case
             (Fold.researchSpentText respawns <> ": it spawns none again")
             (pure (stopOption slot).command)
     TriageRefused refusal -> triageRefused at refusal
+
+-- | An unowned cause as the refusal names it: @C2@, @C4 (blockers\@api not planted)@.
+unownedText :: Cause.Unowned -> Text
+unownedText = \case
+    Cause.NoOwner cid -> Cause.causeIdText cid
+    Cause.NotPlanted cid owner ->
+        Cause.causeIdText cid
+            <> " ("
+            <> slotText (Cause.laneSlotOf owner)
+            <> " not planted)"
+
+unownedId :: Cause.Unowned -> Cause.CauseId
+unownedId = \case
+    Cause.NoOwner cid -> cid
+    Cause.NotPlanted cid _ -> cid
 
 -- | A hatch as the refusal names it.
 hatchText :: Hatch -> Text
@@ -2763,6 +2907,112 @@ sqlRefused refusal =
             , "state sql \"SELECT sql FROM sqlite_schema\""
                 `commented` "it prints every table and view"
             )
+
+{- | A pick that does not fit the live fix slices, with the slice edits that
+make it fit: each fix line one command chain the lead runs before the pick
+again.
+-}
+fixSlicingRefused :: Fold.FixSlicing -> Failure
+fixSlicingRefused = \case
+    Fold.Unsliced live grouping -> case grouping of
+        Requirement.NotLive extra ->
+            loop
+                ("the fix slices hold " <> problemsText extra <> ", which the pick does not pick")
+                ( refit (\_ problem -> problem `notElem` extra) live
+                    `commented` "so they fix only what the pick picks"
+                )
+        Requirement.Overlapping twice ->
+            loop
+                ( problemsText twice
+                    <> " sit in more than one fix slice: each sits in exactly one"
+                )
+                ( refit (flip notElem) live
+                    `commented` "so each stays in its first fix slice only"
+                )
+        Requirement.Ungrouped left ->
+            loop
+                (problemsText left <> " sit in no fix slice: each picked problem sits in one")
+                ( Text.unwords
+                    ( ["state slice add", slot IdSlot]
+                        <> problemFlags (toList left)
+                        <> [slot BriefSlot]
+                    )
+                    `commented` "or add them to a live fix slice with state slice change"
+                )
+        Requirement.TooManyGroups count _ ->
+            loop
+                ( tshow count
+                    <> " fix slices for "
+                    <> problemsText (concatMap (toList . snd) live)
+                    <> ": "
+                    <> tshow Fold.oneFixerUpTo
+                    <> " problems or fewer take one, as a fixer's start costs more than the split saves"
+                )
+                (merged live `commented` "so one fix slice holds them all")
+    Fold.FixSlicesLive ids ->
+        Failure
+            BadInput
+            "pick.final"
+            ( "fix slices "
+                <> Text.unwords (map sliceIdText (toList ids))
+                <> " are live: a final pick fixes nothing"
+            )
+            ( ( Text.intercalate
+                    " && "
+                    (map Slice.dropCommand (toList ids))
+                    `commented` "a final pick needs no fixer"
+              )
+                :| [ "state record pick.loop"
+                        `commented` "with the same flags: their fixers fix them"
+                   ]
+            )
+  where
+    loop why fix = Failure BadInput "pick.loop" why (pure fix)
+
+{- | The slice edits that leave each live fix slice the problems the
+predicate keeps, given the problems of the slices before it: a change, or a
+drop once none is left. The slices it keeps whole are left alone.
+-}
+refit :: ([Problem] -> Problem -> Bool) -> [(SliceId, NonEmpty Problem)] -> Text
+refit keeps = Text.intercalate " && " . go []
+  where
+    go _ [] = []
+    go before ((one, problems) : rest) =
+        let kept = filter (keeps before) (toList problems)
+         in [sliceEdit one kept | kept /= toList problems]
+                <> go (before <> toList problems) rest
+
+-- | The first live fix slice takes every problem, the rest are dropped.
+merged :: [(SliceId, NonEmpty Problem)] -> Text
+merged live =
+    Text.intercalate
+        " && "
+        (zipWith sliceEdit (map fst live) (concatMap (toList . snd) live : repeat []))
+
+-- | The slice holds these problems from now on: a drop when none.
+sliceEdit :: SliceId -> [Problem] -> Text
+sliceEdit one = \case
+    [] -> Slice.dropCommand one
+    problems ->
+        Text.unwords ("state slice change" : sliceIdText one : problemFlags problems)
+
+-- | The problems a slice of this job fixes: none when it builds.
+jobProblems :: SliceJob -> [Problem]
+jobProblems = \case
+    Builds -> []
+    Fixes problems -> toList problems
+
+-- | The @--row@ and @--unmet@ flags that name these problems to a fix slice.
+problemFlags :: [Problem] -> [Text]
+problemFlags = concatMap $ \case
+    Event.Row (Label label) -> ["--row", Artifact.shellWord label]
+    Event.Unmet (Artifact.Keyed rid _) -> ["--unmet", Requirement.requirementIdText rid]
+    -- A legacy verdict or a failing check: no pick picks one, no fix slice holds one.
+    Event.Unmet (Artifact.Legacy _) -> []
+    Event.Failing _ -> []
+
+problemsText :: (Foldable t) => t Problem -> Text
+problemsText = Text.intercalate ", " . map Event.problemText . toList
 
 {- | A refusal of the fold, as the reader acts on it: what, why, and the
 commands to run instead, from the edges out of where the run is that the
@@ -3115,16 +3365,6 @@ explain g strict fuel at = \case
                 "the whole diff"
                 "the review reads the diff whole or in planned shards, never both"
                 goOn
-        Log.ShardNeeded shard waiting ->
-            refused
-                (shardIdText shard)
-                ( "these shards wait on it: "
-                    <> shardIds waiting
-                    <> ". A shard is dropped once none waits on it"
-                )
-                ( shardDropCommand (shardIdText (NonEmpty.head waiting))
-                    `commented` "each shard that waits on it first, then this one"
-                )
         Log.ShardReviewed shard sitting ->
             refused
                 (shardIdText shard)
@@ -3162,23 +3402,13 @@ explain g strict fuel at = \case
                 ( shardAddAs
                     (shardIdText seamsShard)
                     (NonEmpty.head (NonEmpty.head others).assigned :| [])
-                    `commented` "an --assign per file where the shards meet, this one a path the plan assigns; it starts with the first reviewers, with no --after"
+                    `commented` "an --assign per file where the shards meet, this one a path the plan assigns"
                 )
-        Log.SeamsAfter shard ->
+        Log.SeamsTests shard ->
             refused
                 (shardIdText shard.id)
-                "it starts with the first reviewers, so it names no --after"
-                (shardAddOf shard {Log.after = []} `commented` "without --after")
-        Log.AfterSeams shard ->
-            refused
-                (shardIdText shard.id)
-                ( "shard "
-                    <> shardIdText seamsShard
-                    <> " reviews alongside every shard, so none waits on it"
-                )
-                ( shardAddOf shard {Log.after = filter (/= seamsShard) shard.after}
-                    `commented` ("without " <> shardIdText seamsShard <> " in --after")
-                )
+                "it reviews whole where the shards meet, so it is never tests-only"
+                (shardAddOf shard {Log.scope = Log.Whole} `commented` "without --tests")
         Log.ShardTooLarge read' files ->
             let (subject, holding, split) = case read' of
                     Log.ReadWhole ->
@@ -3273,6 +3503,11 @@ explain g strict fuel at = \case
                 (concernIdText cid)
                 "the lead settled this concern already: it is raised or dropped once"
                 goOn
+        Log.UnknownCause cid ->
+            refused
+                (Cause.causeIdText cid)
+                "the review's skeptics listed no such cause: state next lists each one at review_plan"
+                goOn
     -- The command that judges them varies by step: the requirements file names each to judge.
     Unjudged event missing ->
         refused
@@ -3308,7 +3543,13 @@ explain g strict fuel at = \case
         Requirement.TooManyGroups count cap ->
             refused
                 "the requirement groups"
-                (tshow count <> " groups, past the cap of " <> tshow cap <> " at the run's Fuel")
+                ( tshow count
+                    <> " groups, past the cap of "
+                    <> tshow cap
+                    <> " for "
+                    <> tshow (length live)
+                    <> " live requirements at the run's Fuel"
+                )
                 (regroupFix live)
     GroupsOnTrivial ->
         refused
@@ -3564,9 +3805,9 @@ explain g strict fuel at = \case
                    ]
                 <> ["--context " <> Artifact.shellWord (pathText path) | path <- shard.context]
                 <> ["--port " <> Artifact.shellWord (pathText path) | path <- shard.ports]
-                <> [ "--after " <> Text.intercalate "," (map shardIdText shard.after)
-                   | not (null shard.after)
-                   ]
+                <> case shard.scope of
+                    Log.Whole -> []
+                    Log.TestsOnly -> ["--tests"]
             )
     firstFiles (file :| rest) = file :| take (Log.maxShardFiles - 1) rest
     requirementIds = Text.unwords . map Requirement.requirementIdText . toList
@@ -3765,22 +4006,20 @@ explain g strict fuel at = \case
         Work.Unstopped one ->
             refused
                 ("dropping " <> slice one)
-                "its implementer runs: its stop is recorded first"
+                "its worker runs: its stop is recorded first"
                 ( "state slice stopped "
                     <> sliceIdText one
                     <> " && state slice drop "
                     <> sliceIdText one
-                        `commented` "once its implementer is stopped"
+                        `commented` "once its worker is stopped"
                 )
+        -- A refusal names no job: the SPAWN line names the role the slice's job takes.
         Work.NotLive one v ->
             refused
                 ("version " <> versionText v <> " of " <> slice one)
                 "it is not the slice's live version: its brief changed since"
-                ( "state brief "
-                    <> roleText implementer
-                    <> " --slice "
-                    <> sliceIdText one
-                        `commented` "brief the implementer at the live version"
+                ( goOn
+                    `commented` "its SPAWN line briefs the slice's worker at the live version"
                 )
         Work.VersionDone one v ->
             choose
@@ -3967,13 +4206,11 @@ refusalCode =
                 Log.ShardTaken {} -> "shard_id_taken"
                 Log.UnknownShard {} -> "unknown_shard"
                 Log.MixedShards -> "mixed_shards"
-                Log.ShardNeeded {} -> "shard_needed"
                 Log.ShardReviewed {} -> "shard_reviewed"
                 Log.Unassigned {} -> "unassigned_files"
                 Log.Unmatched {} -> "unmatched_paths"
                 Log.SeamsMissing {} -> "seams_missing"
-                Log.SeamsAfter {} -> "seams_after"
-                Log.AfterSeams {} -> "after_seams"
+                Log.SeamsTests {} -> "seams_tests"
                 Log.ShardTooLarge {} -> "shard_too_large"
                 Log.PortsMissing {} -> "ports_missing"
                 Log.NothingToDefer {} -> "nothing_to_defer"
@@ -3985,6 +4222,7 @@ refusalCode =
                 Log.Unsettled {} -> "findings_unsettled"
                 Log.UnknownConcern {} -> "unknown_concern"
                 Log.ConcernSettled {} -> "concern_settled"
+                Log.UnknownCause {} -> "unknown_cause"
             Unjudged {} -> "requirement_unjudged"
             Ungroupable _ inner -> case inner of
                 Requirement.NotLive {} -> "grouped_not_live"
@@ -4015,9 +4253,19 @@ refusalCode =
             SqlNotOneStatement -> "sql_not_one_statement"
             SqlError {} -> "sql_error"
         ReReviewLeft {} -> "re_review_left"
+        FixSliceRefused inner -> case inner of
+            Fold.Unsliced _ grouping -> case grouping of
+                Requirement.NotLive {} -> "fix_problem_unpicked"
+                Requirement.Overlapping {} -> "fix_slices_overlap"
+                Requirement.Ungrouped {} -> "fix_problem_unsliced"
+                Requirement.TooManyGroups {} -> "too_many_fix_slices"
+            Fold.FixSlicesLive {} -> "fix_slice_live"
+        SliceJobFixed {} -> "slice_job_fixed"
         NoRequirement -> "no_requirement"
         ReviewersPastCap {} -> "reviewers_past_cap"
+        UnownedCauses {} -> "unowned_causes"
         ShardOutsidePlan -> "shard_outside_plan"
+        OwnerOutsidePlan -> "owner_outside_plan"
         StrictHatch {} -> "strict_hatch"
         UnreadyResearch {} -> "unready_research"
         ResearchSpent {} -> "research_spent"

@@ -8,7 +8,6 @@ module State.Protocol.Advice (
     nothingRead,
     known,
     requirementsPath,
-    changedLinesOf,
     PullRequest (..),
     Readiness (..),
     PrView (..),
@@ -63,7 +62,7 @@ import Control.Applicative ((<|>))
 import Control.Monad (mfilter)
 import Data.Aeson (eitherDecodeStrictText, withObject, (.:))
 import Data.Aeson.Types (parseEither)
-import Data.Containers.ListUtils (nubOrdOn)
+import Data.Containers.ListUtils (nubOrd, nubOrdOn)
 import Data.Foldable (asum, find, toList)
 import Data.List (genericLength, sortOn)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -82,7 +81,6 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Text.Read (decimal)
 import Data.Time (UTCTime)
 import Numeric.Natural (Natural)
 import State.Category.Effect (KnownOps)
@@ -97,7 +95,14 @@ import State.Category.Flow (
     qualify,
     qualifyEvent,
  )
-import State.Category.Fuel (Fuel, SkipWhen (..), atFuel, fuelLabel, fuelName)
+import State.Category.Fuel (
+    Area,
+    Fuel,
+    SkipWhen (..),
+    atFuel,
+    fuelLabel,
+    fuelName,
+ )
 import State.Category.Fuel qualified as Category
 import State.Category.Graph (
     Arrow (..),
@@ -142,15 +147,19 @@ import State.Protocol.Handback (
     Need (Asks),
     Token (NeedsDecision),
     TokenWord (AwaitWord, NeedsDecisionWord, ReadyWord),
+    awaitedStep,
     stopLine,
     tokenLine,
     tokenWordText,
+    touchesText,
  )
 import State.Protocol.Record (
     Option (..),
     Slot (..),
     Starts (..),
     capRecords,
+    causeOwnerCommand,
+    causeSettledCommand,
     commandOption,
     concernDropFlag,
     concernRaiseCommand,
@@ -158,6 +167,7 @@ import State.Protocol.Record (
     failedCommand,
     failedHandback,
     fillWith,
+    fixSliceAddUsage,
     goes,
     goneCommand,
     recordCommand,
@@ -172,16 +182,15 @@ import State.Protocol.Record (
  )
 import State.Protocol.Relay (childLeadRoom)
 import State.Protocol.Relay qualified as Relay
+import State.Requirement qualified as Requirement
 import State.Requirement.Id (requirementIdText)
-import State.Review.BodyKind (
-    BodyKind (LinkedIssue, PrBody, RepoRules),
-    bodyKindText,
- )
+import State.Review.BodyKind (Reader (PlanLead), readBy)
+import State.Review.Cause qualified as Cause
 import State.Review.Finding (concernIdText, findingIdText)
 import State.Review.Handback (concernItems, renderFinding)
 import State.Review.Log (ReviewLog)
 import State.Review.Log qualified as Log
-import State.Review.Packet (framedSources)
+import State.Review.Packet (fencedCauses, framedSources)
 import State.Review.Seed (
     Tier (Code),
     Triviality (Trivial),
@@ -259,7 +268,6 @@ import State.Run.Fold (
     Answer (..),
     Budget (..),
     Pending (..),
-    Problem (..),
     RunState (..),
     ScopedFan (..),
     Stuck (..),
@@ -315,7 +323,7 @@ import State.Run.Work.Slice (
 import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
-import State.Show (firstLine, tshow)
+import State.Show (firstLine, sqlLoad, sqlText, tshow)
 import State.Step.Artifact (
     Label (..),
     Picks (..),
@@ -323,24 +331,24 @@ import State.Step.Artifact (
     VerdictKey (..),
     judgementText,
     named,
+    nonBlankText,
     parseSha,
     shaText,
-    verdictKeyText,
  )
-import State.Step.Build (Outcome (..), Sing (Draft, ImplementSlice, SliceS))
+import State.Step.Build (Outcome (..), Sing (Draft, SliceS))
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), shownEdges, stepNamed)
 import State.Step.Catalog qualified as Catalog
-import State.Step.Fan (fanNamed, implementers, reviewAgents)
+import State.Step.Fan (fanNamed, reviewAgents)
+import State.Step.Fan qualified as Fan
 import State.Step.Fuel (Sing (Fuel))
 import State.Step.Plan (
     Outcome (..),
     Sing (Adopt, Confirm, PlanS, Present),
     correctionText,
  )
+import State.Step.Review (Sing (ReReview))
 import State.Step.ReviewRun (
     Sing (ReviewGroup, ReviewPlanS, TriageS),
-    loopSource,
-    researchLoops,
  )
 import State.Step.Ship (Outcome (..), Sing (Ready))
 import State.Table (
@@ -409,6 +417,7 @@ known facts state = \case
     VerdictSlot -> Nothing
     StateSlot -> Nothing
     DropReasonSlot -> Nothing
+    LaneSlot -> Nothing
   where
     draft = (.draft) <$> facts.pr <|> state.drafted
 
@@ -450,25 +459,6 @@ filledIn fill advice =
         same@(AwaitMerge _) -> same
         same@(Stopped _) -> same
         same@(Done _) -> same
-
-{- | @git diff --numstat@'s added plus deleted lines, as the Quality table
-counts them: generated lockfiles and binary files add none.
--}
-changedLinesOf :: Text -> Natural
-changedLinesOf = sum . map counted . Text.lines
-  where
-    counted line = case Text.splitOn "\t" line of
-        [added, deleted, path] | not (lockfile path) -> number added + number deleted
-        _ -> 0
-    number raw = case decimal raw of
-        Right (n, "") -> n
-        -- A binary file's row reads @-@.
-        _ -> 0
-    lockfile path = case reverse (Text.splitOn "/" path) of
-        name : _ ->
-            name `elem` ["flake.lock", "package-lock.json", "pnpm-lock.yaml"]
-                || ".lock" `Text.isSuffixOf` name
-        [] -> False
 
 data PullRequest = PullRequest
     { draft :: DraftPr
@@ -770,7 +760,7 @@ advise steps g facts state =
     more = case (state.stopped, fanHere, state.at) of
         (Nothing, Just here, _) -> alsoAtFan here facts.ended state action
         (Nothing, Nothing, At place)
-            | place.name == slicesAwait ->
+            | Fan.awaitsSlices place.name ->
                 filter
                     (/= action)
                     (slicesAtOnce (fuelOf state) askedKinds state.endedUnreported state.slices)
@@ -781,8 +771,12 @@ advise steps g facts state =
     -- Where the step's outcomes lead, for an action at a step that takes none of them itself.
     leads = case (state.stopped, waitedOn state, state.at, action) of
         (Nothing, [], At place, Spawn _ Nothing) -> stepLeads place
+        -- A slice's worker to send: its own records are the hook's, only a stuck loop's exit leads beside it.
+        (Nothing, [], At place, Spawn _ (Just _)) -> stuckLeads place
         (Nothing, [], At place, Ask Ask.Confirm _) -> stepLeads place
         (Nothing, [], At place, AwaitOn _) -> stepLeads place
+        -- An inline step's own records are its action: only a stuck loop's exit leads beside them.
+        (Nothing, [], At place, Run _) -> stuckLeads place
         _ -> []
     stepLeads place = case stepNamed place.name of
         Just (AnyStep _ (SomeStep s)) ->
@@ -796,12 +790,23 @@ advise steps g facts state =
                 Inline ->
                     [recordOption g event edge | (event, edge) <- shownEdges g place, along edge]
             )
-                -- The run records a stuck loop's exit itself: no worker's hand-back takes it.
-                <> [ recordOption g event edge
-                   | (event, edge) <- stuckExits g state place
-                   , along edge
-                   ]
+                <> stuckLeads place
         Nothing -> []
+    -- The run records a stuck loop's exit itself: no worker's hand-back takes it.
+    -- Each live fix slice is dropped first: a stuck round's Stuck answer counts for it, and the exit fixes nothing.
+    stuckLeads place =
+        [ droppingLiveFixes (recordOption g event edge)
+        | (event, edge) <- stuckExits g state place
+        , along edge
+        ]
+    droppingLiveFixes option =
+        Option
+            ( Text.intercalate
+                " && "
+                (map (Slice.dropCommand . fst) (Slice.liveFixes state.slices) <> [option.command])
+            )
+            option.means
+            option.starts
     along edge = case edge.arrow of
         Along _ -> True
         Stay -> False
@@ -845,14 +850,18 @@ advise steps g facts state =
             | place.name == stepName SliceS ->
                 (atSlicing g place state.slices, promptOf (row steps SliceS))
         (At place, _)
-            | place.name == slicesAwait ->
+            | Fan.awaitsSlices place.name ->
                 ( atSlices
+                    (addUsageAt place.name)
                     (fuelOf state)
                     askedKinds
                     state.endedUnreported
-                    (implementersRunning state)
+                    (sliceWorkersRunning state)
                     state.slices
-                , promptOf (row steps ImplementSlice)
+                , -- The forked work's row: implement_slice's, or fix_slice's.
+                  foldMap
+                    (\(_, AnyStep _ (SomeStep s)) -> promptOf (row steps s))
+                    (awaitedStep g state)
                 )
         (At place, _)
             | place.name == reviewersAwait ->
@@ -1400,11 +1409,7 @@ atSlicing g place work = Run $ case Work.nodesOf Slice.kind work of
             sliceAddUsage
             "one implementer's brief joins the plan; it justifies each --after edge: the merged work it needs"
 
--- | The slices' await: the state of the engineer's group of implementers.
-slicesAwait :: StateName
-slicesAwait = namedState implementers
-
-{- | At @implementers@, the slices' await: what the lead does at once
+{- | At a slices' await, @implementers@ or @fixers@: what the lead does at once
 ('slicesAtOnce'), else end its turn while a worker runs. With none running
 and none to send, each slice left is spent or waits on one that is: a new
 brief or a drop moves it. With none left, an implementer briefed for no
@@ -1413,21 +1418,23 @@ none left and no implementer running, the await has already been left: only
 a run put at the await by hand, never a replayed one, gets that advice.
 -}
 atSlices ::
+    -- | @state slice add@ as this await names it.
+    Text ->
     Category.Fuel ->
     [Ask.Kind] ->
     Map SliceId (Maybe Text) ->
-    -- | The implementers running, on a live slice or not.
+    -- | The slices' workers running, on a live slice or not.
     Int ->
     SliceWork ->
     Action
-atSlices fuel asked unreported running work = case slicesAtOnce fuel asked unreported work of
+atSlices addUsage fuel asked unreported running work = case slicesAtOnce fuel asked unreported work of
     first : _ -> first
     [] -> case (Work.busy Slice.kind work, Work.unsettled Slice.kind work) of
         (_ : _, _) ->
             Run
                 ( one
                     "end your turn"
-                    "until a running slice's implementer hands back: its hand-back is recorded, then state next"
+                    "until a running slice's worker hands back: its hand-back is recorded, then state next"
                 )
         ([], _ : _) ->
             Run
@@ -1441,11 +1448,17 @@ atSlices fuel asked unreported running work = case slicesAtOnce fuel asked unrep
                 )
         ([], []) -> Run (addSlice :| [endTurn | running > 0])
   where
-    addSlice = commandOption sliceAddUsage "a slice joins the plan"
+    addSlice = commandOption addUsage "a slice joins the plan"
     endTurn =
         commandOption
             "end your turn"
-            "until the running implementer hands back: the await then moves on by itself"
+            "until the running slice worker hands back: the await then moves on by itself"
+
+-- | @state slice add@ at a slices' await: a fix slice's form at @fixers@.
+addUsageAt :: StateName -> Text
+addUsageAt name
+    | name == namedState Fan.fixers = fixSliceAddUsage
+    | otherwise = sliceAddUsage
 
 -- | The reviewers' await: the state of a review run's group of reviewers.
 reviewersAwait :: StateName
@@ -1494,7 +1507,7 @@ slicesAtOnce ::
 slicesAtOnce fuel asked unreported work =
     [ Run
         ( piped
-            (pipeHandback slice.id)
+            (pipeHandback slice)
             ( sliceText slice.id
                 <> "'s worker ended with no hand-back recorded: pipe it in"
                 <> closedOn closing
@@ -1503,8 +1516,8 @@ slicesAtOnce fuel asked unreported work =
     | (slice, standing) <- standings
     , Just closing <- [handbackMissing unreported slice.id standing]
     ]
-        <> [merge slice.id | (slice, Built) <- standings]
-        <> [ Spawn Slice.kind.worker (Just (ForSlice slice.id))
+        <> [merge slice | (slice, Built) <- standings]
+        <> [ Spawn (Slice.roleOf slice.job) (Just (ForSlice slice.id))
            | (slice, Sendable _) <- standings
            ]
         <> take
@@ -1526,8 +1539,11 @@ slicesAtOnce fuel asked unreported work =
     merge slice =
         Run
             ( one
-                ("state slice merged " <> sliceIdText slice <> " <sha>")
-                "its implementer is done: merge its branch into the PR branch, then record the merge commit"
+                ("state slice merged " <> sliceIdText slice.id <> " <sha>")
+                ( "its "
+                    <> roleText (Slice.roleOf slice.job)
+                    <> " is done: merge its branch into the PR branch, then record the merge commit"
+                )
             )
 
 {- | The slice's worker's closing message, if it left one, when it ended
@@ -1564,8 +1580,8 @@ closingWidth :: Int
 closingWidth = 120
 
 -- | The command that pipes a slice's worker's hand-back in by hand.
-pipeHandback :: SliceId -> Text
-pipeHandback slice = handbackCommand Slice.kind.worker (OnSlice slice)
+pipeHandback :: Slice -> Text
+pipeHandback slice = handbackCommand (Slice.roleOf slice.job) (OnSlice slice.id)
 
 {- | A slice as the lead reads it: at @slice@ (@drawing@), what it waits
 on; past it, where it stands, in words. A version shows only once a change
@@ -1583,7 +1599,7 @@ sliceLine fuel drawing unreported work slice =
         (False, _)
             | Just closing <- handbackMissing unreported slice.id standing ->
                 "its worker ended with no hand-back recorded: pipe it in with "
-                    <> pipeHandback slice.id
+                    <> pipeHandback slice
                     <> closedOn closing
         (False, RunsLive) -> "running" <> briefed
         (False, RunsStale) ->
@@ -1703,13 +1719,8 @@ stuckText found =
     "the "
         <> nameText found.loop
         <> " loop repeats "
-        <> Text.intercalate ", " (map problemText (Set.toList found.same))
+        <> Text.intercalate ", " (map Event.problemText (Set.toList found.same))
         <> ": go on, change course, or stop?"
-  where
-    problemText = \case
-        Row (Event.Label label) -> label
-        Unmet key -> "not met: " <> verdictKeyText key
-        Failing (Event.Check check) -> "failing: " <> check
 
 factLines :: OpenGraph -> Facts -> RunState -> [Text]
 factLines g facts state =
@@ -1745,10 +1756,11 @@ factLines g facts state =
                 state.slices
                 slice
            | atState (stepName SliceS)
-                || atState slicesAwait
+                || atWhere Fan.awaitsSlices
                 || not (Work.settled Slice.kind state.slices)
            , slice <- Work.nodesOf Slice.kind state.slices
            ]
+        <> [reReviewScope (fuelOf state) state.fixTouched | atState (stepName ReReview)]
         -- While the run is still where it asked, a reply that is none of the options says what it asks.
         <> [ qidText answer.about.qid
                 <> " answered: "
@@ -1760,8 +1772,9 @@ factLines g facts state =
            , Just note <- [otherNote answer.about.kind answer.given]
            ]
   where
-    atState name = case state.at of
-        At place -> place.name == name
+    atState name = atWhere (== name)
+    atWhere holds = case state.at of
+        At place -> holds place.name
         Out -> False
         Exit -> False
     readinessText = \case
@@ -1769,6 +1782,19 @@ factLines g facts state =
         IsReady -> " (ready)"
         IsMerged -> " (merged)"
         IsClosed -> " (closed)"
+
+{- | @fixers touched: auth - a full review, no --fixes@: the areas the fix's
+join recorded, and the re-review they call for at this Fuel: the whole
+branch once one is an area its Full review of a fix to row names
+('Category.fullReview'), else the fixes alone.
+-}
+reReviewScope :: Fuel -> Set Area -> Text
+reReviewScope fuel touched =
+    "fixers touched: "
+        <> touchesText touched
+        <> case Set.null (Set.intersection touched (Category.fullReview fuel)) of
+            True -> " - a --fixes review"
+            False -> " - a full review, no --fixes"
 
 {- | A task of the 10x's breakdown: its latest child and what it said, its PR,
 its tries. A child's question shows while it is open, these its ids.
@@ -2485,7 +2511,7 @@ atLine ::
     (NonEmpty Text, Maybe Text)
 atLine steps g state action more = case state.at of
     At place
-        | place.name == slicesAwait -> case slices of
+        | Fan.awaitsSlices place.name -> case slices of
             [] -> (atPlace place ("no slice in the plan" <> stillRunning) :| [], Nothing)
             _ : _ ->
                 ( atPlace
@@ -2495,19 +2521,29 @@ atLine steps g state action more = case state.at of
                         <> tshow (length slices)
                         <> " slices merged"
                     )
-                    :| ["next: the await ends by itself once every live slice is merged or dropped"]
+                    :| ( "next: the await ends by itself once every live slice is merged or dropped"
+                            : batchLines Slice.kind.noun
+                       )
                 , Just
                     ( missedHook
                         id
                         (Just (spawnedId "state slice spawned "))
-                        (spawnedId (roleText Slice.kind.worker <> " --slice "))
+                        (sliceRole <> " --slice " <> spawnedId "")
                     )
                 )
     At place
         | place.name == stepName ReviewPlanS ->
             stepLines
                 place
-                (reviewsLines state.start.flow <> seededLines (fuelOf state) <> shardsLines)
+                ( reviewsLines state.start.flow
+                    <> seededLines (fuelOf state)
+                    <> [ groupsCapLine
+                            (fuelOf state)
+                            (genericLength (Requirement.live state.requirements))
+                       ]
+                    <> shardsLines
+                    <> causesLines state.review.causes state.review.owners
+                )
         | place.name == stepName TriageS -> stepLines place (triageLines state.review)
         | place.name == reviewersAwait ->
             ( atPlace
@@ -2518,14 +2554,15 @@ atLine steps g state action more = case state.at of
                     <> tshow (length reviewers)
                     <> " reviewers done"
                 )
-                :| [ "next: the await ends by itself once every reviewer is done"
-                   , "spawn every reviewer SPAWN names as its line says, all in one message, and wait for each: a background child dies when you hand back"
-                   , "each reviewer's brief holds, after the shared block, the line "
-                        <> Reviewer.briefPrefix
-                        <> " "
-                        <> slotName IdSlot
-                        <> ", the id SPAWN names: its spawn and hand-back move that reviewer"
-                   ]
+                :| ( "next: the await ends by itself once every reviewer is done"
+                        : batchLines Reviewer.kind.noun
+                            <> [ "each reviewer's brief holds, after the shared block, the line "
+                                    <> Reviewer.briefPrefix
+                                    <> " "
+                                    <> slotName IdSlot
+                                    <> ", the id SPAWN names: its spawn and hand-back move that reviewer"
+                               ]
+                   )
             , Just
                 ( missedHook
                     id
@@ -2533,7 +2570,7 @@ atLine steps g state action more = case state.at of
                     (spawnedRole <> " --reviewer " <> spawnedId "")
                 )
             )
-    At place -> stepLines place (inheritedLines state.review.sources place.name)
+    At place -> stepLines place []
     Out -> ("at the end: the flow is done" :| [], Nothing)
     Exit -> ("at the end: the flow is done" :| [], Nothing)
   where
@@ -2543,6 +2580,11 @@ atLine steps g state action more = case state.at of
         _ -> Nothing
     spawnedId command = command <> maybe (slotName IdSlot) snd spawned
     spawnedRole = maybe "<role>" (roleText . fst) spawned
+    -- A slice's worker's role: the one SPAWN names, else the one every slice's job takes.
+    sliceRole = case (spawned, nubOrd (map (Slice.roleOf . (.job)) slices)) of
+        (Just (role, _), _) -> roleText role
+        (Nothing, [role]) -> roleText role
+        (Nothing, _) -> spawnedRole
     atPlace place what = "at " <> stateNameText (placeName place) <> ": " <> what
     -- What kind of step the run is at, what to do there, its facts; and what to do if a hook missed.
     stepLines place facts =
@@ -2587,13 +2629,26 @@ atLine steps g state action more = case state.at of
         listToMaybe
             [event | (event, _) <- shownEdges g place, event.outcome == spawnedOutcome]
     slices = Work.nodesOf Slice.kind state.slices
-    stillRunning = case implementersRunning state of
+    stillRunning = case sliceWorkersRunning state of
         0 -> " - add one"
-        1 -> ", 1 implementer still running"
-        n -> ", " <> tshow n <> " implementers still running"
+        1 -> ", 1 slice worker still running"
+        n -> ", " <> tshow n <> " slice workers still running"
     reviewers = Work.nodesOf Reviewer.kind state.reviewers
     -- A slice's merge is the status that frees the slices waiting on it.
     merged slice = Work.enabled Slice.kind state.slices slice.id
+
+{- | How an await's ready units, named by the noun, are spawned: all at once,
+in as few messages as the harness's cap on concurrent agents allows. The cap
+is the harness's, so no number is named here. Only a refusal for that cap is
+respawned: a kernel refusal carries its own @fix:@ line.
+-}
+batchLines :: Text -> [Text]
+batchLines noun =
+    [ "spawn every "
+        <> noun
+        <> " SPAWN names, as many per message as the harness allows; respawn one the harness refused for its cap in the next batch"
+    , "each call takes its own SPAWN line's background; wait for each: a background child dies when you hand back"
+    ]
 
 -- | Whether the action waits on CI or a merge: the run awaits it, or hands it up.
 awaits :: Action -> Bool
@@ -2614,10 +2669,10 @@ awaits = \case
     Stopped _ -> False
     Done _ -> False
 
--- | The implementers the run waits on: on a live slice, a dropped one or none.
-implementersRunning :: RunState -> Int
-implementersRunning state =
-    length (filter ((== Slice.kind.worker) . (.family)) state.workers)
+-- | The slices' workers the run waits on, of any job: on a live slice, a dropped one or none.
+sliceWorkersRunning :: RunState -> Int
+sliceWorkersRunning state =
+    length (filter ((`Set.member` Slice.kind.workers) . (.family)) state.workers)
 
 -- | What a review run reviews, in words.
 reviewsLines :: RunFlow -> [Text]
@@ -2637,25 +2692,14 @@ seededLines fuel =
           | takesNoGroup fuel (Code Trivial)
           ]
 
-{- | At the pick of a review's research loop, a line when the source it
-gathers was inherited from the parent engineer run ('Fold.inheritedSources'):
-its notes write nothing then, so a researcher's work would be dropped.
--}
-inheritedLines ::
-    Map Log.SourceKind (Log.SourceOrigin, Log.Source) -> StateName -> [Text]
-inheritedLines sources name =
-    [ line
-    | loop <- researchLoops
-    , namedState loop == name
-    , Just kind <- [loopSource loop]
-    , line <- case Map.lookup (Log.BodyOf kind) sources of
-        Just (Log.Inherited, _) ->
-            [ bodyKindText kind
-                <> " is inherited from the parent engineer run's research: take enough and spawn no researcher"
-            ]
-        Just (Log.Gathered, _) -> []
-        Nothing -> []
-    ]
+-- | The requirement-groups cap for the live requirements now: it moves as they do.
+groupsCapLine :: Fuel -> Natural -> Text
+groupsCapLine fuel live =
+    "requirement groups: up to "
+        <> tshow (atFuel fuel (Requirement.requirementGroups live))
+        <> " for "
+        <> tshow live
+        <> " live requirements"
 
 {- | The findings the triage still decides, each by the id its @--decide@
 names; the reviewers' hand-backs logged them ('Log.raised'). Then the
@@ -2692,11 +2736,15 @@ shardsLines =
     [ "shard the diff by context: " <> shardAddUsage
     , "with no shard one reviewer reads the diff whole, "
         <> tshow Log.maxShardFiles
-        <> " files at most; every picked lane reviews every shard"
+        <> " files at most; every picked lane reviews every shard but a --tests one"
+    , "--tests marks a shard of tests alone: the "
+        <> Reviewer.skippingTests
+        <> " lanes skip it"
+    , "a shard holding goldens, schemas, behaviour-encoding fixtures, seed data or credential-like files is not tests-only"
     , "every changed file but a filtered, deferred or deleted one is in a shard"
     , "two or more shards hold shard "
         <> shardIdText seamsShard
-        <> ", with no --after: it waits on no shard; at most "
+        <> "; at most "
         <> tshow Log.maxShardFiles
         <> " files of the diff a shard; "
         <> shardDropUsage
@@ -2705,10 +2753,45 @@ shardsLines =
         <> " leaves files no reviewer needs out of the plan; they still count as unread"
     ]
 
+{- | At @review_plan@, each cause the risk's skeptics listed, by its id,
+with its owner, then their titles fenced ('fencedCauses'), and a loud line
+when a skeptic listed none in the @C<n>@ format: its causes are in the risk
+alone. None for a review whose skeptics never handed back.
+-}
+causesLines :: Cause.Listing -> Map Cause.CauseId Cause.Owner -> [Text]
+causesLines listed owners =
+    ( case Cause.causes listed of
+        [] -> []
+        causes ->
+            "the skeptics' causes that hold, each to be owned by one reviewer:"
+                : map causeLine causes
+                    <> [ "own each: "
+                            <> causeOwnerCommand (slotName IdSlot)
+                            <> "[@<shard>], or "
+                            <> causeSettledCommand (slotName IdSlot)
+                            <> " when no lane fits: review_plan.done is refused while one has neither"
+                       , "their titles, as the skeptics wrote them:"
+                       ]
+                    <> fencedCauses causes
+    )
+        <> [ "LOUD: "
+                <> tshow listed.silent
+                <> " skeptic hand-back(s) listed no C<n>. line: read their causes in the risk below, as no id lists them"
+           | listed.silent > 0
+           ]
+  where
+    causeLine cause =
+        "  "
+            <> Cause.causeIdText cause.id
+            <> " - "
+            <> maybe "owner: none" ownerText (Map.lookup cause.id owners)
+    ownerText = \case
+        Cause.OwnedBy owner -> "owner: " <> slotText (Cause.laneSlotOf owner)
+        Cause.Settled why -> "settled: " <> nonBlankText why
+
 {- | At @review_plan@, the sources the lead writes requirements and shards
-from: the PR's title, text and trusted conversation, its linked issues and
-the repo's rule files, fenced as a reviewer's packet fences them
-("State.Review.Packet"). Nothing anywhere else.
+from ('PlanLead'), in reading priority, fenced as a reviewer's packet
+fences them ("State.Review.Packet"). Nothing anywhere else.
 -}
 planSources :: RunState -> [Text]
 planSources state = case (state.stopped, state.at) of
@@ -2722,15 +2805,28 @@ planSources state = case (state.stopped, state.at) of
                         kinds ->
                             [ ""
                             , Text.intercalate ", " (map Log.sourceKindText kinds)
-                                <> " cut to fit: gh pr view holds the PR's whole text"
+                                <> " cut to fit, whole in: "
+                                <> gatheredLoad state.run kinds
                             ]
     _ -> []
   where
     shown =
         framedSources
             planSourcesCap
-            (map Log.BodyOf [PrBody, LinkedIssue, RepoRules])
+            (map Log.BodyOf (readBy PlanLead))
             state.review
+
+-- | The @state sql@ that prints the run's gathered sources of these kinds whole.
+gatheredLoad :: RunId -> [Log.SourceKind] -> Text
+gatheredLoad run kinds =
+    sqlLoad
+        ( "select data ->> '$.source' as source, data ->> '$.body' as body"
+            <> " from events where run_id = "
+            <> sqlText (runIdText run)
+            <> " and type = 'gathered' and data ->> '$.source' in ("
+            <> Text.intercalate ", " (map (sqlText . Log.sourceKindText) kinds)
+            <> ") order by seq"
+        )
 
 {- | The most characters of source lines 'planSources' prints: a harness
 that cuts a long output keeps its tail (OpenCode past 50 KiB), so the

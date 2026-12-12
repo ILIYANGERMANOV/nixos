@@ -16,7 +16,7 @@ Three kinds of state stand out. Every other state keeps the plain look.
 
 | Look | Meaning | Examples |
 |---|---|---|
-| Blue fill, blue border | Scheduler: a fork or await that starts the ready items of a work graph as their dependencies finish | implementer slices (`implementers`), reviewers (`review_agents`) |
+| Blue fill, blue border | Scheduler: a fork or await that starts the ready items of a work graph as their dependencies finish | implementer slices (`implementers`), fix slices (`fixers`), reviewers (`review_agents`) |
 | Dashed purple border | Sub-flow: a fork or await whose workers are child runs, each a whole flow | review under engineer (`review`), delegates (`delegates`) |
 | Blue fill, dashed purple border | Both: a scheduler whose workers are child runs | 10x tasks, each an engineer run (`engineers`) |
 | Amber fill | Join: the kernel passes it by itself once its await is done | `implement`, `judged` |
@@ -31,16 +31,19 @@ The recommended flow for one task. From a task to a ready pull request:
    runs a pre-mortem on the notes, researchers answer what it opens, then
    a short interview. Refine runs simplify, generalize, standards and
    align passes on the plan.
-3. **Build**: draft PR, slice, implement, cleanup, refactor. At `slice` the lead
+3. **Build**: draft PR, slice, implement, refactor. At `slice` the lead
    draws the plan as a graph of slices (`state slice add|change|drop`, at
    any step). One implementer starts per ready slice, in its own worktree,
    once the slices it waits on are merged. `implement` passes by itself
-   once every live slice is merged or dropped. A cleaner then cuts the
-   diff to what the plan asks, before refactor polishes it.
+   once every live slice is merged or dropped. Then refactor polishes the
+   diff. Unasked scope is for code and sensitive engineer reviews to
+   catch.
 4. **Review**: one child review run, led by a review-lead. It judges each
    requirement (`R1`, `R2`, ...) the lead recorded at confirm. If it finds
-   rows: pick, fix, re-review, in a loop. `pick.final` is refused while a
-   requirement is not met and a re-review is left.
+   rows: pick, fix, re-review, in a loop. The pick splits its findings into fix
+   slices, one fixer each, run and merged as Build's slices are.
+   `pick.final` is refused while a requirement is not met and a re-review
+   is left.
 5. **Describe** the PR: describe, add visuals, simplify the text.
 6. **Ship**: wait for CI, fix it, mark the PR ready.
 7. **Gaps**: the lead logs the gaps the run hit but never logged, and
@@ -96,8 +99,7 @@ stateDiagram-v2
   implement_slice --> implement_slice: spawned
   implementers --> implement: done
   implementers --> implementers: handed_back
-  implement --> cleanup: done
-  cleanup --> skip_refactor: done
+  implement --> skip_refactor: done
   skip_refactor --> refactor: run
   skip_refactor --> spawn_review: skip
   refactor --> spawn_review: done
@@ -106,7 +108,11 @@ stateDiagram-v2
   review --> review: handed_back
   judged --> pick: done
   pick --> describe: final
-  pick --> fix: loop
+  pick --> fix_slice: loop
+  fix_slice --> fixers: each_done
+  fix_slice --> fix_slice: spawned
+  fixers --> fix: done
+  fixers --> fixers: handed_back
   fix --> re_review: done
   re_review --> describe: clean
   re_review --> pick: rows
@@ -122,7 +128,7 @@ stateDiagram-v2
   classDef scheduler fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
   classDef subflow stroke:#9333ea,stroke-width:3px,stroke-dasharray:6 4
   classDef join fill:#fde68a,stroke:#b45309,stroke-width:2px,color:#451a03
-  class implement_slice,implementers scheduler
+  class implement_slice,implementers,fix_slice,fixers scheduler
   class spawn_review,review subflow
   class implement,judged join
 
@@ -316,29 +322,34 @@ One review of a PR, or of the diff from a base, led by the review-lead:
 
 1. Set the Fuel. It sizes the caps and the lanes; it never skips a stage.
 2. **Gather**: `state next` logs the PR, its diff and the repo's rules.
-   The `context` loop's researchers read the code around the change. The
-   `risk` loop is the risk block the engineer's `derisk` shares: a
-   skeptic's pre-mortem, then researchers. A child run of an engineer
-   inherits the parent's gather research as its context and its `derisk`
-   hand-backs as its risk, so those loops need no researcher.
-3. **Plan the review** at `review_plan`: the requirements (`R1`, `R2`,
+   The `risk` loop is the risk block the engineer's `derisk` shares. A
+   standalone run spawns the skeptic, and its hand-back with facts is
+   enough: no second researcher is forced. A FAILED skeptic is respawned
+   as a skeptic. FAILED or blank hand-backs never become sources. A
+   child run of an engineer inherits the parent's gather research as its
+   code context and its `derisk` hand-backs as its risk. The kernel
+   records `risk.enough` and `risk/notes.done` for it in the same write,
+   so the lead spends no turn there
+   ([ADR 0028](../adr/0028-review-core.md)).
+3. **Plan the review** at `review_plan`: its advice prints the PR body,
+   the risk, the repo's rules, the code context, the linked issue and the
+   similar PRs, in that order, up to its cap. Then the requirements (`R1`, `R2`,
    ...) in groups. A child run reads its parent's requirements. A
    standalone run adds them first, with `state requirement add`.
    - For a large diff, split it into shards by context with
-     `state shard add <id> --assign <path>...` (`--after <id>,...` for a
-     shard that reads another's findings).
+     `state shard add <id> --assign <path>...`. Every shard starts with
+     the first reviewers.
    - Every file must sit in some shard, at most 12 files of the diff a
-     shard. Two or more shards hold the `seams` shard, with no `--after`:
-     it starts with the first reviewers.
+     shard. Two or more shards hold the `seams` shard.
    - `state record review_plan.done <tier> <groups>` records the tier and
      facts. The kernel seeds the locked reviewers from them by one rule,
      house-rules always.
-   - Each locked lane reviews each shard; requirement groups go on
+   - Each locked lane reviews each shard. A `--tests` shard holds tests
+     alone, so blockers, regressions and data-model skip it. Requirement groups go on
      `seams`, or the only shard. The slots per plan are capped
      ([ADR 0025](../adr/0025-review-shards-on-the-work-graph.md)).
-4. **Fork** one reviewer per slot, a lane or group on a shard. Slots with
-   no edge run in parallel, up to the in-flight cap, `seams` among
-   them. The kernel parses each hand-back into coverage,
+4. **Fork** one reviewer per slot, a lane or group on a shard. All slots
+   run in parallel, up to the in-flight cap, `seams` among them. The kernel parses each hand-back into coverage,
    findings and verdicts. Their await goes on by itself once every slot
    is done.
 5. **Triage** at `triage`: `state record triage.done` with one
@@ -372,21 +383,12 @@ says when it leads a run.
 
 stateDiagram-v2
   direction TB
-  state "context/researchers" as context__researchers
-  state "context/notes" as context__notes
-  state "context/research" as context__research
   state "risk/researchers" as risk__researchers
   state "risk/notes" as risk__notes
   state "risk/derisk_research" as risk__derisk_research
   [*] --> fuel
   fuel --> gather: set
-  gather --> context: done
-  context --> context__researchers: enough
-  context --> context__research: research
-  context__researchers --> context__notes: done
-  context__researchers --> context__researchers: handed_back
-  context__notes --> risk: done
-  context__research --> context: spawned
+  gather --> risk: done
   risk --> risk__researchers: enough
   risk --> risk__derisk_research: research
   risk__researchers --> risk__notes: done
@@ -410,7 +412,7 @@ stateDiagram-v2
 
 | Runner | States | What it does |
 |---|---|---|
-| lead (`you` in `state render states`) | `fuel`, `gather`, `interview`, `plan`, `present`, `confirm`, `draft`, `slice`, `pick`, `await_ci`, `ready`, `gaps`, `breakdown`, `merge`, `review_plan`, `triage`, `handback`, ... | decides, asks the user, records outcomes. A review-lead never asks the user: it answers every question itself |
+| lead (`you` in `state render states`) | `fuel`, `gather`, `interview`, `plan`, `present`, `confirm`, `draft`, `slice`, `pick`, `fix`, `await_ci`, `ready`, `gaps`, `breakdown`, `merge`, `review_plan`, `triage`, `handback`, ... | decides, asks the user, records outcomes. A review-lead never asks the user: it answers every question itself |
 | `researcher` | `research`, `derisk_research` | finds facts |
 | `skeptic` (researcher family) | `derisk_research` | runs a pre-mortem on the notes so far: how could the work fail? |
 | `simplify-plan` | `simplify_plan` | reports where a plan could be simpler |
@@ -419,15 +421,14 @@ stateDiagram-v2
 | `align-plan` | `align_plan` | reports where a plan breaks the engineering instructions |
 | `reviewer` family | `review_group` | reviews one slot: one locked lane, as `<lane>-reviewer`, or one requirement group, as `requirement-reviewer`, on one shard or the whole diff |
 | `implementer` | `implement_slice` | builds one slice of the plan |
-| `cleaner` | `cleanup` | cuts the diff to what the plan asks |
 | `refactorer` | `refactor` | one refactor pass |
 | `review-lead` | `re_review` | one review pass of the fix; round 1 is a child review run, which a review-lead leads |
-| `fixer` | `fix` | fixes the review rows a pick chose |
+| `fixer` | `fix_slice` | fixes one fix slice: its share of the findings a pick chose |
 | `pr-describer` | `describe` | writes the PR body, row R0, and fixes the final round's rows |
 | `pr-visualizer` | `visual` | adds the PR body's visuals, row V0 |
 | `pr-simplifier` | `simplify_pr` | shortens the PR body, row S0, and hands back `Simplified: <sha>` |
 | `ci-fixer` | `fix_pr` | fixes red CI or rebases, and edits the body when the fix changes it |
-| await | `*/researchers`, `implementers`, `review`, `review_agents`, `engineers`, `delegates` | waits for every worker or child run to hand back. An await over child runs (`review`, `engineers`, `delegates`) counts only the child runs: the span the spawn hook opens for each is telemetry |
+| await | `*/researchers`, `implementers`, `fixers`, `review`, `review_agents`, `engineers`, `delegates` | waits for every worker or child run to hand back. An await over child runs (`review`, `engineers`, `delegates`) counts only the child runs: the span the spawn hook opens for each is telemetry |
 | join | `implement`, `judged` | passes at once after its await: no one records it |
 | fan-out | `spawn_engineers`, `spawn_delegates`, `spawn_review` | starts one child run per task, or one child review run |
 
@@ -446,7 +447,7 @@ see [ARCHITECTURE](ARCHITECTURE.md)).
 |---|---|---|---|---|
 | `refine` (`simplify_plan`, `generalize_plan`, `standards_plan`, `align_plan`) | agent's call, on a trivial task | runs | runs | never: a child run whose parent decided its plan still runs it; only its `present` and `confirm` settle without the user |
 | `refactor` | agent's call, on a trivial task | skipped at 100 changed lines or fewer | runs | - |
-| `derisk`, `cleanup`, `describe`, `visual`, `simplify_pr`, `ready`, `gaps` | never skipped | never skipped | never skipped | - |
+| `derisk`, `describe`, `visual`, `simplify_pr`, `ready`, `gaps` | never skipped | never skipped | never skipped | - |
 
 Fuel, the run's effort level ([GUARDRAILS](GUARDRAILS.md#fuel-and-caps)),
 sizes every cap ([The caps](#the-caps)) and decides two skips. At a `skip_*` state

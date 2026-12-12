@@ -92,7 +92,7 @@ childEnded logged =
     listToMaybe
         [ ended
         | line <- sinceArm
-        , SpanEnded ended _ _ <- [line.event]
+        , SpanEnded ended _ _ _ <- [line.event]
         , ended `elem` leadSpawned
         ]
   where

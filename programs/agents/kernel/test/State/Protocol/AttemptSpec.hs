@@ -41,7 +41,7 @@ import State.Run.Gap (
     parseGapText,
  )
 import State.Run.Gap qualified as Gap
-import State.Run.Id (ShardId)
+import State.Run.Id (ShardId, SpanId (..))
 import State.Step.Artifact (Judgement (..))
 import Test.Hspec (Spec, describe, it, shouldBe)
 
@@ -72,7 +72,7 @@ spec = describe "State.Protocol.Attempt" $ do
             `shouldBe` Accepted
                 [ FileReviewed blockers (Planned api) (path "src/Api.hs")
                 , FindingRaised
-                    (At (ThisRound (Planned api)))
+                    (At (ThisRound (Planned api) (Just raiser)))
                     ( raised
                         "1.blockers.4"
                         (AtLines (path "src/Api.hs") (spanning (line 64) (line 72)))
@@ -185,6 +185,7 @@ spec = describe "State.Protocol.Attempt" $ do
                 , listed = Set.fromList [rid "R1"]
                 , freshIds = []
                 , handover = NeverHandsOver
+                , by = Nothing
                 }
             taken
             (clean <> "## Requirements\nR1 Not met the store drops the id\n")
@@ -235,7 +236,7 @@ here = GapArea (flattened "review_agents")
 reviewer :: AgentRole
 reviewer = AgentRole "blockers-reviewer"
 
--- | The blockers lane's slot on the api shard, its attempts leaving it so.
+-- | The blockers lane's slot on the api shard, its attempts leaving it so, by 'raiser'.
 lane :: Remaining -> AttemptCtx
 lane handover =
     AttemptCtx
@@ -244,7 +245,12 @@ lane handover =
         , listed = Set.empty
         , freshIds = map findingId ["1.blockers.4", "1.blockers.5", "1.blockers.6"]
         , handover
+        , by = Just raiser
         }
+
+-- | The span of the worker whose hand-back 'lane' settles.
+raiser :: SpanId
+raiser = SpanId 7
 
 blockers :: ReviewerId
 blockers = LaneId BlockersLane
@@ -305,10 +311,10 @@ twoRaised =
     [ FileReviewed blockers (Planned api) (path "src/Api.hs")
     , FileReviewed blockers (Planned api) (path "src/Types.hs")
     , FindingRaised
-        (At (ThisRound (Planned api)))
+        (At (ThisRound (Planned api) (Just raiser)))
         (raised "1.blockers.4" (atLine (path "src/Api.hs") (line 3)) Major "the first")
     , FindingRaised
-        (At (ThisRound (Planned api)))
+        (At (ThisRound (Planned api) (Just raiser)))
         (raised "1.blockers.5" (InFile (path "src/Types.hs")) Minor "the second")
     ]
 

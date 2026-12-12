@@ -19,6 +19,7 @@ module State.Protocol.Handback (
     lineOneWord,
     messageGaps,
     parseTouches,
+    touchesText,
     renderHandback,
     tokenLine,
     stopLine,
@@ -32,6 +33,7 @@ module State.Protocol.Handback (
     childOver,
     handoverHandback,
     stepHere,
+    awaitedStep,
 ) where
 
 import Control.Applicative ((<|>))
@@ -100,14 +102,15 @@ import State.Run.Event (
     AgentRole (..),
     Asker (..),
     Asking (..),
-    Commit (..),
     Event (Asked, Gapped, HandedBack, SliceMoved, TaskMoved),
     RunId,
     Said (..),
     Sha (..),
     Shape (..),
+    Slice (..),
     SliceEnding (..),
     SliceId,
+    SliceJob (..),
     SliceMove (..),
     SpanEnding (..),
     Stop,
@@ -133,11 +136,13 @@ import State.Run.Fold (
     returnOf,
  )
 import State.Run.Gap (GapArea (..), GapLine, gapLineText, lineGap, parseGapLine)
+import State.Run.HandbackRefusal (Refusal (..))
+import State.Run.Id (sliceIdText)
 import State.Run.Work (Kind (..))
 import State.Run.Work qualified as Work
 import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork, childRef, lookupTask, saidPr)
-import State.Step.Artifact (parseNamesOrNone)
+import State.Step.Artifact (nonNone, parseNamesOrNone)
 import State.Step.Build (Outcome (..))
 import State.Step.Build qualified as Build
 import State.Step.Catalog (AnyStep (..), KnownLayer, Layer (..), stepNamed)
@@ -168,7 +173,8 @@ data Handback = Handback
     -- ^ The version of its brief an implementer hands back for, its @Brief: v<n>@ line.
     , remaining :: Maybe Text
     {- ^ What an implementer left undone, its @Remaining:@ line as its commit
-    has it: a successor takes it on.
+    has it: a successor takes it on. A line that says none ('nonNone') is
+    no line: nothing is left.
     -}
     , gaps :: [GapLine]
     -- ^ Every @Gap:@ line, in order: unlike the other trailers, each one counts.
@@ -191,20 +197,7 @@ data Token
     | Failed OneLine
     deriving stock (Eq, Show)
 
-{- | Why a hand-back records nothing: line 1 opens with no 'TokenWord', a
-@Touches:@ name is no 'Area', a Simplify's hand-back has no @Simplified:@
-line below line 1 (with the worktree's head, if known, for its fix), an
-@AWAIT@ names what no parent waits on (with the run its @Run:@ line names,
-if any), or another reason.
--}
-data Refusal
-    = NoToken
-    | NoArea Text
-    | NoSimplified (Maybe Sha)
-    | NotAwaitable Text (Maybe RunId)
-    | Why Text
-    deriving stock (Eq, Show)
-
+-- | A refusal as the worker reads it.
 refusalText :: Refusal -> Text
 refusalText = \case
     NoToken -> "line 1 is no token: one of " <> Text.intercalate ", " tokenWords
@@ -249,7 +242,7 @@ parseHandback message = do
     simplified <- traverse (sha "Simplified:") (trailer SimplifiedLine)
     touches <- traverse parseTouches (trailer TouchesLine)
     brief <- traverse parseBrief (trailer BriefLine)
-    let remaining = Text.strip <$> trailer RemainingLine
+    let remaining = nonNone . Text.strip =<< trailer RemainingLine
         gaps = gapLines rest
         important = values (rulingPrefix Important)
     Right
@@ -547,9 +540,11 @@ gapEvents here agent = map (Gapped . lineGap here agent)
 {- | The slice's worker ended by its hand-back, at the version its @Brief:@
 line names, else the one its latest running worker was briefed at: @READY@
 does the version, @FAILED@ or @BLOCKED@ fails it, and a @Remaining:@ line,
-a question or an @AWAIT@ hands it over unfinished. Only the implementer
-family, by the agent's family, works a slice; any other role's hand-back
-ends none.
+a question or an @AWAIT@ hands it over unfinished. A fix slice's fixer's
+@Touches:@ line is kept, none when it has none. Only the slice's job's
+worker, by the agent's family ('Slice.roleOf'), works a slice; any other
+role's hand-back ends none. An implementer works only a slice, while a
+fixer also works outside one: the 10x's fixer of a PR's requested changes.
 -}
 sliceEnded ::
     RunState ->
@@ -558,21 +553,44 @@ sliceEnded ::
     Maybe SliceId ->
     Handback ->
     Either Refusal [Event]
-sliceEnded state family agent slice handback = case (family == Slice.kind.worker, slice) of
+sliceEnded state family agent slice handback = case (Set.member family Slice.kind.workers, slice) of
     (False, _) -> Right []
-    (True, Nothing) ->
-        Left
-            ( Why
-                ( "an implementer's hand-back ends its slice: state handback "
-                    <> roleText agent
-                    <> " --slice <id>"
+    (True, Nothing)
+        | family == Slice.roleOf Builds ->
+            Left
+                ( Why
+                    ( "an implementer's hand-back ends its slice: state handback "
+                        <> roleText agent
+                        <> " --slice <id>"
+                    )
                 )
+        | otherwise -> Right []
+    (True, Just named) -> case Slice.roleOf . (.job) <$> live named of
+        Just worker
+            | worker /= family ->
+                Left
+                    ( Why
+                        ( Slice.sliceText named
+                            <> " is worked by its "
+                            <> roleText worker
+                            <> ": state handback "
+                            <> roleText worker
+                            <> " --slice "
+                            <> sliceIdText named
+                        )
+                    )
+        _ ->
+            ( \ending -> [SliceMoved named (WorkerEnded (version named) ending (touched named))]
             )
-    (True, Just named) ->
-        (\ending -> [SliceMoved named (WorkerEnded (version named) ending)])
-            <$> endingOf
+                <$> endingOf
   where
+    live = Work.lookupNode Slice.kind state.slices
     version named = fromMaybe (Slice.briefedAt state.slices named) handback.brief
+    -- A slice the plan lacks touches nothing: its record is refused by name.
+    touched named = case (.job) <$> live named of
+        Just (Fixes _) -> fromMaybe Set.empty handback.touches
+        Just Builds -> Set.empty
+        Nothing -> Set.empty
     endingOf = case (handback.remaining, handback.token) of
         (Just _, _) -> Right BriefHandedOver
         (Nothing, Just (Ready _)) -> Right BriefDone
@@ -681,7 +699,8 @@ stepHere steps g state agent =
 
 {- | At a group's await, the step its fork starts each child of, at the
 fork's state: an implementer works @implement_slice@ while the run awaits
-the slices, a reviewer @review_group@ while it awaits the reviewers.
+the slices, a fixer @fix_slice@ while it awaits the fix slices, a reviewer
+@review_group@ while it awaits the reviewers.
 -}
 awaitedStep :: OpenGraph -> RunState -> Maybe (Place, AnyStep)
 awaitedStep g state =
@@ -806,7 +825,6 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
             -- A forked child: a hand-back ends its slice's worker alone ('sliceEnded'), and the slices' await moves on by itself.
             Build.ImplementSlice -> tokened (Right [])
             Build.Implement -> inline s
-            Build.Cleanup -> tokened (took . CleanupDone =<< atHead)
             Build.Refactor -> tokened (took . RefactorDone =<< atHead)
             Build.Draft -> inline s
             Build.SliceS -> inline s
@@ -815,7 +833,10 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
             Review.Review -> inline s
             -- The child review run's hand-back settles the review await, then this join passes.
             Review.Judged -> inline s
-            Review.Fix -> tokened (took . FixDone =<< commit Set.empty)
+            -- A forked child: a hand-back ends its fix slice's fixer alone ('sliceEnded'), and the fixers' await moves on by itself.
+            Review.FixSlice -> tokened (Right [])
+            -- The join: the lead records it once every fixer's branch is merged.
+            Review.Fix -> inline s
             Review.PickRows -> inline s
             Review.ReReview ->
                 reported
@@ -862,8 +883,6 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
          in (WithToken, Left (Why (label <> " has no done a subagent hands back")))
     atHead :: Either Refusal Sha
     atHead = required "HEAD (run it in the worktree)" worktreeHead
-    commit :: Set Area -> Either Refusal Commit
-    commit unstated = (\sha -> Commit sha (fromMaybe unstated handback.touches)) <$> atHead
     required :: Text -> Maybe a -> Either Refusal a
     required what = maybe (Left (Why ("no " <> what))) Right
 

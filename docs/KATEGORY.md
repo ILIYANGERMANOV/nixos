@@ -388,6 +388,8 @@ review pipeline must treat it as code under review. OpenCode can skip it with
     would start its successor in the run's worktree. OpenCode never relays.
   - A subagent's tokens count only the model calls this OpenCode process
     saw.
+  - A span names no `response_model`. OpenCode's message `modelID` is the
+    model it asked for, not the one the provider says answered.
   - No hook runs when a request fails for good or a session ends: OpenCode
     sends neither `agentError` nor `sessionEnded`.
   - A stop sends no retry waits: its `waits` is always empty.

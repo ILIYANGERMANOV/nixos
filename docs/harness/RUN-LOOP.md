@@ -55,6 +55,10 @@ safe:
     agent finished.
   - A span's tokens are its own requests only, never its subagents'.
     A count the harness does not report is left out, never 0.
+  - `span_started` names the `step` the run was at when it spawned.
+    `span_ended` names the `response_model` (`gen_ai.response.model`) when
+    the harness reports the model that answered, beside the
+    `request_model` (`gen_ai.request.model`) the spawn asked for.
 - **Outside facts enter as events.** Before it advises, `state next`
   records what is already decided: the draft PR or its readiness seen on
   GitHub, a skip the Fuel makes, a plan settled by a parent. [`due`][due]
@@ -176,7 +180,8 @@ To look inside a run, or keep what a fresh agent needs:
 | `state task drop <id>` | logs `task_dropped`: the task leaves the breakdown. Refused while its child runs, or while a live task depends on it or takes it as its `on_task` base |
 | `state record breakdown.done` | closes the breakdown over the tasks added; refused with none added |
 | `state slice add <id> [--after <id>,...\|none] <brief>`, `state slice change <id> [...]`, `state slice drop <id>` | an engineer's slice graph, edited at any step. A change once a worker was sent makes the brief's next version. A used id, an unknown dep or a cycle is refused. A drop is refused while an implementer runs on the slice or a live slice waits on it |
-| `state slice merged <id> <sha>` | the slice's branch merged into the PR branch at that commit. Slices that wait on it can start. The merge that settles the last live slice ends the `implementers` await |
+| `state slice worktree <id> <path>` | logs `slice_worktree`: the slice's worktree, an absolute path, recorded after `git worktree add` and before its implementer's spawn. Each worker's span then records that worktree with its `base_revision` at spawn and its `head_revision` at end. With none recorded, a `Worktree:` line in the prompt names it, else the run's own worktree. A missing directory records no checkout |
+| `state slice merged <id> <sha>` | the slice's branch merged into the PR branch at that commit. Slices that wait on it can start. The merge that settles the last live slice ends the `implementers` await. It stores the slice's `files`, `lines_added` and `lines_removed`, counted from its first worker's base to its last worker's head; with no recorded commits it stores none |
 | `state slice spawned\|stopped <id>`, `state reviewer spawned <id>` | the lead's record of a worker's spawn or stop, when the hook missed it |
 | `state requirement add --source <source> <text>`, `state requirement change <id> <text>`, `state requirement drop <id>` | a requirement `R<n>`, edited at any step. A change makes its next version; a dropped id is never used again |
 | `state requirements` | prints the run's requirements; a review child's are its parent's |
@@ -214,6 +219,9 @@ The `v_` views are the read API:
 - `v_findings`: each finding of a run's review, with its reviewer, its
   severity and the lead's latest call: decision, triage severity or drop
   reason.
+- `v_reviews`: each review run, with its PR and the PR's number
+  (`change_id`, `vcs.change.id`) or its base, and its diff's
+  `lines_added` and `lines_removed`.
 
 Query them before the projection tables, whose shape may change.
 `state sql "SELECT sql FROM sqlite_schema"` prints every table and view with

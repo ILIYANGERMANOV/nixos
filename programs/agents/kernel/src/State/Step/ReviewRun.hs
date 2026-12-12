@@ -9,10 +9,7 @@ module State.Step.ReviewRun (
     ReviewRunStep (..),
     Sing (..),
     Outcome (..),
-    contextLoop,
     riskLoop,
-    researchLoops,
-    loopSource,
 ) where
 
 import Data.Aeson (Object, (.:), (.:?), (.=))
@@ -25,7 +22,6 @@ import State.Category.Meter (Meter (..), Spend (..))
 import State.Category.Step
 import State.Category.Ty (TyOf (..))
 import State.Requirement.Id (RequirementId)
-import State.Review.BodyKind (BodyKind (..))
 import State.Review.Seed (
     DiffFacts (..),
     Sweep (..),
@@ -184,28 +180,12 @@ handBackOf o =
                     (maybe (fail "an assessment is one line, not blank") pure . parseNonBlank)
             )
 
-{- | The research loop of a review's gather whose researchers read the code
-around the change: their hand-backs become its @code_context@.
--}
-contextLoop :: Name
-contextLoop = "context"
-
-{- | The pre-mortem loop of a review's gather, its last: the skeptic's and
-its researchers' hand-backs become its @risk@, and its notes end the gather.
+{- | The pre-mortem loop of a review's gather, its one research loop: the
+skeptic's and its researchers' hand-backs become its @risk@, and its notes
+end the gather.
 -}
 riskLoop :: Name
 riskLoop = "risk"
-
--- | The research loops of a review's gather, in the order it runs them.
-researchLoops :: [Name]
-researchLoops = [contextLoop, riskLoop]
-
--- | The source a loop of a review's gather writes from its researchers' hand-backs.
-loopSource :: Name -> Maybe BodyKind
-loopSource loop
-    | loop == contextLoop = Just CodeContext
-    | loop == riskLoop = Just Risk
-    | otherwise = Nothing
 
 -- | A regroup: each @triage.regroup@ spends one.
 instance Meter TriageS where

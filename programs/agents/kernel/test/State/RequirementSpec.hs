@@ -6,19 +6,18 @@ module State.RequirementSpec (spec) where
 
 import Control.Monad (foldM)
 import Data.Either (fromRight, isRight)
-import Data.Foldable (toList)
+import Data.Foldable (for_, toList)
 import Data.List (genericLength, nub, sort)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
-import Hedgehog (Gen, cover, forAll, (===))
+import Hedgehog (Gen, PropertyT, cover, forAll, (===))
 import Hedgehog qualified
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Numeric.Natural (Natural)
-import State.Category.Fuel (monotone)
-import State.Category.Meter (Limit (..), limitAtMost)
+import State.Category.Fuel (PerFuel (..), atFuel, monotone)
 import State.Requirement (
     Refusal (..),
     Requirement (..),
@@ -37,6 +36,7 @@ import State.Run.Event (
     VerdictKey (..),
  )
 import State.Run.EventGen (
+    genFixProblem,
     genNonBlank,
     genRequirement,
     logOf,
@@ -244,43 +244,84 @@ spec = describe "requirements" $ do
                     Left unjudged ->
                         toList unjudged === [rid | (rid, _) <- live, rid `notElem` map fst judged]
 
-        it
-            "partition: groups are accepted iff each live requirement sits in exactly one, no other id in any, within the cap"
+        describe
+            "partition: groups are accepted iff each element sits in exactly one, no other member in any, and by cappedPartition iff within the cap too"
+            $ do
+                it "of the live requirements, by their ids" . hedgehog $
+                    partitionLaw
+                        ( map fst . Requirement.live . lenient
+                            <$> Gen.list (Range.linear 0 12) genEdit
+                        )
+                        (r <$> Gen.integral (Range.linear 1 14))
+                it "of a pick's problems, by fix slice" . hedgehog $
+                    partitionLaw (Gen.list (Range.linear 0 8) genFixProblem) genFixProblem
+
+        it "the requirement-groups cap allows each Fuel level at least the one below"
             . hedgehog
             $ do
-                requirements <- lenient <$> forAll (Gen.list (Range.linear 0 12) genEdit)
-                let live = map fst (Requirement.live requirements)
-                groups <-
-                    forAll
-                        ( Gen.choice
-                            [ Gen.shuffle live >>= chunks
-                            , Gen.list
-                                (Range.linear 0 4)
-                                (Gen.nonEmpty (Range.linear 1 3) (r <$> Gen.integral (Range.linear 1 14)))
-                            ]
-                        )
-                cap <-
-                    forAll (Gen.choice [UpTo <$> Gen.integral (Range.linear 0 5), pure PerGroup])
-                let exact = sort (concatMap toList groups) == live
-                    fits = case cap of
-                        UpTo most -> genericLength groups <= most
-                        PerGroup -> True
-                cover 10 "a partition within the cap" (exact && fits)
-                cover 5 "a partition past the cap" (exact && not fits)
-                cover 10 "no partition" (not exact)
-                isRight (Requirement.partition cap requirements groups) === (exact && fits)
+                n <- forAll genCount
+                Hedgehog.assert (monotone (<=) (Requirement.requirementGroups n))
 
-        it "the requirement-groups cap allows each Fuel level at least the one below" $
-            monotone limitAtMost Requirement.requirementGroups `shouldBe` True
+        it "the requirement-groups cap never shrinks as requirements are added"
+            . hedgehog
+            $ do
+                n <- forAll genCount
+                fuel <- forAll Gen.enumBounded
+                Hedgehog.assert
+                    ( atFuel fuel (Requirement.requirementGroups n)
+                        <= atFuel fuel (Requirement.requirementGroups (n + 1))
+                    )
+
+        it "the requirement-groups cap allows at least one group" . hedgehog $ do
+            n <- forAll genCount
+            fuel <- forAll Gen.enumBounded
+            Hedgehog.assert (atFuel fuel (Requirement.requirementGroups n) >= 1)
+
+    describe "the requirement-groups cap"
+        $ for_
+            [ (0, PerFuel {low = 1, balanced = 1, max = 1})
+            , (1, PerFuel {low = 1, balanced = 1, max = 1})
+            , (5, PerFuel {low = 1, balanced = 1, max = 1})
+            , (6, PerFuel {low = 1, balanced = 2, max = 2})
+            , (21, PerFuel {low = 1, balanced = 4, max = 5})
+            ]
+        $ \(n, caps) ->
+            it ("for " <> show n <> " live requirements") $
+                Requirement.requirementGroups n `shouldBe` caps
   where
     r = requirementId
-    -- The ids split, in order, into non-empty groups of any size.
+    -- Counts past a few groups at Max, so Balanced's ceiling binds.
+    genCount = Gen.integral (Range.linear 0 40) :: Gen Natural
+
+{- | The partition law, written once for any key: the set is drawn by the
+first generator, a stray group's members by the second.
+-}
+partitionLaw :: (Ord k, Show k) => Gen [k] -> Gen k -> PropertyT IO ()
+partitionLaw genWhole genMember = do
+    whole <- Set.fromList <$> forAll genWhole
+    groups <-
+        forAll
+            ( Gen.choice
+                [ Gen.shuffle (Set.toList whole) >>= chunks
+                , Gen.list (Range.linear 0 4) (Gen.nonEmpty (Range.linear 1 3) genMember)
+                ]
+            )
+    cap <- forAll (Gen.integral (Range.linear 0 5))
+    let exact = sort (concatMap toList groups) == Set.toAscList whole
+        fits = genericLength groups <= cap
+    cover 10 "a partition within the cap" (exact && fits)
+    cover 5 "a partition past the cap" (exact && not fits)
+    cover 10 "no partition" (not exact)
+    isRight (Requirement.cappedPartition cap whole groups) === (exact && fits)
+    isRight (Requirement.partition whole groups) === exact
+  where
+    -- The members split, in order, into non-empty groups of any size.
     chunks = \case
         [] -> pure []
-        rid : rest -> do
+        k : rest -> do
             n <- Gen.int (Range.linear 0 (length rest))
             let (more, after) = splitAt n rest
-            ((rid :| more) :) <$> chunks after
+            ((k :| more) :) <$> chunks after
 
 -- | An edit as @state requirement@ takes it: an add takes the next id.
 data Edit = Add Requirement | Change RequirementId NonBlank | Drop RequirementId

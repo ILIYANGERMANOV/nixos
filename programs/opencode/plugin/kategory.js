@@ -55,6 +55,8 @@
 // - No agentError and no sessionEnded: no hook runs when a request fails
 //   for good or a session ends.
 // - No retry waits: an agentStop's waits is always empty.
+// - No response_model: a message's modelID is the model OpenCode asked for,
+//   set before the request, never the one the provider says answered.
 // - The lead keeps the agent its first message ran as: a TUI switch to
 //   another agent later is not seen.
 import { spawn, spawnSync } from "node:child_process";

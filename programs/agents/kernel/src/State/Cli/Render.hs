@@ -34,7 +34,7 @@ import Numeric.Natural (Natural)
 import State.Category.Flow (Name, namedState)
 import State.Category.Fuel (
     Fuel (..),
-    PerFuel,
+    PerFuel (..),
     SkipWhen (..),
     atFuel,
     byLevel,
@@ -230,7 +230,7 @@ spawnRows = \case
             <> [ FuelRow
                     "Files per shard"
                     (byLevel (const ("up to " <> tshow ReviewLog.maxShardFiles)))
-               , FuelRow "Requirement groups" (fmap groupsCell Requirement.requirementGroups)
+               , FuelRow "Requirement groups" groupsCells
                , FuelRow "Review agents" reviewAgents
                , fullReviewRow
                , FuelRow "Large fix widens on" largeFixWidens
@@ -272,11 +272,18 @@ workCaps :: [Work.Cap]
 workCaps =
     Work.spanCaps Slice.kind <> Work.spanCaps Reviewer.kind <> Work.caps Task.kind
 
--- | How many requirement groups a review draws at a level: Max's no cap is all.
-groupsCell :: Limit -> Text
-groupsCell = \case
-    UpTo most -> "up to " <> tshow most
-    PerGroup -> "all"
+{- | How many requirement groups a review draws at each level, in words for
+any count: 'Requirement.requirementGroups' is the rule.
+-}
+groupsCells :: PerFuel Text
+groupsCells =
+    PerFuel
+        { low = "up to " <> tshow Requirement.lowCeiling
+        , balanced = perSize <> ", at most " <> tshow Requirement.balancedCeiling
+        , max = perSize
+        }
+  where
+    perSize = "1 per " <> tshow Requirement.groupSize <> " requirements"
 
 {- | A meter's cell: what the level allows, and for re-reviews what each
 fixes. How deep a researcher goes is the researcher's own row.

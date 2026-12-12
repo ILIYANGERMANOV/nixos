@@ -30,7 +30,7 @@ import Hedgehog.Range qualified as Range
 import State.Artifact (absPath)
 import State.Category.Fuel (Fuel (Balanced))
 import State.Category.Graph (Node (..), OpenGraph (..), Place (..))
-import State.Category.Step (stepName)
+import State.Category.Step (StateName (..), stepName)
 import State.Protocol.Advice (Readiness (..))
 import State.Protocol.Binding (
     AgentId (..),
@@ -42,12 +42,15 @@ import State.Protocol.Hook
 import State.Run.Event (
     AgentRole (..),
     Branch (..),
+    Checkout (..),
     DraftPr (..),
     Envelope (..),
     Event (Restarted, SpanEnded, SpanStarted, Spawned, Stopped, Took, Voided),
     Harness (..),
     Model (..),
+    ModelId (..),
     Provider (..),
+    Response (..),
     Session (..),
     SessionId (..),
     SpanEnding (..),
@@ -84,7 +87,7 @@ import State.Run.RunGen (
     tenXAt,
  )
 import State.Run.Trigger (Trigger (..))
-import State.Step.Build (Outcome (..), Sing (Cleanup, Refactor))
+import State.Step.Build (Outcome (..), Sing (Refactor))
 import State.Step.Review (Outcome (..))
 import State.Table (Steps, agentRoles)
 import System.Environment (getEnv)
@@ -340,6 +343,23 @@ spec = describe "the hooks" $ do
                         (Just "Done: the build passes")
                         []
                     )
+
+        it
+            "reads the model that answered an agent's stop or hand-back, none when left out or null, an empty one refused"
+            $ map
+                (either (const Nothing) answeredBy . parseHookEvent)
+                [ withModel (String "claude-opus-4-5") (agentStop Null [])
+                , withModel (String "claude-opus-4-5") (beforeTool "handback" Null (object []))
+                , agentStop Null []
+                , withModel Null (agentStop Null [])
+                , withModel (String "") (agentStop Null [])
+                ]
+                `shouldBe` [ Just (Just (ModelId "claude-opus-4-5"))
+                           , Just (Just (ModelId "claude-opus-4-5"))
+                           , Just Nothing
+                           , Just Nothing
+                           , Nothing
+                           ]
 
         it "refuses an agent's stop that names no final message, not even null" $
             parseHookEvent (without "final_message" (agentStop Null []))
@@ -949,14 +969,6 @@ spec = describe "the hooks" $ do
                 ["refactorer", "reviewer", "checker", "implementer", "Explore"]
                 `shouldBe` replicate 5 Nothing
 
-        it "takes a later implementer slice at the cleanup, and warns on a fixer there" $
-            map
-                ( offAdvice steps (At (Place [] mempty (stepName Cleanup))) (role "cleaner")
-                    . role
-                )
-                ["implementer", "fixer"]
-                `shouldBe` [Nothing, Just "state: the advice is SPAWN cleaner, not fixer"]
-
         it
             "takes a lane's reviewer role for the lane advised, and warns on another family"
             $ map
@@ -976,7 +988,7 @@ spec = describe "the hooks" $ do
 
     describe "a family's member" $ do
         it
-            "opens, follows, warns on and closes its family's fan as its head does, for any member listed"
+            "opens, follows, warns on and closes its family's fan, and begins as a step runner, as its head does, for any member listed"
             . hedgehog
             $ do
                 members <-
@@ -994,6 +1006,8 @@ spec = describe "the hooks" $ do
                     fanOf steps' (AgentRole name) === fanOf steps' (AgentRole family)
                     trackedRole steps' (agentOf name)
                         === (AgentRole name <$ trackedRole steps' (agentOf family))
+                    wants steps' BeginHook (AgentStart (called (Just (agentOf name))))
+                        === Right (Just (Begins (SpawnedWorker (AgentRole name))))
 
     describe "hook record ids" $ do
         let ids =
@@ -1051,6 +1065,8 @@ spec = describe "the hooks" $ do
                                     "b"
                                     Nothing
                                     Nothing
+                                    Nothing
+                                    NoRepo
                                 )
                             ]
                         )
@@ -1178,13 +1194,17 @@ fanOf steps role =
             steps
             (Harness "claude-code")
             Nothing
+            (StateName "gather")
+            NoRepo
             (Spawn spawnCall role "research" Nothing)
     openedAt =
         [fuelSet Balanced]
             <> spawnedIn "gather"
             <> [SpanStarted spawn, Took mempty (pickOf "gather" "enough")]
     opened = runAt openedAt
-    closed = runAt (openedAt <> [SpanEnded (SpanId 4) NoHandback unreported])
+    closed =
+        runAt
+            (openedAt <> [SpanEnded (SpanId 4) (NoHandback Nothing) unreported Nothing])
 
 -- | A call of session @s@ at @/w@ by this agent, the lead (started as no role) none, in Claude Code.
 called :: Maybe Agent -> Call
@@ -1209,9 +1229,12 @@ spawnInput = KeyMap.fromList [("subagent_type", "Explore"), ("prompt", "find the
 explored :: Spawn
 explored = Spawn spawnCall (AgentRole "Explore") "find the hooks" Nothing
 
--- | Tokens an agent reports, the cache writes not.
-tokens :: Usage
-tokens = Usage (Just 1200) (Just 300) (Just 1000) Nothing (Just 700)
+-- | What an agent's requests got back: tokens, the cache writes not, and the model.
+tokens :: Response
+tokens =
+    Response
+        (Usage (Just 1200) (Just 300) (Just 1000) Nothing (Just 700))
+        (Just (ModelId "claude-opus-4-5"))
 
 message :: Text -> Object
 message text = KeyMap.fromList [("message", String text)]
@@ -1389,6 +1412,22 @@ common agent =
 
 withField :: Text -> Text -> LBS.ByteString -> LBS.ByteString
 withField key value = edited (KeyMap.insert (Key.fromText key) (String value))
+
+-- | The event naming this model as the one that answered.
+withModel :: Value -> LBS.ByteString -> LBS.ByteString
+withModel model = edited (KeyMap.insert "response_model" model)
+
+-- | The model a hand-back or stop names as the one that answered; none for any other event.
+answeredBy :: HookEvent -> Maybe (Maybe ModelId)
+answeredBy = \case
+    BeforeTool _ _ _ _ _ response _ -> Just response.responseModel
+    AgentStop _ _ response _ _ -> Just response.responseModel
+    SessionStart {} -> Nothing
+    AfterTool {} -> Nothing
+    AgentStart {} -> Nothing
+    PromptExpansion {} -> Nothing
+    AgentError {} -> Nothing
+    SessionEnded {} -> Nothing
 
 withNull :: Text -> LBS.ByteString -> LBS.ByteString
 withNull key = edited (KeyMap.insert (Key.fromText key) Null)

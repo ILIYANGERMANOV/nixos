@@ -46,6 +46,8 @@ import State.Review.Finding qualified as Finding
 import State.Review.Fixtures (findingId, prUrl, reviewFacts, text)
 import State.Review.Log qualified as Log
 import State.Review.Report qualified as Report
+import State.Review.Reviewer (Lane (ScreamLane), ReviewerId (..))
+import State.Review.Slot (Placed (..), Slot (..))
 import State.Run.Codec qualified as Codec
 import State.Run.Event (
     Envelope (..),
@@ -53,6 +55,7 @@ import State.Run.Event (
     StateName (..),
     stepTook,
  )
+import State.Run.EventGen (shardId)
 import State.Run.Fold (
     Refusal (NoEdge),
     RunState (..),
@@ -89,9 +92,17 @@ spec = describe "an in-flight log, as stored" $ do
     -- The same run on to its third review and a final pick at version 1 too.
     textVerdicts <- runIO (stored "engineer-text-verdicts")
     {- The same run cut after its slice's merge and the implement.done that
-    merge logged, before implement was a pure join past the slices' await.
+    merge logged, before implement was a pure join past the slices' await,
+    then its cleanup.done, a step since retired (#810).
     -}
     implemented <- runIO (stored "engineer-implemented")
+    {- An engineer run's fix round, through the commands over the doubles:
+    after a child review kept three rows, two fix slices of one row each and
+    a pick.loop on two rows refused for them, the second widened to the
+    third row and the pick.loop on all three, then each fixer sent, handed
+    back (the first touching an interface) and merged, and the fix's join.
+    -}
+    fixSlices <- runIO (stored "engineer-fix-slices")
     {- A review run cut after its reviewers handed back and the
     await_reviewers.done the lead recorded, before the reviewers were a fork
     whose await goes on by itself.
@@ -103,6 +114,7 @@ spec = describe "an in-flight log, as stored" $ do
     -}
     judged <- runIO (stored "review-judged")
     oldReviewSpec awaited judged
+    retiredLaneSpec awaited
     {- An architect run that parked a forwarded question, reached out, then
     logged its answer, a note and a report: the rows the live store holds
     after out.
@@ -138,6 +150,12 @@ spec = describe "an in-flight log, as stored" $ do
     -}
     oldIssue <- runIO (stored "architect-old-issue")
     oldArchitectSpec oldIssue
+    {- A review run from before its gather lost the context loop, written by
+    hand in the dump's shape: past gather, it took the context loop's
+    enough and notes.
+    -}
+    oldContext <- runIO (stored "review-old-context")
+    oldContextSpec oldContext
     {- A review run as #805's run C logged it, through the commands and hooks
     over the doubles: an override past review_plan before any plan, its
     shards dropped, two reviewers whose briefs name no slot handing back READY
@@ -197,6 +215,23 @@ spec = describe "an in-flight log, as stored" $ do
           )
             <$> replay reviewGraph (logOf fiveSent)
             `shouldBe` Right [(4, Reviewer.Failed)]
+    {- A review run from before the shards' second wave was retired (#838),
+    written by hand at version 1: ui after api, seams after both, and the
+    tests lane's slot on each, waiting on those of the shards before it.
+    -}
+    oldWave <- runIO (stored "review-old-wave")
+    it
+        "replays a version 1 log of shards waiting on shards, every slot sent at once"
+        $ ( \state ->
+                ( Map.keys state.review.plan
+                , map (.shard) (Reviewer.sendable Max state.reviewers)
+                )
+          )
+            <$> replay reviewGraph (logOf oldWave)
+            `shouldBe` Right
+                ( map shardId ["api", "seams", "ui"]
+                , map (Log.Planned . shardId) ["api", "ui", "seams"]
+                )
     {- Run C with five findings and their triage written by hand at
     version 1, the shape before #805's categories and closed discard
     reasons: one kept, one dropped for each reason a new finding had.
@@ -229,6 +264,7 @@ spec = describe "an in-flight log, as stored" $ do
             , (tenXGraph, tenXLog)
             , (g, midReview)
             , (g, implemented)
+            , (g, fixSlices)
             , (g, textVerdicts)
             ]
         , let state = snd (replayed graph rows)
@@ -276,10 +312,16 @@ spec = describe "an in-flight log, as stored" $ do
         "replays an engineer run mid-review, its verdicts by text read as legacy ones, to the stuck ask they repeat in"
         (golden "replay/engineer-mid-review.txt" (views steps g midReview))
     it
-        "replays an old engineer run's implement.done after its last merge as a no-op, to skip_refactor"
+        "replays an old engineer run's implement.done after its last merge as a no-op, and skips its retired cleanup.done, to skip_refactor"
         ( golden
             "replay/engineer-implemented.txt"
             (views steps g implemented)
+        )
+    it
+        "replays a fix round's two fix slices, merged and joined, to re_review with their fixers' Touches"
+        ( golden
+            "replay/engineer-fix-slices.txt"
+            (views steps g fixSlices)
         )
     it
         "replays an engineer run past its review by text verdicts to describe"
@@ -291,9 +333,11 @@ spec = describe "an in-flight log, as stored" $ do
         "takes a new pick with no verdict at that run's third review: it holds no requirement"
         $ let atPick = Text.unlines (init (Text.lines textVerdicts))
               (logged, _) = replayed g atPick
+              lastRow = NonEmpty.last logged
+              -- After the last row's seq: the retired cleanup.done row leaves a gap in the logged rows.
               final =
-                (NonEmpty.last logged)
-                    { seq = fromIntegral (length logged) + 1
+                lastRow
+                    { seq = lastRow.seq + 1
                     , event = stepTook (PickFinal (Picks Set.empty Map.empty))
                     }
            in nodeName . (.at) <$> replay g (logged <> (final :| []))
@@ -396,6 +440,32 @@ oldArchitectSpec old = describe "a log of the architect before finalize" $ do
             <$> replayLenient architectGraph (logOf old)
             `shouldBe` Right (Out, Nothing, 1)
 
+{- | A log of a review whose gather ran a @context@ loop: its
+@context.enough@ is a pick no flow draws, which still reads typed
+('historicalSteps'), as does its scoped @notes.done@. A strict replay
+refuses it; a lenient one drops both, and stands at the risk loop.
+-}
+oldContextSpec :: Text -> Spec
+oldContextSpec old = describe "a log of a review with a context loop" $ do
+    it "reads every row typed, the old pick under its own name" $
+        map (Codec.eventType . (.event)) (toList (logOf old))
+            `shouldBe` [ "started"
+                       , "fuel.set"
+                       , "gather.done"
+                       , "context.enough"
+                       , "context/notes.done"
+                       ]
+    it "is refused at the old pick on a strict replay" $
+        ( \case
+            Left (NoEdge _ event) -> Just (eventText event)
+            _ -> Nothing
+        )
+            (replay reviewGraph (logOf old))
+            `shouldBe` Just "context.enough"
+    it "replays leniently past the old loop, to the risk loop's pick" $
+        nodeName . (.at) <$> replayLenient reviewGraph (logOf old)
+            `shouldBe` Right (StateName "risk")
+
 {- | A review run of the tier, group and judge steps: their rows are retired
 (ADR 0023), so each reads and the fold skips it. Its reviewers' rows then
 need no edge, so one cut at its reviewers' await replays to gather. One that
@@ -447,6 +517,23 @@ oldReviewSpec awaited judged = describe "a review run of the tier, group and jud
                            ]
             dumped <- World.succeeded =<< World.state world ["dump", run]
             length dumped `shouldBe` length (Text.lines judged)
+
+{- | A review whose blockers lane was the scream lane, retired since: its
+rows still read, and the run replays with the scream reviewer in its plan.
+-}
+retiredLaneSpec :: Text -> Spec
+retiredLaneSpec awaited =
+    describe "a review run of the retired scream lane" $
+        it "reads its scream rows and replays to gather, the scream slot planted" $
+            let screamed =
+                    Text.replace "\"reviewer\":\"blockers\"" "\"reviewer\":\"scream\""
+                        . Text.replace ",\"depth\":\"standard\"" ""
+                        $ awaited
+                (_, state) = replayed reviewGraph screamed
+             in ( nodeName state.at
+                , map (.reviewer) (Reviewer.liveSlots state.reviewers)
+                )
+                    `shouldBe` (StateName "gather", [LaneId ScreamLane, GroupId 1])
 
 {- | A log the graph refuses still tells what needs no edge of it: each gap
 it logged is projected, and takes a status or source event. Every other

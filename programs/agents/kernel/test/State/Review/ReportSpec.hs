@@ -74,15 +74,17 @@ import State.Review.Report (
 import State.Review.Reviewer (Lane (..), ReviewerId (..))
 import State.Run.Event (
     AgentRole (..),
+    Checkout (..),
     Event (..),
     Harness (..),
     Model (..),
+    Response (..),
     SpanEnding (..),
     SpanStart (..),
     TokenWord (..),
     Told (..),
     Usage (..),
-    unreported,
+    noTokens,
  )
 import State.Run.EventGen (logOf)
 import State.Run.Id (SpanId (..), parseRunId)
@@ -266,7 +268,7 @@ spec = describe "State.Review.Report" $ do
                            , ended 0 (counts 1200 80) {cacheReadTokens = Just 1000}
                            , ended 1 (counts 300 20) {cacheReadTokens = Just 200}
                            , ended 2 (counts 500 0) {cacheReadTokens = Just 0}
-                           , ended 3 unreported
+                           , ended 3 noTokens
                            ]
                     )
                 )
@@ -300,7 +302,7 @@ spec = describe "State.Review.Report" $ do
                     ( spawned reviewer "Reviewer: G1" Nothing
                         :| [ spawned reviewer "Reviewer: G2" Nothing
                            , ended 0 (counts 1200 80)
-                           , ended 1 unreported {inputTokens = Just 300}
+                           , ended 1 noTokens {inputTokens = Just 300}
                            ]
                     )
                 )
@@ -475,9 +477,16 @@ spec = describe "State.Review.Report" $ do
                 brief
                 Nothing
                 ((`Model` Nothing) <$> model)
+                Nothing
+                NoRepo
             )
-    ended span' = SpanEnded (SpanId span') (WithHandback (Told ReadyWord) "READY")
-    counts input output = unreported {inputTokens = Just input, outputTokens = Just output}
+    ended span' usage =
+        SpanEnded
+            (SpanId span')
+            (WithHandback (Told ReadyWord) "READY")
+            (Response usage Nothing)
+            Nothing
+    counts input output = noTokens {inputTokens = Just input, outputTokens = Just output}
     -- The summary the report states it posts when GitHub refuses the review.
     fallbackOf view = do
         Aeson.Object json <- Aeson.decodeStrictText (printed Json (reportOf view))

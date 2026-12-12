@@ -35,7 +35,10 @@ Pick the rung by asking, in order:
   never blocks an agent or strands a run. One carve-out: a review run a user
   starts is strict and closes override, void, hand spawns and piped
   hand-backs. There a missed hook costs a respawn, never a pipe. Child
-  reviews keep every fallback (ADR 0026).
+  reviews keep every fallback (ADR 0026). A hook replaces prose that keeps
+  an agent correct only when it fires and resolves its target 100% on every
+  backend, proven by tests; a best-effort hook only adds to prose
+  ([#851](https://github.com/ILIYANGERMANOV/nixos/issues/851)).
 - Is it judgment, taste or a fallback sentence, or would a program limit the
   agent or force a chain of commands (ADR 0013)? Prose.
 

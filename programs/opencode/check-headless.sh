@@ -4,7 +4,7 @@
 # HOME, with nobody there, and asserts:
 #
 # - `debug config` denies the question tool and ignores the project's own
-#   opencode.json;
+#   opencode.json, and turns snapshots off;
 # - its plugin ($plugin) runs this flavor's hooks ($hook_manifest): a lead may
 #   not edit before its run exists;
 # - `run --auto` against a scripted model ($scripted_model) exits 0 with no
@@ -32,6 +32,8 @@ echo '{"username": "project-config-loaded"}' >opencode.json
 "$kategory" debug config >config.json
 jq -e '.permission.question == "deny"' config.json >/dev/null || fail "the question tool is not denied"
 jq -e '.username != "project-config-loaded"' config.json >/dev/null || fail "the project's opencode.json loaded"
+# OpenCode lowers the config's `snapshots` to `snapshot` on load.
+jq -e '.snapshot == false' config.json >/dev/null || fail "snapshots are on"
 
 # The plugin, imported as check.sh does, under this flavor's wrapper.
 grep -qF "$hook_manifest" "$plugin" || fail "the plugin does not run this flavor's hooks"

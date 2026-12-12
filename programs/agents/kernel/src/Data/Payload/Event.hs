@@ -41,8 +41,10 @@ import Data.Bifunctor (first)
 import Data.Entity.Event (EventRow (..))
 import Data.Entity.Run (RunRow (..))
 import Data.Field qualified as Field
+import Data.Foldable (toList)
 import Data.Functor ((<&>))
 import Data.Int (Int64)
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
@@ -78,10 +80,12 @@ import State.Artifact (
  )
 import State.Artifact qualified as Registry (Artifact (Url))
 import State.Category.Flow (roleText, unqualify)
-import State.Category.Fuel (parseByName)
+import State.Category.Fuel (Area, parseByName)
 import State.Category.Step (eventText)
 import State.FlowName (ledOf)
+import State.LineCounts (LineCounts (..), Lines (..))
 import State.Requirement qualified as Requirement
+import State.Review.Cause qualified as Cause
 import State.Review.Finding qualified as Review
 import State.Review.Handback (Concern (..), concernItems)
 import State.Review.Log (
@@ -114,7 +118,7 @@ import State.Review.Reviewer (
     reviewerIdText,
  )
 import State.Review.Skip (filterName)
-import State.Review.Slot (Placed (..), Slot (..), parseSlot, slotText)
+import State.Review.Slot (Placed (..), Slot (..))
 import State.Role (FlowName, drawnDecoders, flowText)
 import State.Run.Ask (
     Above (..),
@@ -138,11 +142,11 @@ import State.Run.Codec (
     modelData,
     modelOf,
     reasonText,
+    responseData,
+    responseOf,
     sliceEndingText,
     taskStateKind,
     tokenWordName,
-    usageData,
-    usageOf,
     waitingText,
     watchdogWaitData,
     watchdogWaitOf,
@@ -155,6 +159,8 @@ import State.Run.Event (
     Asker (..),
     Asking (..),
     Branch (..),
+    Check (..),
+    Checkout (..),
     Child (..),
     ChildTask (..),
     DepsEdit (..),
@@ -166,12 +172,14 @@ import State.Run.Event (
     Handover (..),
     Harness (..),
     Instruction (..),
+    Label (..),
     Link (..),
     Need (..),
     Note (..),
     Op (..),
     Parent (..),
     Principal (..),
+    Problem (..),
     RefusalCode (..),
     Reply (..),
     Repo,
@@ -184,6 +192,7 @@ import State.Run.Event (
     Session (..),
     Slice (..),
     SliceId,
+    SliceJob (..),
     SliceMove (..),
     Source (..),
     SpanEnding (..),
@@ -223,16 +232,22 @@ import State.Run.Gap (
     severityText,
  )
 import State.Run.Gap qualified as Gap
+import State.Run.HandbackRefusal (
+    RefusalCase (..),
+    refusalCase,
+    refusalCaseText,
+ )
+import State.Run.HandbackRefusal qualified as HandbackRefusal
 import State.Run.IJson (ijsonOf, ijsonValue)
 import State.Run.Id (
     Key (..),
     ShardId,
     eventIdText,
     eventRefText,
-    newShardId,
-    newSliceId,
     parseEventId,
     parseEventRef,
+    parseShardId,
+    parseSliceId,
     shardIdText,
     sliceIdText,
  )
@@ -259,6 +274,7 @@ import State.Run.Stopgap (StopgapAt (..), parseStopgapKey, stopgapKeyText)
 import State.Run.Tier (Tier (..), tierText)
 import State.Run.Trigger (parseTrigger, triggerText)
 import State.Step.Artifact (
+    areaName,
     named,
     parseRepo,
     planData,
@@ -513,7 +529,13 @@ eventData = \case
             <> "brief" .= start.brief
             <> foldMap (("parent_span" .=) . (.spanSeq)) start.parent
             <> modelData start.model
-    SpanEnded ended ending usage -> "span" .= ended.spanSeq <> endingData ending <> usageData usage
+            <> foldMap (\(StateName step) -> "step" .= step) start.step
+            <> checkoutData start.checkout
+    SpanEnded ended ending response head' ->
+        "span" .= ended.spanSeq
+            <> endingData ending
+            <> responseData response
+            <> foldMap (("head_revision" .=) . Field.encode Field.sha) head'
     EpicMoved epic move ->
         "epic" .= Artifact.epicNameText epic <> case move of
             Opens repo branch -> "repo" .= repoText repo <> "branch" .= Artifact.branchText branch
@@ -546,9 +568,13 @@ eventData = \case
         "slice" .= sliceIdText slice <> case move of
             WorkerSent version -> "version" .= version
             WorkerStopped -> mempty
-            WorkerEnded version ending ->
-                "version" .= version <> "ending" .= sliceEndingText ending
-            SliceMerged sha -> "head_sha" .= Field.encode Field.sha sha
+            WorkerEnded version ending touches ->
+                "version" .= version
+                    <> "ending" .= sliceEndingText ending
+                    <> touchedData touches
+            SliceMerged sha counted ->
+                "head_sha" .= Field.encode Field.sha sha <> foldMap lineCountsData counted
+            WorktreeCut worktree -> "worktree" .= absPathText worktree
     RequirementAdded rid requirement ->
         requirementIdData rid
             <> "source" .= Requirement.sourceText requirement.source
@@ -559,9 +585,7 @@ eventData = \case
     FedBack sentiment text ->
         "sentiment" .= sentimentText sentiment <> "text" .= Artifact.nonBlankText text
     ReviewerPlanted placed ->
-        reviewerData placed.reviewer
-            <> shardRefData placed.shard
-            <> afterSlotsData placed.after
+        reviewerData placed.reviewer <> shardRefData placed.shard
     ReviewerDropped slot -> slotData slot
     ReviewerMoved slot move ->
         slotData slot <> case move of
@@ -576,7 +600,15 @@ eventData = \case
                         <> foldMap (("head_sha" .=) . Field.encode Field.sha) diff.headSha
                         <> foldMap (("posted" .=) . Review.roundNumber) diff.lastPosted
                         <> pair "files" (list diffFileEncoding diff.files)
+                        <> foldMap linesData diff.lines
                 Log.Body _ body -> "body" .= body
+    CausesListed listed ->
+        "causes" .= map Artifact.nonBlankText listed.titles
+            <> "silent" .= listed.silent
+    CauseOwned cause owner ->
+        "cause" .= Cause.causeIdText cause <> case owner of
+            Cause.OwnedBy lane -> slotData (Cause.laneSlotOf lane)
+            Cause.Settled why -> "settled" .= Artifact.nonBlankText why
     ShardPlanned shard ->
         "shard" .= shardIdText shard.id
             <> "title" .= Artifact.nonBlankText shard.title
@@ -587,7 +619,7 @@ eventData = \case
             <> case shard.ports of
                 [] -> mempty
                 ports -> "ports" .= map Review.pathText ports
-            <> "after" .= map shardIdText shard.after
+            <> shardScopeData shard.scope
     ShardDropped shard -> "shard" .= shardIdText shard
     FileDeferred path reason ->
         "path" .= Review.pathText path <> "reason" .= Artifact.nonBlankText reason
@@ -712,8 +744,17 @@ eventOf kind obj = case kind of
                     <*> obj .: "brief"
                     <*> (obj .:? "parent_span" >>= traverse spanIdOf)
                     <*> modelOf obj
+                    <*> (fmap StateName <$> obj .:? "step")
+                    <*> checkoutOf obj
                 )
-    "span_ended" -> SpanEnded <$> (obj .: "span" >>= spanIdOf) <*> endingOf obj <*> usageOf obj
+    "span_ended" ->
+        SpanEnded
+            <$> (obj .: "span" >>= spanIdOf)
+            <*> endingOf obj
+            <*> responseOf obj
+            <*> ( obj .:? "head_revision"
+                    >>= traverse (named "head revision" (Field.decode Field.sha))
+                )
     "epic_opened" ->
         EpicMoved
             <$> epicOf obj
@@ -773,13 +814,19 @@ eventOf kind obj = case kind of
             <*> ( WorkerEnded
                     <$> (obj .: "version" >>= ijsonNatural)
                     <*> (obj .: "ending" >>= named "slice ending" (parseByName sliceEndingText))
+                    <*> touchedOf obj
                 )
     "slice_merged" ->
         SliceMoved
             <$> sliceIdAt obj
             <*> ( SliceMerged
                     <$> (obj .: "head_sha" >>= named "head sha" (Field.decode Field.sha))
+                    <*> lineCountsIn obj
                 )
+    "slice_worktree" ->
+        SliceMoved
+            <$> sliceIdAt obj
+            <*> (WorktreeCut <$> (obj .: "worktree" >>= pathOf))
     "requirement_added" ->
         RequirementAdded
             <$> requirementIdAt obj
@@ -798,9 +845,12 @@ eventOf kind obj = case kind of
         FedBack
             <$> (obj .: "sentiment" >>= named "sentiment" (parseByName sentimentText))
             <*> nonBlankAt "text"
+    {- @after@ is retired (v2, #838) with the shards' second wave. Old rows
+    still hold it, so the key never comes back with another meaning.
+    -}
     "reviewer_planted" ->
         ReviewerPlanted
-            <$> (Placed <$> reviewerOf obj <*> shardRefAt obj <*> afterSlotsAt obj)
+            <$> (Placed <$> reviewerOf obj <*> shardRefAt obj)
     "reviewer_dropped" -> ReviewerDropped <$> slotAt obj
     "reviewer_spawned" -> ReviewerMoved <$> slotAt obj <*> pure ReviewerSent
     "reviewer_handed_back" ->
@@ -818,9 +868,29 @@ eventOf kind obj = case kind of
                                     <*> (obj .:? "head_sha" >>= traverse (named "head sha" (Field.decode Field.sha)))
                                     <*> (obj .:? "posted" >>= traverse roundOf)
                                     <*> (obj .: "files" >>= traverse diffFileOf)
+                                    <*> linesOf obj
                                 )
                     BodyOf bodyKind -> Log.Body bodyKind <$> obj .: "body"
                 )
+    "causes_listed" ->
+        CausesListed
+            <$> ( Cause.Listing
+                    <$> (obj .: "causes" >>= traverse (named "cause title" Artifact.parseNonBlank))
+                    <*> obj .: "silent"
+                )
+    "cause_owned" ->
+        CauseOwned
+            <$> (obj .: "cause" >>= named "cause id, C<n>" Cause.parseCauseId)
+            <*> ( obj .:? "settled" >>= \case
+                    Just why -> Cause.Settled <$> named "settled why" Artifact.parseNonBlank why
+                    Nothing ->
+                        slotAt obj
+                            >>= maybe
+                                (fail "a cause's owner is a lane's slot, never a group's")
+                                (pure . Cause.OwnedBy)
+                                . Cause.laneSlot
+                )
+    -- @after@ is retired here too, as on @reviewer_planted@.
     "shard" ->
         ShardPlanned
             <$> ( Shard
@@ -830,7 +900,7 @@ eventOf kind obj = case kind of
                     <*> (obj .: "assigned" >>= traverse pathNamed)
                     <*> (obj .: "context" >>= traverse pathNamed)
                     <*> (obj .:? "ports" .!= [] >>= traverse pathNamed)
-                    <*> (obj .: "after" >>= traverse shardIdNamed)
+                    <*> shardScopeOf obj
                 )
     "shard_dropped" -> ShardDropped <$> (obj .: "shard" >>= shardIdNamed)
     "file_deferred" -> FileDeferred <$> (obj .: "path" >>= pathNamed) <*> nonBlankAt "reason"
@@ -905,6 +975,14 @@ eventOf kind obj = case kind of
             ItemLoaded
                 <$> (obj .: "seq" >>= ijsonNatural)
                 <*> tokensAt
+    "handback_refused" ->
+        fmap Observed $
+            HandbackRefused . maybe Main (AgentKey . AgentId)
+                <$> obj .:? "agent"
+                <*> (AgentRole <$> obj .: "role")
+                <*> (obj .:? "span" >>= traverse spanIdOf)
+                <*> handbackRefusalOf obj
+                <*> obj .: "handback"
     "hard_stop_crossed" -> SelfResumed . HardStopCrossed <$> tokensAt
     "drain_started" -> SelfResumed . DrainStarted <$> tokensAt
     "spawn_refused" ->
@@ -973,10 +1051,10 @@ endingData = \case
         "status_code" .= ("ok" :: Text)
             <> toldData told
             <> "handback" .= handback
-    NoHandback -> noHandback
-    FinalMessage message -> noHandback <> "final_message" .= message
-  where
-    noHandback = "status_code" .= ("error" :: Text) <> "error_type" .= ("no_handback" :: Text)
+    NoHandback message ->
+        "status_code" .= ("error" :: Text)
+            <> "error_type" .= ("no_handback" :: Text)
+            <> foldMap ("final_message" .=) message
 
 endingOf :: Object -> Parser SpanEnding
 endingOf obj =
@@ -990,7 +1068,7 @@ endingOf obj =
                 *> absent "handback_error"
                 *> absent "handback"
                 *> ( obj .: "error_type" >>= \case
-                        "no_handback" -> maybe NoHandback FinalMessage <$> obj .:? "final_message"
+                        "no_handback" -> NoHandback <$> obj .:? "final_message"
                         other -> unknownCase "error type" other
                    )
         other -> unknownCase "status code" other
@@ -1093,10 +1171,44 @@ observationData = \case
     HandoverContext tokens -> "input_tokens" .= tokens.tokenCount
     ResumeContext tokens -> "input_tokens" .= tokens.tokenCount
     ItemLoaded item tokens -> "seq" .= item <> "tokens" .= tokens.tokenCount
+    HandbackRefused agent (AgentRole role) refusedSpan refusal handback ->
+        agentData agent
+            <> "role" .= role
+            <> foldMap (("span" .=) . (.spanSeq)) refusedSpan
+            <> handbackRefusalData refusal
+            <> "handback" .= handback
   where
     agentData = \case
         Main -> mempty
         AgentKey agent -> "agent" .= agent.agentIdText
+
+{- | Why a hand-back was refused: its stable code as OpenTelemetry's
+@error.type@, and the case's own fields.
+-}
+handbackRefusalData :: HandbackRefusal.Refusal -> Series
+handbackRefusalData refusal =
+    "error_type" .= refusalCaseText (refusalCase refusal) <> case refusal of
+        HandbackRefusal.NoToken -> mempty
+        HandbackRefusal.NoArea name -> "name" .= name
+        HandbackRefusal.NoSimplified head' ->
+            foldMap (("head_sha" .=) . Field.encode Field.sha) head'
+        HandbackRefusal.NotAwaitable awaited ofRun ->
+            "awaited" .= awaited <> foldMap (("run" .=) . runIdText) ofRun
+        HandbackRefusal.Why why -> "detail" .= why
+
+handbackRefusalOf :: Object -> Parser HandbackRefusal.Refusal
+handbackRefusalOf obj =
+    obj .: "error_type" >>= named "handback refusal" (parseByName refusalCaseText) >>= \case
+        NoTokenCase -> pure HandbackRefusal.NoToken
+        NoAreaCase -> HandbackRefusal.NoArea <$> obj .: "name"
+        NoSimplifiedCase ->
+            HandbackRefusal.NoSimplified
+                <$> (obj .:? "head_sha" >>= traverse (named "head sha" (Field.decode Field.sha)))
+        NotAwaitableCase ->
+            HandbackRefusal.NotAwaitable
+                <$> obj .: "awaited"
+                <*> (obj .:? "run" >>= traverse runIdOf)
+        WhyCase -> HandbackRefusal.Why <$> obj .: "detail"
 
 -- | A self-resume step's payload ('State.Run.SelfResume').
 selfResumeData :: SelfResume -> Series
@@ -1149,12 +1261,30 @@ depsData = \case
     DepsKept -> mempty
     DepsSet deps -> "deps" .= map taskIdText (Set.toList deps)
 
--- | A slice, flat: its id under @slice@, as every slice event names it.
+{- | The areas a slice's worker touched: none writes no @touches@ key, so a
+row from before the key reads as none.
+-}
+touchedData :: Set Area -> Series
+touchedData touches
+    | Set.null touches = mempty
+    | otherwise = "touches" .= map areaName (Set.toList touches)
+
+touchedOf :: Object -> Parser (Set Area)
+touchedOf obj =
+    maybe Set.empty Set.fromList
+        <$> (obj .:? "touches" >>= traverse (traverse (named "area" (parseByName areaName))))
+
+{- | A slice, flat: its id under @slice@, as every slice event names it. A
+build slice writes no @rows@ key, so a row from before the key reads as one.
+-}
 sliceData :: Slice -> Series
 sliceData slice =
     "slice" .= sliceIdText slice.id
         <> "deps" .= map sliceIdText slice.deps
         <> "brief" .= Artifact.nonBlankText slice.brief
+        <> case slice.job of
+            Builds -> mempty
+            Fixes problems -> pair "rows" (list problemEncoding (toList problems))
 
 sliceOf :: Object -> Parser Slice
 sliceOf obj =
@@ -1162,6 +1292,33 @@ sliceOf obj =
         <$> sliceIdAt obj
         <*> (obj .: "deps" >>= traverse sliceIdNamed)
         <*> (obj .: "brief" >>= named "non-blank line" Artifact.parseNonBlank)
+        <*> (obj .:? "rows" >>= maybe (pure Builds) sliceJobOf)
+
+sliceJobOf :: [Value] -> Parser SliceJob
+sliceJobOf raw =
+    traverse problemOf raw
+        >>= maybe (fail "a fix slice fixes one problem at least") (pure . Fixes)
+            . NonEmpty.nonEmpty
+
+{- | A problem is the union by @kind@: a review row by its label, or a
+requirement unmet, its verdict key under @key@. A failing check is written as
+@failing@ but never read: a fix slice fixes what a review pick names.
+-}
+problemEncoding :: Problem -> Encoding
+problemEncoding =
+    pairs . \case
+        Row (Label label) -> tag "row" <> "label" .= label
+        Unmet key -> tag "unmet" <> pair "key" (pairs (Artifact.verdictKeyData key))
+        Failing (Check check) -> tag "failing" <> "check" .= check
+
+problemOf :: Value -> Parser Problem
+problemOf = tagged "problem" $ \obj -> \case
+    "row" -> Row . Label <$> obj .: "label"
+    "unmet" -> Unmet <$> (obj .: "key" >>= withObject "verdict key" Artifact.verdictKeyOf)
+    "failing" ->
+        fail
+            "a fix slice fixes review rows and unmet requirements, never a failing check"
+    other -> unknownCase "problem" other
 
 requirementIdData :: Requirement.RequirementId -> Series
 requirementIdData rid = "requirement" .= Requirement.requirementIdText rid
@@ -1212,19 +1369,6 @@ slotData slot = reviewerIdData slot.reviewer <> shardRefData slot.shard
 
 slotAt :: Object -> Parser Slot
 slotAt obj = Slot <$> reviewerIdAt obj <*> shardRefAt obj
-
--- | The slots a planted one waits on: none leaves the @after@ key out, as every reviewer logged before shards was.
-afterSlotsData :: [Slot] -> Series
-afterSlotsData = \case
-    [] -> mempty
-    slots -> "after" .= map slotText slots
-
-afterSlotsAt :: Object -> Parser [Slot]
-afterSlotsAt obj =
-    fromMaybe []
-        <$> ( obj .:? "after"
-                >>= traverse (traverse (named "slot, <reviewer>[@<shard>]" parseSlot))
-            )
 
 findingIdData :: Review.FindingId -> Series
 findingIdData fid = "finding" .= Review.findingIdText fid
@@ -1342,11 +1486,12 @@ shardRefAt obj = maybe WholeDiff Planned <$> (obj .:? "shard" >>= traverse shard
 
 {- | A finding an earlier round posted carries the @posted@ round and no
 @shard@: a finding without the key, as every one logged before it was,
-was raised this round.
+was raised this round. One raised this round names the reviewer's @span@
+when its writer knew it: a log older than the key names none.
 -}
 raisedInData :: RaisedIn -> Series
 raisedInData = \case
-    ThisRound shard -> shardRefData shard
+    ThisRound shard by -> shardRefData shard <> foldMap (("span" .=) . (.spanSeq)) by
     PostedIn posted -> "posted" .= Review.roundNumber posted
 
 {- | A finding the lead raised from a concern names the concern as
@@ -1358,7 +1503,7 @@ raiseData fid = \case
     FromConcern n -> "from_concern" .= Review.concernIdText (raisedConcern fid n)
 
 {- | A @from_concern@ is refused unless of the finding's own round and
-reviewer, or beside a @posted@ round. A @shard@ beside it, as the kernel that
+reviewer, or beside a @posted@ round or a @span@. A @shard@ beside it, as the kernel that
 first wrote the key logged its concern's, is not read: the concern's slot
 places the finding.
 -}
@@ -1371,6 +1516,8 @@ raiseAt fid obj =
     fromConcern cid
         | KeyMap.member "posted" obj =
             fail "a finding raised from a concern names no posted round"
+        | KeyMap.member "span" obj =
+            fail "a finding the lead raised from a concern names no span"
         | raisedConcern fid cid.n /= cid =
             fail "a finding raised from a concern is of the concern's round and reviewer"
         | otherwise = pure (FromConcern cid.n)
@@ -1378,10 +1525,12 @@ raiseAt fid obj =
 raisedInAt :: Object -> Parser RaisedIn
 raisedInAt obj =
     obj .:? "posted" >>= \case
-        Nothing -> ThisRound <$> shardRefAt obj
+        Nothing -> ThisRound <$> shardRefAt obj <*> (obj .:? "span" >>= traverse spanIdOf)
         Just n
             | KeyMap.member "shard" obj ->
                 fail "a finding posted by an earlier round names no shard"
+            | KeyMap.member "span" obj ->
+                fail "a finding posted by an earlier round names no span"
             | otherwise -> PostedIn <$> roundOf n
 
 roundOf :: Natural -> Parser Review.Round
@@ -1390,7 +1539,7 @@ roundOf n =
         >>= maybe (fail "a posted round counts from 1") pure . Review.roundFrom
 
 shardIdNamed :: Text -> Parser ShardId
-shardIdNamed = either (fail . Text.unpack) pure . newShardId
+shardIdNamed = either (fail . Text.unpack) pure . parseShardId
 
 pathNamed :: Text -> Parser Review.Path
 pathNamed = named "path, no space or colon" Review.parsePath
@@ -1439,7 +1588,7 @@ sliceIdAt :: Object -> Parser SliceId
 sliceIdAt obj = obj .: "slice" >>= sliceIdNamed
 
 sliceIdNamed :: Text -> Parser SliceId
-sliceIdNamed = either (fail . Text.unpack) pure . newSliceId
+sliceIdNamed = either (fail . Text.unpack) pure . parseSliceId
 
 breakdownSeqOf :: Object -> Parser Natural
 breakdownSeqOf obj = obj .: "breakdown" >>= ijsonNatural
@@ -1454,14 +1603,66 @@ stopgapAtOf obj =
         <$> (obj .: "key" >>= named "stopgap key" parseStopgapKey)
         <*> childTaskRefOf obj
 
+-- | Lines added and removed, as OpenTelemetry's @vcs.line_change.type@ names them.
+linesData :: Lines -> Series
+linesData counted = "lines_added" .= counted.added <> "lines_removed" .= counted.removed
+
+-- | @lines_added@ and @lines_removed@ both, or neither where no count is known.
+linesOf :: Object -> Parser (Maybe Lines)
+linesOf obj =
+    (,) <$> obj .:? "lines_added" <*> obj .:? "lines_removed"
+        >>= bothOrNeither "lines added" "lines removed"
+        >>= traverse
+            (\(added, removed) -> Lines <$> ijsonNatural added <*> ijsonNatural removed)
+
+-- | A diff's @files@ and its lines ('linesData').
+lineCountsData :: LineCounts -> Series
+lineCountsData counted = "files" .= counted.files <> linesData counted.lines
+
+-- | @files@ and both line counts, or none of them where no count is known.
+lineCountsIn :: Object -> Parser (Maybe LineCounts)
+lineCountsIn obj =
+    (,) <$> obj .:? "files" <*> linesOf obj
+        >>= bothOrNeither "files" "lines added and removed"
+        >>= traverse (\(files, counted) -> (`LineCounts` counted) <$> ijsonNatural files)
+
+{- | Where a span's subagent works: @worktree@ and @base_revision@ both, or
+neither for one in no repository.
+-}
+checkoutData :: Checkout -> Series
+checkoutData = \case
+    NoRepo -> mempty
+    InRepo worktree base ->
+        "worktree" .= absPathText worktree
+            <> "base_revision" .= Field.encode Field.sha base
+
+checkoutOf :: Object -> Parser Checkout
+checkoutOf obj =
+    (,) <$> obj .:? "worktree" <*> obj .:? "base_revision"
+        >>= bothOrNeither "worktree" "base_revision"
+        >>= \case
+            Just (worktree, base) ->
+                InRepo
+                    <$> pathOf worktree
+                    <*> named "base revision" (Field.decode Field.sha) base
+            Nothing -> pure NoRepo
+
+{- | Two keys that come together: both, or neither. One alone is refused,
+the refusal naming the one missing.
+-}
+bothOrNeither :: String -> String -> (Maybe a, Maybe b) -> Parser (Maybe (a, b))
+bothOrNeither oneKey otherKey = \case
+    (Just one, Just other) -> pure (Just (one, other))
+    (Nothing, Nothing) -> pure Nothing
+    (Just _, Nothing) -> fail (oneKey <> " with no " <> otherKey)
+    (Nothing, Just _) -> fail (otherKey <> " with no " <> oneKey)
+
 -- | A child's task, copied from its @spawned@: @task@ and @breakdown@ both, or neither for an untasked child.
 childTaskRefOf :: Object -> Parser (Maybe TaskRef)
 childTaskRefOf obj =
-    (,) <$> obj .:? "task" <*> obj .:? "breakdown" >>= \case
-        (Just task, Just n) -> Just . TaskRef (TaskId task) <$> ijsonNatural n
-        (Nothing, Nothing) -> pure Nothing
-        (Just _, Nothing) -> fail "a task with no breakdown"
-        (Nothing, Just _) -> fail "a breakdown with no task"
+    (,) <$> obj .:? "task" <*> obj .:? "breakdown"
+        >>= bothOrNeither "task" "breakdown"
+        >>= traverse (\(task, n) -> TaskRef (TaskId task) <$> ijsonNatural n)
 
 -- | The event is the union: @kind: tasked@ names the child's task, @untasked@ none.
 spawnedData :: Child -> Series
@@ -1519,6 +1720,22 @@ weightOf obj =
         Just True -> Important
         Just False -> Routine
         Nothing -> Routine
+
+{- | A shard's scope, an optional boolean key: absent on a 'Whole' shard,
+so it writes what an older kernel wrote, and every older shard reads
+'Whole'. A third scope would need a key of its own.
+-}
+shardScopeData :: Log.ShardScope -> Series
+shardScopeData = \case
+    Log.Whole -> mempty
+    Log.TestsOnly -> "tests" .= True
+
+shardScopeOf :: Object -> Parser Log.ShardScope
+shardScopeOf obj =
+    obj .:? "tests" <&> \case
+        Just True -> Log.TestsOnly
+        Just False -> Log.Whole
+        Nothing -> Log.Whole
 
 saidOf :: Object -> Parser Said
 saidOf obj =

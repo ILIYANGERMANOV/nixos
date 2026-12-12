@@ -243,7 +243,7 @@ let
         task = "Review: `state next` reads the PR, the diff and the repo's rules, logs each as a source and records `gather.done` itself. Once it has passed gather, before the first researcher, write the diff, the intent and the mutation data as your role's gather says.";
       };
       review_plan = reviewStep {
-        task = "Review: plan the review as your role's review_plan says. Add each requirement with `state requirement add --source <plan|pr_body|linked_issue> \"<text>\"`, by where it comes from, `plan` for one in your prompt (under `--parent`, none: the parent's are the run's). Then run `state requirements > <requirements>`: the requirement reviewers read that file. For a large diff, split it into shards by context with `state shard add <id> --title \"<title>\" --why \"<why>\" --assign <path>... [--context <path>]... [--port <path>]... [--after <id>,...]` (`state shard drop <id>` to redo one): every file in some shard, every assigned path covering a file (Partition), at most your Files per shard each, and two or more shards hold shard `seams`, with no `--after`: it starts with the first reviewers. Name with `--port` each path whose code a shard moves or rewrites. Leave out files no reviewer needs with `state shard defer <path> --why \"<why>\"`: they still count as unread. Bug lanes review each shard, house-rules and tests two adjacent ones, requirement groups `seams` alone, within your Reviewers per plan cap. Run `state record review_plan.done <docs-only|code|sensitive> <R<number>,...>` with the facts that hold (`--changes-model`, `--changes-tests`, `--sweep-hit`, `--trivial`), one `R<number>,...` argument per group and none for no group. The kernel seeds the locked reviewers from the tier and facts, house-rules always: never drop one.";
+        task = "Review: plan the review as your role's review_plan says. Add each requirement with `state requirement add --source <plan|pr_body|linked_issue> \"<text>\"`, by where it comes from, `plan` for one in your prompt (under `--parent`, none: the parent's are the run's). Then run `state requirements > <requirements>`: the requirement reviewers read that file. For a large diff, split it into shards by context with `state shard add`, as `state next` shows it (`state shard drop <id>` to redo one): every file in some shard, every assigned path covering a file (Partition), at most your Files per shard each, and two or more shards hold shard `seams`. Name with `--port` each path whose code a shard moves or rewrites. Leave out files no reviewer needs with `state shard defer <path> --why \"<why>\"`: they still count as unread. Bug lanes review each shard but a `--tests` one, house-rules and tests two adjacent ones, requirement groups `seams` alone, within your Reviewers per plan cap. Run `state record review_plan.done <docs-only|code|sensitive> <R<number>,...>` with the facts that hold (`--changes-model`, `--changes-tests`, `--sweep-hit`, `--trivial`), one `R<number>,...` argument per group and none for no group. The kernel seeds the locked reviewers from the tier and facts, house-rules always: never drop one.";
       };
       # Forked: each reviewer runs it while the run awaits the group of reviewers.
       review_group = reviewStep {
@@ -499,7 +499,7 @@ in
     };
     slice = {
       runner = "inline";
-      task = "Build: cut the plan into slices, each one implementer's brief: `state slice add <id> [--after <id>,..] \"<brief>\"`. A slice waits only on the slices whose merged work it needs: justify each edge, and leave independent slices unlinked so they run in parallel.";
+      task = "Build: add the plan's `## Slices` as they stand, one `state slice add <id> [--after <id>,..] \"<brief>\"` each.";
       tools = [ "shell" ];
       skills = [ "engineer" ];
       prose = leadProse;
@@ -509,7 +509,7 @@ in
     # Forked: each slice's implementer runs it while the run awaits the group of implementers.
     implement_slice = {
       runner = "implementer";
-      lead = "Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, its prompt naming the slice on a `Slice: <id>` line. Merge each done slice into the PR branch and push it, then `state slice merged <id> <sha>`. Each implementer's task:";
+      lead = "Build: one implementer per ready slice, each on its own branch and worktree off the PR branch. Record each worktree's absolute path before its spawn: `state slice worktree <id> <path>`. Its prompt names the slice on a `Slice: <id>` line, runs `state brief implementer --slice <id>` and pastes its output, which then holds its `Worktree:` line. Merge each done slice into the PR branch and push it, then `state slice merged <id> <sha>`. Each implementer's task:";
       task = "Build the slice your prompt names, as the plan says.";
       tools = [
         "read"
@@ -528,20 +528,6 @@ in
       tools = [ ];
       skills = [ "engineer" ];
       prose = leadProse;
-      ops = [ ];
-      flows = [ "engineer" ];
-    };
-    cleanup = {
-      runner = "cleaner";
-      lead = "Build: one cleaner in your worktree, its prompt naming that worktree, the base ref and the plan's path.";
-      task = "Delete from the branch's diff what the plan and the run's requirements do not ask for, as your role says. Read the requirements with `state requirements` in your worktree.";
-      tools = [
-        "read"
-        "edit"
-        "shell"
-      ];
-      skills = [ ];
-      prose = buildingProse;
       ops = [ ];
       flows = [ "engineer" ];
     };
@@ -570,16 +556,17 @@ in
     };
     pick = {
       runner = "inline";
-      task = "Review: `final` goes on to describe, where the pr-describer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one, no rows and no Not met (or no Re-review left), is `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<number>=unverified`), never a row: with no surviving Blocker or Major and no Not met, `final` with no `--row`.";
+      task = "Review: `final` goes on to describe, where the pr-describer gets the picked rows; `loop` sends them to fixers, then a re-review, and spends one Re-review. Before `loop`, add its fix slices, `state slice add <id> [--row <label>]... [--unmet R<number>]... \"<brief>\"`, as `references/review.md`'s Fix slices says. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one, no rows and no Not met (or no Re-review left), is `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<number>=unverified`), never a row: with no surviving Blocker or Major and no Not met, `final` with no `--row`.";
       tools = [ "read" ];
       skills = [ "engineer" ];
       prose = leadProse;
       ops = [ "ask" ];
       flows = [ "engineer" ];
     };
-    fix = {
+    # Forked: each fix slice's fixer runs it while the run awaits the group of fixers.
+    fix_slice = {
       runner = "fixer";
-      lead = "Review: one fixer for the picked rows.";
+      lead = "Review: one fixer per ready fix slice, each on its own branch and worktree off the PR branch. Record each worktree's absolute path before its spawn: `state slice worktree <id> <path>`. Its prompt names the slice on a `Slice: <id>` line, runs `state brief fixer --slice <id>` and pastes its output, never an id line alone. Merge each done slice into the PR branch and push it, then `state slice merged <id> <sha>`, the PR branch head's full sha after the merge. Each fixer's task:";
       task = "Fix the picked rows your prompt names.";
       tools = [
         "read"
@@ -588,6 +575,15 @@ in
       ];
       skills = [ ];
       prose = buildingProse;
+      ops = [ ];
+      flows = [ "engineer" ];
+    };
+    fix = {
+      runner = "inline";
+      task = "Review: every fix slice is merged into the PR branch and pushed; record its head, the full sha, with `state record fix.done <sha>`.";
+      tools = [ "shell" ];
+      skills = [ "engineer" ];
+      prose = leadProse;
       ops = [ ];
       flows = [ "engineer" ];
     };

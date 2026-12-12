@@ -21,8 +21,10 @@ import State.Category.Fuel (Fuel (..))
 import State.Category.Graph (Node (..), OpenGraph (..), places)
 import State.Category.Step (EventName (..), OutcomeName (..))
 import State.Cli.Command (
+    Command (OnRun),
     CommandRefusal (..),
     Failure (..),
+    RunCommand (Record),
     explainRefusal,
     hatchOf,
     refusalCode,
@@ -31,24 +33,30 @@ import State.Cli.Query (SqlRefusal (..))
 import State.Cli.Route (Segment (..), segments, stateCommands)
 import State.FlowName (FlowName (ReviewFlow))
 import State.Golden (golden)
-import State.Protocol.Record (slotName)
+import State.Protocol.Record (Recording (Plain), slotName)
 import State.Protocol.SlotFill (fill)
+import State.Requirement (Version (..))
 import State.Requirement qualified as Requirement
+import State.Review.Cause qualified as Cause
 import State.Review.Finding (
     ConcernId,
     LineCount (..),
+    Path,
     Undecided (OnConcern, OnFinding),
+    pathText,
  )
 import State.Review.Fixtures qualified as Review
 import State.Review.Log qualified as Log
 import State.Review.Reviewer (Lane (BlockersLane), ReviewerId (LaneId))
-import State.Review.Slot (ShardRef (WholeDiff), Slot (..))
+import State.Review.Slot (ShardRef (Planned, WholeDiff), Slot (..))
 import State.Role (Rung (..))
 import State.Run.Ask (Above (..), Kind (..), QId (..), Reply (..), qidText)
 import State.Run.Ask qualified as Ask
 import State.Run.Epic qualified as Epic
 import State.Run.Event (
+    Event (ShardPlanned),
     InstructionKind (GoalInstruction),
+    Label (..),
     RefusalCode (..),
     RunId,
     SliceId,
@@ -57,11 +65,15 @@ import State.Run.Event (
     Stop (..),
     StopReason (..),
     TaskId (..),
+    VerdictKey (..),
  )
+import State.Run.Event qualified as Event
 import State.Run.EventGen (
     absolutePath,
+    causeId,
     epicNamed,
     fuelSet,
+    genShard,
     genSliceId,
     genTaskId,
     oneLine,
@@ -73,8 +85,14 @@ import State.Run.EventGen (
     uri,
  )
 import State.Run.Fold (Barred (..), Break (..), Refusal (..), RunState (..))
+import State.Run.Fold qualified as Fold
 import State.Run.Gap qualified as Gap
-import State.Run.Id (Digest (..), EventId (..), EventRef (..), sliceIdText)
+import State.Run.Id (
+    Digest (..),
+    EventId (..),
+    EventRef (..),
+    sliceIdText,
+ )
 import State.Run.RunGen (flowGraph, g, loadSteps, runAt)
 import State.Run.Strictness (Hatch (..), Strictness (..))
 import State.Run.Work qualified as Work
@@ -133,6 +151,33 @@ spec = do
         it
             "runs as written once the agent's slots are filled: state commands, cd and && alone"
             $ concatMap (problems steps) (samplesWith ids) `shouldBe` []
+
+        it "law: a fix line re-adding a shard adds the same shard, its scope too"
+            . hedgehog
+            $ do
+                let missing = Review.path "gone/Old.hs"
+                shard <-
+                    forAll
+                        -- As the parser reads it: paths it keeps, none of them the missing port.
+                        ( Gen.filter
+                            ( \shard ->
+                                all shardPathRoundTrips (toList shard.assigned <> shard.context <> shard.ports)
+                                    && missing `notElem` shard.ports
+                            )
+                            genShard
+                        )
+                -- The fix drops the missing port, giving back the shard as drawn.
+                let refused =
+                        FoldRefused
+                            ( ReviewRefused
+                                (Log.PortsMissing shard {Log.ports = shard.ports <> [missing]} (missing :| []))
+                            )
+                [ event
+                  | fix <- toList (fixesOf refused)
+                  , (_, _, OnRun (Record (Plain event)), _) <-
+                        stateCommands steps Nothing (fill fix)
+                  ]
+                    === [ShardPlanned shard]
 
         it "runs as written, and names the run's ids, whatever they are" . hedgehog $ do
             drawn <- forAll genIds
@@ -208,9 +253,13 @@ reachableWhenStrict = \case
     OutsideRunTree {} -> True
     SqlRefused {} -> True
     ReReviewLeft {} -> True
+    FixSliceRefused {} -> False
+    SliceJobFixed {} -> False
     ReviewersPastCap {} -> True
     NoRequirement -> True
+    UnownedCauses {} -> True
     ShardOutsidePlan -> True
+    OwnerOutsidePlan -> True
     StrictHatch {} -> True
     UnreadyResearch {} -> True
     ResearchSpent {} -> True
@@ -349,12 +398,14 @@ continues =
     , "unknown_finding"
     , "unknown_concern"
     , "concern_settled"
+    , "unknown_cause"
     , "finding_id_taken"
     , "shard_id_taken"
     , "unknown_shard"
     , "mixed_shards"
     , "shard_reviewed"
     , "shard_outside_plan"
+    , "owner_outside_plan"
     , "nothing_to_defer"
     , "deferred_twice"
     , "gathered_twice"
@@ -419,6 +470,10 @@ namesSlice =
     , "out_of_successors"
     , "out_of_attempts"
     , "never_sent"
+    , "fix_problem_unpicked"
+    , "fix_slices_overlap"
+    , "too_many_fix_slices"
+    , "slice_job_fixed"
     ]
 
 -- | The code, then each fix line, as the golden lists them.
@@ -512,9 +567,17 @@ constructorSamples given =
            , ReReviewLeft (requirementId 2 :| [])
            , NoRequirement
            , ReviewersPastCap (Reviewer.PastCap 9 8) 1
+           , UnownedCauses
+                ( Cause.NoOwner (causeId 2)
+                    :| [ Cause.NotPlanted
+                            (causeId 4)
+                            (Cause.LaneSlot BlockersLane (Planned (shardId "api")))
+                       ]
+                )
            , ShardOutsidePlan
+           , OwnerOutsidePlan
            , StrictHatch Override
-           , UnreadyResearch (Name "context")
+           , UnreadyResearch (Name "risk")
            , ResearchSpent 4
            , TriageRefused
                 ( Log.NoLiveRequirement
@@ -538,10 +601,36 @@ constructorSamples given =
                     (Review.line 40)
                     (LineCount 12)
                 )
+           , FixSliceRefused
+                ( Fold.Unsliced
+                    [(slice, row "F1" :| [unmet 2]), (other, row "F2" :| [])]
+                    (Requirement.NotLive (unmet 2 :| []))
+                )
+           , FixSliceRefused
+                ( Fold.Unsliced
+                    [(other, row "F1" :| [row "F2"]), (slice, row "F2" :| [])]
+                    (Requirement.Overlapping (row "F2" :| []))
+                )
+           , FixSliceRefused
+                ( Fold.Unsliced
+                    [(slice, row "F1" :| [])]
+                    (Requirement.Ungrouped (row "F3" :| [unmet 4]))
+                )
+           , FixSliceRefused
+                ( Fold.Unsliced
+                    [(slice, row "F1" :| []), (other, row "F2" :| [])]
+                    (Requirement.TooManyGroups 2 1)
+                )
+           , FixSliceRefused (Fold.FixSlicesLive (slice :| [other]))
+           , SliceJobFixed
+                (Event.Slice slice [] (titled "Fix it") (Event.Fixes (row "F1" :| [unmet 2])))
            ]
   where
     task = given.task
     slice = given.slice
+    other = sliceId "s9"
+    row = Event.Row . Label
+    unmet n = Event.Unmet (Keyed (requirementId n) (Version 1))
     qid = given.qid
     run = given.run
     folds =
@@ -622,26 +711,25 @@ constructorSamples given =
         , ReviewRefused (Log.ShardTaken (shardId "api"))
         , ReviewRefused (Log.UnknownShard (shardId "api"))
         , ReviewRefused Log.MixedShards
-        , ReviewRefused (Log.ShardNeeded (shardId "api") (shardId "seams" :| []))
         , ReviewRefused (Log.ShardReviewed (shardId "api") (given.reviewer :| []))
         , ReviewRefused (Log.Unassigned (Review.path "src/Api.hs" :| []))
         , ReviewRefused (Log.Unmatched (Review.path "src/Gone.hs" :| []))
         , ReviewRefused
             ( Log.SeamsMissing
-                (shardOf "api" ["src/Api.hs"] [] :| [shardOf "ui" ["src/Ui.hs"] []])
+                (shardOf "api" ["src/Api.hs"] :| [shardOf "ui" ["src/Ui.hs"]])
             )
-        , ReviewRefused (Log.SeamsAfter (shardOf "seams" ["src/Wire.hs"] ["api", "ui"]))
-        , ReviewRefused (Log.AfterSeams (shardOf "ui" ["src/Ui.hs"] ["api", "seams"]))
+        , ReviewRefused
+            (Log.SeamsTests (shardOf "seams" ["src/Wire.hs"]) {Log.scope = Log.TestsOnly})
         , ReviewRefused
             ( Log.ShardTooLarge
-                (Log.ReadShard (shardOf "api" ["src"] []))
+                (Log.ReadShard (shardOf "api" ["src"]))
                 ( Review.path "src/F1.hs"
                     :| [Review.path ("src/F" <> Text.pack (show n) <> ".hs") | n <- [2 .. 13 :: Int]]
                 )
             )
         , ReviewRefused
             ( Log.PortsMissing
-                (shardOf "api" ["src/Api.hs"] []) {Log.ports = [Review.path "src/Old.hs"]}
+                (shardOf "api" ["src/Api.hs"]) {Log.ports = [Review.path "src/Old.hs"]}
                 (Review.path "src/Old.hs" :| [])
             )
         , ReviewRefused (Log.NothingToDefer (Review.path "gen"))
@@ -658,6 +746,7 @@ constructorSamples given =
             )
         , ReviewRefused (Log.UnknownConcern concern)
         , ReviewRefused (Log.ConcernSettled concern)
+        , ReviewRefused (Log.UnknownCause (causeId 3))
         , Unjudged
             (EventName (StateName "pick") (OutcomeName "final"))
             (requirement :| [])
@@ -726,9 +815,13 @@ concern = Review.concernId "1.blockers.c1"
 epic :: EpicName
 epic = epicNamed "auth"
 
--- | A shard under this id, assigning these paths, after these shards.
-shardOf :: Text -> [Text] -> [Text] -> Log.Shard
-shardOf id' assigned after =
+-- | Whether @state shard add@ reads the path back as written: no @.@ or @..@ segment.
+shardPathRoundTrips :: Path -> Bool
+shardPathRoundTrips path = Log.shardPath (pathText path) == Just path
+
+-- | A shard under this id, assigning these paths.
+shardOf :: Text -> [Text] -> Log.Shard
+shardOf id' assigned =
     Log.Shard
         (shardId id')
         (titled ("the " <> id'))
@@ -736,4 +829,4 @@ shardOf id' assigned after =
         (Review.path <$> NonEmpty.fromList assigned)
         []
         []
-        (map shardId after)
+        Log.Whole

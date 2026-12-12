@@ -2,7 +2,7 @@
 
 {- | The steps that build the plan into a diff: open the draft PR, slice the
 plan into implementers' briefs, implement each slice, join the slices'
-diffs, cut the diff to what the plan asks, refactor.
+diffs, refactor.
 -}
 module State.Step.Build (
     BuildStep (..),
@@ -24,7 +24,7 @@ import State.Step.Artifact (
     headOf,
  )
 
-type data BuildStep = Draft | SliceS | ImplementSlice | Implement | Cleanup | Refactor
+type data BuildStep = Draft | SliceS | ImplementSlice | Implement | Refactor
 
 instance StepSet BuildStep where
     type Raises s = '[]
@@ -33,7 +33,6 @@ instance StepSet BuildStep where
     type Sig SliceS = '( 'Plan, 'Nothing, 'List 'Plan)
     type Sig ImplementSlice = '( 'Plan, 'Nothing, 'Diff)
     type Sig Implement = '( 'List 'Diff, 'Nothing, 'Diff)
-    type Sig Cleanup = '( 'Diff, 'Nothing, 'Diff)
     type Sig Refactor = '( 'Diff, 'Nothing, 'Diff)
 
     data Sing s where
@@ -41,7 +40,6 @@ instance StepSet BuildStep where
         SliceS :: Sing SliceS
         ImplementSlice :: Sing ImplementSlice
         Implement :: Sing Implement
-        Cleanup :: Sing Cleanup
         Refactor :: Sing Refactor
 
     data Outcome s l where
@@ -52,8 +50,6 @@ instance StepSet BuildStep where
         ImplementSliceDone :: Outcome ImplementSlice 'Continued
         -- \| The slices' diffs joined, a pure join no one records. Old logs hold it, at the last merge's commit.
         ImplementDone :: Commit -> Outcome Implement 'Continued
-        -- \| The cleaned branch's head: what the plan does not ask for is deleted, or nothing was.
-        CleanupDone :: Sha -> Outcome Cleanup 'Continued
         RefactorDone :: Sha -> Outcome Refactor 'Continued
 
     layerSteps =
@@ -61,7 +57,6 @@ instance StepSet BuildStep where
         , SomeStep SliceS
         , SomeStep ImplementSlice
         , SomeStep Implement
-        , SomeStep Cleanup
         , SomeStep Refactor
         ]
       where
@@ -71,7 +66,6 @@ instance StepSet BuildStep where
             SliceS -> ()
             ImplementSlice -> ()
             Implement -> ()
-            Cleanup -> ()
             Refactor -> ()
 
     stepName =
@@ -80,7 +74,6 @@ instance StepSet BuildStep where
             SliceS -> "slice"
             ImplementSlice -> "implement_slice"
             Implement -> "implement"
-            Cleanup -> "cleanup"
             Refactor -> "refactor"
 
     outcomes = \case
@@ -88,7 +81,6 @@ instance StepSet BuildStep where
         SliceS -> Continues (OutcomeName "done")
         ImplementSlice -> ChildDone (OutcomeName "done")
         Implement -> PureJoin (OutcomeName "done")
-        Cleanup -> Continues (OutcomeName "done")
         Refactor -> Continues (OutcomeName "done")
 
     pack = \case
@@ -96,7 +88,6 @@ instance StepSet BuildStep where
         o@SliceDone -> packed SliceS o
         o@ImplementSliceDone -> packed ImplementSlice o
         o@(ImplementDone _) -> packed Implement o
-        o@(CleanupDone _) -> packed Cleanup o
         o@(RefactorDone _) -> packed Refactor o
 
     encodeOutcome = \case
@@ -104,7 +95,6 @@ instance StepSet BuildStep where
         SliceDone -> mempty
         ImplementSliceDone -> mempty
         ImplementDone commit -> commitData commit
-        CleanupDone sha -> headData sha
         RefactorDone sha -> headData sha
 
     decoders =
@@ -112,7 +102,6 @@ instance StepSet BuildStep where
         , Decoder SliceS (const (pure SliceDone))
         , Decoder ImplementSlice (const (pure ImplementSliceDone))
         , Decoder Implement (fmap ImplementDone . commitOf)
-        , Decoder Cleanup (fmap CleanupDone . headOf)
         , Decoder Refactor (fmap RefactorDone . headOf)
         ]
 

@@ -71,13 +71,11 @@ finding_id_taken
 shard_id_taken
 unknown_shard
 mixed_shards
-shard_needed
 shard_reviewed
 unassigned_files
 unmatched_paths
 seams_missing
-seams_after
-after_seams
+seams_tests
 shard_too_large
 ports_missing
 nothing_to_defer
@@ -89,6 +87,7 @@ not_new
 findings_unsettled
 unknown_concern
 concern_settled
+unknown_cause
 requirement_unjudged
 grouped_not_live
 groups_overlap
@@ -118,7 +117,9 @@ sql_error
 re_review_left
 no_requirement
 reviewers_past_cap
+unowned_causes
 shard_outside_plan
+owner_outside_plan
 strict_hatch
 unready_research
 research_spent
@@ -126,3 +127,9 @@ no_live_requirement
 duplicate_not_kept
 no_file_at_head
 past_file_end
+fix_problem_unpicked
+fix_slices_overlap
+fix_problem_unsliced
+too_many_fix_slices
+fix_slice_live
+slice_job_fixed

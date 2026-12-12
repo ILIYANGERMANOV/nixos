@@ -56,6 +56,14 @@ Bash writes only your notes and probes, never in the repository.
 
 Line 1: how many causes you found, and how many hold. Then the causes,
 likeliest first, each with its evidence (`path:line` or URL) and its mark.
+Start the line of each `verified` or `unchecked` cause with `C<n>.`, from
+`C1`; a `refuted` one gets no id. The kernel lists these lines for the
+review:
+
+```text
+C1. A retried webhook charges twice - verified, client.ts:41
+```
+
 Then three lists: fact groups for researchers, questions for the user, each
 with the decision it feeds, and known unknowns for the work. Last, the notes
 path.

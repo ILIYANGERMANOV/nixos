@@ -158,5 +158,6 @@ steps, never these.
 | [GUARDRAILS](GUARDRAILS.md) | reference | Fuel and caps, the stuck rule, the authority table, hooks and guards |
 | [CONTEXT-BASELINE](CONTEXT-BASELINE.md) | reference | each job's first-turn context before the prose cuts, to measure them by, and the static sizes before and after |
 | [PROSE-GAPS-612](PROSE-GAPS-612.md) | reference | what happened to each prose-rooted gap the prose epic set out to fix |
+| [FLOW-COST-838](FLOW-COST-838.md) | reference | the flow-cost epic's proof: dry runs, the dogfood review, and cost and wall against the r04, r12 and r22 baselines |
 
 Only CATEGORY-THEORY assumes category theory. The rest are engineering docs.

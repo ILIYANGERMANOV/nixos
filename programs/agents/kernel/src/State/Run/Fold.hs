@@ -54,8 +54,15 @@ module State.Run.Fold (
     RequirementsAt (..),
     requirementsAt,
     reviewHolds,
+    groupsWithinCap,
     openNeeds,
     unmetWithReReviewLeft,
+    FixSlicing (..),
+    fixSlicing,
+    jobChanged,
+    oneFixerUpTo,
+    roundOpened,
+    touchedSince,
     Append (..),
     Answering (..),
     handle,
@@ -106,7 +113,7 @@ module State.Run.Fold (
     plantedBy,
     Plants (..),
     gatheredBy,
-    inheritedSources,
+    gatherWrite,
     qualifies,
     unreadyResearch,
     researchStops,
@@ -115,7 +122,7 @@ module State.Run.Fold (
     researchSpentText,
     spentResearch,
     respawnsLeft,
-    researcherRoles,
+    standingRoles,
     loopOf,
     picksFrom,
 ) where
@@ -151,8 +158,10 @@ import State.Category.Flow (
     qualifyText,
     roleText,
     scopeNames,
+    scopePath,
  )
 import State.Category.Fuel (
+    Area,
     Fuel (..),
     PerFuel,
     SkipWhen (..),
@@ -195,10 +204,12 @@ import State.Category.Step (
     stateNameText,
     stepAwaits,
  )
+import State.Category.Ty (TyOf (..))
 import State.Flow.Block (deriskName, gatherName)
 import State.FlowName (FlowName (..), LedFlow (..))
 import State.Requirement (RequirementId, Requirements)
 import State.Requirement qualified as Requirement
+import State.Review.Cause qualified as Cause
 import State.Review.Finding qualified as Finding
 import State.Review.Handback (Concern)
 import State.Review.Log qualified as Log
@@ -240,7 +251,6 @@ import State.Run.Event (
     Asking (..),
     Base,
     BreakdownTasks (..),
-    Check,
     Child (..),
     ChildTask (..),
     DraftPr,
@@ -251,16 +261,18 @@ import State.Run.Event (
     Instruction (..),
     InstructionKind (..),
     Judgement (..),
-    Label,
     Need,
     Note,
     Picks (..),
     PlanCall (ParentDecided),
+    Problem (..),
+    Response,
     RunFlow (..),
     RunId,
     Said (Ended),
     Shape (..),
     SliceId,
+    SliceMove (..),
     SpanEnding (..),
     SpanId (..),
     Start (..),
@@ -271,9 +283,8 @@ import State.Run.Event (
     TaskId,
     TaskRef (..),
     TaskState (Delivered, InCi, InReview, Kept, Merged, Parked),
-    TokenWord (ReadyWord),
+    TokenWord (..),
     Url,
-    Usage,
     Verbatim,
     VerdictKey (..),
     eventId,
@@ -303,7 +314,7 @@ import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
 import State.Show (tshow)
-import State.Step.Artifact (NonBlank)
+import State.Step.Artifact (NonBlank, Sha)
 import State.Step.Build (BuildStep, Outcome (..))
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..), stepNamed)
 import State.Step.Fan (
@@ -314,10 +325,12 @@ import State.Step.Fan (
     breakdownName,
     fanOf,
     mergeName,
+    skeptic,
  )
 import State.Step.Fuel (FuelStep, Outcome (..), Sing (Skip))
 import State.Step.Gather (GatherStep, Outcome (..))
 import State.Step.Pick (PickStep)
+import State.Step.Pick qualified as Pick
 import State.Step.Plan (Correction, Outcome (..), PlanStep, refineName)
 import State.Step.Review (
     Outcome (..),
@@ -327,8 +340,6 @@ import State.Step.Review (
 import State.Step.ReviewRun (
     Outcome (..),
     ReviewRunStep,
-    loopSource,
-    researchLoops,
     riskLoop,
  )
 import State.Step.Ship (Outcome (..), ShipStep, Sing (Ready))
@@ -408,6 +419,10 @@ data RunState = RunState
     {- ^ A review run's findings and verdicts, derived at @triage@ from its
     decisions and the outcome's ('picksFrom'): none before.
     -}
+    , fixTouched :: Set Area
+    {- ^ The areas the last fix's join says its round's fixers touched
+    ('FixDone'), which pick the re-review's scope: none before.
+    -}
     , assessment :: Maybe NonBlank
     {- ^ The review lead's assessment its @hand_back.done@ gave, which the
     posted review shows: none before the hand-back, or when it gave none.
@@ -420,10 +435,10 @@ data RunState = RunState
     closing message, if it left one: @state next@ asks the lead to pipe the
     hand-back in.
     -}
-    , messageEnded :: [Worker]
-    {- ^ The workers whose span ended on a closing message alone, oldest
-    first: a real hand-back may still replace that end ('endSpan'). None
-    once the lead's session restarts.
+    , endedNoHandback :: [Worker]
+    {- ^ The workers whose span ended with no hand-back, oldest first: a
+    real hand-back may still replace that end ('endSpan'), with a closing
+    message or without one. None once the lead's session restarts.
     -}
     , ticket :: Maybe Url
     -- ^ The ticket @ticket@ recorded last: the url an architect run names at its end.
@@ -480,16 +495,18 @@ data Worker = Worker
     }
     deriving stock (Eq, Show)
 
-{- | The plan node a worker's brief names: a slice, an implementer's
-('Slice.briefSlice'), a reviewer, a reviewer's ('Reviewer.briefSlot'),
+{- | The plan node a worker's brief names: a slice, its job's worker's
+('Slice.sliceWorked'), a reviewer, a reviewer's ('Reviewer.briefSlot'),
 or none, any other worker's or a brief naming no node of the plan.
 -}
 data WorkerNode = OnSlice SliceId | OnReviewer Slot | OnNoNode
     deriving stock (Eq, Show)
 
--- | The node a span's brief names: each kind's worker family reads only its own prefix.
-briefedNode :: AgentRole -> Text -> WorkerNode
-briefedNode family brief = case (Slice.briefSlice family brief, Reviewer.briefSlot family brief) of
+{- | The node a span's brief names: each kind's worker families read only
+their own prefix, and a slice only its job's worker.
+-}
+briefedNode :: SliceWork -> AgentRole -> Text -> WorkerNode
+briefedNode slices family brief = case (Slice.sliceWorked slices family brief, Reviewer.briefSlot family brief) of
     (Just slice, _) -> OnSlice slice
     (Nothing, Just reviewer) -> OnReviewer reviewer
     (Nothing, Nothing) -> OnNoNode
@@ -569,9 +586,6 @@ one left as it was.
 data Round = Round {opened :: Natural, found :: Set Problem}
     deriving stock (Eq, Show)
 
-data Problem = Row Label | Unmet VerdictKey | Failing Check
-    deriving stock (Eq, Ord, Show)
-
 data Refusal
     = -- | The log's first line is not @started@.
       NotStarted
@@ -620,7 +634,7 @@ data Refusal
     | {- | Requirement groups that are no partition of the live requirements,
       or past the cap: the live requirements, then why.
       -}
-      Ungroupable [RequirementId] Requirement.GroupingRefusal
+      Ungroupable [RequirementId] (Requirement.GroupingRefusal RequirementId)
     | -- | Requirement groups on a trivial diff at Low, which takes none ('takesNoGroup'): the lead judges each requirement itself.
       GroupsOnTrivial
     | -- | A child's event no fan-out holds, or a task added, where the run is at no fan-out's state and has none.
@@ -836,10 +850,11 @@ begin g envelope = case runStart envelope.event of
                 , grouping = []
                 , tiered = Nothing
                 , judgement = Nothing
+                , fixTouched = Set.empty
                 , assessment = Nothing
                 , review = Log.empty
                 , endedUnreported = Map.empty
-                , messageEnded = []
+                , endedNoHandback = []
                 , ticket = Nothing
                 , epics = Map.empty
                 , instructions = Map.empty
@@ -912,6 +927,8 @@ runStart = \case
     ReviewerDropped _ -> Nothing
     ReviewerMoved _ _ -> Nothing
     ReviewGathered _ _ -> Nothing
+    CausesListed _ -> Nothing
+    CauseOwned _ _ -> Nothing
     ShardPlanned _ -> Nothing
     ShardDropped _ -> Nothing
     FileDeferred _ _ -> Nothing
@@ -985,6 +1002,8 @@ outcomeOf = \case
     ReviewerDropped _ -> Nothing
     ReviewerMoved _ _ -> Nothing
     ReviewGathered _ _ -> Nothing
+    CausesListed _ -> Nothing
+    CauseOwned _ _ -> Nothing
     ShardPlanned _ -> Nothing
     ShardDropped _ -> Nothing
     FileDeferred _ _ -> Nothing
@@ -1176,7 +1195,7 @@ applyArm g state n = \case
                     , slices = Work.restarted state.slices
                     , reviewers = Work.restarted state.reviewers
                     , workers = []
-                    , messageEnded = []
+                    , endedNoHandback = []
                     }
             )
     WorkerHandedBack role line -> going (Right state {untriaged = state.untriaged <> [(role, line)]})
@@ -1192,7 +1211,12 @@ applyArm g state n = \case
     GapSourced target source -> (\after -> after {refused = Nothing}) <$> gapSourced state target source
     -- A reviewer's worker moves it by its span, its brief naming it, or by the lead's record ('ReviewerMoved').
     SpanStarted start ->
-        let worker = Worker start.role start.family n (briefedNode start.family start.brief)
+        let worker =
+                Worker
+                    start.role
+                    start.family
+                    n
+                    (briefedNode state.slices start.family start.brief)
          in going
                 ( (\moved -> moved {workers = state.workers <> [worker]})
                     <$> case worker.node of
@@ -1202,21 +1226,18 @@ applyArm g state n = \case
                                 state {reviewers = Reviewer.spanned (fuelOf state) reviewer state.reviewers}
                         OnNoNode -> Right state
                 )
-    SpanEnded ended ending _ -> going $ case break (isSpan ended) state.workers of
+    SpanEnded ended ending _ _ -> going $ case break (isSpan ended) state.workers of
         (before, worker : after) ->
             ( \moved ->
                 moved
                     { workers = before <> after
                     , endedUnreported = case (ending, worker.node) of
-                        (NoHandback, OnSlice slice) -> Map.insert slice Nothing state.endedUnreported
-                        (FinalMessage message, OnSlice slice) -> Map.insert slice (Just message) state.endedUnreported
-                        (NoHandback, _) -> state.endedUnreported
-                        (FinalMessage _, _) -> state.endedUnreported
+                        (NoHandback message, OnSlice slice) -> Map.insert slice message state.endedUnreported
+                        (NoHandback _, _) -> state.endedUnreported
                         (WithHandback _ _, _) -> state.endedUnreported
-                    , messageEnded = case ending of
-                        FinalMessage _ -> state.messageEnded <> [worker]
-                        NoHandback -> state.messageEnded
-                        WithHandback _ _ -> state.messageEnded
+                    , endedNoHandback = case ending of
+                        NoHandback _ -> state.endedNoHandback <> [worker]
+                        WithHandback _ _ -> state.endedNoHandback
                     }
             )
                 <$> case worker.node of
@@ -1227,20 +1248,19 @@ applyArm g state n = \case
                             WithHandback told _
                                 | moved.reviewers /= state.reviewers -> handedBack reviewer told moved
                                 | otherwise -> endedWith reviewer (rejection told) moved
-                            NoHandback -> endedWith reviewer Nothing moved
-                            FinalMessage _ -> endedWith reviewer Nothing moved
+                            NoHandback _ -> endedWith reviewer Nothing moved
                         )
                             <$> inReviewers (Reviewer.ended reviewer ending)
                     OnSlice _ -> Right state
                     OnNoNode -> Right state
-        (_, []) -> case (ending, break (isSpan ended) state.messageEnded) of
-            {- A real hand-back replaces the closing message the span ended on.
+        (_, []) -> case (ending, break (isSpan ended) state.endedNoHandback) of
+            {- A real hand-back replaces the hand-back-less end of the span.
             Its step moves by the hand-back's own events, never by this end;
-            a reviewer, which the message failed, ends as the hand-back says. -}
+            a reviewer, which that end failed, ends as the hand-back says. -}
             (WithHandback told _, (before, worker : after)) ->
                 let unparked =
                         state
-                            { messageEnded = before <> after
+                            { endedNoHandback = before <> after
                             , endedUnreported = maybe id Map.delete (workerSlice worker) state.endedUnreported
                             }
                  in Right $ case worker.node of
@@ -1252,8 +1272,7 @@ applyArm g state n = \case
                         OnSlice _ -> unparked
                         OnNoNode -> unparked
             (WithHandback _ _, (_, [])) -> Left (SpanNotOpen ended)
-            (NoHandback, _) -> Left (SpanNotOpen ended)
-            (FinalMessage _, _) -> Left (SpanNotOpen ended)
+            (NoHandback _, _) -> Left (SpanNotOpen ended)
     EpicMoved epic move ->
         going
             ( (\epics -> state {epics})
@@ -1313,6 +1332,8 @@ applyArm g state n = \case
             )
     -- A review's event is taken at any step: its steps log what their workers did.
     ReviewGathered origin source -> going (inReview (Log.gathered origin source))
+    CausesListed causes -> going (Right state {review = state.review {Log.causes}})
+    CauseOwned cause owner -> going (inReview (Log.causeOwned cause owner))
     ShardPlanned shard -> going (inReview (Log.planned shard))
     ShardDropped shard ->
         going (inReview (Log.shardDropped (Reviewer.liveSlots state.reviewers) shard))
@@ -1458,7 +1479,7 @@ returnOf ::
 returnOf state role agent slice ending = case agent of
     Just _ -> Nothing
     Nothing ->
-        (\worker -> SpanEnded (SpanId worker.spawnedAt) ending unreported)
+        (\worker -> SpanEnded (SpanId worker.spawnedAt) ending unreported Nothing)
             <$> case slice of
                 Just _ -> find (\worker -> ofRole worker && workerSlice worker == slice) state.workers
                 Nothing -> find ofRole state.workers
@@ -1469,27 +1490,29 @@ returnOf state role agent slice ending = case agent of
 while the span is open, or a hand-back may still replace its end.
 -}
 spanSlice :: RunState -> SpanId -> Maybe SliceId
-spanSlice state span' = workerSlice =<< find (isSpan span') (state.workers <> state.messageEnded)
+spanSlice state span' = workerSlice =<< find (isSpan span') (state.workers <> state.endedNoHandback)
 
 -- | The reviewer the span's worker works, if its brief names one: as 'spanSlice' finds a slice.
 spanReviewer :: RunState -> SpanId -> Maybe Slot
-spanReviewer state span' = workerReviewer =<< find (isSpan span') (state.workers <> state.messageEnded)
+spanReviewer state span' =
+    workerReviewer =<< find (isSpan span') (state.workers <> state.endedNoHandback)
 
 {- | The event ending this span so, when it is open, or a real hand-back
-replacing the closing message it ended on (a harness may re-prompt an agent
+replacing the hand-back-less end it had (a harness may re-prompt an agent
 that stopped with no hand-back, so its report often follows): none for any other
 span that ended already, never started or was lost to a restart. Every
 writer of a span's end asks here, the rule the fold refuses by
-('SpanNotOpen').
+('SpanNotOpen'). The head is its checkout's as the shell read it before
+the lock.
 -}
-endSpan :: RunState -> SpanId -> SpanEnding -> Usage -> Maybe Event
-endSpan state ended ending usage =
-    SpanEnded ended ending usage <$ find (isSpan ended) (endable ending)
+endSpan ::
+    RunState -> SpanId -> SpanEnding -> Response -> Maybe Sha -> Maybe Event
+endSpan state ended ending response head' =
+    SpanEnded ended ending response head' <$ find (isSpan ended) (endable ending)
   where
     endable = \case
-        WithHandback _ _ -> state.workers <> state.messageEnded
-        NoHandback -> state.workers
-        FinalMessage _ -> state.workers
+        WithHandback _ _ -> state.workers <> state.endedNoHandback
+        NoHandback _ -> state.workers
 
 -- | The span is open: its worker has yet to end it.
 spanOpen :: RunState -> SpanId -> Bool
@@ -1549,12 +1572,14 @@ joined g n state = case state.at of
 -- | The run along an edge no outcome names, by the line of this seq: an await's done, a fork's spawn.
 movedOn :: OpenGraph -> Natural -> Edge Node -> RunState -> RunState
 movedOn g n edge state =
-    state
-        { at = edge.to
-        , rounds = enter g n edge.back state.at edge.to state.rounds
-        , meters = kept g edge.to state.meters
-        , askedHere = []
-        }
+    moved {askedHere = askedAfter state.at edge (stuck moved) state.askedHere}
+  where
+    moved =
+        state
+            { at = edge.to
+            , rounds = enter g n edge.back state.at edge.to state.rounds
+            , meters = kept g edge.to state.meters
+            }
 
 {- | An old run's own first review ('State.Step.Review.Review'), logged
 where the review block's fork of a child review run now stands: it moves
@@ -1830,16 +1855,18 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
                     Just StillPartitions -> state.grouping
                     Nothing -> state.grouping
                 , judgement
+                , fixTouched = fromMaybe state.fixTouched effect.touched
                 , assessment
                 , corrections = maybe id (Map.insert n) effect.corrected state.corrections
                 , agreed = fromMaybe state.agreed effect.staged
                 }
     Right moved {askedHere = askedAfter state.at edge (stuck moved) state.askedHere}
 
-{- | The questions still asked after a move along this edge. A stay is no
-move: the questions asked here still are. A stuck loop's Stuck question
-belongs to its round, not its step: it stays answered while the round goes
-on, and a back edge, which starts the next round, or leaving the loop,
+{- | The questions still asked after a move along this edge, by an outcome
+or by an await's done. A stay is no move: the questions asked here still
+are. A stuck loop's Stuck question belongs to its round, not its step: it
+stays answered while the round goes on, through the fixers' await to @fix@
+too, and a back edge, which starts the next round, or leaving the loop,
 which ends the stuck, asks it again.
 -}
 askedAfter :: Node -> Edge Node -> [Stuck] -> [Question] -> [Question]
@@ -1909,6 +1936,8 @@ data Effect = Effect
     -- ^ What the outcome needs of the engineer's slices.
     , judged :: Maybe (Set VerdictKey)
     -- ^ What a pick's or a triage's verdicts judge, which must cover the live requirements.
+    , touched :: Maybe (Set Area)
+    -- ^ The areas a fix's join says its round's fixers touched.
     , reviewing :: Maybe Reviewing
     -- ^ What a review run's outcome needs of its requirement groups and reviewers.
     , settling :: Maybe Settling
@@ -1954,7 +1983,12 @@ effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
          in none {spawnsIn = loop <* spawnOf o, notesOf = loop <* notesDone o}
     PlanLayer -> none {corrected = correctedBy o, staged = stagedBy o}
     BuildLayer -> none {draft = built o, slicing = slicingOf o}
-    ReviewLayer -> none {problems = reviewProblems o, judged = judgedBy o}
+    ReviewLayer ->
+        none
+            { problems = reviewProblems o
+            , judged = judgedBy o
+            , touched = fixedTouches o
+            }
     ReviewRunLayer ->
         none
             { reviewing = reviewingBy o
@@ -1990,6 +2024,7 @@ effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
             , staged = Nothing
             , slicing = Nothing
             , judged = Nothing
+            , touched = Nothing
             , reviewing = Nothing
             , settling = Nothing
             , spawnsIn = Nothing
@@ -2033,7 +2068,26 @@ heldAgainst ::
     Requirements -> RunState -> EventName -> Effect -> Either Refusal ()
 heldAgainst requirements state event effect = do
     traverse_ (total requirements event) effect.judged
-    traverse_ (reviewed requirements state) effect.reviewing
+    traverse_ (reviewed Uncapped requirements state) effect.reviewing
+
+{- | The groups this event's outcome records, at seq @n@, partition these
+requirements within their cap at the run's Fuel: the command's check, as
+the outcome is recorded.
+-}
+groupsWithinCap ::
+    Requirements -> RunState -> Natural -> Event -> Either Refusal ()
+groupsWithinCap requirements state n event = case outcomeOf event of
+    Just (scope, outcome) ->
+        traverse_
+            (reviewed Capped requirements state)
+            (effects n scope outcome).reviewing
+    Nothing -> Right ()
+
+{- | Whether a review's groups are held to their cap: as an outcome is
+recorded, never in the fold, so a log written under a looser cap still
+replays.
+-}
+data GroupCap = Capped | Uncapped
 
 -- | What a review run's outcome needs of its groups and reviewers.
 reviewingBy :: Outcome (s :: ReviewRunStep) l -> Maybe Reviewing
@@ -2077,33 +2131,37 @@ picksFrom verdicts review =
         }
 
 {- | The review run holds what its outcome needs ('Reviewing'): its groups,
-drawn or held by its reviewers, partition the live requirements within the
-cap at the run's Fuel. A trivial diff at Low
+drawn or held by its reviewers, partition the live requirements, a new
+plan's within the cap at the run's Fuel when 'Capped'. A trivial diff at Low
 ('takesNoGroup') takes no group: the lead judges each requirement itself, as
 the triage's totality still asks.
 -}
-reviewed :: Requirements -> RunState -> Reviewing -> Either Refusal ()
-reviewed requirements state = \case
-    Partitions tiered groups -> partitioned (Just tiered) groups
+reviewed ::
+    GroupCap -> Requirements -> RunState -> Reviewing -> Either Refusal ()
+reviewed cap requirements state = \case
+    Partitions tiered groups -> partitioned cap (Just tiered) groups
+    -- Groups planned before, perhaps at a higher Fuel: only a new plan meets the cap.
     StillPartitions ->
         partitioned
+            Uncapped
             state.tiered
             [ group
             | Placed {reviewer = Grouped _ group} <-
                 Work.nodesOf Reviewer.kind state.reviewers
             ]
   where
-    partitioned tiered groups = case (any (takesNoGroup (fuelOf state) . (.tier)) tiered, groups) of
+    partitioned held tiered groups = case (any (takesNoGroup (fuelOf state) . (.tier)) tiered, groups) of
         (True, []) -> Right ()
         (True, _ : _) -> Left GroupsOnTrivial
         (False, _) ->
-            Bifunctor.first
-                (Ungroupable (map fst (Requirement.live requirements)))
-                ( Requirement.partition
-                    (atFuel (fuelOf state) Requirement.requirementGroups)
-                    requirements
-                    groups
-                )
+            Bifunctor.first (Ungroupable live) $ case held of
+                Capped ->
+                    Requirement.cappedPartition
+                        (atFuel (fuelOf state) (Requirement.requirementGroups (genericLength live)))
+                        (Set.fromList live)
+                        groups
+                Uncapped -> Requirement.partition (Set.fromList live) groups
+    live = map fst (Requirement.live requirements)
 
 -- | The correction an @adjust@ records.
 correctedBy :: Outcome (s :: PlanStep) l -> Maybe Correction
@@ -2195,7 +2253,6 @@ slicingOf = \case
     ImplementSliceDone -> Nothing
     ImplementDone _ -> Nothing
     DraftDone _ -> Nothing
-    CleanupDone _ -> Nothing
     RefactorDone _ -> Nothing
 
 -- | The slices hold what the outcome needs, or why not.
@@ -2234,11 +2291,11 @@ plantedBy g state n event = case (outcomeOf event, applyEvent g state n event) o
     (Just _, Left _) -> Nothing
     (Nothing, _) -> Nothing
 
-{- | The source a review's research loop gathers ('loopSource'),
-logged in the write of the loop's @notes.done@, before it: its
-researchers' hand-backs ('handbacksIn'). None for any other event: the
-merged notes of another loop, or anything else. None either for a kind
-the review holds already, of either origin: an inherited one stays.
+{- | The risk a review's risk loop gathers, logged in the write of the
+loop's @notes.done@, before it: its researchers' hand-backs and its
+skeptics' causes ('riskGathered'). None for any other event: the merged notes of another
+loop, or anything else. None either when the review holds a risk already,
+of either origin: an inherited one stays.
 -}
 gatheredBy ::
     Map Log.SourceKind (Log.SourceOrigin, Log.Source) ->
@@ -2248,42 +2305,88 @@ gatheredBy ::
     [Event]
 gatheredBy sources logged n event = case outcomeOf event of
     Just (scope, outcome)
-        | Just loop <- (effects n scope outcome).notesOf
-        , Just kind <- loopSource loop
-        , Map.notMember (Log.BodyOf kind) sources ->
-            [ReviewGathered Log.Gathered (Log.Body kind (handbacksIn logged loop))]
+        | (effects n scope outcome).notesOf == Just riskLoop
+        , Map.notMember (Log.BodyOf Log.Risk) sources ->
+            riskGathered Log.Gathered (handbacksOf logged riskLoop)
     _ -> []
 
-{- | The sources a review run inherits from its parent's log: an engineer
-parent's @gather@ researchers' hand-backs as its code context, and its
-@derisk@ loop's, the skeptic's among them, as its risk. None of a loop with
-no hand-back, nor from any other parent: the review's own loop gathers it.
+{- | A review's @gather@ write, at the step's scope, around the sources its
+shell read, by its parent's log (none with no parent). Under an engineer
+run it inherits that run's research: its @gather@ researchers' hand-backs
+as the code context, its @derisk@ loop's, the skeptic's among them, as the
+risk, each even when empty, as the gather's end needs every kind. The
+research is done then, so the kernel takes the risk loop's @enough@ and
+notes in the same write: the lead spends no turn on it. Under any other
+parent, or none, no research reads the code around the change: its code
+context is empty, and the risk loop is the lead's.
 -}
-inheritedSources :: [Envelope] -> [Event]
-inheritedSources parent = case runStart . (.event) =<< listToMaybe parent of
+gatherWrite :: ScopePath -> [Envelope] -> [Event] -> [Event]
+gatherWrite scope parent gathered = case runStart . (.event) =<< listToMaybe parent of
     Just Start {flow = Leads Engineer} ->
-        [ ReviewGathered Log.Inherited (Log.Body kind text)
-        | (kind, loop) <- [(Log.CodeContext, gatherName), (Log.Risk, deriskName)]
-        , let text = handbacksIn parent loop
-        , not (Text.null text)
-        ]
-    Just Start {flow = Leads TenX} -> []
-    Just Start {flow = Leads Architect} -> []
-    Just Start {flow = Reviews _} -> []
-    Nothing -> []
+        ReviewGathered
+            Log.Inherited
+            (Log.Body Log.CodeContext (handbacksSource (handbacksOf parent gatherName)))
+            : riskGathered Log.Inherited (handbacksOf parent deriskName)
+                <> gathered
+                <> [ done
+                   , Event.tookIn scope (Pick.Picked @"enough" riskPick)
+                   , Event.tookIn (scope <> scopePath riskLoop) NotesDone
+                   ]
+    Just Start {flow = Leads TenX} -> ownResearch
+    Just Start {flow = Leads Architect} -> ownResearch
+    Just Start {flow = Reviews _} -> ownResearch
+    Nothing -> ownResearch
+  where
+    done = Event.tookIn scope GatherSourcesDone
+    ownResearch =
+        ReviewGathered Log.Gathered (Log.Body Log.CodeContext "") : gathered <> [done]
+    -- The risk loop's pick, as 'State.Flow.Block.risk' draws it with no other action.
+    riskPick = Pick.Pick @'Ctx @'[ '("enough", 'Ctx), '("research", 'Ctx)] riskLoop
 
-{- | The hand-back of each researcher of a research loop, in the order they
-were spawned, each under its role. A researcher is the loop's by the spawn
-logged with its span, on the line before it, as the spawn hook writes both.
+{- | A risk loop's hand-backs as the review's risk, and the causes its
+skeptics listed in them, read per hand-back by its role, never from the
+joined text: none when no skeptic handed back.
 -}
-handbacksIn :: [Envelope] -> Name -> Text
-handbacksIn logged loop =
+riskGathered :: Log.SourceOrigin -> [(AgentRole, Text)] -> [Event]
+riskGathered origin handbacks =
+    ReviewGathered origin (Log.Body Log.Risk (handbacksSource handbacks))
+        : [CausesListed (Cause.listing skeptics) | not (null skeptics)]
+  where
+    skeptics = [text | (role, text) <- handbacks, role == skeptic]
+
+-- | Hand-backs as one source, each under its role.
+handbacksSource :: [(AgentRole, Text)] -> Text
+handbacksSource handbacks =
     Text.intercalate
         "\n\n"
-        [ "## " <> roleText researcher.role <> "\n\n" <> text
-        | researcher <- researchersIn logged loop
-        , Just (_, WithHandback _ text) <- [researcher.ended]
-        ]
+        ["## " <> roleText role <> "\n\n" <> text | (role, text) <- handbacks]
+
+{- | The hand-back of each researcher of a research loop, in the order they
+were spawned, with its role. A researcher is the loop's by the spawn logged
+with its span, on the line before it, as the spawn hook writes both. Only
+research counts ('researchToken'), and only with text: a failed or blank
+hand-back is no source.
+-}
+handbacksOf :: [Envelope] -> Name -> [(AgentRole, Text)]
+handbacksOf logged loop =
+    [ (researcher.role, text)
+    | researcher <- researchersIn logged loop
+    , Just (_, WithHandback told text) <- [researcher.ended]
+    , researchToken (toldWord told)
+    , not (Text.null (Text.strip text))
+    ]
+
+{- | Whether a hand-back of this token carries research: facts, a decision
+the facts lead to, or what blocks them. A failed one, or one still awaiting
+its work, carries none.
+-}
+researchToken :: TokenWord -> Bool
+researchToken = \case
+    ReadyWord -> True
+    NeedsDecisionWord -> True
+    BlockedWord -> True
+    AwaitWord -> False
+    FailedWord -> False
 
 -- | A researcher of a research loop: its role, its spawn's seq, and its span's end with that end's seq, if it ended.
 data Researcher = Researcher
@@ -2295,7 +2398,7 @@ data Researcher = Researcher
 {- | Each researcher of a research loop, in the order they were spawned. A
 researcher is the loop's by the spawn logged with its span, on the line
 before it, as the spawn hook writes both. The last end counts: a real
-hand-back replaces a closing message.
+hand-back replaces an end with none.
 -}
 researchersIn :: [Envelope] -> Name -> [Researcher]
 researchersIn logged loop =
@@ -2313,20 +2416,20 @@ researchersIn logged loop =
         listToMaybe . reverse $
             [ (line.seq, ending)
             | line <- logged
-            , SpanEnded ended ending _ <- [line.event]
+            , SpanEnded ended ending _ _ <- [line.event]
             , ended == span'
             ]
 
-{- | A researcher's end a strict review plans on: a @READY@ hand-back with
-facts after its line 1. An empty or failed one, or none, is no research.
+{- | A researcher's end a strict review plans on: a research hand-back
+('researchToken') with facts after its line 1. An empty, failed or awaiting
+one, or none, is no research.
 -}
 qualifies :: SpanEnding -> Bool
 qualifies = \case
     WithHandback told text ->
-        toldWord told == ReadyWord
+        researchToken (toldWord told)
             && not (Text.null (Text.strip (Text.drop 1 (Text.dropWhile (/= '\n') text))))
-    NoHandback -> False
-    FinalMessage _ -> False
+    NoHandback _ -> False
 
 -- | The researcher ended in a hand-back the review plans on ('qualifies').
 qualified :: Researcher -> Bool
@@ -2347,12 +2450,11 @@ while none of its researchers qualifies ('qualifies'): its @enough@ is
 -}
 unreadyAt :: [Envelope] -> RunState -> Maybe Name
 unreadyAt logged state = case (state.stopped, state.at) of
-    (Nothing, At place) ->
-        find
-            ( \loop ->
-                namedState loop == place.name && not (any qualified (researchersIn logged loop))
-            )
-            researchLoops
+    (Nothing, At place)
+        | namedState riskLoop == place.name
+            && not (any qualified (researchersIn logged riskLoop)) ->
+            Just riskLoop
+        | otherwise -> Nothing
     (Nothing, Out) -> Nothing
     (Nothing, Exit) -> Nothing
     (Just _, _) -> Nothing
@@ -2385,14 +2487,13 @@ spentResearch logged event = do
 researchTaking :: OutcomeName -> Event -> Maybe Name
 researchTaking name event =
     listToMaybe
-        [ loop
+        [ riskLoop
         | Took scope outcome <- [event]
-        , loop <- researchLoops
-        , tookEvent scope outcome == EventName (namedState loop) name
+        , tookEvent scope outcome == EventName (namedState riskLoop) name
         ]
 
 {- | The respawns a review's gather makes before it stops, researcher's and
-skeptic's alike: one count across its context and risk loops.
+skeptic's alike: one count across its risk loop.
 -}
 researchRespawnCap :: Natural
 researchRespawnCap = 3
@@ -2404,16 +2505,15 @@ researchSpentText n =
         <> tshow n
         <> " respawns spent"
 
-{- | A gather's respawns across both research loops: each researcher spawned
-after another of its loop ended with no facts. Researchers spawned at once
+{- | A gather's respawns in its risk loop: each researcher spawned after
+another of the loop ended with no facts. Researchers spawned at once
 are none, so a loop's first wave is never charged.
 -}
 respawns :: [Envelope] -> Natural
 respawns logged =
     genericLength
         [ ()
-        | loop <- researchLoops
-        , let researchers = researchersIn logged loop
+        | let researchers = researchersIn logged riskLoop
         , researcher <- researchers
         , any (missedBefore researcher.spawnedAt) researchers
         ]
@@ -2428,7 +2528,7 @@ ended with no facts, as its first wave is never charged ('respawns').
 -}
 respawnsLeft :: [Envelope] -> Name -> Maybe Natural
 respawnsLeft logged loop
-    | loop `elem` researchLoops && any missed (researchersIn logged loop) =
+    | loop == riskLoop && any missed (researchersIn logged loop) =
         Just (researchRespawnCap - min researchRespawnCap (respawns logged))
     | otherwise = Nothing
 
@@ -2436,9 +2536,12 @@ respawnsLeft logged loop
 loopOf :: ScopePath -> Maybe Name
 loopOf scope = listToMaybe (reverse (scopeNames scope))
 
--- | The role of each researcher of a research loop, in the order they were spawned.
-researcherRoles :: [Envelope] -> Name -> [AgentRole]
-researcherRoles logged = map (.role) . researchersIn logged
+{- | The role of each researcher of a research loop still running or ended
+with facts to plan on ('qualifies'), in the order they were spawned: one
+that missed stands for nothing, so its role is due again.
+-}
+standingRoles :: [Envelope] -> Name -> [AgentRole]
+standingRoles logged = map (.role) . filter (not . missed) . researchersIn logged
 
 -- | The researcher ended with no facts to plan on.
 missed :: Researcher -> Bool
@@ -2507,7 +2610,6 @@ built = \case
     SliceDone -> Nothing
     ImplementSliceDone -> Nothing
     ImplementDone _ -> Nothing
-    CleanupDone _ -> Nothing
     RefactorDone _ -> Nothing
 
 {- | A breakdown, logged at seq @n@, closes its fan-out's drafted plan; a
@@ -2660,6 +2762,8 @@ reviewerRefused state = \case
     ReviewerPlanted _ -> Right ()
     ReviewerDropped _ -> Right ()
     ReviewGathered _ _ -> Right ()
+    CausesListed _ -> Right ()
+    CauseOwned _ _ -> Right ()
     ShardPlanned _ -> Right ()
     ShardDropped _ -> Right ()
     FileDeferred _ _ -> Right ()
@@ -3338,15 +3442,39 @@ the first round of the innermost loop around it, or in no loop. A review's
 first pick is, right after its child review run.
 -}
 inFirstRound :: OpenGraph -> RunState -> Bool
-inFirstRound g state = case state.at of
+inFirstRound g state = maybe True ((== 1) . length) (roundsHere g state)
+
+-- | The rounds so far of the innermost loop around the run's state: none in no loop.
+roundsHere :: OpenGraph -> RunState -> Maybe (NonEmpty Round)
+roundsHere g state = case state.at of
     At place ->
         case sortOn
             (Set.size . (.body) . snd)
             (filter (Set.member place . (.body) . snd) (Map.toList g.loops)) of
-            (name, _) : _ -> maybe True ((== 1) . length) (Map.lookup name state.rounds)
-            [] -> True
-    Out -> True
-    Exit -> True
+            (name, _) : _ -> Map.lookup name state.rounds
+            [] -> Nothing
+    Out -> Nothing
+    Exit -> Nothing
+
+{- | The seq of the line that opened the run's round of the innermost loop
+around its state: 0, the whole log, in no loop.
+-}
+roundOpened :: OpenGraph -> RunState -> Natural
+roundOpened g state = maybe 0 ((.opened) . NonEmpty.last) (roundsHere g state)
+
+{- | The areas the fixers said they touched, the union of the @Touches:@
+lines of the slice hand-backs logged from this seq on: a set's union, so
+in any order. A slice that builds names none ('WorkerEnded'), so only fix
+slices add any.
+-}
+touchedSince :: Natural -> [Envelope] -> Set Area
+touchedSince opened logged =
+    mconcat
+        [ areas
+        | envelope <- logged
+        , envelope.seq >= opened
+        , SliceMoved _ (WorkerEnded _ _ areas) <- [envelope.event]
+        ]
 
 -- | A loop's rounds from its first, opened by the line of this seq.
 firstRound :: Natural -> NonEmpty Round
@@ -3367,7 +3495,21 @@ judgedBy = \case
     ReviewClean _ -> Nothing
     ReviewRows _ -> Nothing
     JudgedDone -> Nothing
+    FixSliceDone -> Nothing
     FixDone _ -> Nothing
+    ReReviewClean _ -> Nothing
+    ReReviewRows _ -> Nothing
+
+-- | The areas a fix's join says its round's fixers touched; no other review outcome says.
+fixedTouches :: Outcome (s :: ReviewStep) l -> Maybe (Set Area)
+fixedTouches = \case
+    FixDone commit -> Just commit.touches
+    PickFinal _ -> Nothing
+    PickLoop _ -> Nothing
+    ReviewClean _ -> Nothing
+    ReviewRows _ -> Nothing
+    JudgedDone -> Nothing
+    FixSliceDone -> Nothing
     ReReviewClean _ -> Nothing
     ReReviewRows _ -> Nothing
 
@@ -3381,14 +3523,94 @@ fold takes it, so a log that recorded one still replays.
 unmetWithReReviewLeft :: OpenGraph -> RunState -> Event -> [RequirementId]
 unmetWithReReviewLeft g state event =
     [ rid
-    | reReviewLeft
+    | reReviewsLeft g state
     , not (askedStuck state.askedHere)
     , Just (_, AnyOutcome ReviewLayer (SomeOutcome PickRows _ (PickFinal picks))) <-
         [outcomeOf event]
     , (Keyed rid _, NotMet) <- Map.toList picks.verdicts
     ]
-  where
-    reReviewLeft = not (all usedUp (budgetsHere g state))
+
+-- | Whether the loop around the run's state has a Re-review left to spend.
+reReviewsLeft :: OpenGraph -> RunState -> Bool
+reReviewsLeft g state = not (all usedUp (budgetsHere g state))
+
+-- | Why a pick does not fit the fix slices live now ('Slice.liveFixes').
+data FixSlicing
+    = {- | A @pick.loop@ whose problems the live fix slices, each with its
+      problems, do not partition, or split too finely ('fixPartition').
+      -}
+      Unsliced [(SliceId, NonEmpty Problem)] (Requirement.GroupingRefusal Problem)
+    | -- | A @pick.final@ while these fix slices are live: a final pick fixes nothing.
+      FixSlicesLive (NonEmpty SliceId)
+    deriving stock (Eq, Show)
+
+{- | Why the shell refuses this pick, by the fix slices live now: a
+@pick.loop@'s problems sit each in exactly one ('fixPartition'), and a
+@pick.final@ takes none. None for another event, and none for a
+@pick.loop@ once the Re-reviews are used up: the fold refuses that loop
+itself, with its spend's fix. The fold takes such a pick, so a log that
+recorded one, or one older than fix slices, still replays.
+-}
+fixSlicing :: OpenGraph -> RunState -> Event -> Maybe FixSlicing
+fixSlicing g state event =
+    listToMaybe
+        [ refusal
+        | Just (_, AnyOutcome ReviewLayer (SomeOutcome _ _ outcome)) <- [outcomeOf event]
+        , Just refusal <-
+            [pickSlicing (reReviewsLeft g state) (Slice.liveFixes state.slices) outcome]
+        ]
+
+{- | The slice as a change would leave it, when that gives it another
+worker's role once a worker was sent to it: its job names that role
+('Slice.roleOf'), so the role holds from the first send on. None for another
+event. The fold takes such a change, so a log that holds one still replays.
+-}
+jobChanged :: RunState -> Event -> Maybe Event.Slice
+jobChanged state event =
+    listToMaybe
+        [ slice
+        | SliceChanged slice <- [event]
+        , not (null (Work.attemptsOf state.slices slice.id))
+        , Just old <- [Work.lookupNode Slice.kind state.slices slice.id]
+        , Slice.roleOf old.job /= Slice.roleOf slice.job
+        ]
+
+pickSlicing ::
+    Bool ->
+    [(SliceId, NonEmpty Problem)] ->
+    Outcome (s :: ReviewStep) l ->
+    Maybe FixSlicing
+pickSlicing loopLeft live = \case
+    PickLoop picks
+        | loopLeft ->
+            either
+                (Just . Unsliced live)
+                (const Nothing)
+                (fixPartition (pickedProblems picks) (map snd live))
+        | otherwise -> Nothing
+    PickFinal _ -> FixSlicesLive <$> NonEmpty.nonEmpty (map fst live)
+    ReviewClean _ -> Nothing
+    ReviewRows _ -> Nothing
+    JudgedDone -> Nothing
+    FixSliceDone -> Nothing
+    FixDone _ -> Nothing
+    ReReviewClean _ -> Nothing
+    ReReviewRows _ -> Nothing
+
+{- | The fix slices' problems partition the picked ones, and 'oneFixerUpTo'
+problems or fewer take one fix slice.
+-}
+fixPartition ::
+    Set Problem ->
+    [NonEmpty Problem] ->
+    Either (Requirement.GroupingRefusal Problem) ()
+fixPartition picked groups
+    | Set.size picked <= oneFixerUpTo = Requirement.cappedPartition 1 picked groups
+    | otherwise = Requirement.partition picked groups
+
+-- | The most picked problems one fixer takes alone: a fixer's start costs more than their split saves.
+oneFixerUpTo :: Int
+oneFixerUpTo = 2
 
 -- | Every live requirement has a verdict at its version now, or which lack one.
 total :: Requirements -> EventName -> Set VerdictKey -> Either Refusal ()
@@ -3401,18 +3623,21 @@ total requirements event judged =
 -- | The rows a pick leaves to fix and the requirements it judged not met.
 reviewProblems :: Outcome (s :: ReviewStep) l -> Set Problem
 reviewProblems = \case
-    PickFinal picks -> picked picks
-    PickLoop picks -> picked picks
+    PickFinal picks -> pickedProblems picks
+    PickLoop picks -> pickedProblems picks
     ReviewClean _ -> Set.empty
     ReviewRows _ -> Set.empty
     JudgedDone -> Set.empty
+    FixSliceDone -> Set.empty
     FixDone _ -> Set.empty
     ReReviewClean _ -> Set.empty
     ReReviewRows _ -> Set.empty
-  where
-    picked picks =
-        Set.map Row picks.rows
-            <> Set.map Unmet (Map.keysSet (Map.filter (== NotMet) picks.verdicts))
+
+-- | A pick's rows and the requirements it judged not met.
+pickedProblems :: Picks -> Set Problem
+pickedProblems picks =
+    Set.map Row picks.rows
+        <> Set.map Unmet (Map.keysSet (Map.filter (== NotMet) picks.verdicts))
 
 -- | A red CI's failing checks, and the PR a ready, or a skipped one, leaves.
 shipped :: Outcome (s :: ShipStep) l -> (Set Problem, Maybe Url)
@@ -3444,7 +3669,8 @@ goalOf state =
 data Stuck = Stuck {loop :: Name, same :: Set Problem}
     deriving stock (Eq, Show)
 
-{- | Once a Stuck question was asked in a loop's body, the edges that leave
+{- | Once a Stuck question was asked in this round of a loop's body, at any
+of its places ('askedAfter'), the edges that leave
 the loop from its entry, which the run may take from where it is: a stuck
 review loop ends by @pick.final@ at @fix@ without an override. None at the
 entry itself, whose edges are its own, and none from an entry that awaits
@@ -3470,7 +3696,7 @@ stuckExits g state place = case innermost g place of
         Just (AnyStep _ (SomeStep s)) -> stepAwaits s
         Nothing -> False
 
--- | A Stuck question was asked here: the loop around it may end early.
+-- | A Stuck question was asked in this round: the loop around it may end early.
 askedStuck :: [Question] -> Bool
 askedStuck = elem Ask.Stuck . map (.kind)
 

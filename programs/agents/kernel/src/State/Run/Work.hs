@@ -132,7 +132,6 @@ module State.Run.Work (
     leave,
     unrecorded,
     ready,
-    readyWhen,
     busy,
     tries,
     retryLeft,
@@ -140,8 +139,12 @@ module State.Run.Work (
     -- * Briefs
     briefNode,
     linesAfter,
+    workDir,
+    briefWorktree,
+    worktreeLine,
 ) where
 
+import Control.Applicative ((<|>))
 import Control.Monad (foldM)
 import Data.Bifunctor (first)
 import Data.Either (isRight)
@@ -158,6 +161,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
+import State.Artifact (AbsPath, absPath, absPathText)
 import State.Category.Flow (AgentRole)
 import State.Category.Fuel (Fuel, PerFuel (..), atFuel)
 import State.Run.Ask (QId, Weight (Routine))
@@ -177,8 +181,10 @@ node's id, @a@ a node, @s@ a status.
 data Kind w i a s = Kind
     { noun :: Text
     -- ^ What one node is called: @task@.
-    , worker :: AgentRole
-    -- ^ The role sent to a node.
+    , workers :: Set AgentRole
+    {- ^ The roles' families sent to a node: one per kind, but a slice's job
+    picks its own ("State.Run.Work.Slice"'s 'State.Run.Work.Slice.roleOf').
+    -}
     , runsAs :: w
     , key :: a -> i
     , after :: a -> [i]
@@ -229,7 +235,7 @@ data Respawns
 
 -- | The live nodes a plan of spans holds at most at Max.
 perPlanAtMax :: Natural
-perPlanAtMax = 100
+perPlanAtMax = 150
 
 {- | How many of a span kind's nodes the advice sends workers to at once,
 whatever the Fuel. A worker spawned past it by hand is still recorded.
@@ -839,8 +845,8 @@ ended kind node version ending work = do
   where
     tried = attemptsOf work node
 
-{- | A real hand-back replaced the closing message the node's last attempt
-ended on, which failed it: that attempt ends so instead, counted toward the
+{- | A real hand-back replaced the hand-back-less end of the node's last
+attempt, which failed it: that attempt ends so instead, counted toward the
 same version. Any other last attempt holds: a retry sent since runs, or
 ended, by its own worker.
 -}
@@ -1370,19 +1376,14 @@ and otherwise how many run at once is the lead's call, made by the edges it
 draws.
 -}
 ready :: (Ord i) => Kind w i a s -> [RunId] -> Work i a s n -> [a]
-ready kind asking work = readyWhen (enabled kind work) kind asking work
-
--- | 'ready', with each node it waits on freeing it when this holds of it.
-readyWhen ::
-    (Ord i) => (i -> Bool) -> Kind w i a s -> [RunId] -> Work i a s n -> [a]
-readyWhen released kind asking work =
+ready kind asking work =
     [ node
     | node <- nodesOf kind work
     , let this = kind.key node
     , not (settledAt kind work this)
     , not (awaited this && finished kind work this)
     , isRight (vacant kind asking this work)
-    , all released (kind.after node)
+    , all (enabled kind work) (kind.after node)
     ]
   where
     awaited this = case settlingAt kind work this of
@@ -1420,13 +1421,15 @@ retryLeft kind fuel work node =
     toInteger (tries kind work node) <= toInteger (atFuel fuel kind.runsAs.retries)
 
 {- | The node a worker of this family works, by its brief's first line that
-opens with the prefix and names one: only the kind's worker's family works
-one, so another role's prompt quoting the line names none.
+opens with the prefix and names one: only the kind's workers' families work
+one, so another role's prompt quoting the line names none. Which of them
+a node takes is the caller's to check, with the node in hand.
 -}
 briefNode ::
     Kind w i a s -> Text -> (Text -> Maybe i) -> AgentRole -> Text -> Maybe i
 briefNode kind prefix parse family brief
-    | family == kind.worker = listToMaybe (mapMaybe parse (linesAfter prefix brief))
+    | Set.member family kind.workers =
+        listToMaybe (mapMaybe parse (linesAfter prefix brief))
     | otherwise = Nothing
 
 -- | What follows the prefix on each line that opens with it, stripped.
@@ -1436,3 +1439,38 @@ linesAfter prefix text =
     | line <- Text.lines text
     , Just rest <- [Text.stripPrefix prefix (Text.strip line)]
     ]
+
+{- | The directory a worker works in, the first that names one: its slice's
+worktree as the lead cut it, the @Worktree:@ its prompt names
+('briefWorktree'), else the run's own.
+-}
+workDir :: Maybe AbsPath -> Text -> FilePath -> FilePath
+workDir sliceTree prompt runTree =
+    maybe runTree absPathText (sliceTree <|> briefWorktree prompt)
+
+{- | The first absolute path a prompt names after @Worktree:@, at a line's
+start or inline, as a 10x fixer's @Fuel: Max. Worktree: <path>, use it@: the
+word that follows, its quotes and trailing punctuation dropped.
+-}
+briefWorktree :: Text -> Maybe AbsPath
+briefWorktree prompt =
+    listToMaybe (mapMaybe pathAfter (drop 1 (Text.splitOn worktreeKey prompt)))
+  where
+    pathAfter rest = case Text.words rest of
+        word : _ ->
+            absPath
+                (Text.unpack (Text.dropWhileEnd trailing (Text.dropWhile (== '`') word)))
+        [] -> Nothing
+    trailing c = c `elem` (",.;:)`" :: String)
+
+{- | The @Worktree:@ line a brief names its worker's directory by, which
+'briefWorktree' reads back. Skipped edge: that parser takes the first word
+and drops trailing punctuation, so a path with a space or ending in @,.;:)@
+or a backtick does not round-trip; lead-cut worktrees have neither.
+-}
+worktreeLine :: AbsPath -> Text
+worktreeLine path = worktreeKey <> " " <> Text.pack (absPathText path)
+
+-- | The key a prompt names its worker's directory by.
+worktreeKey :: Text
+worktreeKey = "Worktree:"

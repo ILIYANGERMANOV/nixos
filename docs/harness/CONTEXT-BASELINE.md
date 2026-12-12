@@ -170,7 +170,6 @@ out. The transcript numbers after the epic deploys are
 | `researcher` | 6257 | 7871 | +1614 | +26% |
 | `review-lead` | 13150 | 16589 | +3439 | +26% |
 | `reviewer` | 8801 | 8628 | -173 | -2% |
-| `scream-reviewer` | new | 8622 | | |
 | `simplify-plan` | new | 7511 | | |
 | `skill-dry-run` | new | 7639 | | |
 | `spike` | new | 7724 | | |

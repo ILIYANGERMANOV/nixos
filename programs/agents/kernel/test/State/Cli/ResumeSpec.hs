@@ -1004,6 +1004,7 @@ researched world = do
                 (SpanId (fromIntegral n))
                 (WithHandback (Told ReadyWord) "found the cause")
                 unreported
+                Nothing
             )
             . appendSpan "researcher"
         )

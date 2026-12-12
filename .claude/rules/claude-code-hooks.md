@@ -66,7 +66,9 @@ the lead's hooks; with none, `lead_role` is null. The lead stays no `agent`. A `
 and a `SubagentStop` carry the subagent's `usage`: the sum over its whole
 transcript (`subagents/agent-<id>.jsonl`), each request once by message id,
 `input_tokens` with what the cache read and wrote. Not the `Agent` result's
-`usage`: per the hooks docs it covers the final request only. A
+`usage`: per the hooks docs it covers the final request only. They carry its
+`response_model` too: the last `message.model` of that transcript, skipping
+`<synthetic>`, which Claude writes on lines it made itself. A
 `SessionStart` appends `export STATE_SESSION=<session_id>`, shell-quoted, to
 `$CLAUDE_ENV_FILE`, so the agents' own `state` calls name their session.
 
