@@ -16,7 +16,7 @@ import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString (ByteString)
 import Data.Foldable (for_)
 import Data.IORef (IORef, modifyIORef')
-import Data.List (sort)
+import Data.List (nub, sort)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
@@ -132,7 +132,8 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
                 ["record", "review_plan.done", "code", "R1,R2", "R2"]
 
         it "too_many_groups: the Fuel lowered under the groups' count" $ \world -> do
-            judgingIn world ["R1", "R2"]
+            -- Six requirements allow two groups at Balanced, one at Low.
+            judgingIn world ["R1,R2,R3", "R4,R5,R6"]
             -- Fuel is set only at its step: the run moved there and back.
             for_
                 [ ["override", "fuel", "less", "time"]
@@ -140,7 +141,13 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
                 , ["override", "triage", "the", "reviews", "are", "in"]
                 ]
                 (succeeded <=< state world)
-            fixedAfter world "too_many_groups" judged
+            fixedAfter
+                world
+                "too_many_groups"
+                ( ["record", "triage.done"]
+                    <> concat
+                        [["--verdict", "R" <> Text.pack (show i) <> "=met"] | i <- [1 .. 6 :: Int]]
+                )
 
     describe "carrying a value the run checks" $ do
         it "already_forwarded: the forwarded question answered" $ \world -> do
@@ -899,7 +906,8 @@ grouped :: IORef World -> IO ()
 grouped world = groupedIn world ["R1,R2"]
 
 {- | 'grouped' into these groups, in a review a subagent started: it keeps
-the hatches whose fix lines these cases run, which a strict run refuses.
+the hatches whose fix lines these cases run, which a strict run refuses. A
+requirement is added for each id the groups name, so they name R1 to Rn.
 -}
 groupedIn :: IORef World -> [Text] -> IO ()
 groupedIn world groups = do
@@ -909,7 +917,9 @@ groupedIn world groups = do
         , ["override", "review_plan", "the sources are gathered"]
         ]
         (succeeded <=< state world)
-    addRequirements world
+    for_ (nub (concatMap (Text.splitOn ",") groups)) $ \rid ->
+        succeeded
+            =<< state world ["requirement", "add", "--source", "plan", "Holds " <> rid]
     _ <-
         succeeded =<< state world (["record", "review_plan.done", "code"] <> groups)
     pure ()

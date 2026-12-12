@@ -417,7 +417,7 @@ once. A slot is one reviewer on one shard.
 | Attempts per reviewer | 4 attempts (1 + 3 respawns) | 4 attempts (1 + 3 respawns) | 4 attempts (1 + 3 respawns) |
 | Reviewers in flight | up to 24 | up to 24 | up to 24 |
 | Files per shard | up to 12 | up to 12 | up to 12 |
-| Requirement groups | up to 1 | up to 4 | all |
+| Requirement groups | up to 1 | 1 per 5 requirements, at most 4 | 1 per 5 requirements |
 | Review agents | `state reviewers`, one per group unless trivial | `state reviewers`, one per group | `state reviewers`, one per group |
 | Full review of a fix to | data model, auth | data model, auth | interface, data model, auth |
 | Large fix widens on | rewritten history | rewritten history | history, size, file count |
