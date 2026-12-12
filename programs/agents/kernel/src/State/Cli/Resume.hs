@@ -22,6 +22,7 @@ module State.Cli.Resume (
     Missing (..),
     missingOf,
     missingFix,
+    plannedScope,
 ) where
 
 import Data.Aeson (Value (String))
@@ -335,14 +336,9 @@ before it has none yet.
 missingOf :: (Foldable t) => RunState -> t Envelope -> [Missing]
 missingOf state logged =
     userStarted state.start.principal [NoGoal | Nothing <- [goalOf state]]
-        <> [NoPlan path | not planFiled, Just path <- [planned]]
+        <> [NoPlan path | not planFiled, Just path <- [latestPlan lines']]
   where
     lines' = fst (unvoided (toList logged))
-    planned =
-        listToMaybe
-            ( reverse
-                [path | line <- lines', Took _ o <- [line.event], Just path <- [planPath o]]
-            )
     planFiled =
         not
             ( null
@@ -351,6 +347,28 @@ missingOf state logged =
                 , Artifact.Plan <- [file.kind]
                 ]
             )
+
+{- | What a run asked for, as a child review holds the diff to it: its
+latest plan's path, its goal and its decisions. None for a run with no
+plan: an engineer run's review always follows its plan step.
+-}
+plannedScope :: (Foldable t) => RunState -> t Envelope -> [Text]
+plannedScope state logged = case latestPlan lines' of
+    Just path ->
+        ("plan: " <> Text.pack path)
+            : foldMap (block "goal:" . verbatimText . snd) (goalOf state)
+                <> decisions state lines'
+    Nothing -> []
+  where
+    lines' = fst (unvoided (toList logged))
+
+-- | The path of the latest plan these lines took: the plan step's outcome names it.
+latestPlan :: [Envelope] -> Maybe FilePath
+latestPlan lines' =
+    listToMaybe
+        ( reverse
+            [path | line <- lines', Took _ o <- [line.event], Just path <- [planPath o]]
+        )
 
 -- | The plan's path a step outcome names: only the plan step's does.
 planPath :: AnyOutcome -> Maybe FilePath
@@ -443,7 +461,7 @@ kernelFacts =
     , tasks
     , heldWakes
     , openQuestions
-    , decisions
+    , \input -> decisions input.state (kept input)
     , openWorkers
     , openGaps
     , stopgaps
@@ -942,8 +960,8 @@ openQuestions input =
 oldest first, so the decisions the later ones build on lead: each at the
 latest line that decided it.
 -}
-decisions :: Input -> [Text]
-decisions input =
+decisions :: RunState -> [Envelope] -> [Text]
+decisions state kept' =
     section
         ("decisions (" <> tshow (length decided) <> ", oldest first):")
         decided
@@ -952,12 +970,12 @@ decisions input =
         reverse
             ( mapMaybe
                 (`Map.lookup` lines')
-                (dedupe (reverse (concatMap decidedBy (kept input))))
+                (dedupe (reverse (concatMap decidedBy kept')))
             )
     lines' =
         Map.fromList
-            ( [(ruling.qid, rulingLine ruling) | ruling <- input.state.rulings]
-                <> [(answer.about.qid, answerLine answer) | answer <- input.state.answers]
+            ( [(ruling.qid, rulingLine ruling) | ruling <- state.rulings]
+                <> [(answer.about.qid, answerLine answer) | answer <- state.answers]
             )
     decidedBy line =
         [qid | RuledOn qid _ <- [line.event]]

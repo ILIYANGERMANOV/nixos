@@ -2424,21 +2424,34 @@ stdinText what =
             . decodeUtf8'
 
 {- | Where the run here keeps the requirements its review is checked
-against ('Fold.requirementsAt'), a parent's read from the parent's log. Read
-without the lock: a parent's edit after the read is seen by the next
-command. With no run here none is read, and the command says there is none.
+against ('Fold.requirementsAt'), a parent's read from the parent's log with
+the scope the review holds the diff to. Read without the lock: a parent's
+edit after the read is seen by the next command. With no run here none is
+read, and the command says there is none.
 -}
 reviewingHere ::
-    (Git :> es, Log :> es) => Eff es (Either Failure (RequirementsAt Requirements))
+    (Git :> es, Log :> es) => Eff es (Either Failure (RequirementsAt ParentReview))
 reviewingHere =
     (runHere >>= maybe (pure Nothing) startedAs) >>= \case
         Just start ->
-            sequenceA
-                <$> traverse
-                    (fmap (fmap (.requirements)) . replayedRun)
-                    (Fold.requirementsAt start)
+            sequenceA <$> traverse parentReview (Fold.requirementsAt start)
         -- No run here, or a log that does not start, reads no further: the command refuses it.
         Nothing -> pure (Right OwnLog)
+  where
+    parentReview parent =
+        (>>= \logged -> reviewOf logged . snd <$> replayed parent logged)
+            <$> wholeLog parent
+    reviewOf logged state =
+        ParentReview
+            { requirements = state.requirements
+            , scope = Resume.plannedScope state logged
+            }
+
+{- | What a child review reads of its parent run: the requirements it is
+checked against, and the scope it holds the diff to ('Resume.plannedScope'),
+which heads its requirements file.
+-}
+data ParentReview = ParentReview {requirements :: Requirements, scope :: [Text]}
 
 {- | For a pick, the judgement of the latest child review run of the run
 here ('childJudgement'), read without the lock as 'reviewingHere' reads; for
@@ -2482,10 +2495,22 @@ linesAtHeadHere = \case
     _ -> pure (Right [])
 
 -- | The requirements the run's review is checked against, where it keeps them.
-reviewRequirements :: RequirementsAt Requirements -> RunState -> Requirements
+reviewRequirements :: RequirementsAt ParentReview -> RunState -> Requirements
 reviewRequirements at state = case at of
     OwnLog -> state.requirements
-    ParentLog parents -> parents
+    ParentLog parent -> parent.requirements
+
+{- | The run's requirements file: a child review's opens with its parent's
+scope, then a blank line, when the parent has one.
+-}
+requirementsFile :: RequirementsAt ParentReview -> Requirements -> Text
+requirementsFile at reviewed = head' <> Requirement.markdown reviewed
+  where
+    head' = case at of
+        OwnLog -> ""
+        ParentLog parent -> case parent.scope of
+            [] -> ""
+            scope -> Text.unlines scope <> "\n"
 
 {- | The judgement the parent's latest child review run derived at
 @triage@, read from the child's log: none with no child review, or before
@@ -3837,7 +3862,7 @@ planOf ::
     -- | The paths a shard the command plans ports from that the checkout lacks ('portsAbsent').
     [Finding.Path] ->
     -- | Where the run keeps the requirements its review is checked against.
-    RequirementsAt Requirements ->
+    RequirementsAt ParentReview ->
     -- | For a pick, the latest child review run's judgement.
     Maybe Picks ->
     OpenGraph ->
@@ -3947,10 +3972,10 @@ planOf steps worktreeHead file atHead unstoredEvidence absent reviewing judged g
         -- The fold checks a run's own requirements as it appends; a parent's, the shell here.
         case reviewing of
             OwnLog -> Right ()
-            ParentLog parents ->
+            ParentLog parent ->
                 Bifunctor.first
                     (Refusing . FoldRefused)
-                    (Fold.reviewHolds parents state n event)
+                    (Fold.reviewHolds parent.requirements state n event)
         {- Only a pick the fold takes: the fold refuses, and logs, one
         lacking a verdict. -}
         case ( Fold.reviewHolds reviewed state n event
@@ -4069,7 +4094,7 @@ planOf steps worktreeHead file atHead unstoredEvidence absent reviewing judged g
             )
     ShowRun -> Right (Plan [] (\_ _ -> printed (showRun steps g state kept)))
     Pending -> Right (Plan [] (\_ _ -> printed (Text.unlines (pendingLines state))))
-    ListRequirements -> Right (Plan [] (\_ _ -> printed (Requirement.markdown reviewed)))
+    ListRequirements -> Right (Plan [] (\_ _ -> printed (requirementsFile reviewing reviewed)))
     Brief role part -> briefPrinted role part
     BriefSelf -> case Job.briefed (jobsAt steps g state) of
         OneJob (role, part) -> briefPrinted role part

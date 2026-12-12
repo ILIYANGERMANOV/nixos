@@ -69,6 +69,7 @@ module State.Review.Log (
     Shard (..),
     ReadOf (..),
     SourceOrigin (..),
+    researchOrigin,
     sourceOriginText,
     Source (..),
     SourceKind (..),
@@ -1053,6 +1054,15 @@ data Shard = Shard
 -- | Gathered by this run, or inherited from its parent engineer run.
 data SourceOrigin = Gathered | Inherited
     deriving stock (Eq, Show, Enum, Bounded)
+
+{- | Where the review's code context came from: 'Inherited' only under an
+engineer run, whose gather writes it ("State.Run.Fold.gatherWrite"). A
+review that gathered none yet has research of its own to come.
+-}
+researchOrigin :: ReviewLog -> SourceOrigin
+researchOrigin log' = case Map.lookup (BodyOf CodeContext) log'.sources of
+    Just (origin, _) -> origin
+    Nothing -> Gathered
 
 sourceOriginText :: SourceOrigin -> Text
 sourceOriginText = \case

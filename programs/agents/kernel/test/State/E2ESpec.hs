@@ -992,7 +992,7 @@ spec = describe "the state binary" $ do
                 `shouldBe` ( 2
                            ,
                                [ "state override: override to nowhere - the flow has no single state of that name"
-                               , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview derisk derisk/researchers derisk/notes derisk/derisk_research derisk_interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement cleanup skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready gaps"
+                               , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview derisk derisk/researchers derisk/notes derisk/derisk_research derisk_interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready gaps"
                                ]
                            )
 
@@ -3336,6 +3336,49 @@ spec = describe "the state binary" $ do
                     doesDirectoryExist lead.work `shouldReturn` False
                     take 1 shown `shouldBe` ["run: " <> engineerRun <> " (engineer)"]
                     shown `shouldContain` ["step: pick"]
+
+            it
+                "briefs an engineer's review run's first group to check for unasked scope, its requirements headed by the engineer's plan"
+                $ \repo -> do
+                    _ <- drive bin repo (Record ["fuel.set", "balanced"] : toImplement)
+                    _ <-
+                        succeeded
+                            =<< state bin repo ["requirement", "add", "--source", "plan", "The change holds"]
+                    engineer <- runOf bin repo
+                    -- Of the diff from main: a PR's gather asks GitHub for its threads, which the fake gh lacks.
+                    lead <-
+                        state
+                            bin
+                            repo
+                            [ "init"
+                            , "--notes"
+                            , repo.root </> "review-notes"
+                            , "--parent"
+                            , Text.unpack engineer
+                            , "--flow"
+                            , "review"
+                            , "--base"
+                            , "main"
+                            ]
+                            >>= succeeded
+                            >>= \case
+                                [_, _, next]
+                                    | Just top <- ownWorktreeNamed next ->
+                                        pure repo {work = Text.unpack top, notes = repo.root </> "review-notes"}
+                                other -> fail ("not started in a worktree of its own: " <> show other)
+                    for_
+                        [ ["record", "fuel.set", "low"]
+                        , ["next"]
+                        , ["record", "review_plan.done", "code", "R1"]
+                        ]
+                        (succeeded <=< state bin lead)
+                    brief <- succeeded =<< state bin lead ["brief", "reviewer", "--reviewer", "G1"]
+                    listed <- succeeded =<< state bin lead ["requirements"]
+
+                    filter ("Unasked scope: " `Text.isPrefixOf`) brief
+                        `shouldSatisfy` ((== 1) . length)
+                    take 1 listed `shouldBe` ["plan: " <> Text.pack (repo.notes </> "plan.md")]
+                    listed `shouldContain` ["- R1 (v1): The change holds"]
 
             it
                 "runs a user's review where it starts and keeps that worktree"
@@ -6107,13 +6150,13 @@ recorded = concatMap $ \line -> case Text.words line of
 researched :: Text
 researched = "The Index, ranked\n1. src/State.hs:12 - the fold\n"
 
--- | From the start through the draft PR, a first commit on it, one slice built and merged, and the diff cleaned.
+-- | From the start through the draft PR, a first commit on it, one slice built and merged.
 toImplement :: [Act]
-toImplement = atImplement <> built <> cleaned
+toImplement = atImplement <> built
 
 -- | One slice drawn, its implementer sent, done and merged: from @slice@ past the slices' await.
 oneSlice :: [Act]
-oneSlice = drawn <> built <> cleaned
+oneSlice = drawn <> built
 
 -- | Slice s1 drawn and its implementer sent: from @slice@ to the slices' await.
 drawn :: [Act]
@@ -6126,10 +6169,6 @@ drawn =
 -- | Slice s1's implementer done and its branch merged.
 built :: [Act]
 built = [SliceHandback "s1" ready, Merged "s1"]
-
--- | The cleaner's hand-back: the diff cut to what the plan asks.
-cleaned :: [Act]
-cleaned = [Handback "cleaner" ready]
 
 -- | From the start to the slices' await: the draft PR, a first commit, one slice drawn and its implementer sent.
 atImplement :: [Act]

@@ -20,6 +20,7 @@ import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole (..))
 import State.Category.Fuel (Fuel (..))
 import State.Requirement.Id (RequirementId)
+import State.Review.Log (SourceOrigin (..))
 import State.Review.Reviewer (
     Depth (..),
     Lane (..),
@@ -307,38 +308,46 @@ spec = describe "State.Run.Work.Reviewer" $ do
                 cover 5 "past some cap only" (or past && not (and past))
                 past === sortOn Down past
 
-    describe "duties"
-        $ it
+    describe "duties" $ do
+        it
             "law: at code and sensitive the Regressions steps run once wherever a regressions reviewer or a group is, by the lowest group without one; the one running them asks for the red-first test without a tests reviewer"
             . hedgehog
-        $ do
-            fuel <- forAll Gen.enumBounded
-            tier <- forAll genTier
-            facts <- forAll genFacts
-            count <- forAll (Gen.integral (Range.linear 0 5))
-            firstGroup <- forAll (Gen.integral (Range.linear 1 5))
-            live <-
-                forAll
-                    ( Gen.shuffle
-                        ( [ whole (laneOf lane)
-                          | lane <- toList (lockedReviewers fuel tier facts (GroupCount count))
-                          ]
-                            <> [Slot (GroupId n) WholeDiff | n <- take (fromIntegral count) [firstGroup ..]]
-                        )
-                    )
-            let carrying duty = [slot | slot <- live, duty `elem` Reviewer.duties tier live slot]
-                onLane lane = [slot | slot <- live, slot.reviewer == LaneId lane]
-                running = onLane RegressionsLane <> carrying RegressionsSteps
-                atCode = do
-                    length running
-                        === (if null (onLane RegressionsLane) && count == 0 then 0 else 1)
-                    map (.reviewer) (carrying RegressionsSteps)
-                        === [GroupId firstGroup | null (onLane RegressionsLane), count > 0]
-                    carrying RedFirstTest === (if null (onLane TestsLane) then running else [])
-            case tier of
-                DocsOnly _ _ -> (carrying RegressionsSteps, carrying RedFirstTest) === ([], [])
-                Code _ -> atCode
-                Sensitive -> atCode
+            $ do
+                DutyPlan {tier, count, firstGroup, live} <- forAllDutyPlan
+                origin <- forAll Gen.enumBounded
+                let carrying duty = [slot | slot <- live, duty `elem` Reviewer.duties tier origin live slot]
+                    onLane lane = [slot | slot <- live, slot.reviewer == LaneId lane]
+                    running = onLane RegressionsLane <> carrying RegressionsSteps
+                    atCode = do
+                        length running
+                            === (if null (onLane RegressionsLane) && count == 0 then 0 else 1)
+                        map (.reviewer) (carrying RegressionsSteps)
+                            === [GroupId firstGroup | null (onLane RegressionsLane), count > 0]
+                        carrying RedFirstTest === (if null (onLane TestsLane) then running else [])
+                case tier of
+                    DocsOnly _ _ -> (carrying RegressionsSteps, carrying RedFirstTest) === ([], [])
+                    Code _ -> atCode
+                    Sensitive -> atCode
+
+        it
+            "law: at code and sensitive, a review that inherited its research from an engineer run has its lowest group check for unasked scope, and no other reviewer; any other review none"
+            . hedgehog
+            $ do
+                DutyPlan {tier, count, firstGroup, live} <- forAllDutyPlan
+                origin <- forAll Gen.enumBounded
+                let checking =
+                        [ slot.reviewer
+                        | slot <- live
+                        , UnaskedScope `elem` Reviewer.duties tier origin live slot
+                        ]
+                    underEngineer = case origin of
+                        Inherited -> [GroupId firstGroup | count > 0]
+                        Gathered -> []
+                cover 5 "the lowest group checks" (not (null checking))
+                case tier of
+                    DocsOnly _ _ -> checking === []
+                    Code _ -> checking === underEngineer
+                    Sensitive -> checking === underEngineer
 
     describe "the shards that fit the cap" $ do
         it
@@ -894,6 +903,30 @@ slots =
     | shard <- [WholeDiff, api, seams]
     , reviewer <- [LaneId TestsLane, LaneId ScreamLane, GroupId 1, GroupId 2]
     ]
+
+{- | A review's tier and the live slots of its plan: the locked reviewers the
+seed rule gives at that tier, and @count@ groups numbered from @firstGroup@,
+as a regroup leaves them, shuffled.
+-}
+data DutyPlan = DutyPlan {tier :: Tier, count :: Natural, firstGroup :: Natural, live :: [Slot]}
+
+forAllDutyPlan :: PropertyT IO DutyPlan
+forAllDutyPlan = do
+    fuel <- forAll Gen.enumBounded
+    tier <- forAll genTier
+    facts <- forAll genFacts
+    count <- forAll (Gen.integral (Range.linear 0 5))
+    firstGroup <- forAll (Gen.integral (Range.linear 1 5))
+    live <-
+        forAll
+            ( Gen.shuffle
+                ( [ whole (laneOf lane)
+                  | lane <- toList (lockedReviewers fuel tier facts (GroupCount count))
+                  ]
+                    <> [Slot (GroupId n) WholeDiff | n <- take (fromIntegral count) [firstGroup ..]]
+                )
+            )
+    pure DutyPlan {tier, count, firstGroup, live}
 
 -- | A review's locked reviewers: one or more, in the order the lanes run.
 genLocked :: Gen [LockedReviewer]

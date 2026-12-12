@@ -267,9 +267,9 @@ SPAWN implementer background: yes
   implementer per ready slice, and the `implementers` await ends by itself
   at the last `state slice merged`. `implement` is then a join that passes
   at once. The lead records no `implement.done` and needs no override.
-- This run predates `cleanup` (#622). Now `implement` goes to `cleanup` at
-  every Fuel: a cleaner cuts the diff to what the plan asks. Then
-  `skip_refactor` decides as before.
+- This run predates `cleanup` (#622), a cleaner step since removed (#810).
+  `implement` goes to `skip_refactor` as here, and a code or sensitive
+  review catches unasked scope.
 
 ```json
 {"seq":64,"time":"12:49:48","type":"span_started","data":{"agent_role":"implementer","harness":"claude-code","brief":"..."}}

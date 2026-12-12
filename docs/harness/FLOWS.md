@@ -31,12 +31,13 @@ The recommended flow for one task. From a task to a ready pull request:
    runs a pre-mortem on the notes, researchers answer what it opens, then
    a short interview. Refine runs simplify, generalize, standards and
    align passes on the plan.
-3. **Build**: draft PR, slice, implement, cleanup, refactor. At `slice` the lead
+3. **Build**: draft PR, slice, implement, refactor. At `slice` the lead
    draws the plan as a graph of slices (`state slice add|change|drop`, at
    any step). One implementer starts per ready slice, in its own worktree,
    once the slices it waits on are merged. `implement` passes by itself
-   once every live slice is merged or dropped. A cleaner then cuts the
-   diff to what the plan asks, before refactor polishes it.
+   once every live slice is merged or dropped. Then refactor polishes the
+   diff. Unasked scope is for code and sensitive engineer reviews to
+   catch.
 4. **Review**: one child review run, led by a review-lead. It judges each
    requirement (`R1`, `R2`, ...) the lead recorded at confirm. If it finds
    rows: pick, fix, re-review, in a loop. `pick.final` is refused while a
@@ -96,8 +97,7 @@ stateDiagram-v2
   implement_slice --> implement_slice: spawned
   implementers --> implement: done
   implementers --> implementers: handed_back
-  implement --> cleanup: done
-  cleanup --> skip_refactor: done
+  implement --> skip_refactor: done
   skip_refactor --> refactor: run
   skip_refactor --> spawn_review: skip
   refactor --> spawn_review: done
@@ -416,7 +416,6 @@ stateDiagram-v2
 | `align-plan` | `align_plan` | reports where a plan breaks the engineering instructions |
 | `reviewer` family | `review_group` | reviews one slot: one locked lane, as `<lane>-reviewer`, or one requirement group, as `requirement-reviewer`, on one shard or the whole diff |
 | `implementer` | `implement_slice` | builds one slice of the plan |
-| `cleaner` | `cleanup` | cuts the diff to what the plan asks |
 | `refactorer` | `refactor` | one refactor pass |
 | `review-lead` | `re_review` | one review pass of the fix; round 1 is a child review run, which a review-lead leads |
 | `fixer` | `fix` | fixes the review rows a pick chose |
@@ -443,7 +442,7 @@ see [ARCHITECTURE](ARCHITECTURE.md)).
 |---|---|---|---|---|
 | `refine` (`simplify_plan`, `generalize_plan`, `standards_plan`, `align_plan`) | agent's call, on a trivial task | runs | runs | never: a child run whose parent decided its plan still runs it; only its `present` and `confirm` settle without the user |
 | `refactor` | agent's call, on a trivial task | skipped at 100 changed lines or fewer | runs | - |
-| `derisk`, `cleanup`, `describe`, `visual`, `simplify_pr`, `ready`, `gaps` | never skipped | never skipped | never skipped | - |
+| `derisk`, `describe`, `visual`, `simplify_pr`, `ready`, `gaps` | never skipped | never skipped | never skipped | - |
 
 Fuel, the run's effort level ([GUARDRAILS](GUARDRAILS.md#fuel-and-caps)),
 sizes every cap ([The caps](#the-caps)) and decides two skips. At a `skip_*` state

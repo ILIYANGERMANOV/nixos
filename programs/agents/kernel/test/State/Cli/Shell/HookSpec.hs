@@ -1301,18 +1301,18 @@ spec = describe "state-hook over the doubles" $ do
                         map (.out) said `shouldBe` map (const []) (editCall : map stateCall writing)
 
             it
-                "lets the cleaner, bound to the lead's run, read the run's requirements from its worktree"
+                "lets the refactorer, bound to the lead's run, read the run's requirements from its worktree"
                 $ \world -> do
                     _ <- drive world (Record ["fuel.set", "balanced"] : atImplement <> built)
                     addRequirements world
-                    _ <- succeeded =<< hook world "spawn" (spawned "cleaner")
-                    _ <- succeeded =<< hook world "bind" (spawnResult "cleaner")
+                    _ <- succeeded =<< hook world "spawn" (spawned "refactorer")
+                    _ <- succeeded =<< hook world "bind" (spawnResult "refactorer")
 
                     routed <-
                         hook
                             world
                             "route"
-                            (stateCallFrom (subagentOf "cleaner" "a1") "state requirements")
+                            (stateCallFrom (subagentOf "refactorer" "a1") "state requirements")
                     listed <- succeeded =<< state world ["requirements"]
 
                     (routed.code, routed.out, listed)
