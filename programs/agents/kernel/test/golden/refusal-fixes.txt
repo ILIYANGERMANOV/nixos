@@ -171,6 +171,8 @@ seams_after
   fix: state shard add seams --title 'the seams' --why 'its files change together' --assign 'src/Wire.hs'  # without --after
 after_seams
   fix: state shard add ui --title 'the ui' --why 'its files change together' --assign 'src/Ui.hs' --after api  # without seams in --after
+seams_tests
+  fix: state shard add seams --title 'the seams' --why 'its files change together' --assign 'src/Wire.hs'  # without --tests
 shard_too_large
   fix: state shard add api --title 'the api' --why 'its files change together' --assign 'src/F1.hs' --assign 'src/F2.hs' --assign 'src/F3.hs' --assign 'src/F4.hs' --assign 'src/F5.hs' --assign 'src/F6.hs' --assign 'src/F7.hs' --assign 'src/F8.hs' --assign 'src/F9.hs' --assign 'src/F10.hs' --assign 'src/F11.hs' --assign 'src/F12.hs'  # its first 12; then another shard for the rest, 12 files at most each
   fix: state shard defer 'src/F13.hs' --why "<why>"  # this or another file or directory no reviewer needs to read, so it leaves the plan

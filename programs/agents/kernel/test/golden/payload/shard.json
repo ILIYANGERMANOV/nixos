@@ -1,3 +1,4 @@
 [
-{"shard":"api","title":"the HTTP layer","why":"its handlers change together","assigned":["src/Api.hs","src/Api/Auth.hs"],"context":["src/Db.hs"],"ports":["src/OldApi.hs"],"after":["db"]}
+{"shard":"api","title":"the HTTP layer","why":"its handlers change together","assigned":["src/Api.hs","src/Api/Auth.hs"],"context":["src/Db.hs"],"ports":["src/OldApi.hs"],"after":["db"]},
+{"shard":"specs","title":"the API's tests","why":"they pin the handlers","assigned":["test/Api"],"context":[],"after":[],"tests":true}
 ]

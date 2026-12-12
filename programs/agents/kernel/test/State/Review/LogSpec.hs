@@ -70,8 +70,9 @@ import State.Review.Log (
     Refusal (..),
     Remaining (..),
     ReviewLog (..),
-    Shard (Shard, ports),
+    Shard (Shard, ports, scope),
     ShardRef (..),
+    ShardScope (TestsOnly),
     SlotStanding (..),
     Source (..),
     SourceKind (..),
@@ -114,6 +115,7 @@ import State.Review.Log (
     unassigned,
     uncovered,
  )
+import State.Review.Log qualified as ReviewLog
 import State.Review.Render (Hunk (..), ReviewView (..))
 import State.Review.Reviewer (
     Depth (..),
@@ -775,7 +777,10 @@ spec = describe "State.Review.Log" $ do
                 let shards ids = [planShard id' ["src"] [] | id' <- ids]
                     seams = planShard "seams" ["src"] stored
                     order = shardOrder (plannedAll (shards before <> [seams] <> shards after))
-                lookup (Planned (shardId "seams")) (NonEmpty.toList order) === Just []
+                lookup
+                    (Planned (shardId "seams"))
+                    [(ref, waits) | (ref, _, waits) <- NonEmpty.toList order]
+                    === Just []
 
         it "law: dropping any shard but seams keeps a plan that holds" . hedgehog $ do
             count <- forAll (Gen.int (Range.linear 2 5))
@@ -807,6 +812,13 @@ spec = describe "State.Review.Log" $ do
             it "refuses a shard after seams, which reviews alongside every shard" $
                 plannable onDisk (planShard "ui" ["src/F1.hs"] ["api", "seams"]) child
                     `shouldBe` Left (AfterSeams (planShard "ui" ["src/F1.hs"] ["api", "seams"]))
+
+            it "refuses seams tests-only, and takes a named shard tests-only" $
+                let testsOnly id' = (planShard id' ["src/F1.hs"] []) {scope = TestsOnly}
+                 in ( plannable onDisk (testsOnly "seams") child
+                    , plannable onDisk (testsOnly "ui") child
+                    )
+                        `shouldBe` (Left (SeamsTests (testsOnly "seams")), Right ())
 
             it
                 "refuses a shard after named shards in a review of its own research, and takes it under an engineer run"
@@ -1321,6 +1333,7 @@ shardOver id' assigned after =
         []
         []
         (map shardId after)
+        ReviewLog.Whole
 
 plannedAll :: [Shard] -> ReviewLog
 plannedAll = either (error . show) id . foldM (flip planned) empty

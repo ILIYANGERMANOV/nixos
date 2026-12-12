@@ -20,7 +20,7 @@ import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole (..))
 import State.Category.Fuel (Fuel (..))
 import State.Requirement.Id (RequirementId)
-import State.Review.Log (SourceOrigin (..))
+import State.Review.Log (ShardScope (..), SourceOrigin (..))
 import State.Review.Reviewer (
     Depth (..),
     Lane (..),
@@ -188,7 +188,7 @@ spec = describe "State.Run.Work.Reviewer" $ do
 
         it
             "plants a single lane on every shard, groups on seams, each after its shard's after shards' slots"
-            $ let shards = (api, []) :| [(ui, []), (seams, [api, ui])]
+            $ let shards = allWhole ((api, []) :| [(ui, []), (seams, [api, ui])])
                   lanes = [Slot dataModel api, Slot dataModel ui]
                in Reviewer.planting shards [DataModel] [r 1 :| []] Work.empty
                     `shouldBe` [ ReviewerPlanted (Placed (Locked DataModel) api [])
@@ -198,7 +198,7 @@ spec = describe "State.Run.Work.Reviewer" $ do
                                ]
 
         it "plants groups on seams alone, a shard planned after another too" $
-            let shards = (seams, []) :| [(api, []), (ui, [api])]
+            let shards = allWhole ((seams, []) :| [(api, []), (ui, [api])])
              in [ placed.shard
                 | ReviewerPlanted placed@Placed {reviewer = Grouped _ _} <-
                     Reviewer.planting shards [Tests] [r 1 :| [], r 2 :| []] Work.empty
@@ -207,7 +207,7 @@ spec = describe "State.Run.Work.Reviewer" $ do
 
         it
             "plants a paired lane on the first of two shards, seams and an odd last alone, after both shards' after shards but its own"
-            $ let shards = (api, []) :| [(ui, [api]), (db, []), (seams, [api, ui, db])]
+            $ let shards = allWhole ((api, []) :| [(ui, [api]), (db, []), (seams, [api, ui, db])])
                   before =
                     [ Slot houseRules api
                     , Slot dataModel api
@@ -236,9 +236,9 @@ spec = describe "State.Run.Work.Reviewer" $ do
                 let named = [Slot.Planned (shardId ("s" <> tshow n)) | n <- [1 .. count]]
                     -- Seams waits on no shard, so the plan's order may put it anywhere.
                     order = take at named <> [seams] <> drop at named
-                    shards = case fmap (,[]) order of
+                    shards = case fmap (,Whole,[]) order of
                         first : rest -> first :| rest
-                        [] -> (seams, []) :| []
+                        [] -> (seams, Whole, []) :| []
                     placed = [p | ReviewerPlanted p <- Reviewer.planting shards locked [] Work.empty]
                     readsOf lane =
                         [ toList (Slot.slotReads (shardsPerReviewer lane) order p.shard)
@@ -258,8 +258,35 @@ spec = describe "State.Run.Work.Reviewer" $ do
                             for_ (readsOf lane) $ \read' ->
                                 assert (read' == [seams] || seams `notElem` read')
 
+        it
+            "law: a plan with tests-only shards plants what the same plan all whole does, less the single lanes on the tests-only shards; paired lanes and groups alike"
+            . hedgehog
+            $ do
+                count <- forAll (Gen.int (Range.linear 1 6))
+                scopes <- forAll (Gen.list (Range.singleton count) Gen.enumBounded)
+                locked <- forAll genLocked
+                groups <- forAll (Gen.integral (Range.linear 0 2))
+                let named = [Slot.Planned (shardId ("s" <> tshow n)) | n <- [1 .. count]]
+                    testsOnly = [shard | (shard, TestsOnly) <- zip named scopes]
+                    slotsOf scopes' =
+                        [ (p.reviewer, p.shard)
+                        | ReviewerPlanted p <-
+                            Reviewer.planting
+                                ((seams, Whole, []) :| zipWith (\shard scope -> (shard, scope, [])) named scopes')
+                                locked
+                                [r n :| [] | n <- [1 .. groups]]
+                                Work.empty
+                        ]
+                    singleOnTests (reviewer, shard) = case reviewer of
+                        Locked lane -> shardsPerReviewer (laneOf lane) == Single && shard `elem` testsOnly
+                        Grouped {} -> False
+                cover 10 "a tests-only shard" (not (null testsOnly))
+                cover 10 "a single lane" (any ((== Single) . shardsPerReviewer . laneOf) locked)
+                slotsOf scopes
+                    === filter (not . singleOnTests) (slotsOf (map (const Whole) scopes))
+
         it "regroups on seams, after the slots planted before" $
-            let shards = (api, []) :| [(seams, [api])]
+            let shards = allWhole ((api, []) :| [(seams, [api])])
                 held =
                     planting
                         [Placed (Locked Tests) api [], Placed (group 1 [1]) seams [Slot tests api]]
@@ -360,7 +387,7 @@ spec = describe "State.Run.Work.Reviewer" $ do
                 let groups' = [r n :| [] | n <- [1 .. groups]]
                     fit = Reviewer.shardsFit fuel locked groups'
                     -- One shard alone, or named shards and seams after them all.
-                    plan count = case [Slot.Planned (shardId ("s" <> tshow n)) | n <- [1 .. count - 1]] of
+                    plan count = allWhole $ case [Slot.Planned (shardId ("s" <> tshow n)) | n <- [1 .. count - 1]] of
                         [] -> (Slot.Planned (shardId "seams"), []) :| []
                         first : rest ->
                             fmap (,[]) (first :| rest)
@@ -958,8 +985,13 @@ genSlot =
 {- | The slot of a lane's reviewer on the whole diff.
 | A review's shards when it plans none: the whole diff alone.
 -}
-wholeOnly :: NonEmpty (ShardRef, [ShardRef])
-wholeOnly = (WholeDiff, []) :| []
+wholeOnly :: NonEmpty (ShardRef, ShardScope, [ShardRef])
+wholeOnly = allWhole ((WholeDiff, []) :| [])
+
+-- | Shards in plan order, each after its shards, all of 'Whole' scope.
+allWhole ::
+    NonEmpty (ShardRef, [ShardRef]) -> NonEmpty (ShardRef, ShardScope, [ShardRef])
+allWhole = fmap (\(shard, after) -> (shard, Whole, after))
 
 whole :: Lane -> Slot
 whole lane = Slot (LaneId lane) WholeDiff

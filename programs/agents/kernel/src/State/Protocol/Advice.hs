@@ -2666,6 +2666,10 @@ shardsLines review =
     , "with no shard one reviewer reads the diff whole, "
         <> tshow Log.maxShardFiles
         <> " files at most; every picked lane reviews every shard"
+    , "--tests marks a shard of tests alone: the "
+        <> Reviewer.skippingTests
+        <> " lanes skip it"
+    , "a shard holding goldens, schemas or fixtures that encode behaviour is not tests-only"
     , "every changed file but a filtered, deferred or deleted one is in a shard"
     , "two or more shards hold shard "
         <> shardIdText seamsShard

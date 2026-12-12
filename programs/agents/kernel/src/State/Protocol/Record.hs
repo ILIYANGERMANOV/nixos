@@ -528,7 +528,8 @@ where its shards may wait ('shardsWait').
 shardAddUsage :: ReviewLog -> Text
 shardAddUsage log' =
     "state shard add <id> --title \"<title>\" --why \"<why>\" --assign <path>... [--context <path>]... [--port <path>]..."
-        <> if shardsWait log' then " [--after <id>,...]" else ""
+        <> (if shardsWait log' then " [--after <id>,...]" else "")
+        <> " [--tests]"
 
 shardDropUsage :: Text
 shardDropUsage = shardDropCommand "<id>"

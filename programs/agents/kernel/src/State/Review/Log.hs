@@ -67,6 +67,7 @@ module State.Review.Log (
     ShardRef (..),
     shardRefText,
     Shard (..),
+    ShardScope (..),
     ReadOf (..),
     SourceOrigin (..),
     researchOrigin,
@@ -243,6 +244,8 @@ data Refusal
       SeamsAfter Shard
     | -- | A shard planned after 'seamsShard', which reviews alongside every shard: none waits on it.
       AfterSeams Shard
+    | -- | A 'seamsShard' planned tests-only: it reviews where shards meet, whole.
+      SeamsTests Shard
     | {- | A read of these files of the diff to plan ('toPlan'), more than
       'maxShardFiles': a shard's, or the whole diff's while no shard is
       planned. Its reviewers could not read them all.
@@ -317,7 +320,8 @@ planned shard log'
         PostedIn _ -> False
 
 {- | Refused for a shard @state shard add@ must not plan: one that
-'startsFirst' after named shards, a shard after 'seamsShard', one covering more than
+'startsFirst' after named shards, a shard after 'seamsShard', a tests-only
+'seamsShard', one covering more than
 'maxShardFiles' files of the diff to plan ('shardFiles'), or one porting
 from a path neither in the checkout, as the caller read it (@onDisk@), nor
 covering a file the diff deletes. Checked as the shard is added, never in the fold,
@@ -328,6 +332,7 @@ plannable :: (Path -> Bool) -> Shard -> ReviewLog -> Either Refusal ()
 plannable onDisk shard log'
     | startsFirst log' shard.id, not (null shard.after) = Left (SeamsAfter shard)
     | seamsShard `elem` shard.after = Left (AfterSeams shard)
+    | shard.id == seamsShard, TestsOnly <- shard.scope = Left (SeamsTests shard)
     | Just missing <- nonEmpty (filter (not . ported) shard.ports) =
         Left (PortsMissing shard missing)
     | otherwise = readable (ReadShard shard) (shardFiles log' shard)
@@ -462,7 +467,7 @@ slotShards log' slot =
         planned'
         ( slotReads
             (reachOf slot.reviewer)
-            (map fst (toList (shardOrder log')))
+            [ref | (ref, _, _) <- toList (shardOrder log')]
             slot.shard
         )
   where
@@ -532,22 +537,23 @@ shardPath raw
   where
     trimmed = fromMaybe raw (Text.stripSuffix "/" raw)
 
-{- | The review's shards in dependency order, each after the shards it
-waits on and with them: the whole diff alone while the plan has none.
+{- | The review's shards in dependency order, each with its scope, after
+the shards it waits on and with them: the whole diff alone while the plan
+has none.
 -}
-shardOrder :: ReviewLog -> NonEmpty (ShardRef, [ShardRef])
+shardOrder :: ReviewLog -> NonEmpty (ShardRef, ShardScope, [ShardRef])
 shardOrder log' =
     case nonEmpty
         ( concatMap
             flattenSCC
             ( stronglyConnComp
-                [ ((Planned shard.id, map Planned waits), shard.id, waits)
+                [ ((Planned shard.id, shard.scope, map Planned waits), shard.id, waits)
                 | shard <- Map.elems log'.plan
                 , let waits = waitsOn shard
                 ]
             )
         ) of
-        Nothing -> (WholeDiff, []) :| []
+        Nothing -> (WholeDiff, Whole, []) :| []
         Just ordered -> ordered
 
 {- | The round this review is: one past the latest round that posted on the
@@ -1067,8 +1073,17 @@ data Shard = Shard
     , ports :: [Path]
     -- ^ The files or directories whose code the shard's moves or rewrites: the bug lanes check it keeps their inputs.
     , after :: [ShardId]
+    , scope :: ShardScope
     }
     deriving stock (Eq, Show)
+
+{- | What of a shard's code its reviewers judge: all of it, or only its
+tests, which the single lanes (blockers, regressions, data-model) skip, as
+tests hold none of their bugs. The lead judges a shard tests-only: one
+holding goldens, schemas or fixtures that encode behaviour is not.
+-}
+data ShardScope = Whole | TestsOnly
+    deriving stock (Eq, Show, Enum, Bounded)
 
 -- | Gathered by this run, or inherited from its parent engineer run.
 data SourceOrigin = Gathered | Inherited

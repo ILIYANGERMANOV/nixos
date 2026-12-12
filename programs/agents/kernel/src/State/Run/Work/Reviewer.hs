@@ -30,6 +30,7 @@ module State.Run.Work.Reviewer (
     unplanned,
     dropped,
     planting,
+    skippingTests,
     liveSlots,
     Duty (..),
     duties,
@@ -60,12 +61,13 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (isNothing)
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Data.Void (Void, absurd)
 import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole)
 import State.Category.Fuel (Fuel, PerFuel (..), atFuel)
 import State.Requirement.Id (RequirementId)
-import State.Review.Log (SourceOrigin (..))
+import State.Review.Log (ShardScope (..), SourceOrigin (..))
 import State.Review.Reviewer (
     Lane (..),
     LockedReviewer,
@@ -74,10 +76,12 @@ import State.Review.Reviewer (
     groupRole,
     laneOf,
     laneRole,
+    laneText,
     originText,
     reviewerId,
+    spawnable,
  )
-import State.Review.Seed (Tier (..), reachOf)
+import State.Review.Seed (Reach (..), Tier (..), reachOf, shardsPerReviewer)
 import State.Review.Slot (
     Placed (..),
     ShardRef,
@@ -203,9 +207,10 @@ shardsFit fuel locked groups =
         isNothing
             (pastCap fuel (planting (freshPlan count) locked groups Work.empty) Work.empty)
     freshPlan count = case [Slot.Planned shard | Right shard <- map named [1 .. count - 1]] of
-        [] -> (Slot.Planned seamsShard, []) :| []
+        [] -> (Slot.Planned seamsShard, Whole, []) :| []
         first' : rest ->
-            fmap (,[]) (first' :| rest) <> ((Slot.Planned seamsShard, first' : rest) :| [])
+            fmap (,Whole,[]) (first' :| rest)
+                <> ((Slot.Planned seamsShard, Whole, first' : rest) :| [])
     -- "s1", "s2": one word each, so every one is a shard id.
     named n = newShardId ("s" <> tshow (n :: Natural))
 
@@ -232,14 +237,15 @@ dropped slot work = case slot.reviewer of
 {- | The events that plant a review's plan, its shards in dependency order
 each with those it waits on ("State.Review.Log.shardOrder"): each live
 group reviewer dropped, then on each shard in order a reviewer for each
-locked lane it lacks there whose slots start on it ('readings'), and, on
+locked lane it lacks there whose slots start on it ('readings') and that
+'plants' on its scope, and, on
 'seamsShard', else on the only shard, one per group, numbered past every
 group the plan ever had, so no id comes back. A slot waits on every slot
 reading a shard its shards wait on, less its own shards, so a pair never
 waits on itself. The locked slots planted stay.
 -}
 planting ::
-    NonEmpty (ShardRef, [ShardRef]) ->
+    NonEmpty (ShardRef, ShardScope, [ShardRef]) ->
     [LockedReviewer] ->
     [NonEmpty RequirementId] ->
     ReviewerWork ->
@@ -257,31 +263,36 @@ planting shards locked groups work =
   where
     live = liveSlots work
     kept = [slot | slot@Slot {reviewer = LaneId _} <- live]
-    order = map fst (toList shards)
+    order = [shard | (shard, _, _) <- toList shards]
     readBy reviewer = slotReads (reachOf reviewer) order
-    newOn shard =
+    newOn shard scope =
         [ Locked reviewer
         | reviewer <- locked
-        , let lane = LaneId (laneOf reviewer)
-        , shard `elem` map NonEmpty.head (readings (reachOf lane) order)
-        , Slot lane shard `notElem` kept
+        , let lane = laneOf reviewer
+        , plants scope (shardsPerReviewer lane)
+        , shard `elem` map NonEmpty.head (readings (shardsPerReviewer lane) order)
+        , Slot (LaneId lane) shard `notElem` kept
         ]
             <> [ Grouped n group
                | shard == groupsOn
                , (n, group) <- zip [next ..] groups
                ]
     -- A plan of two or more shards holds seams ("State.Review.Log.planHolds").
-    groupsOn = case find (== Slot.Planned seamsShard) (fmap fst shards) of
+    groupsOn = case find (== Slot.Planned seamsShard) order of
         Just seams -> seams
-        Nothing -> fst (NonEmpty.head shards)
+        Nothing -> let (first', _, _) = NonEmpty.head shards in first'
     waits reviewer shard =
         [ after
         | own <- toList (readBy reviewer shard)
-        , Just ownAfter <- [lookup own (toList shards)]
+        , Just ownAfter <- [lookup own [(ref, after) | (ref, _, after) <- toList shards]]
         , after <- ownAfter
         , after `notElem` readBy reviewer shard
         ]
-    new = [(shard, reviewer) | shard <- order, reviewer <- newOn shard]
+    new =
+        [ (shard, reviewer)
+        | (shard, scope, _) <- toList shards
+        , reviewer <- newOn shard scope
+        ]
     -- Each shard's slots, kept ones first, each slot under every shard it reads.
     readers =
         Map.fromListWith
@@ -295,6 +306,28 @@ planting shards locked groups work =
         1
             + maximum
                 (0 : [n | Slot {reviewer = GroupId n} <- live <> Set.toList work.dropped])
+
+{- | Whether a lane of this reach starts slots on a shard of this scope: a
+single lane (blockers, regressions, data-model) skips a tests-only shard,
+a paired one reads it beside its neighbour.
+-}
+plants :: ShardScope -> Reach -> Bool
+plants scope reach = case (scope, reach) of
+    (Whole, Single) -> True
+    (Whole, Paired) -> True
+    (TestsOnly, Single) -> False
+    (TestsOnly, Paired) -> True
+
+-- | The lanes a tests-only shard has no reviewer of ('plants'), as help and advice name them.
+skippingTests :: Text
+skippingTests =
+    Text.intercalate
+        ", "
+        [ laneText lane
+        | lane <- [minBound .. maxBound]
+        , spawnable lane
+        , not (plants TestsOnly (shardsPerReviewer lane))
+        ]
 
 -- | The plan's slots no drop took, in its order, done ones too.
 liveSlots :: ReviewerWork -> [Slot]

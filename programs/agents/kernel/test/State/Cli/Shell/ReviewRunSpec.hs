@@ -606,6 +606,35 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                , "reviewer blockers@api (locked, standard): planned"
                                ]
 
+        it "plants no blockers on a --tests shard, house-rules still reading it" $ \world -> do
+            atShards world
+            _ <- succeeded =<< state world ["shard", "drop", "ui"]
+            _ <-
+                succeeded
+                    =<< state
+                        world
+                        [ "shard"
+                        , "add"
+                        , "ui"
+                        , "--title"
+                        , "the ui"
+                        , "--why"
+                        , "it changes"
+                        , "--assign"
+                        , "src/Ui.hs"
+                        , "--tests"
+                        ]
+            _ <- succeeded =<< planShards world
+            listed <- reviewerLines world
+
+            listed
+                `shouldBe` [ "reviewer house-rules@ui (locked): planned"
+                           , "reviewer house-rules@seams (locked): planned"
+                           , "reviewer blockers@seams (locked, standard): planned"
+                           , "reviewer G1@seams (group of R1 R2): planned"
+                           , "reviewer blockers@api (locked, standard): planned"
+                           ]
+
         it "advises the seams slots with the first reviewers" $ \world -> do
             atShards world
             _ <- succeeded =<< planShards world

@@ -679,7 +679,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
             advice <- succeeded =<< state world ["next"]
 
             filter ("shard the diff by context: " `Text.isInfixOf`) advice
-                `shouldBe` [ "  shard the diff by context: state shard add <id> --title \"<title>\" --why \"<why>\" --assign <path>... [--context <path>]... [--port <path>]... [--after <id>,...]"
+                `shouldBe` [ "  shard the diff by context: state shard add <id> --title \"<title>\" --why \"<why>\" --assign <path>... [--context <path>]... [--port <path>]... [--after <id>,...] [--tests]"
                            ]
 
         it "refuses its gather, writing nothing, when the parent's log does not read" $ \world -> do

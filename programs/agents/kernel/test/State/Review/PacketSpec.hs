@@ -27,6 +27,7 @@ import State.Review.Log (
     ReviewLog (..),
     Shard (..),
     ShardRef (..),
+    ShardScope (..),
     Source (..),
     SourceKind (..),
     SourceOrigin (..),
@@ -269,6 +270,7 @@ shardedPorting from =
             (map path context)
             []
             after
+            Whole
     shard _ _ _ [] _ _ = error "a test's shard assigns a file"
 
 -- | Every kind gathered, a PR body that tries to close its fence among them.

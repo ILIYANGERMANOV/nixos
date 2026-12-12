@@ -791,6 +791,7 @@ plannedShard shard =
         []
         []
         []
+        Log.Whole
 
 shardId :: Text -> ShardId
 shardId = either (error . show) id . newShardId
@@ -824,7 +825,7 @@ genSplitRef = \case
     Whole -> pure Log.WholeDiff
     Sharded -> Log.Planned <$> genShardId
 
--- | A shard of one to three files, reading a few more, porting from none to a few, after none to a few others.
+-- | A shard of one to three files, reading a few more, porting from none to a few, after none to a few others, of either scope.
 genShard :: Gen Log.Shard
 genShard =
     Log.Shard
@@ -835,6 +836,7 @@ genShard =
         <*> Gen.list (Range.linear 0 2) Review.genPath
         <*> Gen.list (Range.linear 0 2) Review.genPath
         <*> Gen.list (Range.linear 0 2) genShardId
+        <*> Gen.enumBounded
 
 -- | The diff's index of a few files, or a text of any kind, empty too.
 genSource :: Gen Log.Source

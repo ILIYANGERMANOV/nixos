@@ -78,6 +78,7 @@ unmatched_paths
 seams_missing
 seams_after
 after_seams
+seams_tests
 shard_too_large
 ports_missing
 nothing_to_defer

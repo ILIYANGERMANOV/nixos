@@ -17,6 +17,7 @@ It amends ADR 0025 and ADR 0026:
 | 0026 | "**Strict gather.** Planning needs one research and one derisk hand-back that is READY with a body." | planning needs one skeptic hand-back with facts after line 1: READY, NEEDS_DECISION or BLOCKED |
 | 0026 | Law Gather: "a 4th gather respawn is refused and the run stops" | unchanged, over the `risk` loop alone |
 | 0025 | "`state shard add` refuses ... any `--after` on `seams`" | it also refuses any `--after` in a review with no engineer parent: there every shard starts with the first reviewers ([`startsFirst`](../../programs/agents/kernel/src/State/Review/Log.hs)). A child of an engineer run keeps the wave |
+| 0025 | "`state shard add <id> --title --why --assign <path>... [--context <path>]... [--after <id>,...]`" | it also takes `--tests` for a shard of tests alone. The single lanes (blockers, regressions, data-model) plant no slot on it ([`planting`](../../programs/agents/kernel/src/State/Run/Work/Reviewer.hs)). `seams` is never tests-only |
 
 ```text
 before  fuel > gather > context loop > risk loop > review_plan > ...
@@ -96,3 +97,4 @@ Test paths are under `programs/agents/kernel/`.
   research hand-backs are sources.
 - #838: similar PRs reach only the plan lead. A headless review plans no
   `--after` wave.
+- #838: a `--tests` shard skips the single lanes.

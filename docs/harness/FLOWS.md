@@ -340,7 +340,8 @@ One review of a PR, or of the diff from a base, led by the review-lead:
    - `state record review_plan.done <tier> <groups>` records the tier and
      facts. The kernel seeds the locked reviewers from them by one rule,
      house-rules always.
-   - Each locked lane reviews each shard; requirement groups go on
+   - Each locked lane reviews each shard. A `--tests` shard holds tests
+     alone, so blockers, regressions and data-model skip it. Requirement groups go on
      `seams`, or the only shard. The slots per plan are capped
      ([ADR 0025](../adr/0025-review-shards-on-the-work-graph.md)).
 4. **Fork** one reviewer per slot, a lane or group on a shard. Slots with

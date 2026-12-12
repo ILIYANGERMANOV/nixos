@@ -605,6 +605,7 @@ eventData = \case
                 [] -> mempty
                 ports -> "ports" .= map Review.pathText ports
             <> "after" .= map shardIdText shard.after
+            <> shardScopeData shard.scope
     ShardDropped shard -> "shard" .= shardIdText shard
     FileDeferred path reason ->
         "path" .= Review.pathText path <> "reason" .= Artifact.nonBlankText reason
@@ -863,6 +864,7 @@ eventOf kind obj = case kind of
                     <*> (obj .: "context" >>= traverse pathNamed)
                     <*> (obj .:? "ports" .!= [] >>= traverse pathNamed)
                     <*> (obj .: "after" >>= traverse shardIdNamed)
+                    <*> shardScopeOf obj
                 )
     "shard_dropped" -> ShardDropped <$> (obj .: "shard" >>= shardIdNamed)
     "file_deferred" -> FileDeferred <$> (obj .: "path" >>= pathNamed) <*> nonBlankAt "reason"
@@ -1650,6 +1652,22 @@ weightOf obj =
         Just True -> Important
         Just False -> Routine
         Nothing -> Routine
+
+{- | A shard's scope, an optional boolean key: absent on a 'Whole' shard,
+so it writes what an older kernel wrote, and every older shard reads
+'Whole'. A third scope would need a key of its own.
+-}
+shardScopeData :: Log.ShardScope -> Series
+shardScopeData = \case
+    Log.Whole -> mempty
+    Log.TestsOnly -> "tests" .= True
+
+shardScopeOf :: Object -> Parser Log.ShardScope
+shardScopeOf obj =
+    obj .:? "tests" <&> \case
+        Just True -> Log.TestsOnly
+        Just False -> Log.Whole
+        Nothing -> Log.Whole
 
 saidOf :: Object -> Parser Said
 saidOf obj =
