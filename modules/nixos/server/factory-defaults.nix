@@ -23,6 +23,7 @@
         nixos = "git@github.com:ILIYANGERMANOV/nixos.git";
         deslop = "git@github.com:Ivy-Apps/deslop.git";
         haskell-template = "git@github.com:Ivy-Apps/haskell-template.git";
+        kategory = "git@github.com:Ivy-Apps/kategory.git";
       };
     };
 
