@@ -2365,6 +2365,11 @@ data CommandRefusal
       replays.
       -}
       FixSliceRefused Fold.FixSlicing
+    | {- | A slice change to another worker's role once a worker was sent
+      to the slice ('Fold.jobChanged'). The fold takes it, so a log that
+      holds one still replays.
+      -}
+      SliceJobFixed Slice
     | {- | A @review_plan.done@ of a review run with no parent while no
       requirement is live: its verdict would judge nothing.
       -}
@@ -2655,6 +2660,25 @@ explainRefusal g strict fuel at = \case
                     )
                 )
     FixSliceRefused refusal -> fixSlicingRefused refusal
+    SliceJobFixed slice ->
+        Failure
+            BadInput
+            ("slice change " <> sliceIdText slice.id)
+            ( "a worker was sent to it, and this job takes a "
+                <> roleText (Slice.roleOf slice.job)
+                <> ": a slice keeps its worker's role once one was sent"
+            )
+            ( pure
+                ( Slice.dropCommand slice.id
+                    <> " && "
+                    <> Text.unwords
+                        ( ["state slice add", slot IdSlot]
+                            <> problemFlags (jobProblems slice.job)
+                            <> [slot BriefSlot]
+                        )
+                        `commented` "a new slice takes the new job"
+                )
+            )
     NoRequirement ->
         Failure
             BadInput
@@ -2929,7 +2953,9 @@ fixSlicingRefused = \case
                 ( tshow count
                     <> " fix slices for "
                     <> problemsText (concatMap (toList . snd) live)
-                    <> ": two problems or fewer take one, as a fixer's start costs more than the split saves"
+                    <> ": "
+                    <> tshow Fold.oneFixerUpTo
+                    <> " problems or fewer take one, as a fixer's start costs more than the split saves"
                 )
                 (merged live `commented` "so one fix slice holds them all")
     Fold.FixSlicesLive ids ->
@@ -2942,7 +2968,7 @@ fixSlicingRefused = \case
             )
             ( ( Text.intercalate
                     " && "
-                    ["state slice drop " <> sliceIdText one | one <- toList ids]
+                    (map Slice.dropCommand (toList ids))
                     `commented` "a final pick needs no fixer"
               )
                 :| [ "state record pick.loop"
@@ -2975,9 +3001,15 @@ merged live =
 -- | The slice holds these problems from now on: a drop when none.
 sliceEdit :: SliceId -> [Problem] -> Text
 sliceEdit one = \case
-    [] -> "state slice drop " <> sliceIdText one
+    [] -> Slice.dropCommand one
     problems ->
         Text.unwords ("state slice change" : sliceIdText one : problemFlags problems)
+
+-- | The problems a slice of this job fixes: none when it builds.
+jobProblems :: SliceJob -> [Problem]
+jobProblems = \case
+    Builds -> []
+    Fixes problems -> toList problems
 
 -- | The @--row@ and @--unmet@ flags that name these problems to a fix slice.
 problemFlags :: [Problem] -> [Text]
@@ -2989,13 +3021,7 @@ problemFlags = concatMap $ \case
     Event.Failing _ -> []
 
 problemsText :: (Foldable t) => t Problem -> Text
-problemsText = Text.intercalate ", " . map problemText . toList
-
-problemText :: Problem -> Text
-problemText = \case
-    Event.Row (Label label) -> "row " <> label
-    Event.Unmet key -> Artifact.verdictKeyText key <> " not met"
-    Event.Failing (Event.Check check) -> "failing " <> check
+problemsText = Text.intercalate ", " . map Event.problemText . toList
 
 {- | A refusal of the fold, as the reader acts on it: what, why, and the
 commands to run instead, from the edges out of where the run is that the
@@ -4274,6 +4300,7 @@ refusalCode =
                 Requirement.Ungrouped {} -> "fix_problem_unsliced"
                 Requirement.TooManyGroups {} -> "too_many_fix_slices"
             Fold.FixSlicesLive {} -> "fix_slice_live"
+        SliceJobFixed {} -> "slice_job_fixed"
         NoRequirement -> "no_requirement"
         ReviewersPastCap {} -> "reviewers_past_cap"
         UnownedCauses {} -> "unowned_causes"

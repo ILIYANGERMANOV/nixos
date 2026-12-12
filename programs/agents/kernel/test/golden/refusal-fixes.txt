@@ -294,6 +294,8 @@ too_many_fix_slices
 fix_slice_live
   fix: state slice drop s1 && state slice drop s9  # a final pick needs no fixer
   fix: state record pick.loop  # with the same flags: their fixers fix them
+slice_job_fixed
+  fix: state slice drop s1 && state slice add "<id>" --row F1 --unmet R2 "<brief>"  # a new slice takes the new job
 at_work
   fix: state next  # until its child hands back
   fix: state record gone r7f2 "<why>"  # if its agent is gone

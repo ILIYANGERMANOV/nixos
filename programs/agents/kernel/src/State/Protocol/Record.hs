@@ -32,6 +32,7 @@ module State.Protocol.Record (
     reviewPlanDone,
     triageDone,
     sliceAddUsage,
+    fixSliceAddUsage,
     shardAddUsage,
     shardDropUsage,
     shardDeferUsage,
@@ -539,6 +540,10 @@ slot s = "\"" <> slotName s <> "\""
 -- | @state slice add@ as the advice and a fix name it.
 sliceAddUsage :: Text
 sliceAddUsage = "state slice add <id> [--after <id>,...] \"<brief>\""
+
+-- | @state slice add@ of a fix slice as the advice names it: a @--row@ or @--unmet@ at least.
+fixSliceAddUsage :: Text
+fixSliceAddUsage = "state slice add <id> [--row <label>]... [--unmet R<number>]... \"<brief>\""
 
 {- | @state shard add@ as the advice names it: @--after@ only where the
 review's shards wait ("State.Review.Log.shardsWait").

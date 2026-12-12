@@ -252,6 +252,7 @@ reachableWhenStrict = \case
     SqlRefused {} -> True
     ReReviewLeft {} -> True
     FixSliceRefused {} -> False
+    SliceJobFixed {} -> False
     ReviewersPastCap {} -> True
     NoRequirement -> True
     UnownedCauses {} -> True
@@ -470,6 +471,7 @@ namesSlice =
     , "fix_problem_unpicked"
     , "fix_slices_overlap"
     , "too_many_fix_slices"
+    , "slice_job_fixed"
     ]
 
 -- | The code, then each fix line, as the golden lists them.
@@ -618,6 +620,8 @@ constructorSamples given =
                     (Requirement.TooManyGroups 2 1)
                 )
            , FixSliceRefused (Fold.FixSlicesLive (slice :| [other]))
+           , SliceJobFixed
+                (Event.Slice slice [] (titled "Fix it") (Event.Fixes (row "F1" :| [unmet 2])))
            ]
   where
     task = given.task

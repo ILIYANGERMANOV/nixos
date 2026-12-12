@@ -299,16 +299,16 @@ RUN one option below
     state record pick.loop [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]... - on to fixers
   fuel: low
   Re-reviews: 0 of 1 used, 1 left
-Review: `final` goes on to describe, where the pr-describer gets the picked rows; `loop` sends them to fixers, then a re-review, and spends one Re-review. Before `loop`, add its fix slices as `references/review.md`'s Fix slices says, `state slice add <id> --row <label>... --unmet R<number>... "<brief>"`: each picked row and Not met requirement in exactly one, and one slice for 2 or fewer. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one, no rows and no Not met (or no Re-review left), is `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<number>=unverified`), never a row: with no surviving Blocker or Major and no Not met, `final` with no `--row`.
+Review: `final` goes on to describe, where the pr-describer gets the picked rows; `loop` sends them to fixers, then a re-review, and spends one Re-review. Before `loop`, add its fix slices as `references/review.md`'s Fix slices says, `state slice add <id> [--row <label>]... [--unmet R<number>]... "<brief>"`, one flag per problem, such as `--row 1.tests.1 --row 1.tests.2 --unmet R4`: each picked finding and Not met requirement in exactly one, and one slice for 2 or fewer. Its brief holds each finding's `path:line`, problem and fix, and each Not met requirement's text. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one, no rows and no Not met (or no Re-review left), is `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<number>=unverified`), never a row: with no surviving Blocker or Major and no Not met, `final` with no `--row`.
 
 == fixers
-RUN state slice add <id> [--after <id>,...] "<brief>"
+RUN state slice add <id> [--row <label>]... [--unmet R<number>]... "<brief>"
   at fixers: no slice in the plan - add one
   options:
-    state slice add <id> [--after <id>,...] "<brief>" - a slice joins the plan
+    state slice add <id> [--row <label>]... [--unmet R<number>]... "<brief>" - a slice joins the plan
   fuel: low
   Re-reviews: 0 of 1 used, 1 left
-Review: one fixer per ready fix slice, each on its own branch and worktree off the PR branch. Record each worktree's absolute path before its spawn: `state slice worktree <id> <path>`. Its prompt names the slice on a `Slice: <id>` line, runs `state brief fixer --slice <id>` and pastes its output, never an id line alone. Merge each done slice into the PR branch and push it, then `state slice merged <id> <sha>`. Each fixer's task: Fix the picked rows your prompt names.
+Review: one fixer per ready fix slice, each on its own branch and worktree off the PR branch. Record each worktree's absolute path before its spawn: `state slice worktree <id> <path>`. Its prompt names the slice on a `Slice: <id>` line, runs `state brief fixer --slice <id>` and pastes its output, never an id line alone. Merge each done slice into the PR branch and push it, then `state slice merged <id> <sha>`, the PR branch head's full sha after the merge. Each fixer's task: Fix the picked rows your prompt names.
 
 == fix
 RUN state record fix.done <sha>
@@ -703,16 +703,16 @@ RUN one option below
     state record pick.loop [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]... - on to fixers
   fuel: balanced
   Re-reviews: 0 of 6 used, 6 left
-Review: `final` goes on to describe, where the pr-describer gets the picked rows; `loop` sends them to fixers, then a re-review, and spends one Re-review. Before `loop`, add its fix slices as `references/review.md`'s Fix slices says, `state slice add <id> --row <label>... --unmet R<number>... "<brief>"`: each picked row and Not met requirement in exactly one, and one slice for 2 or fewer. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one, no rows and no Not met (or no Re-review left), is `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<number>=unverified`), never a row: with no surviving Blocker or Major and no Not met, `final` with no `--row`.
+Review: `final` goes on to describe, where the pr-describer gets the picked rows; `loop` sends them to fixers, then a re-review, and spends one Re-review. Before `loop`, add its fix slices as `references/review.md`'s Fix slices says, `state slice add <id> [--row <label>]... [--unmet R<number>]... "<brief>"`, one flag per problem, such as `--row 1.tests.1 --row 1.tests.2 --unmet R4`: each picked finding and Not met requirement in exactly one, and one slice for 2 or fewer. Its brief holds each finding's `path:line`, problem and fix, and each Not met requirement's text. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one, no rows and no Not met (or no Re-review left), is `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<number>=unverified`), never a row: with no surviving Blocker or Major and no Not met, `final` with no `--row`.
 
 == fixers
-RUN state slice add <id> [--after <id>,...] "<brief>"
+RUN state slice add <id> [--row <label>]... [--unmet R<number>]... "<brief>"
   at fixers: no slice in the plan - add one
   options:
-    state slice add <id> [--after <id>,...] "<brief>" - a slice joins the plan
+    state slice add <id> [--row <label>]... [--unmet R<number>]... "<brief>" - a slice joins the plan
   fuel: balanced
   Re-reviews: 0 of 6 used, 6 left
-Review: one fixer per ready fix slice, each on its own branch and worktree off the PR branch. Record each worktree's absolute path before its spawn: `state slice worktree <id> <path>`. Its prompt names the slice on a `Slice: <id>` line, runs `state brief fixer --slice <id>` and pastes its output, never an id line alone. Merge each done slice into the PR branch and push it, then `state slice merged <id> <sha>`. Each fixer's task: Fix the picked rows your prompt names.
+Review: one fixer per ready fix slice, each on its own branch and worktree off the PR branch. Record each worktree's absolute path before its spawn: `state slice worktree <id> <path>`. Its prompt names the slice on a `Slice: <id>` line, runs `state brief fixer --slice <id>` and pastes its output, never an id line alone. Merge each done slice into the PR branch and push it, then `state slice merged <id> <sha>`, the PR branch head's full sha after the merge. Each fixer's task: Fix the picked rows your prompt names.
 
 == fix
 RUN state record fix.done <sha>
@@ -1105,16 +1105,16 @@ RUN one option below
     state record pick.loop [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]... - on to fixers
   fuel: max
   Re-reviews: 0 of 8 used, 8 left
-Review: `final` goes on to describe, where the pr-describer gets the picked rows; `loop` sends them to fixers, then a re-review, and spends one Re-review. Before `loop`, add its fix slices as `references/review.md`'s Fix slices says, `state slice add <id> --row <label>... --unmet R<number>... "<brief>"`: each picked row and Not met requirement in exactly one, and one slice for 2 or fewer. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one, no rows and no Not met (or no Re-review left), is `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<number>=unverified`), never a row: with no surviving Blocker or Major and no Not met, `final` with no `--row`.
+Review: `final` goes on to describe, where the pr-describer gets the picked rows; `loop` sends them to fixers, then a re-review, and spends one Re-review. Before `loop`, add its fix slices as `references/review.md`'s Fix slices says, `state slice add <id> [--row <label>]... [--unmet R<number>]... "<brief>"`, one flag per problem, such as `--row 1.tests.1 --row 1.tests.2 --unmet R4`: each picked finding and Not met requirement in exactly one, and one slice for 2 or fewer. Its brief holds each finding's `path:line`, problem and fix, and each Not met requirement's text. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one, no rows and no Not met (or no Re-review left), is `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<number>=unverified`), never a row: with no surviving Blocker or Major and no Not met, `final` with no `--row`.
 
 == fixers
-RUN state slice add <id> [--after <id>,...] "<brief>"
+RUN state slice add <id> [--row <label>]... [--unmet R<number>]... "<brief>"
   at fixers: no slice in the plan - add one
   options:
-    state slice add <id> [--after <id>,...] "<brief>" - a slice joins the plan
+    state slice add <id> [--row <label>]... [--unmet R<number>]... "<brief>" - a slice joins the plan
   fuel: max
   Re-reviews: 0 of 8 used, 8 left
-Review: one fixer per ready fix slice, each on its own branch and worktree off the PR branch. Record each worktree's absolute path before its spawn: `state slice worktree <id> <path>`. Its prompt names the slice on a `Slice: <id>` line, runs `state brief fixer --slice <id>` and pastes its output, never an id line alone. Merge each done slice into the PR branch and push it, then `state slice merged <id> <sha>`. Each fixer's task: Fix the picked rows your prompt names.
+Review: one fixer per ready fix slice, each on its own branch and worktree off the PR branch. Record each worktree's absolute path before its spawn: `state slice worktree <id> <path>`. Its prompt names the slice on a `Slice: <id>` line, runs `state brief fixer --slice <id>` and pastes its output, never an id line alone. Merge each done slice into the PR branch and push it, then `state slice merged <id> <sha>`, the PR branch head's full sha after the merge. Each fixer's task: Fix the picked rows your prompt names.
 
 == fix
 RUN state record fix.done <sha>

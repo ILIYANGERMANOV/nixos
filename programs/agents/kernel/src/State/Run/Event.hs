@@ -108,6 +108,7 @@ module State.Run.Event (
     Slice (..),
     SliceJob (..),
     Problem (..),
+    problemText,
     SliceMove (..),
     SliceEnding (..),
     ReviewerMove (..),
@@ -217,6 +218,7 @@ import State.Step.Artifact (
     runFlowName,
     taskList,
     tasksInOrder,
+    verdictKeyText,
  )
 import State.Step.Catalog (AnyOutcome, KnownLayer, outcome, outcomeEvent)
 import Text.Read (readMaybe)
@@ -790,6 +792,13 @@ data SliceJob = Builds | Fixes (NonEmpty Problem)
 -- | What went wrong in a loop's round: a review row, an unmet requirement or a failing CI check.
 data Problem = Row Label | Unmet VerdictKey | Failing Check
     deriving stock (Eq, Ord, Show)
+
+-- | A problem in words, as a stuck ask or a refusal names it to the lead.
+problemText :: Problem -> Text
+problemText = \case
+    Row (Label label) -> "row " <> label
+    Unmet key -> verdictKeyText key <> " not met"
+    Failing (Check check) -> "failing " <> check
 
 -- | What happened to a slice's worker, or to the slice's work.
 data SliceMove

@@ -227,6 +227,28 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
             (,) <$> count "slice_handed_back" world <*> count "span_ended" world
                 `shouldReturn` (1, 1)
 
+        it
+            "refuses a change of a slice's job once its implementer was sent, its fix adding a new fix slice"
+            $ \world -> do
+                _ <- drive world drawnOnly
+                sentByHook world
+                _ <- handBack world "s1" "READY\nDone.\n"
+                before' <- loggedEvents world
+
+                (said, fixes) <- refusal world "" ["slice", "change", "s1", "--row", "A"]
+
+                (said, fixes)
+                    `shouldBe` ( "state slice: slice change s1 - a worker was sent to it, and this job takes a fixer: a slice keeps its worker's role once one was sent"
+                               ,
+                                   [ "state slice drop s1 && state slice add \"<id>\" --row A \"<brief>\"  # a new slice takes the new job"
+                                   ]
+                               )
+                filter (== "slice_changed") . drop (length before') <$> loggedEvents world
+                    `shouldReturn` []
+                mapM_ (ranAsWritten world) fixes
+                map (.job) . slicesLogged <$> logged world
+                    `shouldReturn` [Builds, Fixes (Row (Label "A") :| [])]
+
         it "log a stop once, the hook's first" $ \world -> do
             _ <- drive world drawnOnly
             sentByHook world
@@ -495,7 +517,7 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
             (said, fixes) <- refusal world "" ["record", "pick.loop"]
 
             (said, fixes)
-                `shouldBe` ( "state record: pick.loop - 2 fix slices for row 1.blockers.1, row 1.blockers.2: two problems or fewer take one, as a fixer's start costs more than the split saves"
+                `shouldBe` ( "state record: pick.loop - 2 fix slices for row 1.blockers.1, row 1.blockers.2: 2 problems or fewer take one, as a fixer's start costs more than the split saves"
                            ,
                                [ "state slice change f1 --row 1.blockers.1 --row 1.blockers.2 && state slice drop f2  # so one fix slice holds them all"
                                ]

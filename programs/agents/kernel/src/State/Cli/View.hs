@@ -124,10 +124,12 @@ import State.Run.Event (
     RunLabel,
     Shape (..),
     Slice (..),
+    SliceJob (..),
     Start (..),
     Task (..),
     TaskId,
     labelsOf,
+    problemText,
     roleText,
     runFlowName,
     runIdText,
@@ -490,10 +492,10 @@ brief steps g state worktree agent task = case (leads agent <|> forkedFlowOf g s
             Right
             (stepBrief steps g state agent)
 
-{- | An implementer's brief for a slice: the slice and its live version,
-which its hand-back names on a @Brief:@ line, its worktree once the lead cut
-one, the slice's own brief, then
-the step's where the run is. Refused for a slice the plan lacks.
+{- | A slice worker's brief: the slice and its live version, which its
+hand-back names on a @Brief:@ line, its worktree once the lead cut one, a fix
+slice's problems, the slice's own brief, then the step's where the run is.
+Refused for a slice the plan lacks.
 -}
 sliceBrief ::
     Steps ->
@@ -507,6 +509,7 @@ sliceBrief steps g state agent slice =
         Text.unlines
             ( Slice.briefHead slice version
                 <> map Work.worktreeLine (maybeToList (Slice.worktreeOf state.slices slice))
+                <> fixesLine found.job
                 <> [ "Hand back with the line `"
                         <> Slice.briefLine version
                         <> "`: it says which brief you built."
@@ -522,6 +525,9 @@ sliceBrief steps g state agent slice =
             (Work.known Slice.kind slice state.slices)
   where
     version = Slice.liveVersion state.slices slice
+    fixesLine = \case
+        Builds -> []
+        Fixes problems -> ["Fixes: " <> Text.intercalate ", " (map problemText (toList problems))]
 
 {- | A reviewer's brief for a reviewer of the plan: the @Reviewer:@ line its
 spawn and hand-back hooks read, what it reviews, where it reads the diff,

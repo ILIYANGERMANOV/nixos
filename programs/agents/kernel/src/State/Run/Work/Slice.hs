@@ -21,6 +21,7 @@ module State.Run.Work.Slice (
     Merged (..),
     roleOf,
     liveFixes,
+    dropCommand,
     kind,
     retries,
     successors,
@@ -68,7 +69,8 @@ import State.Run.Event (
     ChildTask (..),
     Envelope (..),
     Event (SpanEnded),
-    Problem,
+    Label (..),
+    Problem (..),
     Sha,
     Slice (..),
     SliceEnding (..),
@@ -118,6 +120,17 @@ roleOf = \case
     Builds -> Fan.implementer
     Fixes _ -> Fan.fixer
 
+{- | One job of each shape, so the slice's workers derive from 'roleOf'.
+The match in @listed@ breaks the build until a new job is listed here too.
+-}
+everyJob :: [SliceJob]
+everyJob = [Builds, Fixes (pure (Row (Label "")))]
+  where
+    _listed :: SliceJob -> ()
+    _listed = \case
+        Builds -> ()
+        Fixes _ -> ()
+
 {- | The plan's fix slices not yet settled, in its order, each with the
 problems it fixes: a merged or dropped one is no longer live.
 -}
@@ -129,6 +142,10 @@ liveFixes work =
     , Fixes problems <- [slice.job]
     ]
 
+-- | The command that drops this slice from the plan.
+dropCommand :: SliceId -> Text
+dropCommand slice = "state slice drop " <> sliceIdText slice
+
 {- | A worker per slice, of the role its job takes ('roleOf'), as a span.
 Its caps by Fuel: live slices per plan, retries of a version and successors
 of a version ('retries', 'successors').
@@ -137,8 +154,7 @@ kind :: Kind AsSpan SliceId Slice Merged
 kind =
     Kind
         { noun = "slice"
-        , -- Each job's 'roleOf'.
-          workers = Set.fromList [Fan.implementer, Fan.fixer]
+        , workers = Set.fromList (map roleOf everyJob)
         , runsAs =
             AsSpan
                 { respawns = PerVersion {retries, successors}

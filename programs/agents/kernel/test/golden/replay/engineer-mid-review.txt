@@ -11,7 +11,7 @@ hooks:
   if a hook missed: after the spawn, if state next does not count it running, run state record <step>.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback <role>, or echo FAILED "<why>" | state handback <role> if it died with none; a child run's init records its own spawn, and a child run whose agent died with none takes state record gone <child run> "<why>", never FAILED
 
 == state next
-ASK Stuck the fix loop repeats 1, not met: The API returns 404: go on, change course, or stop?
+ASK Stuck the fix loop repeats row 1, The API returns 404 not met: go on, change course, or stop?
   at fix: a step you run
   next: do the task below, run the option that fits its result, then state next
   fuel: balanced

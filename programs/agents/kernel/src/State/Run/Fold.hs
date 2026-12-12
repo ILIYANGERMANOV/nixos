@@ -59,6 +59,8 @@ module State.Run.Fold (
     unmetWithReReviewLeft,
     FixSlicing (..),
     fixSlicing,
+    jobChanged,
+    oneFixerUpTo,
     roundOpened,
     touchedSince,
     Append (..),
@@ -3558,6 +3560,21 @@ fixSlicing g state event =
             [pickSlicing (reReviewsLeft g state) (Slice.liveFixes state.slices) outcome]
         ]
 
+{- | The slice as a change would leave it, when that gives it another
+worker's role once a worker was sent to it: its job names that role
+('Slice.roleOf'), so the role holds from the first send on. None for another
+event. The fold takes such a change, so a log that holds one still replays.
+-}
+jobChanged :: RunState -> Event -> Maybe Event.Slice
+jobChanged state event =
+    listToMaybe
+        [ slice
+        | SliceChanged slice <- [event]
+        , not (null (Work.attemptsOf state.slices slice.id))
+        , Just old <- [Work.lookupNode Slice.kind state.slices slice.id]
+        , Slice.roleOf old.job /= Slice.roleOf slice.job
+        ]
+
 pickSlicing ::
     Bool ->
     [(SliceId, NonEmpty Problem)] ->
@@ -3580,16 +3597,20 @@ pickSlicing loopLeft live = \case
     ReReviewClean _ -> Nothing
     ReReviewRows _ -> Nothing
 
-{- | The fix slices' problems partition the picked ones, and two problems or
-fewer take one fix slice: a fixer's start costs more than such a split saves.
+{- | The fix slices' problems partition the picked ones, and 'oneFixerUpTo'
+problems or fewer take one fix slice.
 -}
 fixPartition ::
     Set Problem ->
     [NonEmpty Problem] ->
     Either (Requirement.GroupingRefusal Problem) ()
 fixPartition picked groups
-    | Set.size picked <= 2 = Requirement.cappedPartition 1 picked groups
+    | Set.size picked <= oneFixerUpTo = Requirement.cappedPartition 1 picked groups
     | otherwise = Requirement.partition picked groups
+
+-- | The most picked problems one fixer takes alone: a fixer's start costs more than their split saves.
+oneFixerUpTo :: Int
+oneFixerUpTo = 2
 
 -- | Every live requirement has a verdict at its version now, or which lack one.
 total :: Requirements -> EventName -> Set VerdictKey -> Either Refusal ()

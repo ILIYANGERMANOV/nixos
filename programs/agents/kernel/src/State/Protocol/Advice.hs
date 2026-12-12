@@ -167,6 +167,7 @@ import State.Protocol.Record (
     failedCommand,
     failedHandback,
     fillWith,
+    fixSliceAddUsage,
     goes,
     goneCommand,
     recordCommand,
@@ -267,7 +268,6 @@ import State.Run.Fold (
     Answer (..),
     Budget (..),
     Pending (..),
-    Problem (..),
     RunState (..),
     ScopedFan (..),
     Stuck (..),
@@ -334,7 +334,6 @@ import State.Step.Artifact (
     nonBlankText,
     parseSha,
     shaText,
-    verdictKeyText,
  )
 import State.Step.Build (Outcome (..), Sing (Draft, SliceS))
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), shownEdges, stepNamed)
@@ -772,6 +771,8 @@ advise steps g facts state =
     -- Where the step's outcomes lead, for an action at a step that takes none of them itself.
     leads = case (state.stopped, waitedOn state, state.at, action) of
         (Nothing, [], At place, Spawn _ Nothing) -> stepLeads place
+        -- A slice's worker to send: its own records are the hook's, only a stuck loop's exit leads beside it.
+        (Nothing, [], At place, Spawn _ (Just _)) -> stuckLeads place
         (Nothing, [], At place, Ask Ask.Confirm _) -> stepLeads place
         (Nothing, [], At place, AwaitOn _) -> stepLeads place
         -- An inline step's own records are its action: only a stuck loop's exit leads beside them.
@@ -792,11 +793,20 @@ advise steps g facts state =
                 <> stuckLeads place
         Nothing -> []
     -- The run records a stuck loop's exit itself: no worker's hand-back takes it.
+    -- Each live fix slice is dropped first: a stuck round's Stuck answer counts for it, and the exit fixes nothing.
     stuckLeads place =
-        [ recordOption g event edge
+        [ droppingLiveFixes (recordOption g event edge)
         | (event, edge) <- stuckExits g state place
         , along edge
         ]
+    droppingLiveFixes option =
+        Option
+            ( Text.intercalate
+                " && "
+                (map (Slice.dropCommand . fst) (Slice.liveFixes state.slices) <> [option.command])
+            )
+            option.means
+            option.starts
     along edge = case edge.arrow of
         Along _ -> True
         Stay -> False
@@ -842,6 +852,7 @@ advise steps g facts state =
         (At place, _)
             | Fan.awaitsSlices place.name ->
                 ( atSlices
+                    (addUsageAt place.name)
                     (fuelOf state)
                     askedKinds
                     state.endedUnreported
@@ -1407,6 +1418,8 @@ none left and no implementer running, the await has already been left: only
 a run put at the await by hand, never a replayed one, gets that advice.
 -}
 atSlices ::
+    -- | @state slice add@ as this await names it.
+    Text ->
     Category.Fuel ->
     [Ask.Kind] ->
     Map SliceId (Maybe Text) ->
@@ -1414,7 +1427,7 @@ atSlices ::
     Int ->
     SliceWork ->
     Action
-atSlices fuel asked unreported running work = case slicesAtOnce fuel asked unreported work of
+atSlices addUsage fuel asked unreported running work = case slicesAtOnce fuel asked unreported work of
     first : _ -> first
     [] -> case (Work.busy Slice.kind work, Work.unsettled Slice.kind work) of
         (_ : _, _) ->
@@ -1435,11 +1448,17 @@ atSlices fuel asked unreported running work = case slicesAtOnce fuel asked unrep
                 )
         ([], []) -> Run (addSlice :| [endTurn | running > 0])
   where
-    addSlice = commandOption sliceAddUsage "a slice joins the plan"
+    addSlice = commandOption addUsage "a slice joins the plan"
     endTurn =
         commandOption
             "end your turn"
             "until the running slice worker hands back: the await then moves on by itself"
+
+-- | @state slice add@ at a slices' await: a fix slice's form at @fixers@.
+addUsageAt :: StateName -> Text
+addUsageAt name
+    | name == namedState Fan.fixers = fixSliceAddUsage
+    | otherwise = sliceAddUsage
 
 -- | The reviewers' await: the state of a review run's group of reviewers.
 reviewersAwait :: StateName
@@ -1700,13 +1719,8 @@ stuckText found =
     "the "
         <> nameText found.loop
         <> " loop repeats "
-        <> Text.intercalate ", " (map problemText (Set.toList found.same))
+        <> Text.intercalate ", " (map Event.problemText (Set.toList found.same))
         <> ": go on, change course, or stop?"
-  where
-    problemText = \case
-        Row (Event.Label label) -> label
-        Unmet key -> "not met: " <> verdictKeyText key
-        Failing (Event.Check check) -> "failing: " <> check
 
 factLines :: OpenGraph -> Facts -> RunState -> [Text]
 factLines g facts state =

@@ -68,9 +68,10 @@ met fixed only, the first pick's `--row` keeps only the blockers (security,
 irreversible damage, broken code). Final rows says where every other row goes. A Not met
 verdict never goes there: `Not met always` below.
 
-A row's `--row <label>` is a short slug you give its finding, such as
-`null-email`, the same slug when that finding comes back: the stuck guard
-compares labels. A recorded `re_review` hand-back is `re_review.rows`
+At the first pick, a `--row <label>` is the child's finding id from its
+hand-back, such as `1.blockers.1`. At a later pick, it is a short slug you
+give its finding, such as `null-email`. Give it the same slug when that
+finding comes back: the stuck guard compares labels. A recorded `re_review` hand-back is `re_review.rows`
 even with no findings. `clean` is only for a re-review you record by hand that found nothing.
 
 A return that starts `NEEDS_DECISION plan wrong` is a question: fix and
@@ -78,10 +79,14 @@ record no row, security included. A re-plan's round 1 finds the rows again.
 
 ## Fix slices
 
-A `pick.loop` sends the picked problems to fix slices: its picked rows, or
-all rows with no `--row`, and its Not met requirements. Add the slices
-before you record it:
-`state slice add <id> --row <label>... --unmet R<n>... "<brief>"`.
+A `pick.loop` sends the picked problems to fix slices: its Not met
+requirements and its `--row` findings. At the first pick only, no `--row`
+picks all the child's findings. Add the slices before you record it, one
+flag per problem, one flag at least:
+`state slice add <id> [--row <label>]... [--unmet R<n>]... "<brief>"`,
+such as `--row 1.tests.1 --row 1.tests.2 --unmet R4`. The brief holds each
+finding's `path:line`, problem and fix, and each Not met requirement's
+text.
 
 - Each picked problem sits in exactly one slice, or `pick.loop` is refused.
 - 2 problems or fewer take one slice.
@@ -92,10 +97,11 @@ before you record it:
 Each slice runs as SKILL.md's Implement says: its own worktree and branch
 off the PR branch. Paste `state brief fixer --slice <id>` output into every
 fixer's prompt, as for an implementer, never an id line alone. Merge each
-done slice into the PR branch, push it and run `state slice merged`. Once
-all merged, record the PR head, the full sha: `state record fix.done <sha>`.
-The kernel records the union of the round's fixers' `Touches:` lines with
-it.
+done slice into the PR branch and push it. Then run
+`state slice merged <id> <sha>`, with the PR branch head's full sha after
+the merge. Once all merged, record the PR head, the full sha:
+`state record fix.done <sha>`. The kernel records the union of the round's
+fixers' `Touches:` lines with it.
 
 ## Final rows
 

@@ -4015,6 +4015,7 @@ planOf steps worktreeHead file atHead unstoredEvidence absent reviewing judged g
                 Bifunctor.first
                     (Refusing . FoldRefused)
                     (Fold.reviewHolds parent.requirements state n event)
+        maybe (Right ()) (Left . Refusing . SliceJobFixed) (Fold.jobChanged state event)
         -- The groups' cap is the command's: the fold takes any count, so a log under a looser cap replays.
         Bifunctor.first
             (Refusing . FoldRefused)

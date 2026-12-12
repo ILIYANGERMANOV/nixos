@@ -1638,10 +1638,11 @@ spec = describe "the state binary" $ do
                         )
                 advice <- succeeded =<< state bin repo ["next"]
                 take 1 advice
-                    `shouldBe` ["ASK Stuck the fix loop repeats 1.blockers.1: go on, change course, or stop?"]
+                    `shouldBe` [ "ASK Stuck the fix loop repeats row 1.blockers.1: go on, change course, or stop?"
+                               ]
 
             it
-                "offers a stuck loop's exit at fix once Stuck was asked and the live fix slice dropped, and takes it to describe with no override"
+                "offers a stuck loop's exit at fixers once Stuck was asked, dropping the live fix slice first, and takes it to describe with no override"
                 $ \repo -> do
                     _ <-
                         drive
@@ -1651,15 +1652,18 @@ spec = describe "the state binary" $ do
                                 <> childRound
                                 <> fixed "f1"
                                 <> reviewRound "f2" "1.blockers.1" []
-                                <> [AskUser "Stuck" ["stop?"], Slicing ["drop", "f2"]]
+                                <> [AskUser "Stuck" ["stop?"]]
                             )
                     advice <- succeeded =<< state bin repo ["next"]
                     filter ("pick.final" `Text.isInfixOf`) advice
-                        `shouldBe` [ "    state record pick.final [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]... - on to describe"
+                        `shouldBe` [ "    state slice drop f2 && state record pick.final [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]... - on to describe"
                                    ]
                     exited <-
-                        succeeded =<< state bin repo ["record", "pick.final", "--row", "1.blockers.1"]
-                    recorded exited `shouldBe` ["pick.final -> describe"]
+                        driveOn
+                            bin
+                            repo
+                            [Slicing ["drop", "f2"], Record ["pick.final", "--row", "1.blockers.1"]]
+                    exited `shouldBe` ["slice_dropped -> fix", "pick.final -> describe"]
 
             it
                 "refuses two fix slices for two picked rows, then fixes three rows by two parallel fixers, merged and joined, to a --fixes re-review"
@@ -1707,7 +1711,7 @@ spec = describe "the state binary" $ do
                     (refused.code, refused.err)
                         `shouldBe` ( 2
                                    ,
-                                       [ "state record: pick.loop - 2 fix slices for row 1.blockers.1, row 1.blockers.2: two problems or fewer take one, as a fixer's start costs more than the split saves"
+                                       [ "state record: pick.loop - 2 fix slices for row 1.blockers.1, row 1.blockers.2: 2 problems or fewer take one, as a fixer's start costs more than the split saves"
                                        , "fix: state slice change f1 --row 1.blockers.1 --row 1.blockers.2 && state slice drop f2  # so one fix slice holds them all"
                                        ]
                                    )
@@ -3500,17 +3504,7 @@ spec = describe "the state binary" $ do
             it
                 "gives a fixer only the step the run is at, and a worker no command of the lead's"
                 $ \repo -> do
-                    _ <-
-                        drive
-                            bin
-                            repo
-                            ( atReview
-                                <> [ Commit
-                                   , ChildReview [] 1 []
-                                   , Slicing ["add", "f1", "--row", "1.blockers.1", "Fix", "it"]
-                                   , Record ["pick.loop"]
-                                   ]
-                            )
+                    _ <- drive bin repo (atReview <> childRound)
                     fixer <- succeeded =<< state bin repo ["brief", "fixer"]
                     filter ("## " `Text.isPrefixOf`) fixer `shouldBe` ["## fix_slice"]
                     for_

@@ -1081,7 +1081,8 @@ spec = describe "state over the doubles" $ do
                 advice <- succeeded =<< state world ["next"]
 
                 take 1 advice
-                    `shouldBe` ["ASK Stuck the fix loop repeats 1.blockers.1: go on, change course, or stop?"]
+                    `shouldBe` [ "ASK Stuck the fix loop repeats row 1.blockers.1: go on, change course, or stop?"
+                               ]
 
             it "refuses a pick.loop past Balanced's 6 re-reviews, then exits by pick.final" $ \world -> do
                 let rounds =
@@ -2409,16 +2410,7 @@ spec = describe "state over the doubles" $ do
             it
                 "gives a fixer only the step the run is at, and a worker no command of the lead's"
                 $ \world -> do
-                    _ <-
-                        drive
-                            world
-                            ( atReview
-                                <> [ Commit
-                                   , ChildReview [] 1 []
-                                   , Slicing ["add", "f1", "--row", "1.blockers.1", "Fix", "it"]
-                                   , Record ["pick.loop"]
-                                   ]
-                            )
+                    _ <- drive world (atReview <> childRound)
 
                     fixer <- succeeded =<< state world ["brief", "fixer"]
                     workers <-
@@ -2433,6 +2425,13 @@ spec = describe "state over the doubles" $ do
                     filter ("## " `Text.isPrefixOf`) fixer `shouldBe` ["## fix_slice"]
                     concat workers
                         `shouldSatisfy` (not . any (\line -> any (`Text.isInfixOf` line) ["state record", "state brief"]))
+
+            it "names a fix slice's problems in its fixer's brief" $ \world -> do
+                _ <- drive world (atReview <> childRound)
+
+                brief <- succeeded =<< state world ["brief", "fixer", "--slice", "f1"]
+
+                take 3 brief `shouldBe` ["Slice: f1", "Brief: v1", "Fixes: row 1.blockers.1"]
 
             it
                 "briefs an architect's engineer child to record its Fuel line after its init line"

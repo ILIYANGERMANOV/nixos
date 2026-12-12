@@ -133,8 +133,8 @@ which steps run, by the Fuel your run records.
 
 Fuel takes `skip` arrows, never adds any. `await` and `join` states go on
 by themselves: wait, never record them. A forked state (`each_done`) runs
-in its await: `slice.done` lands at `implementers`, or `fixers` for fix
-slices, which prints the `SPAWN`s.
+in its await: `slice.done` lands at `implementers`, and `pick.loop` at
+`fixers`. Each prints its `SPAWN`s.
 
 | State | Run by | Arrows out |
 |---|---|---|

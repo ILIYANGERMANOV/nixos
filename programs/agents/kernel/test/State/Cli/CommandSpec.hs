@@ -195,6 +195,8 @@ spec = describe "State.Cli.Command" $ do
             -- No verdict to key: the run keys one by its requirement.
             Right (OnRun (Record (Judging [] event))) -> Right (event Map.empty)
             Right (OnRun (Record (Picking rows [] event))) -> Right (event (Picks rows Map.empty))
+            -- No fixer handed back: the round touched nothing.
+            Right (OnRun (Record (JoinsFix event))) -> Right (event Set.empty)
             Right _ -> Left "not a record"
             Left why -> Left why
         -- A triage's decisions and outcome, no verdict to key.

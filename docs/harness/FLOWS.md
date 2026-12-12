@@ -40,7 +40,7 @@ The recommended flow for one task. From a task to a ready pull request:
    catch.
 4. **Review**: one child review run, led by a review-lead. It judges each
    requirement (`R1`, `R2`, ...) the lead recorded at confirm. If it finds
-   rows: pick, fix, re-review, in a loop. The pick splits its rows into fix
+   rows: pick, fix, re-review, in a loop. The pick splits its findings into fix
    slices, one fixer each, run and merged as Build's slices are.
    `pick.final` is refused while a requirement is not met and a re-review
    is left.
@@ -426,7 +426,7 @@ stateDiagram-v2
 | `implementer` | `implement_slice` | builds one slice of the plan |
 | `refactorer` | `refactor` | one refactor pass |
 | `review-lead` | `re_review` | one review pass of the fix; round 1 is a child review run, which a review-lead leads |
-| `fixer` | `fix_slice` | fixes one fix slice: its share of the rows a pick chose |
+| `fixer` | `fix_slice` | fixes one fix slice: its share of the findings a pick chose |
 | `pr-describer` | `describe` | writes the PR body, row R0, and fixes the final round's rows |
 | `pr-visualizer` | `visual` | adds the PR body's visuals, row V0 |
 | `pr-simplifier` | `simplify_pr` | shortens the PR body, row S0, and hands back `Simplified: <sha>` |
