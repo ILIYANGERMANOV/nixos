@@ -3,12 +3,13 @@
 # agents of the same account never load them.
 {
   root,
+  inputs,
   pkgs,
   lib,
   ...
 }:
 let
-  inherit ((import "${root}/programs/software-factory" { inherit pkgs lib; })) admin;
+  inherit (import "${root}/adapters/software-factory.nix" { inherit inputs pkgs; }) admin;
 in
 {
   home.file = {

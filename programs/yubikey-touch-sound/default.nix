@@ -23,6 +23,7 @@
   pkgs,
   # Sign commits without a tap. SSH auth keeps the tap either way.
   noTouchSigning,
+  shellCheck,
   lib ? pkgs.lib,
   # Any stock macOS system sound. Hero is the loudest of them (-24 dBFS RMS,
   # 0.54 peak — roughly 5 dB above Submarine and on par with herdr's chime).
@@ -39,8 +40,6 @@
 }:
 
 let
-  shellCheck = import ../shell-check { inherit pkgs; };
-
   # The first release whose `ssh-keygen -p` takes `-O no-touch-required`.
   minOpenssh = "10.5p1";
 

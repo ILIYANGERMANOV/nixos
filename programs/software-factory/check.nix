@@ -10,10 +10,25 @@
 {
   pkgs,
   lib ? pkgs.lib,
+  shellCheck,
+  skillsLink,
+  trustScript,
+  deny,
+  mkSkillsCheck,
 }:
 
 let
-  factory = import ./. { inherit pkgs lib; };
+  factory = import ./. {
+    inherit
+      pkgs
+      lib
+      shellCheck
+      skillsLink
+      trustScript
+      deny
+      mkSkillsCheck
+      ;
+  };
 
   policy = factory.managedSettingsValue;
   mainPushDeny = [
@@ -180,14 +195,7 @@ let
     ];
   };
 
-  skillsCheck =
-    (import ../agents {
-      inherit pkgs lib;
-      inherit (import ../playwright { inherit pkgs; }) qa;
-      haskell = import ../haskell { inherit pkgs; };
-      shellCheck = import ../shell-check { inherit pkgs; };
-    }).skills.mkCheck
-      factory.admin.skills;
+  skillsCheck = mkSkillsCheck factory.admin.skills;
 
   nftCheck = ''
     echo "nft --check: egress rules"
@@ -217,7 +225,7 @@ pkgs.runCommand "shell-tests"
       remoteControl.repo
       remoteControl.admin
       relinkSkills
-      (import ../skills-link { inherit pkgs; })
+      skillsLink
       ctl
       boot
       deploy

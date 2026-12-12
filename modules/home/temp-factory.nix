@@ -1,5 +1,6 @@
 {
   root,
+  inputs,
   pkgs,
   lib,
   osConfig,
@@ -7,12 +8,12 @@
 }:
 let
   # Read only on darwin, the one platform that declares the option.
-  touchSound = import "${root}/programs/yubikey-touch-sound" {
-    inherit pkgs lib;
+  touchSound = import "${root}/adapters/yubikey-touch-sound.nix" {
+    inherit inputs pkgs lib;
     inherit (osConfig.myConfig.yubikey) noTouchSigning;
   };
-  tempFactory = import "${root}/programs/temp-factory" {
-    inherit pkgs;
+  tempFactory = import "${root}/adapters/temp-factory.nix" {
+    inherit inputs pkgs;
     touchSsh = lib.getExe touchSound.ssh;
   };
 in

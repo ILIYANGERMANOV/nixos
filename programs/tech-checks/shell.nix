@@ -3,6 +3,8 @@
   claude,
   # The installed `state`: the harness-dry-run suites write a real run store.
   state,
+  # programs/software-factory as adapters/software-factory.nix binds it.
+  softwareFactory,
 }:
 let
   inherit (pkgs) lib;
@@ -17,14 +19,14 @@ let
 
   typos = import ../typos { inherit pkgs; };
   yubikey = import ../yubikey-touch-sound {
-    inherit pkgs;
+    inherit pkgs shellCheck;
     noTouchSigning = true;
   };
   tempFactory = import ../temp-factory {
-    inherit pkgs;
+    inherit pkgs shellCheck;
     touchSsh = lib.getExe yubikey.ssh;
   };
-  handy = import ../handy { inherit pkgs; };
+  handy = import ../handy { inherit pkgs shellCheck keyedJsonUpdate; };
   harnessDryRun = import ../harness-dry-run {
     inherit pkgs;
     inherit (claude) kategory;
@@ -70,8 +72,9 @@ let
   scriptSuites = source (
     lib.fileset.unions [
       (lib.fileset.fileFilter (file: file.name == "fragments") (root + "/programs/claude-code"))
-      (lib.fileset.difference shellFiles (root + "/programs/software-factory"))
-      (import ../software-factory { inherit pkgs lib; }).trustScript
+      (lib.fileset.difference shellFiles (
+        lib.fileset.fileFilter (file: file.name != "trust.sh") (root + "/programs/software-factory")
+      ))
     ]
   );
   githubSource = source (root + "/.github");
@@ -255,7 +258,7 @@ in
   # scripts through their bats suites against a real git, and its egress rules
   # through `nft --check`. It evaluates no host. Linux only, like the factory:
   # darwin's procps has no pgrep, which factory-ctl needs.
-  shell-tests = (import ../software-factory { inherit pkgs lib; }).shellTests;
+  shell-tests = softwareFactory.shellTests;
 
   # Every bats suite outside the factory, which runs its own. A suite runs the
   # script beside it with stubs for what it calls, so a new one needs no wiring.

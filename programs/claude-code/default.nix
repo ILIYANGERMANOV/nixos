@@ -7,6 +7,10 @@
   lib ? pkgs.lib,
   claude-code,
   agents,
+  # programs/software-factory as adapters/software-factory.nix binds it.
+  softwareFactory,
+  # Writes Claude Code's trust records: a fragment claude-relay sources.
+  trustScript,
   theme ? "auto",
   ...
 }:
@@ -150,7 +154,7 @@ let
   };
   inherit (activation) toHomeFiles;
 
-  softwareFactory = import ../software-factory { inherit pkgs lib; };
+  trustFragment = (import ../shell-check { inherit pkgs; }).fragment trustScript;
 
   # claude-relay for a flavor that starts its sessions with these flags.
   mkRelay =
@@ -158,7 +162,7 @@ let
     import ./relay {
       inherit pkgs lib;
       claude = [ "${claude-code}/bin/claude" ] ++ flags;
-      inherit (softwareFactory) trustFragment;
+      inherit trustFragment;
     };
 
   # claude-relay end to end (relay/e2e.sh), its successor a fake Claude Code
@@ -169,7 +173,7 @@ let
       relay = import ./relay {
         inherit pkgs lib;
         claude = [ "${fakeClaude}" ];
-        inherit (softwareFactory) trustFragment;
+        inherit trustFragment;
         settleSeconds = 2;
         endSeconds = 10;
       };

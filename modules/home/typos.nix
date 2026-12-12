@@ -1,12 +1,13 @@
 {
   root,
+  inputs,
   pkgs,
   lib,
   config,
   ...
 }:
 let
-  typos = import "${root}/programs/typos" { inherit pkgs lib; };
+  typos = import "${root}/adapters/typos.nix" { inherit inputs pkgs; };
 in
 {
   home.packages = [ typos.cli ];

@@ -14,20 +14,15 @@
 }:
 
 let
-  claude = import "${root}/adapters/claude-code.nix" {
-    inherit
-      root
-      pkgs
-      inputs
-      lib
-      ;
+  claude = inputs.kategory.lib.claude-code {
+    inherit pkgs lib;
     theme = themeConfig;
     secrets = secretsConfig;
   };
-  factory = import "${root}/programs/software-factory" { inherit pkgs lib; };
-  playwright = import "${root}/programs/playwright" { inherit pkgs; };
-  kotlin = import "${root}/programs/kotlin" { inherit pkgs; };
-  harnessDryRun = import "${root}/adapters/harness-dry-run.nix" { inherit root pkgs inputs; };
+  factory = import "${root}/adapters/software-factory.nix" { inherit inputs pkgs; };
+  inherit (import "${root}/adapters/kategory.nix" { inherit inputs pkgs; }) playwright;
+  kotlin = import "${root}/adapters/kotlin.nix" { inherit inputs pkgs; };
+  harnessDryRun = inputs.kategory.lib.harness-dry-run { inherit pkgs; };
 
   remoteControl = factory.mkRemoteControl {
     claude = claude.factory.wrapper;

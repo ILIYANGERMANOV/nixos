@@ -7,7 +7,7 @@
 # `android` adds what building Android and Kotlin Multiplatform projects needs
 # without a per-repo flake: a shared Android SDK in the store, the compilers
 # agents call directly, and Gradle settings sized for a small box.
-{ pkgs }:
+{ pkgs, shellCheck }:
 let
   jdk = pkgs.jdk17;
   # For projects whose Gradle toolchain asks for 21. Never on PATH, where its
@@ -15,7 +15,7 @@ let
   # `org.gradle.java.installations.paths`.
   inherit (pkgs) jdk21;
 
-  lsp = import ./lsp.nix { inherit pkgs; };
+  lsp = import ./lsp.nix { inherit pkgs shellCheck; };
 
   buildToolsVersions = [
     "35.0.0"

@@ -6,7 +6,7 @@
   ...
 }:
 let
-  shellCheck = import "${root}/programs/shell-check" { inherit pkgs; };
+  inherit (import "${root}/adapters/kategory.nix" { inherit inputs pkgs; }) shellCheck;
 
   # The vendored libghostty-vt build execs hardcoded host tools (/bin/cp,
   # /bin/ln, /usr/bin/ranlib, /usr/bin/xcrun) that the Darwin Nix sandbox

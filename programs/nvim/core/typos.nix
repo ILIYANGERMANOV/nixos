@@ -1,8 +1,7 @@
-{ pkgs, root, ... }:
+# `typos` is the typos program (adapters/typos.nix), a module argument: a
+# program never imports an adapter.
+{ pkgs, typos, ... }:
 
-let
-  typos = import "${root}/programs/typos" { inherit pkgs; };
-in
 {
   plugins.lsp.servers.typos_lsp = {
     enable = true;

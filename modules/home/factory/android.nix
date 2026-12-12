@@ -1,9 +1,14 @@
 # The Android and Kotlin Multiplatform toolchain agents build with, global so
 # that no repository needs a flake of its own. The Remote Control servers get
 # the same environment in claude-factory.nix.
-{ root, pkgs, ... }:
+{
+  root,
+  inputs,
+  pkgs,
+  ...
+}:
 let
-  kotlin = import "${root}/programs/kotlin" { inherit pkgs; };
+  kotlin = import "${root}/adapters/kotlin.nix" { inherit inputs pkgs; };
 in
 {
   home = {

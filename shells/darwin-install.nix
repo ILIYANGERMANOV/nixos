@@ -11,13 +11,11 @@ let
     extraSpecialArgs = {
       profile = "nix";
       root = self;
+      typos = import "${self}/adapters/typos.nix" { inherit inputs pkgs; };
     };
   };
-  shellCheck = import "${self}/programs/shell-check" { inherit pkgs; };
-  claudeCode = import "${self}/adapters/claude-code.nix" {
-    root = self;
-    inherit pkgs inputs;
-  };
+  inherit (import "${self}/adapters/kategory.nix" { inherit inputs pkgs; }) shellCheck;
+  claudeCode = inputs.kategory.lib.claude-code { inherit pkgs; };
 in
 pkgs.mkShell {
   packages =

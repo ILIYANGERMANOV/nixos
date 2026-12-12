@@ -6,11 +6,9 @@
   # The ssh that shows (and sounds) the YubiKey touch prompt with stderr on a
   # pipe: `yubikey-touch-ssh` from programs/yubikey-touch-sound.
   touchSsh,
+  shellCheck,
 }:
 
-let
-  shellCheck = import ../shell-check { inherit pkgs; };
-in
 {
   cli = shellCheck.writeShellApplication {
     name = "temp-factory";

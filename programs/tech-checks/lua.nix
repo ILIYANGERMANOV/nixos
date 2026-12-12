@@ -2,7 +2,11 @@
 # it to real files. The fragments come from evaluating the modules, not from
 # parsing text, so a Nix interpolation is rendered and a `''` escape resolved.
 # `check.nix` is outside this: it is test code, and builds nixvim to evaluate.
-{ pkgs }:
+{
+  pkgs,
+  # The typos program, the module argument programs/nvim/core/typos.nix takes.
+  typos,
+}:
 let
   inherit (pkgs) lib;
   tools = import ./tools.nix { inherit pkgs; };
@@ -33,7 +37,7 @@ let
     in
     if lib.isFunction module then
       module {
-        inherit pkgs lib;
+        inherit pkgs lib typos;
         root = ../..;
         config.myNixVim.style = "auto";
       }

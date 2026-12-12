@@ -25,4 +25,6 @@ import "${root}/programs/claude-code" {
       secrets
       ;
   };
+  softwareFactory = import "${root}/adapters/software-factory.nix" { inherit inputs pkgs; };
+  inherit (import "${root}/adapters/kategory.nix" { inherit inputs pkgs; }) trustScript;
 }

@@ -11,10 +11,18 @@
 {
   pkgs,
   lib ? pkgs.lib,
+  shellCheck,
+  # `factory-link-skills`, the relink's linker.
+  skillsLink,
+  # Writes Claude Code's trust records: a fragment every launcher sources.
+  trustScript,
+  # The permission rules every factory session denies.
+  deny,
+  # Checks a skills directory; only check.nix uses it.
+  mkSkillsCheck,
 }:
 
 let
-  shellCheck = import ../shell-check { inherit pkgs; };
   inherit (shellCheck) fragment;
 
   # May this be deleted: the decisions factory-ctl and factory-maintenance act on.
@@ -79,17 +87,7 @@ let
         "Bash(harness-dry-run)"
         "Bash(harness-dry-run *)"
       ];
-      deny = [
-        "Bash(git push * main)"
-        # `main:<dst>`. Not `main:*`, which never matches (check.nix says
-        # why), nor `main*`, which denies a branch like `maintenance`.
-        "Bash(git push * main:**)"
-        # `<src>:main`, `HEAD:main` included. Not `feature:maintenance`.
-        "Bash(git push * *:main)"
-        "Read(~/.claude/.credentials.json)"
-        "Read(~/.ssh/id_*)"
-        "Read(//run/secrets/**)"
-      ];
+      inherit deny;
     };
     autoMode.allow = [
       "$defaults"
@@ -160,7 +158,7 @@ let
             text
             settings
             (fragment ./lock.sh)
-            (fragment ./trust.sh)
+            (fragment trustScript)
             (fragment ./serve.sh)
             ''main "$@"''
           ];
@@ -195,7 +193,7 @@ let
       name = "factory-relink-skills";
       runtimeInputs = [
         pkgs.flock
-        (import ../skills-link { inherit pkgs; })
+        skillsLink
       ];
       text = ''
         ${fragment ./lock.sh}
@@ -475,10 +473,15 @@ in
     mkEgressRules
     ;
 
-  shellTests = import ./check.nix { inherit pkgs lib; };
-
-  # Claude Code's trust records (trust.sh), as a fragment for claude-relay,
-  # and the file itself for relay.bats, which assembles claude-relay.
-  trustFragment = fragment ./trust.sh;
-  trustScript = ./trust.sh;
+  shellTests = import ./check.nix {
+    inherit
+      pkgs
+      lib
+      shellCheck
+      skillsLink
+      trustScript
+      deny
+      mkSkillsCheck
+      ;
+  };
 }

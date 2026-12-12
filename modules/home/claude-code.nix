@@ -1,5 +1,4 @@
 {
-  root,
   inputs,
   pkgs,
   lib,
@@ -9,13 +8,8 @@
 }:
 
 let
-  claude = import "${root}/adapters/claude-code.nix" {
-    inherit
-      root
-      pkgs
-      inputs
-      lib
-      ;
+  claude = inputs.kategory.lib.claude-code {
+    inherit pkgs lib;
     theme = themeConfig;
     secrets = secretsConfig;
   };

@@ -15,12 +15,18 @@
   state,
   # The fake GitHub, which python-tests posts reviews to.
   fakeGh,
+  # The typos program (adapters/typos.nix), which the nvim modules lua-lint
+  # evaluates take.
+  typos,
+  # programs/software-factory as adapters/software-factory.nix binds it.
+  softwareFactory,
 }:
 import ./shell.nix {
   inherit
     pkgs
     claude
     state
+    softwareFactory
     ;
 }
 // import ./ts.nix { inherit pkgs; }
@@ -34,5 +40,5 @@ import ./shell.nix {
     fakeGh
     ;
 }
-// import ./lua.nix { inherit pkgs; }
+// import ./lua.nix { inherit pkgs typos; }
 // import ./haskell.nix { inherit pkgs kernelDev; }

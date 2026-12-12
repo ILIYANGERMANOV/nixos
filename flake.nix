@@ -55,6 +55,18 @@
       url = "github:Ivy-Apps/deslop";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # Kategory, the agent harness: the agents, Claude Code and OpenCode
+    # configs and their helpers. It shares these three inputs, so following
+    # them keeps one nixpkgs and lets the harness build the same derivations
+    # it builds in its own repo. adapters/kategory.nix binds its internal paths.
+    kategory = {
+      url = "github:Ivy-Apps/kategory";
+      inputs = {
+        nixpkgs.follows = "nixpkgs";
+        llm-agents.follows = "llm-agents";
+        deslop.follows = "deslop";
+      };
+    };
   };
 
   outputs =
@@ -96,7 +108,10 @@
                 inherit inputs pkgs;
                 root = self;
               }).lsp;
+            kotlinLsp = (import ./adapters/kotlin.nix { inherit inputs pkgs; }).lsp;
+            inherit typos;
           };
+          typos = import ./adapters/typos.nix { inherit inputs pkgs; };
         in
         {
           agents =
@@ -372,6 +387,8 @@
             kernelDev
             state
             ;
+          inherit typos;
+          softwareFactory = import ./adapters/software-factory.nix { inherit inputs pkgs; };
         }
       );
 

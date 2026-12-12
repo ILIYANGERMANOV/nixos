@@ -3,9 +3,14 @@
 # nix-ld provides both, so agents can `npm install` and
 # `npx playwright install` in any web project without per-project Nix work,
 # and Gradle can run the Kotlin/Native compiler it downloads.
-{ root, pkgs, ... }:
+{
+  root,
+  inputs,
+  pkgs,
+  ...
+}:
 let
-  kotlin = import "${root}/programs/kotlin" { inherit pkgs; };
+  kotlin = import "${root}/adapters/kotlin.nix" { inherit inputs pkgs; };
 in
 {
   programs.nix-ld = {
