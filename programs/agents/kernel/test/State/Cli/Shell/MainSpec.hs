@@ -1074,8 +1074,8 @@ spec = describe "state over the doubles" $ do
                         world
                         ( atReview
                             <> childRound
-                            <> [FixJoined]
-                            <> reviewRound "1.blockers.1" []
+                            <> fixed "f1"
+                            <> reviewRound "f2" "1.blockers.1"
                         )
 
                 advice <- succeeded =<< state world ["next"]
@@ -1086,10 +1086,12 @@ spec = describe "state over the doubles" $ do
             it "refuses a pick.loop past Balanced's 6 re-reviews, then exits by pick.final" $ \world -> do
                 let rounds =
                         concat
-                            [ pass <> [FixJoined]
-                            | pass <-
-                                childRound
-                                    : map (`reviewRound` []) ["R2", "R3", "R4", "R5", "R6"]
+                            [ pass <> fixed slice
+                            | (slice, pass) <-
+                                ("f1", childRound)
+                                    : [ ("f" <> row, reviewRound ("f" <> row) row)
+                                      | row <- ["R2", "R3", "R4", "R5", "R6"]
+                                      ]
                             ]
                 _ <- drive world (atReview <> rounds <> [Handback "review-lead" reviewed])
 
@@ -2759,17 +2761,23 @@ ranProposal = planned <> [Record ["skip_refine.run"]] <> proposed
 
 {- | The child review run's round: it keeps one finding, its row
 ('childFindings'), and the lead's pick, typing none, takes its judgement:
-a loop on the row.
+a loop on the row, drawn as fix slice f1.
 -}
 childRound :: [Act]
-childRound = [Commit, ChildReview [] 1 [], Record ["pick.loop"]]
+childRound =
+    [ Commit
+    , ChildReview [] 1 []
+    , fixSlice "f1" ["--row", "1.blockers.1"]
+    , Record ["pick.loop"]
+    ]
 
--- | A re-review back with its rows, and the lead's picks: a loop on this row.
-reviewRound :: Text -> [Text] -> [Act]
-reviewRound label verdicts =
+-- | A re-review back with its rows, and the lead's pick: a loop on this row, drawn as the fix slice of this id.
+reviewRound :: Text -> Text -> [Act]
+reviewRound slice label =
     [ Commit
     , Handback "review-lead" reviewed
-    , Record (["pick.loop", "--row", label] <> verdicts)
+    , fixSlice slice ["--row", label]
+    , Record ["pick.loop", "--row", label]
     ]
 
 -- | @state next@'s refusal with no run in the worktree, and its fix.

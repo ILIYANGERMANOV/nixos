@@ -171,11 +171,11 @@ atPick world texts = do
             ( atReview
                 <> [ Commit
                    , ChildReview [] 1 []
+                   , fixSlice "f1" ["--row", "1.blockers.1"]
                    , Record ["pick.loop"]
-                   , FixJoined
-                   , Commit
-                   , Handback "review-lead" reviewed
                    ]
+                <> fixed "f1"
+                <> [Commit, Handback "review-lead" reviewed]
             )
     mapM_ (\text -> requirement world ["add", "--source", "plan", text]) texts
 

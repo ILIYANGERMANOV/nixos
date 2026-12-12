@@ -4023,7 +4023,7 @@ planOf steps worktreeHead file atHead unstoredEvidence absent reviewing judged g
         lacking a verdict. -}
         case ( Fold.reviewHolds reviewed state n event
              , Fold.unmetWithReReviewLeft g state event
-             , Fold.fixSlicing state.slices event
+             , Fold.fixSlicing g state event
              ) of
             (Right (), rid : more, _) -> Left (Refusing (ReReviewLeft (rid :| more)))
             (Right (), [], Just unfit) -> Left (Refusing (FixSliceRefused unfit))

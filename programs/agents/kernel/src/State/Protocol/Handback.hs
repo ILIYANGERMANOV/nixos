@@ -19,6 +19,7 @@ module State.Protocol.Handback (
     lineOneWord,
     messageGaps,
     parseTouches,
+    touchesText,
     renderHandback,
     tokenLine,
     stopLine,

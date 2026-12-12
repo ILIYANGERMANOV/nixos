@@ -417,6 +417,10 @@ data RunState = RunState
     {- ^ A review run's findings and verdicts, derived at @triage@ from its
     decisions and the outcome's ('picksFrom'): none before.
     -}
+    , fixTouched :: Set Area
+    {- ^ The areas the last fix's join says its round's fixers touched
+    ('FixDone'), which pick the re-review's scope: none before.
+    -}
     , assessment :: Maybe NonBlank
     {- ^ The review lead's assessment its @hand_back.done@ gave, which the
     posted review shows: none before the hand-back, or when it gave none.
@@ -844,6 +848,7 @@ begin g envelope = case runStart envelope.event of
                 , grouping = []
                 , tiered = Nothing
                 , judgement = Nothing
+                , fixTouched = Set.empty
                 , assessment = Nothing
                 , review = Log.empty
                 , endedUnreported = Map.empty
@@ -1846,6 +1851,7 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
                     Just StillPartitions -> state.grouping
                     Nothing -> state.grouping
                 , judgement
+                , fixTouched = fromMaybe state.fixTouched effect.touched
                 , assessment
                 , corrections = maybe id (Map.insert n) effect.corrected state.corrections
                 , agreed = fromMaybe state.agreed effect.staged
@@ -1925,6 +1931,8 @@ data Effect = Effect
     -- ^ What the outcome needs of the engineer's slices.
     , judged :: Maybe (Set VerdictKey)
     -- ^ What a pick's or a triage's verdicts judge, which must cover the live requirements.
+    , touched :: Maybe (Set Area)
+    -- ^ The areas a fix's join says its round's fixers touched.
     , reviewing :: Maybe Reviewing
     -- ^ What a review run's outcome needs of its requirement groups and reviewers.
     , settling :: Maybe Settling
@@ -1970,7 +1978,12 @@ effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
          in none {spawnsIn = loop <* spawnOf o, notesOf = loop <* notesDone o}
     PlanLayer -> none {corrected = correctedBy o, staged = stagedBy o}
     BuildLayer -> none {draft = built o, slicing = slicingOf o}
-    ReviewLayer -> none {problems = reviewProblems o, judged = judgedBy o}
+    ReviewLayer ->
+        none
+            { problems = reviewProblems o
+            , judged = judgedBy o
+            , touched = fixedTouches o
+            }
     ReviewRunLayer ->
         none
             { reviewing = reviewingBy o
@@ -2006,6 +2019,7 @@ effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
             , staged = Nothing
             , slicing = Nothing
             , judged = Nothing
+            , touched = Nothing
             , reviewing = Nothing
             , settling = Nothing
             , spawnsIn = Nothing
@@ -3481,6 +3495,19 @@ judgedBy = \case
     ReReviewClean _ -> Nothing
     ReReviewRows _ -> Nothing
 
+-- | The areas a fix's join says its round's fixers touched; no other review outcome says.
+fixedTouches :: Outcome (s :: ReviewStep) l -> Maybe (Set Area)
+fixedTouches = \case
+    FixDone commit -> Just commit.touches
+    PickFinal _ -> Nothing
+    PickLoop _ -> Nothing
+    ReviewClean _ -> Nothing
+    ReviewRows _ -> Nothing
+    JudgedDone -> Nothing
+    FixSliceDone -> Nothing
+    ReReviewClean _ -> Nothing
+    ReReviewRows _ -> Nothing
+
 {- | The requirements a @pick.final@ judges not met while a Re-review is
 left: the engineer's "Not met always" sends each to @pick.loop@, which a
 fixer fixes and a @re_review@ checks. None for another event, once the
@@ -3498,7 +3525,11 @@ unmetWithReReviewLeft g state event =
     , (Keyed rid _, NotMet) <- Map.toList picks.verdicts
     ]
   where
-    reReviewLeft = not (all usedUp (budgetsHere g state))
+    reReviewLeft = reReviewsLeft g state
+
+-- | Whether the loop around the run's state has a Re-review left to spend.
+reReviewsLeft :: OpenGraph -> RunState -> Bool
+reReviewsLeft g state = not (all usedUp (budgetsHere g state))
 
 -- | Why a pick does not fit the fix slices live now ('Slice.liveFixes').
 data FixSlicing
@@ -3512,25 +3543,33 @@ data FixSlicing
 
 {- | Why the shell refuses this pick, by the fix slices live now: a
 @pick.loop@'s problems sit each in exactly one ('fixPartition'), and a
-@pick.final@ takes none. None for another event. The fold takes such a pick,
-so a log that recorded one, or one older than fix slices, still replays.
+@pick.final@ takes none. None for another event, and none for a
+@pick.loop@ once the Re-reviews are used up: the fold refuses that loop
+itself, with its spend's fix. The fold takes such a pick, so a log that
+recorded one, or one older than fix slices, still replays.
 -}
-fixSlicing :: SliceWork -> Event -> Maybe FixSlicing
-fixSlicing slices event =
+fixSlicing :: OpenGraph -> RunState -> Event -> Maybe FixSlicing
+fixSlicing g state event =
     listToMaybe
         [ refusal
         | Just (_, AnyOutcome ReviewLayer (SomeOutcome _ _ outcome)) <- [outcomeOf event]
-        , Just refusal <- [pickSlicing (Slice.liveFixes slices) outcome]
+        , Just refusal <-
+            [pickSlicing (reReviewsLeft g state) (Slice.liveFixes state.slices) outcome]
         ]
 
 pickSlicing ::
-    [(SliceId, NonEmpty Problem)] -> Outcome (s :: ReviewStep) l -> Maybe FixSlicing
-pickSlicing live = \case
-    PickLoop picks ->
-        either
-            (Just . Unsliced live)
-            (const Nothing)
-            (fixPartition (pickedProblems picks) (map snd live))
+    Bool ->
+    [(SliceId, NonEmpty Problem)] ->
+    Outcome (s :: ReviewStep) l ->
+    Maybe FixSlicing
+pickSlicing loopLeft live = \case
+    PickLoop picks
+        | loopLeft ->
+            either
+                (Just . Unsliced live)
+                (const Nothing)
+                (fixPartition (pickedProblems picks) (map snd live))
+        | otherwise -> Nothing
     PickFinal _ -> FixSlicesLive <$> NonEmpty.nonEmpty (map fst live)
     ReviewClean _ -> Nothing
     ReviewRows _ -> Nothing

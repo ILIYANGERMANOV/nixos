@@ -121,5 +121,6 @@ A `re_review` runs after the last fix slice merged, so its `--fixes`
 range holds every fixer's commits. A fix round whose recorded `Touches:` union
 names what your Full review of a fix to row names gets a review of the
 whole branch: no `--fixes`. So does an implementer's CI fix with no
-`Touches:` line. A CI fix notifies nobody: the
+`Touches:` line. At `re_review`, `state next` prints the round's union and
+the review it calls for. A CI fix notifies nobody: the
 next notification is on ready.

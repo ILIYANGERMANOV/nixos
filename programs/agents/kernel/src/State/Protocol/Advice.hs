@@ -95,7 +95,14 @@ import State.Category.Flow (
     qualify,
     qualifyEvent,
  )
-import State.Category.Fuel (Fuel, SkipWhen (..), atFuel, fuelLabel, fuelName)
+import State.Category.Fuel (
+    Area,
+    Fuel,
+    SkipWhen (..),
+    atFuel,
+    fuelLabel,
+    fuelName,
+ )
 import State.Category.Fuel qualified as Category
 import State.Category.Graph (
     Arrow (..),
@@ -144,6 +151,7 @@ import State.Protocol.Handback (
     stopLine,
     tokenLine,
     tokenWordText,
+    touchesText,
  )
 import State.Protocol.Record (
     Option (..),
@@ -339,6 +347,7 @@ import State.Step.Plan (
     Sing (Adopt, Confirm, PlanS, Present),
     correctionText,
  )
+import State.Step.Review (Sing (ReReview))
 import State.Step.ReviewRun (
     Sing (ReviewGroup, ReviewPlanS, TriageS),
  )
@@ -1741,6 +1750,7 @@ factLines g facts state =
                 || not (Work.settled Slice.kind state.slices)
            , slice <- Work.nodesOf Slice.kind state.slices
            ]
+        <> [reReviewScope (fuelOf state) state.fixTouched | atState (stepName ReReview)]
         -- While the run is still where it asked, a reply that is none of the options says what it asks.
         <> [ qidText answer.about.qid
                 <> " answered: "
@@ -1762,6 +1772,19 @@ factLines g facts state =
         IsReady -> " (ready)"
         IsMerged -> " (merged)"
         IsClosed -> " (closed)"
+
+{- | @fixers touched: auth - a full review, no --fixes@: the areas the fix's
+join recorded, and the re-review they call for at this Fuel: the whole
+branch once one is an area its Full review of a fix to row names
+('Category.fullReview'), else the fixes alone.
+-}
+reReviewScope :: Fuel -> Set Area -> Text
+reReviewScope fuel touched =
+    "fixers touched: "
+        <> touchesText touched
+        <> case Set.null (Set.intersection touched (Category.fullReview fuel)) of
+            True -> " - a --fixes review"
+            False -> " - a full review, no --fixes"
 
 {- | A task of the 10x's breakdown: its latest child and what it said, its PR,
 its tries. A child's question shows while it is open, these its ids.

@@ -144,6 +144,8 @@ module State.Cli.Shell.World (
     toSliceStep,
     atImplement,
     built,
+    fixSlice,
+    fixed,
     oneSlice,
     oneSliceTranscript,
     refinePasses,
@@ -1496,6 +1498,8 @@ data Act
       Slicing [Text]
     | -- | This slice's implementer's hand-back on stdin, given the worktree's HEAD.
       SliceHandback Text (Text -> Text)
+    | -- | This fix slice's fixer's hand-back on stdin, given the worktree's HEAD.
+      FixerHandback Text (Text -> Text)
     | -- | The lead merged this slice's branch: @state slice merged@ at the worktree's HEAD.
       Merged Text
     | -- | The lead merged every fix slice: @state record fix.done@ at the worktree's HEAD.
@@ -1536,13 +1540,8 @@ driveOn world = traverse (\act -> (<>) <$> perform act <*> next)
             putFile world plan "the plan"
             succeeded =<< state world ["record", "plan.done", Text.pack plan]
         Slicing argv -> succeeded =<< state world ("slice" : argv)
-        SliceHandback slice report -> do
-            Sha sha <- headOf . (.commits) <$> readIORef world
-            succeeded
-                =<< stateIn
-                    world
-                    (encodeUtf8 (report sha))
-                    ["handback", "implementer", "--slice", slice]
+        SliceHandback slice report -> slicedBack "implementer" slice report
+        FixerHandback slice report -> slicedBack "fixer" slice report
         Merged slice -> do
             Sha sha <- headOf . (.commits) <$> readIORef world
             succeeded =<< state world ["slice", "merged", slice, sha]
@@ -1553,6 +1552,10 @@ driveOn world = traverse (\act -> (<>) <$> perform act <*> next)
             parent <- runOf world
             [] <$ childReview world parent groups kept judgement
     plan = notes </> "plan.md"
+    slicedBack role slice report = do
+        Sha sha <- headOf . (.commits) <$> readIORef world
+        succeeded
+            =<< stateIn world (encodeUtf8 (report sha)) ["handback", role, "--slice", slice]
 
 -- | The @recorded <seq> <event> -> <state>@ lines of an output, without their sequence numbers.
 recorded :: [Text] -> [Text]
@@ -1619,6 +1622,15 @@ drawn =
 -- | Slice s1's implementer done and its branch merged.
 built :: [Act]
 built = [SliceHandback "s1" ready, Merged "s1"]
+
+-- | A fix slice of this id drawn at the pick, fixing these problems as @--row@ and @--unmet@ flags.
+fixSlice :: Text -> [Text] -> Act
+fixSlice slice problems = Slicing (["add", slice] <> problems <> ["Fix", "it"])
+
+-- | This fix slice's fixer sent, done and merged, then the fix's join: from the fixers' await to @re_review@.
+fixed :: Text -> [Act]
+fixed slice =
+    [Slicing ["spawned", slice], FixerHandback slice ready, Merged slice, FixJoined]
 
 -- | From the start to the slices' await: the draft PR, a first commit, one slice drawn and its implementer sent.
 atImplement :: [Act]
