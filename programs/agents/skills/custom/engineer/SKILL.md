@@ -50,7 +50,7 @@ who owns each decision.
 
   | Line | You |
   |---|---|
-  | `SPAWN <role> background: yes\|no` | spawn `subagent_type: <role>`, as many per message as the harness allows. Each call takes its own SPAWN line's background: `background: no` is `run_in_background: false`. Its prompt is the step's own part below. For `--slice <id>`, run `state slice worktree <id> <path>` first. Then add a `Slice: <id>` line, run `state brief implementer --slice <id>` and paste its output: it holds the `Worktree:` line. The worker may also get its brief at its start; never paste it twice. A spawn the harness refuses for its cap on agents running at once (Claude Code: "Concurrent subagent limit reached"): respawn it in the next batch. A spawn the kernel refuses: run its `fix:` line instead |
+  | `SPAWN <role> background: yes\|no` | spawn `subagent_type: <role>`, as many per message as the harness allows. Each call takes its own SPAWN line's background: `background: no` is `run_in_background: false`. Its prompt is the step's own part below. For `--slice <id>`, run `state slice worktree <id> <path>` first. Then add a `Slice: <id>` line, run `state brief <role> --slice <id>` and paste its output, for an implementer and a fixer alike, never an id line alone: it holds the `Worktree:` line. The worker may also get its brief at its start; never paste it twice. A spawn the harness refuses for its cap on agents running at once (Claude Code: "Concurrent subagent limit reached"): respawn it in the next batch. A spawn the kernel refuses: run its `fix:` line instead |
   | `ASK <Kind> <what>` | the Ask rule above |
   | `ASK <Kind> <qid>: <q>` | asked and the user's: the `ASK user` rule |
   | `RUN <command>` | do the step, then run the command, placeholders filled |
@@ -133,7 +133,8 @@ which steps run, by the Fuel your run records.
 
 Fuel takes `skip` arrows, never adds any. `await` and `join` states go on
 by themselves: wait, never record them. A forked state (`each_done`) runs
-in its await: `slice.done` lands at `implementers`, which prints the `SPAWN`s.
+in its await: `slice.done` lands at `implementers`, or `fixers` for fix
+slices, which prints the `SPAWN`s.
 
 | State | Run by | Arrows out |
 |---|---|---|
@@ -282,10 +283,11 @@ reports to the plan's line.
 **Refactor.** Keep only the refactorer's hand-back. Its `Scope` question
 offers each bigger refactor in this PR, as a follow-up, or dropped.
 
-### Review: spawn_review, review, judged, pick, fix, re_review
+### Review: spawn_review, review, judged, pick, fix_slice, fixers, fix, re_review
 
 As `${CLAUDE_SKILL_DIR}/references/review.md` says: a child review run,
-then the fix loop until `pick.final`.
+then the fix loop until `pick.final`. Each `pick.loop` adds fix slices,
+whose fixers run as Implement says.
 
 ### Describe: describe, visual, simplify_pr
 

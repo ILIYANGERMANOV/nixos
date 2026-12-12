@@ -556,7 +556,7 @@ in
     };
     pick = {
       runner = "inline";
-      task = "Review: `final` goes on to describe, where the pr-describer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one, no rows and no Not met (or no Re-review left), is `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<number>=unverified`), never a row: with no surviving Blocker or Major and no Not met, `final` with no `--row`.";
+      task = "Review: `final` goes on to describe, where the pr-describer gets the picked rows; `loop` sends them to fixers, then a re-review, and spends one Re-review. Before `loop`, add its fix slices as `references/review.md`'s Fix slices says, `state slice add <id> --row <label>... --unmet R<number>... \"<brief>\"`: each picked row and Not met requirement in exactly one, and one slice for 2 or fewer. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one, no rows and no Not met (or no Re-review left), is `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<number>=unverified`), never a row: with no surviving Blocker or Major and no Not met, `final` with no `--row`.";
       tools = [ "read" ];
       skills = [ "engineer" ];
       prose = leadProse;
@@ -566,7 +566,7 @@ in
     # Forked: each fix slice's fixer runs it while the run awaits the group of fixers.
     fix_slice = {
       runner = "fixer";
-      lead = "Review: one fixer per ready fix slice, each on its own branch off the PR branch. Its prompt runs `state brief fixer --slice <id>` and pastes its output. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each fixer's task:";
+      lead = "Review: one fixer per ready fix slice, each on its own branch and worktree off the PR branch. Record each worktree's absolute path before its spawn: `state slice worktree <id> <path>`. Its prompt names the slice on a `Slice: <id>` line, runs `state brief fixer --slice <id>` and pastes its output, never an id line alone. Merge each done slice into the PR branch and push it, then `state slice merged <id> <sha>`. Each fixer's task:";
       task = "Fix the picked rows your prompt names.";
       tools = [
         "read"
@@ -580,7 +580,7 @@ in
     };
     fix = {
       runner = "inline";
-      task = "Review: every fix slice is merged into the PR branch; record its head with `state record fix.done <sha>`.";
+      task = "Review: every fix slice is merged into the PR branch and pushed; record its head, the full sha, with `state record fix.done <sha>`.";
       tools = [ "shell" ];
       skills = [ "engineer" ];
       prose = leadProse;

@@ -10,14 +10,19 @@ and push when your brief says so.
 ## Where to look
 
 - Your brief: what to fix, the worktree and branch, and whether to push.
+  A fix slice's brief names the slice and its own branch: your caller merges
+  that branch into the PR branch. A brief with no slice, such as a PR's
+  requested changes, names the branch you fix on.
 - The rows or PR comments it points at, then the code they name.
 
 ## Example
 
 <examples>
 <example>
-Brief: fix review row 2 - `retry.ts:88` resets the backoff on every 5xx. Push.
-You carry the attempt count through the retry, run its test, commit and push.
+Brief: fix slice `backoff`, worktree `/work/p3-backoff`, branch `p3-backoff`.
+Row `reset-backoff`: `retry.ts:88` resets the backoff on every 5xx.
+You carry the attempt count through the retry, run its test, commit and
+push with `git push -u origin HEAD`.
 Report ends: `Touches: none`
 </example>
 <example>
@@ -32,9 +37,11 @@ Report ends: `Touches: interface`
 ## Steps
 
 1. Read the brief and what it points at.
-2. Fix those items only. You spawn nobody.
+2. Fix those items only, in the worktree and on the branch it names. You
+   spawn nobody.
 3. Run the targeted checks that cover your fix.
-4. Commit and push as the brief says.
+4. Commit and push as the brief says. A fix slice pushes its own branch,
+   never the PR branch.
 5. A fix too large to finish well inside the context budget goes back in your
    report, with what you finished.
 
