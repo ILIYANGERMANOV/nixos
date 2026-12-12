@@ -24,6 +24,7 @@ module State.Cli.Shell.World (
     startedRun,
     startedIn,
     addRequirements,
+    requirementsAdded,
     atPlanAt,
     atPlanOf,
     atPlanWithDiff,
@@ -171,6 +172,7 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as LBS
 import Data.Entity.Event (EventRow (..))
 import Data.Entity.Event qualified as Row
+import Data.Foldable (for_)
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
 import Data.List (find, isPrefixOf)
 import Data.Map.Strict (Map)
@@ -542,6 +544,15 @@ addRequirements world = do
     _ <- succeeded =<< state world ["requirement", "add", "--source", "plan", "One"]
     _ <- succeeded =<< state world ["requirement", "add", "--source", "plan", "Two"]
     pure ()
+
+-- | This many more requirements from the plan, each taking the next id.
+requirementsAdded :: IORef World -> Int -> IO ()
+requirementsAdded world n =
+    for_ [1 .. n] $ \i ->
+        succeeded
+            =<< state
+                world
+                ["requirement", "add", "--source", "plan", "Holds " <> Text.pack (show i)]
 
 {- | A review run of this target at this Fuel, in the world 'onGitHub'
 gives, ctx giving the same diff of the branch from @main@; @state next@'s

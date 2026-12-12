@@ -142,6 +142,7 @@ import State.Category.Step (EventName, Outcome, StateName (..))
 import State.FlowName (LedFlow (..))
 import State.LineCounts (LineCounts)
 import State.Requirement qualified as Requirement
+import State.Review.Cause qualified as Cause
 import State.Review.Finding qualified as Review
 import State.Review.Handback (Concern)
 import State.Review.Log qualified as Log
@@ -436,6 +437,12 @@ data Event
       ReviewerMoved Slot ReviewerMove
     | -- | A source the review's reviewers read: gathered by this run, or inherited.
       ReviewGathered Log.SourceOrigin Log.Source
+    | {- | The causes the skeptics of the review's risk listed, logged with
+      the risk: once a run, as the risk is gathered once.
+      -}
+      CausesListed Cause.Listing
+    | -- | A listed cause's owner, the lead's: the latest per cause stands.
+      CauseOwned Cause.CauseId Cause.Owner
     | -- | A shard joins the review's plan: the same shard again is a no-op.
       ShardPlanned Log.Shard
     | {- | A shard leaves the review's plan before its reviewers are planted
@@ -922,6 +929,8 @@ labelsOf = \case
     ReviewerDropped {} -> mempty
     ReviewerMoved {} -> mempty
     ReviewGathered {} -> mempty
+    CausesListed {} -> mempty
+    CauseOwned {} -> mempty
     ShardPlanned {} -> mempty
     ShardDropped {} -> mempty
     FileDeferred {} -> mempty
@@ -996,6 +1005,8 @@ isObservation = \case
     ReviewerDropped {} -> False
     ReviewerMoved {} -> False
     ReviewGathered {} -> False
+    CausesListed {} -> False
+    CauseOwned {} -> False
     ShardPlanned {} -> False
     ShardDropped {} -> False
     FileDeferred {} -> False

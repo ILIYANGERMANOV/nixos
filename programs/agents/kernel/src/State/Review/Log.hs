@@ -46,6 +46,7 @@ module State.Review.Log (
     ConcernState (..),
     concerned,
     concernDropped,
+    causeOwned,
     openConcerns,
     triaged,
     TriageRefusal (..),
@@ -104,6 +105,8 @@ import State.Category.Fuel (Fuel)
 import State.LineCounts (Lines)
 import State.Requirement.Id (RequirementId)
 import State.Review.BodyKind (BodyKind (..), bodyKindText)
+import State.Review.Cause (CauseId, Listing, Owner, noListing)
+import State.Review.Cause qualified as Cause
 import State.Review.Finding (
     Category (Requirement),
     ConcernId (..),
@@ -159,6 +162,10 @@ data ReviewLog = ReviewLog
     -- ^ What reviewers' hand-backs said that the kernel did not read: apart from 'found', as a concern has no place nor severity.
     , judged :: Map RequirementId (Judgement, NonBlank)
     -- ^ The latest reviewer's judgement of each requirement, and its reason.
+    , causes :: Listing
+    -- ^ The causes the risk's skeptics listed: none in a log older than causes.
+    , owners :: Map CauseId Owner
+    -- ^ The latest owner the lead gave each listed cause ('causeOwned').
     }
     deriving stock (Eq, Show)
 
@@ -173,6 +180,8 @@ empty =
         , found = Map.empty
         , concerns = Map.empty
         , judged = Map.empty
+        , causes = noListing
+        , owners = Map.empty
         }
 
 -- | A reviewer's concern as its hand-back left it, in the slot it came from, and how the lead settled it.
@@ -281,6 +290,8 @@ data Refusal
       UnknownConcern ConcernId
     | -- | A raise from or a drop of a concern the lead settled already: it is settled once.
       ConcernSettled ConcernId
+    | -- | An owner given to a cause the review's skeptics never listed.
+      UnknownCause CauseId
     deriving stock (Eq, Show)
 
 {- | The source joins the log under its kind. The same source of the same
@@ -773,6 +784,15 @@ concernDropped cid reason = settlingConcern cid $ \case
     Open -> Right (DroppedFor reason)
     RaisedAs _ -> Left (ConcernSettled cid)
     DroppedFor _ -> Left (ConcernSettled cid)
+
+{- | The lead gives a listed cause this owner, in place of any before.
+Refused for a cause the skeptics never listed.
+-}
+causeOwned :: CauseId -> Owner -> ReviewLog -> Either Refusal ReviewLog
+causeOwned cid owner log'
+    | cid `elem` map (.id) (Cause.causes log'.causes) =
+        Right log' {owners = Map.insert cid owner log'.owners}
+    | otherwise = Left (UnknownCause cid)
 
 -- | The concern's state moved so; refused for a concern no hand-back left.
 settlingConcern ::

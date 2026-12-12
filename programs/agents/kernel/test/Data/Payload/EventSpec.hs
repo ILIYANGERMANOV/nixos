@@ -68,6 +68,7 @@ import State.Category.Fuel (Fuel (..), fuelName)
 import State.Golden (golden)
 import State.LineCounts (LineCounts (..), Lines (..))
 import State.Requirement (Version (..))
+import State.Review.Cause qualified as Cause
 import State.Review.Finding (
     Location (..),
     atLine,
@@ -189,6 +190,7 @@ import State.Run.EventGen (
     aWait,
     absolutePath,
     bareGap,
+    causeId,
     corrected,
     epicNamed,
     gapText,
@@ -1086,6 +1088,15 @@ spec = describe "Data.Payload.Event" $ do
               misfits = [file "pr" "/a", url "plan", file "plan" "a/b"]
            in map (decodeRow shipped . row) misfits
                 `shouldBe` map (Unknown . unknownOf . row) misfits
+
+    it
+        "reads a cause_owned row naming a group's slot as unknown: an owner is a lane's"
+        $ let row =
+                (eventRow refused)
+                    { Row.eventType = "cause_owned"
+                    , Row.payload = "{\"cause\":\"C1\",\"reviewer\":\"G1\"}"
+                    }
+           in decodeRow shipped row `shouldBe` Unknown (unknownOf row)
 
     it "reads a ruling and a READY logged before weights came as routine" $
         [ e.event
@@ -2007,6 +2018,22 @@ eventGoldens =
                 (Log.Inherited, Log.EarlierThreads, "")
                     : [(Log.Gathered, kind, "the text gathered") | kind <- [minBound ..]]
           ]
+    , CausesListed
+        ( Cause.Listing
+            [titled "an empty body drops the request - verified, src/Api.hs:40"]
+            1
+        )
+        :| [CausesListed (Cause.Listing [] 0)]
+    , CauseOwned
+        (causeId 1)
+        (Cause.OwnedBy (Cause.LaneSlot BlockersLane (Log.Planned (shardId "api"))))
+        :| [ CauseOwned
+                (causeId 2)
+                (Cause.OwnedBy (Cause.LaneSlot BlockersLane Log.WholeDiff))
+           , CauseOwned
+                (causeId 3)
+                (Cause.Settled (titled "no lane reads the deploy script"))
+           ]
     , ShardPlanned
         ( Log.Shard
             (shardId "api")

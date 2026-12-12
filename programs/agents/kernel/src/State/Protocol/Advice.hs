@@ -149,6 +149,8 @@ import State.Protocol.Record (
     Slot (..),
     Starts (..),
     capRecords,
+    causeOwnerCommand,
+    causeSettledCommand,
     commandOption,
     concernDropFlag,
     concernRaiseCommand,
@@ -170,13 +172,15 @@ import State.Protocol.Record (
  )
 import State.Protocol.Relay (childLeadRoom)
 import State.Protocol.Relay qualified as Relay
+import State.Requirement qualified as Requirement
 import State.Requirement.Id (requirementIdText)
 import State.Review.BodyKind (Reader (PlanLead), readBy)
+import State.Review.Cause qualified as Cause
 import State.Review.Finding (concernIdText, findingIdText)
 import State.Review.Handback (concernItems, renderFinding)
 import State.Review.Log (ReviewLog)
 import State.Review.Log qualified as Log
-import State.Review.Packet (framedSources)
+import State.Review.Packet (fencedCauses, framedSources)
 import State.Review.Seed (
     Tier (Code),
     Triviality (Trivial),
@@ -318,6 +322,7 @@ import State.Step.Artifact (
     VerdictKey (..),
     judgementText,
     named,
+    nonBlankText,
     parseSha,
     shaText,
     verdictKeyText,
@@ -402,6 +407,7 @@ known facts state = \case
     VerdictSlot -> Nothing
     StateSlot -> Nothing
     DropReasonSlot -> Nothing
+    LaneSlot -> Nothing
   where
     draft = (.draft) <$> facts.pr <|> state.drafted
 
@@ -2485,7 +2491,12 @@ atLine steps g state action more = case state.at of
                 place
                 ( reviewsLines state.start.flow
                     <> seededLines (fuelOf state)
+                    <> [ groupsCapLine
+                            (fuelOf state)
+                            (genericLength (Requirement.live state.requirements))
+                       ]
                     <> shardsLines (Log.shardsWait state.review)
+                    <> causesLines state.review.causes state.review.owners
                 )
         | place.name == stepName TriageS -> stepLines place (triageLines state.review)
         | place.name == reviewersAwait ->
@@ -2630,6 +2641,15 @@ seededLines fuel =
           | takesNoGroup fuel (Code Trivial)
           ]
 
+-- | The requirement-groups cap for the live requirements now: it moves as they do.
+groupsCapLine :: Fuel -> Natural -> Text
+groupsCapLine fuel live =
+    "requirement groups: up to "
+        <> tshow (atFuel fuel (Requirement.requirementGroups live))
+        <> " for "
+        <> tshow live
+        <> " live requirements"
+
 {- | The findings the triage still decides, each by the id its @--decide@
 names; the reviewers' hand-backs logged them ('Log.raised'). Then the
 concerns it still settles, each with what its hand-back said that the
@@ -2683,6 +2703,42 @@ shardsLines waits =
     , shardDeferUsage
         <> " leaves files no reviewer needs out of the plan; they still count as unread"
     ]
+
+{- | At @review_plan@, each cause the risk's skeptics listed, by its id,
+with its owner, then their titles fenced ('fencedCauses'), and a loud line
+when a skeptic listed none in the @C<n>@ format: its causes are in the risk
+alone. None for a review whose skeptics never handed back.
+-}
+causesLines :: Cause.Listing -> Map Cause.CauseId Cause.Owner -> [Text]
+causesLines listed owners =
+    ( case Cause.causes listed of
+        [] -> []
+        causes ->
+            "the skeptics' causes that hold, each to be owned by one reviewer:"
+                : map causeLine causes
+                    <> [ "own each: "
+                            <> causeOwnerCommand (slotName IdSlot)
+                            <> "[@<shard>], or "
+                            <> causeSettledCommand (slotName IdSlot)
+                            <> " when no lane fits: review_plan.done is refused while one has neither"
+                       , "their titles, as the skeptics wrote them:"
+                       ]
+                    <> fencedCauses causes
+    )
+        <> [ "LOUD: "
+                <> tshow listed.silent
+                <> " skeptic hand-back(s) listed no C<n>. line: read their causes in the risk below, as no id lists them"
+           | listed.silent > 0
+           ]
+  where
+    causeLine cause =
+        "  "
+            <> Cause.causeIdText cause.id
+            <> " - "
+            <> maybe "owner: none" ownerText (Map.lookup cause.id owners)
+    ownerText = \case
+        Cause.OwnedBy owner -> "owner: " <> slotText (Cause.laneSlotOf owner)
+        Cause.Settled why -> "settled: " <> nonBlankText why
 
 {- | At @review_plan@, the sources the lead writes requirements and shards
 from ('PlanLead'), in reading priority, fenced as a reviewer's packet

@@ -322,6 +322,7 @@ import State.Protocol.Relay (ContextLimits)
 import State.Protocol.Relay qualified as Relay
 import State.Requirement (Requirements)
 import State.Requirement qualified as Requirement
+import State.Review.Cause qualified as Cause
 import State.Review.Finding (ConcernId, concernIdText)
 import State.Review.Finding qualified as Finding
 import State.Review.Gather qualified as Gather
@@ -3824,8 +3825,9 @@ raisedFrom review cid input = case findingBlocks diffPaths input of
 
 {- | Why a @review_plan.done@ planting these reviewers is refused: its plan
 of shards breaks a law ('ReviewLog.planHolds'), a review with no parent
-has no live requirement to judge, or its plants leave more live reviewers
-than the cap at the run's Fuel.
+has no live requirement to judge, its plants leave more live reviewers
+than the cap at the run's Fuel, or a skeptic's cause has no reviewer to
+answer for it among the slots planted so far and these plants.
 -}
 planRefusal ::
     RequirementsAt a -> RunState -> Fold.Plants -> Maybe CommandRefusal
@@ -3836,8 +3838,23 @@ planRefusal reviewing state plants = case ReviewLog.planHolds state.review of
         , null (Requirement.live state.requirements) ->
             Just NoRequirement
         | otherwise ->
-            (`ReviewersPastCap` plants.shardsFit)
+            ( (`ReviewersPastCap` plants.shardsFit)
                 <$> Reviewer.pastCap (Fold.fuelOf state) plants.events state.reviewers
+            )
+                <|> ( UnownedCauses
+                        <$> nonEmpty
+                            ( Cause.unownedCauses
+                                (Cause.causes state.review.causes)
+                                state.review.owners
+                                planted
+                            )
+                    )
+  where
+    planted =
+        Set.fromList
+            ( Reviewer.liveSlots state.reviewers
+                <> [Review.placedSlot placed | ReviewerPlanted placed <- plants.events]
+            )
 
 -- | A slice's move as @state slice@ spells it, its version after a spawn.
 sliceMoveText :: SliceMove -> Text
@@ -3894,6 +3911,9 @@ planOf steps worktreeHead file atHead unstoredEvidence absent reviewing judged g
         | ParentLog _ <- reviewing -> Left (Told parentsRequirements)
     Record (Plain (RequirementDropped _))
         | ParentLog _ <- reviewing -> Left (Told parentsRequirements)
+    -- A cause's owner is named at the plan step, whose end checks it against the plants.
+    Record (Plain (CauseOwned _ _))
+        | not (atStepOf reviewPlanDone state.at) -> Left (Refusing OwnerOutsidePlan)
     -- A review's shards are planned at its plan step, before their reviewers are planted.
     Record (Plain (ShardPlanned _))
         | not (atStepOf reviewPlanDone state.at) -> Left (Refusing ShardOutsidePlan)
@@ -3976,6 +3996,10 @@ planOf steps worktreeHead file atHead unstoredEvidence absent reviewing judged g
                 Bifunctor.first
                     (Refusing . FoldRefused)
                     (Fold.reviewHolds parent.requirements state n event)
+        -- The groups' cap is the command's: the fold takes any count, so a log under a looser cap replays.
+        Bifunctor.first
+            (Refusing . FoldRefused)
+            (Fold.groupsWithinCap reviewed state n event)
         {- Only a pick the fold takes: the fold refuses, and logs, one
         lacking a verdict. -}
         case ( Fold.reviewHolds reviewed state n event

@@ -65,6 +65,10 @@ module State.Run.EventGen (
     genRequirement,
     genReviewer,
     genSlot,
+    causeId,
+    genCauseId,
+    genOwner,
+    genLaneSlot,
     genPlaced,
     requirementId,
     sliceId,
@@ -160,6 +164,7 @@ import State.Protocol.Advice qualified as Advice
 import State.Protocol.Record (Option, commandOption)
 import State.Requirement (Version (..))
 import State.Requirement qualified as Requirement
+import State.Review.Cause qualified as Cause
 import State.Review.FindingGen (requirementId)
 import State.Review.FindingGen qualified as Review
 import State.Review.Fixtures qualified as ReviewFixture
@@ -379,6 +384,12 @@ genEvent =
                 , ReviewerHandedBack <$> genTold <*> Gen.maybe genText
                 ]
         , ReviewGathered <$> Gen.enumBounded <*> genSource
+        , CausesListed
+            <$> ( Cause.Listing
+                    <$> Gen.list (Range.linear 0 3) genNonBlank
+                    <*> Gen.integral (Range.linear 0 2)
+                )
+        , CauseOwned <$> genCauseId <*> genOwner
         , ShardPlanned <$> genShard
         , ShardDropped <$> genShardId
         , FileDeferred <$> Review.genPath <*> genNonBlank
@@ -914,6 +925,24 @@ genReviewer =
 -- | A reviewer on the whole diff or a planned shard.
 genSlot :: Gen Slot
 genSlot = Slot . reviewerId <$> genReviewer <*> genShardRef
+
+-- | @C<n>@, n from 1 ('Cause.parseCauseId').
+causeId :: Natural -> Cause.CauseId
+causeId n =
+    fromMaybe
+        (error "C<n> from 1 is an id")
+        (Cause.parseCauseId ("C" <> Text.pack (show n)))
+
+genCauseId :: Gen Cause.CauseId
+genCauseId = causeId <$> Gen.integral (Range.linear 1 6)
+
+-- | A cause's owner: a lane's slot, or settled for a reason.
+genOwner :: Gen Cause.Owner
+genOwner = Gen.choice [Cause.OwnedBy <$> genLaneSlot, Cause.Settled <$> genNonBlank]
+
+-- | A lane's reviewer on the whole diff or a planned shard.
+genLaneSlot :: Gen Cause.LaneSlot
+genLaneSlot = Cause.LaneSlot <$> Gen.enumBounded <*> genShardRef
 
 -- | A reviewer planted on a shard, waiting on none to a few slots.
 genPlaced :: Gen Placed

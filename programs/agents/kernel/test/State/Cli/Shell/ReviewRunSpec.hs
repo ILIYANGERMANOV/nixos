@@ -13,6 +13,7 @@ import Data.ByteString.Lazy qualified as LBS
 import Data.Entity.Event (EventRow (..))
 import Data.Foldable (for_, toList)
 import Data.IORef (IORef, modifyIORef', readIORef)
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (fromMaybe)
 import Data.Projection.Registry qualified as Registry
@@ -32,14 +33,24 @@ import State.Review.Finding (
 import State.Review.Fixtures qualified as Review
 import State.Review.Log qualified as Log
 import State.Review.Render (Hunk (..))
+import State.Review.Reviewer (Reviewer (Grouped))
+import State.Review.Seed (
+    Tier (Code),
+    Tiered (..),
+    Triviality (NotTrivial),
+    noFacts,
+ )
+import State.Review.Slot (wholeDiff)
 import State.Run.Event (
     AgentRole (..),
     Envelope (..),
-    Event (FindingRaised, ShardPlanned, SpanStarted),
+    Event (FindingRaised, ReviewerPlanted, ShardPlanned, SpanStarted),
     SpanStart (..),
+    stepTook,
  )
-import State.Run.EventGen (plannedShard, shardId)
+import State.Run.EventGen (plannedShard, requirementId, shardId)
 import State.Step.Artifact (Sha (..), shaText)
+import State.Step.ReviewRun (Outcome (ReviewPlanDone))
 import System.FilePath ((</>))
 import Test.Hspec (
     Spec,
@@ -211,9 +222,78 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             (refused.code, take 1 refused.err)
                 `shouldBe` ( 2
                            ,
-                               [ "state record: the requirement groups - 2 groups, past the cap of 1 at the run's Fuel"
+                               [ "state record: the requirement groups - 2 groups, past the cap of 1 for 2 live requirements at the run's Fuel"
                                ]
                            )
+
+        it "at Balanced, refuses a second group for 5 requirements, and a fifth for 21" $ \world -> do
+            _ <- atPlan world ["--pr", prUrl]
+            requirementsAdded world 5
+            few <- state world ["record", "review_plan.done", "code", "R1,R2", "R3,R4,R5"]
+            requirementsAdded world 16
+            many <-
+                state
+                    world
+                    [ "record"
+                    , "review_plan.done"
+                    , "code"
+                    , "R1,R2,R3"
+                    , "R4,R5"
+                    , "R6,R7"
+                    , "R8,R9"
+                    , "R10,R11,R12,R13,R14,R15,R16,R17,R18,R19,R20,R21"
+                    ]
+            map (\r -> (r.code, take 1 r.err)) [few, many]
+                `shouldBe` [
+                               ( 2
+                               ,
+                                   [ "state record: the requirement groups - 2 groups, past the cap of 1 for 5 live requirements at the run's Fuel"
+                                   ]
+                               )
+                           ,
+                               ( 2
+                               ,
+                                   [ "state record: the requirement groups - 5 groups, past the cap of 4 for 21 live requirements at the run's Fuel"
+                                   ]
+                               )
+                           ]
+
+        it "at Max, allows a group per 5 requirements and refuses one more" $ \world -> do
+            _ <- atPlanAt "max" world ["--pr", prUrl]
+            requirementsAdded world 6
+            advice <- succeeded =<< state world ["next"]
+            over <-
+                state world ["record", "review_plan.done", "code", "R1,R2", "R3,R4", "R5,R6"]
+            _ <-
+                succeeded
+                    =<< state world ["record", "review_plan.done", "code", "R1,R2,R3", "R4,R5,R6"]
+            (over.code, take 1 over.err)
+                `shouldBe` ( 2
+                           ,
+                               [ "state record: the requirement groups - 3 groups, past the cap of 2 for 6 live requirements at the run's Fuel"
+                               ]
+                           )
+            filter ("requirement groups:" `Text.isInfixOf`) advice
+                `shouldBe` ["  requirement groups: up to 2 for 6 live requirements"]
+
+        it "replays an older log whose plan drew more groups than today's cap" $ \world -> do
+            -- Balanced allowed 4 groups whatever the count: 2 requirements allow 1 now.
+            atPlanWithRequirements world
+            editLog
+                world
+                ( appendEvent
+                    ( stepTook
+                        ( ReviewPlanDone
+                            (Tiered (Code NotTrivial) noFacts)
+                            [requirementId 1 :| [], requirementId 2 :| []]
+                        )
+                    )
+                    . appendEvent (ReviewerPlanted (wholeDiff (Grouped 2 (requirementId 2 :| []))))
+                    . appendEvent (ReviewerPlanted (wholeDiff (Grouped 1 (requirementId 1 :| []))))
+                )
+            ran <- state world ["show"]
+
+            (ran.code, ran.err) `shouldBe` (0, [])
 
         it
             "at Low on a trivial diff, refuses any group, plants house-rules alone and still judges every requirement"

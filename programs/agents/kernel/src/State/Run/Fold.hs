@@ -54,6 +54,7 @@ module State.Run.Fold (
     RequirementsAt (..),
     requirementsAt,
     reviewHolds,
+    groupsWithinCap,
     openNeeds,
     unmetWithReReviewLeft,
     Append (..),
@@ -201,6 +202,7 @@ import State.Flow.Block (deriskName, gatherName)
 import State.FlowName (FlowName (..), LedFlow (..))
 import State.Requirement (RequirementId, Requirements)
 import State.Requirement qualified as Requirement
+import State.Review.Cause qualified as Cause
 import State.Review.Finding qualified as Finding
 import State.Review.Handback (Concern)
 import State.Review.Log qualified as Log
@@ -316,6 +318,7 @@ import State.Step.Fan (
     breakdownName,
     fanOf,
     mergeName,
+    skeptic,
  )
 import State.Step.Fuel (FuelStep, Outcome (..), Sing (Skip))
 import State.Step.Gather (GatherStep, Outcome (..))
@@ -913,6 +916,8 @@ runStart = \case
     ReviewerDropped _ -> Nothing
     ReviewerMoved _ _ -> Nothing
     ReviewGathered _ _ -> Nothing
+    CausesListed _ -> Nothing
+    CauseOwned _ _ -> Nothing
     ShardPlanned _ -> Nothing
     ShardDropped _ -> Nothing
     FileDeferred _ _ -> Nothing
@@ -986,6 +991,8 @@ outcomeOf = \case
     ReviewerDropped _ -> Nothing
     ReviewerMoved _ _ -> Nothing
     ReviewGathered _ _ -> Nothing
+    CausesListed _ -> Nothing
+    CauseOwned _ _ -> Nothing
     ShardPlanned _ -> Nothing
     ShardDropped _ -> Nothing
     FileDeferred _ _ -> Nothing
@@ -1309,6 +1316,8 @@ applyArm g state n = \case
             )
     -- A review's event is taken at any step: its steps log what their workers did.
     ReviewGathered origin source -> going (inReview (Log.gathered origin source))
+    CausesListed causes -> going (Right state {review = state.review {Log.causes}})
+    CauseOwned cause owner -> going (inReview (Log.causeOwned cause owner))
     ShardPlanned shard -> going (inReview (Log.planned shard))
     ShardDropped shard ->
         going (inReview (Log.shardDropped (Reviewer.liveSlots state.reviewers) shard))
@@ -2031,7 +2040,26 @@ heldAgainst ::
     Requirements -> RunState -> EventName -> Effect -> Either Refusal ()
 heldAgainst requirements state event effect = do
     traverse_ (total requirements event) effect.judged
-    traverse_ (reviewed requirements state) effect.reviewing
+    traverse_ (reviewed Uncapped requirements state) effect.reviewing
+
+{- | The groups this event's outcome records, at seq @n@, partition these
+requirements within their cap at the run's Fuel: the command's check, as
+the outcome is recorded.
+-}
+groupsWithinCap ::
+    Requirements -> RunState -> Natural -> Event -> Either Refusal ()
+groupsWithinCap requirements state n event = case outcomeOf event of
+    Just (scope, outcome) ->
+        traverse_
+            (reviewed Capped requirements state)
+            (effects n scope outcome).reviewing
+    Nothing -> Right ()
+
+{- | Whether a review's groups are held to their cap: as an outcome is
+recorded, never in the fold, so a log written under a looser cap still
+replays.
+-}
+data GroupCap = Capped | Uncapped
 
 -- | What a review run's outcome needs of its groups and reviewers.
 reviewingBy :: Outcome (s :: ReviewRunStep) l -> Maybe Reviewing
@@ -2075,33 +2103,37 @@ picksFrom verdicts review =
         }
 
 {- | The review run holds what its outcome needs ('Reviewing'): its groups,
-drawn or held by its reviewers, partition the live requirements within the
-cap at the run's Fuel. A trivial diff at Low
+drawn or held by its reviewers, partition the live requirements, a new
+plan's within the cap at the run's Fuel when 'Capped'. A trivial diff at Low
 ('takesNoGroup') takes no group: the lead judges each requirement itself, as
 the triage's totality still asks.
 -}
-reviewed :: Requirements -> RunState -> Reviewing -> Either Refusal ()
-reviewed requirements state = \case
-    Partitions tiered groups -> partitioned (Just tiered) groups
+reviewed ::
+    GroupCap -> Requirements -> RunState -> Reviewing -> Either Refusal ()
+reviewed cap requirements state = \case
+    Partitions tiered groups -> partitioned cap (Just tiered) groups
+    -- Groups planned before, perhaps at a higher Fuel: only a new plan meets the cap.
     StillPartitions ->
         partitioned
+            Uncapped
             state.tiered
             [ group
             | Placed {reviewer = Grouped _ group} <-
                 Work.nodesOf Reviewer.kind state.reviewers
             ]
   where
-    partitioned tiered groups = case (any (takesNoGroup (fuelOf state) . (.tier)) tiered, groups) of
+    partitioned held tiered groups = case (any (takesNoGroup (fuelOf state) . (.tier)) tiered, groups) of
         (True, []) -> Right ()
         (True, _ : _) -> Left GroupsOnTrivial
         (False, _) ->
-            Bifunctor.first
-                (Ungroupable (map fst (Requirement.live requirements)))
-                ( Requirement.partition
-                    (atFuel (fuelOf state) Requirement.requirementGroups)
-                    requirements
-                    groups
-                )
+            Bifunctor.first (Ungroupable live) $ case held of
+                Capped ->
+                    Requirement.cappedPartition
+                        (atFuel (fuelOf state) (Requirement.requirementGroups (genericLength live)))
+                        requirements
+                        groups
+                Uncapped -> Requirement.partition requirements groups
+    live = map fst (Requirement.live requirements)
 
 -- | The correction an @adjust@ records.
 correctedBy :: Outcome (s :: PlanStep) l -> Maybe Correction
@@ -2232,8 +2264,8 @@ plantedBy g state n event = case (outcomeOf event, applyEvent g state n event) o
     (Nothing, _) -> Nothing
 
 {- | The risk a review's risk loop gathers, logged in the write of the
-loop's @notes.done@, before it: its researchers' hand-backs
-('handbacksIn'). None for any other event: the merged notes of another
+loop's @notes.done@, before it: its researchers' hand-backs and its
+skeptics' causes ('riskGathered'). None for any other event: the merged notes of another
 loop, or anything else. None either when the review holds a risk already,
 of either origin: an inherited one stays.
 -}
@@ -2247,7 +2279,7 @@ gatheredBy sources logged n event = case outcomeOf event of
     Just (scope, outcome)
         | (effects n scope outcome).notesOf == Just riskLoop
         , Map.notMember (Log.BodyOf Log.Risk) sources ->
-            [ReviewGathered Log.Gathered (Log.Body Log.Risk (handbacksIn logged riskLoop))]
+            riskGathered Log.Gathered (handbacksOf logged riskLoop)
     _ -> []
 
 {- | A review's @gather@ write, at the step's scope, around the sources its
@@ -2263,14 +2295,15 @@ context is empty, and the risk loop is the lead's.
 gatherWrite :: ScopePath -> [Envelope] -> [Event] -> [Event]
 gatherWrite scope parent gathered = case runStart . (.event) =<< listToMaybe parent of
     Just Start {flow = Leads Engineer} ->
-        [ ReviewGathered Log.Inherited (Log.Body kind (handbacksIn parent loop))
-        | (kind, loop) <- [(Log.CodeContext, gatherName), (Log.Risk, deriskName)]
-        ]
-            <> gathered
-            <> [ done
-               , Event.tookIn scope (Pick.Picked @"enough" riskPick)
-               , Event.tookIn (scope <> scopePath riskLoop) NotesDone
-               ]
+        ReviewGathered
+            Log.Inherited
+            (Log.Body Log.CodeContext (handbacksSource (handbacksOf parent gatherName)))
+            : riskGathered Log.Inherited (handbacksOf parent deriskName)
+                <> gathered
+                <> [ done
+                   , Event.tookIn scope (Pick.Picked @"enough" riskPick)
+                   , Event.tookIn (scope <> scopePath riskLoop) NotesDone
+                   ]
     Just Start {flow = Leads TenX} -> ownResearch
     Just Start {flow = Leads Architect} -> ownResearch
     Just Start {flow = Reviews _} -> ownResearch
@@ -2282,22 +2315,38 @@ gatherWrite scope parent gathered = case runStart . (.event) =<< listToMaybe par
     -- The risk loop's pick, as 'State.Flow.Block.risk' draws it with no other action.
     riskPick = Pick.Pick @'Ctx @'[ '("enough", 'Ctx), '("research", 'Ctx)] riskLoop
 
-{- | The hand-back of each researcher of a research loop, in the order they
-were spawned, each under its role. A researcher is the loop's by the spawn
-logged with its span, on the line before it, as the spawn hook writes both.
-Only research counts ('researchToken'), and only with text: a failed or
-blank hand-back is no source.
+{- | A risk loop's hand-backs as the review's risk, and the causes its
+skeptics listed in them, read per hand-back by its role, never from the
+joined text: none when no skeptic handed back.
 -}
-handbacksIn :: [Envelope] -> Name -> Text
-handbacksIn logged loop =
+riskGathered :: Log.SourceOrigin -> [(AgentRole, Text)] -> [Event]
+riskGathered origin handbacks =
+    ReviewGathered origin (Log.Body Log.Risk (handbacksSource handbacks))
+        : [CausesListed (Cause.listing skeptics) | not (null skeptics)]
+  where
+    skeptics = [text | (role, text) <- handbacks, role == skeptic]
+
+-- | Hand-backs as one source, each under its role.
+handbacksSource :: [(AgentRole, Text)] -> Text
+handbacksSource handbacks =
     Text.intercalate
         "\n\n"
-        [ "## " <> roleText researcher.role <> "\n\n" <> text
-        | researcher <- researchersIn logged loop
-        , Just (_, WithHandback told text) <- [researcher.ended]
-        , researchToken (toldWord told)
-        , not (Text.null (Text.strip text))
-        ]
+        ["## " <> roleText role <> "\n\n" <> text | (role, text) <- handbacks]
+
+{- | The hand-back of each researcher of a research loop, in the order they
+were spawned, with its role. A researcher is the loop's by the spawn logged
+with its span, on the line before it, as the spawn hook writes both. Only
+research counts ('researchToken'), and only with text: a failed or blank
+hand-back is no source.
+-}
+handbacksOf :: [Envelope] -> Name -> [(AgentRole, Text)]
+handbacksOf logged loop =
+    [ (researcher.role, text)
+    | researcher <- researchersIn logged loop
+    , Just (_, WithHandback told text) <- [researcher.ended]
+    , researchToken (toldWord told)
+    , not (Text.null (Text.strip text))
+    ]
 
 {- | Whether a hand-back of this token carries research: facts, a decision
 the facts lead to, or what blocks them. A failed one, or one still awaiting
@@ -2685,6 +2734,8 @@ reviewerRefused state = \case
     ReviewerPlanted _ -> Right ()
     ReviewerDropped _ -> Right ()
     ReviewGathered _ _ -> Right ()
+    CausesListed _ -> Right ()
+    CauseOwned _ _ -> Right ()
     ShardPlanned _ -> Right ()
     ShardDropped _ -> Right ()
     FileDeferred _ _ -> Right ()

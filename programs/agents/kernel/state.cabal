@@ -107,6 +107,7 @@ library
     State.Requirement
     State.Requirement.Id
     State.Review.BodyKind
+    State.Review.Cause
     State.Review.Finding
     State.Review.Gather
     State.Review.Handback
@@ -286,6 +287,7 @@ test-suite state-test
     State.Protocol.SlotFill
     State.RequirementSpec
     State.Review.BodyKindSpec
+    State.Review.CauseSpec
     State.Review.FindingGen
     State.Review.FindingSpec
     State.Review.Fixtures

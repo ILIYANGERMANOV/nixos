@@ -78,6 +78,7 @@ import State.Flow.Collect (Sing (Collect))
 import State.Flow.Combinator qualified as Combinator
 import State.Flow.Role.Engineer (engineer)
 import State.Protocol.Advice (due, nothingRead)
+import State.Review.Cause qualified as Cause
 import State.Review.Finding qualified as Review
 import State.Review.FindingGen (
     genDecision,
@@ -197,6 +198,7 @@ import State.Run.Trigger (Trigger (ByInit))
 import State.Run.Work qualified as Work
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
+import State.Step.Artifact (nonBlankText)
 import State.Step.Build (
     Outcome (ImplementDone, SliceDone),
     Sing (Refactor),
@@ -216,6 +218,7 @@ import State.Step.Fan (
     engineers,
     implementers,
     reviewAgents,
+    skeptic,
  )
 import State.Step.Fuel (Outcome (LevelSet), Sing (Fuel))
 import State.Step.Gather (Outcome (..))
@@ -519,14 +522,21 @@ spec = describe "State.Run.Fold" $ do
                     )
             enough = [Took mempty (pick "enough"), tookIn (scopePath "risk") NotesDone]
             -- The risk loop's researcher, its span at seq n, then the loop's end.
-            riskResearched n =
+            riskResearched n = riskBy researcher n "READY a risk"
+            riskBy role n text =
                 Took mempty (pick "research")
-                    : handedBackBy
-                        (tookIn (scopePath "risk") DeriskResearchSpawned)
-                        researcher
-                        n
-                        "READY a risk"
+                    : handedBackBy (tookIn (scopePath "risk") DeriskResearchSpawned) role n text
                         <> enough
+            -- The causes a replay lists, by id and title, and the skeptics that listed none.
+            listedBy events =
+                ( \state ->
+                    ( [ (Cause.causeIdText cause.id, nonBlankText cause.title)
+                      | cause <- Cause.causes state.review.causes
+                      ]
+                    , state.review.causes.silent
+                    )
+                )
+                    <$> replayed events
         it
             "logs the risk loop's hand-backs as its risk at its notes, and ends with every kind"
             $ fmap
@@ -582,6 +592,54 @@ spec = describe "State.Run.Fold" $ do
             inheritedRisk
                 (derisked [(Told ReadyWord, " \n"), (Told ReadyWord, "READY a risk")])
                 `shouldBe` "## researcher\n\nREADY a risk"
+        it
+            "lists an engineer's skeptics' causes, numbered across them, and no researcher's"
+            $ listedBy
+                ( Fold.gatherWrite
+                    mempty
+                    ( parentOf
+                        Engineer
+                        ( inDerisk skeptic 2 "READY 1 cause\nC1. empty input crashes - verified"
+                            <> inDerisk researcher 5 "READY\nC1. a researcher's line"
+                            <> inDerisk skeptic 8 "READY\n- **C1.** the cache is stale - unchecked"
+                        )
+                    )
+                    mechanical
+                )
+                `shouldBe` Right
+                    (
+                        [ ("C1", "empty input crashes - verified")
+                        , ("C2", "the cache is stale - unchecked")
+                        ]
+                    , 0
+                    )
+        it "lists the causes its own risk loop's skeptic handed back" $
+            listedBy (ownWrite <> riskBy skeptic 12 "READY\nC1. a lock is taken twice")
+                `shouldBe` Right ([("C1", "a lock is taken twice")], 0)
+        it "counts a skeptic that listed no cause line" $
+            listedBy (ownWrite <> riskBy skeptic 12 "READY 1. **a lock is taken twice**")
+                `shouldBe` Right ([], 1)
+        it "logs no causes for a risk no skeptic handed back" $
+            [ listed
+            | CausesListed listed <-
+                written (ownWrite <> riskBy researcher 12 "READY\nC1. a fact")
+            ]
+                <> [ listed
+                   | CausesListed listed <-
+                        Fold.gatherWrite mempty (derisked [(Told ReadyWord, "C1. a fact")]) mechanical
+                   ]
+                `shouldBe` []
+        it "replays a log older than causes, its skeptic's lines listing none" $
+            listedBy
+                ( filter
+                    (\case CausesListed _ -> False; _ -> True)
+                    ( Fold.gatherWrite
+                        mempty
+                        (parentOf Engineer (inDerisk skeptic 2 "READY\nC1. empty input crashes"))
+                        mechanical
+                    )
+                )
+                `shouldBe` Right ([], 0)
         it "an_inherited_source_holds_each_research_hand-back_with_text_and_no_other"
             . hedgehog
             $ do

@@ -149,6 +149,8 @@ import State.Protocol.Record (
     Recording (..),
     Slot (..),
     capFixes,
+    causeOwnerCommand,
+    causeSettledCommand,
     commented,
     concernDropFlag,
     concernRaiseCommand,
@@ -173,6 +175,7 @@ import State.Protocol.Record (
     usageOf,
  )
 import State.Requirement qualified as Requirement
+import State.Review.Cause qualified as Cause
 import State.Review.Finding (
     ConcernId,
     LineCount (..),
@@ -235,6 +238,7 @@ import State.Run.Event (
     Asking (..),
     Child (..),
     Event (
+        CauseOwned,
         FedBack,
         FileDeferred,
         RequirementChanged,
@@ -1019,6 +1023,10 @@ commandInfo steps scope argv =
                 "Raise findings from a reviewer's concern, at triage"
                 (Optparse.hsubparser concernRaise)
             , sub
+                "cause"
+                "Give a skeptic's cause, C<n>, the lane's reviewer that answers for it, or settle it for a reason"
+                causeOwned
+            , sub
                 "requirement"
                 "Add, change or drop a requirement, by its id R<number>"
                 (Optparse.hsubparser (requirementAdd <> requirementChange <> requirementDrop))
@@ -1472,6 +1480,36 @@ commandInfo steps scope argv =
                             (parseConcernId raw)
               )
                 <$> textArgument "<concern-id>"
+    causeOwned =
+        ( \raw owner ->
+            OnRun . Record . Plain
+                <$> ( CauseOwned
+                        <$> parsedOr
+                            ("cause " <> raw)
+                            "a cause's id is C<n>, as state next lists it at review_plan"
+                            (Cause.parseCauseId raw)
+                        <*> owner
+                    )
+        )
+            <$> textArgument "<id>"
+            <*> ( ( \raw ->
+                        Cause.OwnedBy
+                            <$> parsedOr
+                                ("--owner " <> raw)
+                                "an owner is a lane's reviewer, then @<shard> on a planned shard, as state show lists it: never a group's G<n>"
+                                (Cause.laneSlot =<< parseSlot raw)
+                  )
+                    <$> textOption
+                        "owner"
+                        "<lane>[@<shard>]"
+                        "the lane's reviewer that files the cause as a finding, or says in its coverage why not"
+                    <|> fmap Cause.Settled . whyOf
+                        <$> ( Optparse.flag'
+                                ()
+                                (Optparse.long "settled" <> Optparse.help "no lane answers for it")
+                                *> textOption "why" "<why>" "why no reviewer needs to"
+                            )
+                )
     shardDrop =
         sub "drop" "Drop a shard at review_plan, while no shard waits on it" $
             fmap (OnRun . Record . Plain . ShardDropped) . shardIdOf
@@ -2316,11 +2354,21 @@ data CommandRefusal
       today's cap still replays.
       -}
       ReviewersPastCap Reviewer.PastCap Natural
+    | {- | A @review_plan.done@ that leaves these skeptics' causes with no
+      reviewer to answer for them ('Cause.unownedCauses'). The fold takes
+      it, so a log older than owners still replays.
+      -}
+      UnownedCauses (NonEmpty Cause.Unowned)
     | {- | A shard added or dropped, or a path deferred, away from
       @review_plan@: its reviewers are planted as that step ends, so a plan
       changed later has none.
       -}
       ShardOutsidePlan
+    | {- | A cause's owner named away from @review_plan@: @review_plan.done@
+      checks each owner against its plants, so an owner named later is
+      never checked.
+      -}
+      OwnerOutsidePlan
     | -- | An escape hatch ('hatchOf') in a strict run: its hooks and edges alone move it.
       StrictHatch Hatch
     | {- | A strict review's research loop's @enough@ while none of its
@@ -2488,6 +2536,8 @@ eventHatch = \case
     Event.ReviewerPlanted {} -> Nothing
     Event.ReviewerDropped {} -> Nothing
     Event.ReviewGathered {} -> Nothing
+    Event.CausesListed {} -> Nothing
+    Event.CauseOwned {} -> Nothing
     Event.ShardPlanned {} -> Nothing
     Event.ShardDropped {} -> Nothing
     Event.FileDeferred {} -> Nothing
@@ -2618,12 +2668,34 @@ explainRefusal g strict fuel at = \case
                         `commented` "fewer shards, as each takes every lane; then record review_plan.done again"
                    ]
             )
+    UnownedCauses unowned ->
+        Failure
+            BadInput
+            "review_plan.done"
+            ( "each skeptic's cause needs a planted lane's reviewer to answer for it, or a reason none does, and these lack one: "
+                <> Text.intercalate ", " (map unownedText (toList unowned))
+            )
+            ( unowned >>= \cause ->
+                let cid = Cause.causeIdText (unownedId cause)
+                 in ( causeOwnerCommand cid
+                        `commented` "a lane state show lists, @shard after it on a planned shard; then record review_plan.done again"
+                    )
+                        :| [ causeSettledCommand cid
+                                `commented` "when no lane answers for it; then record review_plan.done again"
+                           ]
+            )
     ShardOutsidePlan ->
         Failure
             BadInput
             "a shard or deferral"
             "a review adds, drops and defers at review_plan, before review_plan.done plants its reviewers"
             (pure (goOn `commented` "a plan changed later gets no reviewer"))
+    OwnerOutsidePlan ->
+        Failure
+            BadInput
+            "a cause's owner"
+            "a review names each cause's owner at review_plan, where review_plan.done checks it against the planted reviewers"
+            (pure (goOn `commented` "an owner named later is never checked"))
     UnreadyResearch loop ->
         Failure
             BadInput
@@ -2644,6 +2716,21 @@ explainRefusal g strict fuel at = \case
             (Fold.researchSpentText respawns <> ": it spawns none again")
             (pure (stopOption slot).command)
     TriageRefused refusal -> triageRefused at refusal
+
+-- | An unowned cause as the refusal names it: @C2@, @C4 (blockers\@api not planted)@.
+unownedText :: Cause.Unowned -> Text
+unownedText = \case
+    Cause.NoOwner cid -> Cause.causeIdText cid
+    Cause.NotPlanted cid owner ->
+        Cause.causeIdText cid
+            <> " ("
+            <> slotText (Cause.laneSlotOf owner)
+            <> " not planted)"
+
+unownedId :: Cause.Unowned -> Cause.CauseId
+unownedId = \case
+    Cause.NoOwner cid -> cid
+    Cause.NotPlanted cid _ -> cid
 
 -- | A hatch as the refusal names it.
 hatchText :: Hatch -> Text
@@ -3296,6 +3383,11 @@ explain g strict fuel at = \case
                 (concernIdText cid)
                 "the lead settled this concern already: it is raised or dropped once"
                 goOn
+        Log.UnknownCause cid ->
+            refused
+                (Cause.causeIdText cid)
+                "the review's skeptics listed no such cause: state next lists each one at review_plan"
+                goOn
     -- The command that judges them varies by step: the requirements file names each to judge.
     Unjudged event missing ->
         refused
@@ -3331,7 +3423,13 @@ explain g strict fuel at = \case
         Requirement.TooManyGroups count cap ->
             refused
                 "the requirement groups"
-                (tshow count <> " groups, past the cap of " <> tshow cap <> " at the run's Fuel")
+                ( tshow count
+                    <> " groups, past the cap of "
+                    <> tshow cap
+                    <> " for "
+                    <> tshow (length live)
+                    <> " live requirements at the run's Fuel"
+                )
                 (regroupFix live)
     GroupsOnTrivial ->
         refused
@@ -4012,6 +4110,7 @@ refusalCode =
                 Log.Unsettled {} -> "findings_unsettled"
                 Log.UnknownConcern {} -> "unknown_concern"
                 Log.ConcernSettled {} -> "concern_settled"
+                Log.UnknownCause {} -> "unknown_cause"
             Unjudged {} -> "requirement_unjudged"
             Ungroupable _ inner -> case inner of
                 Requirement.NotLive {} -> "grouped_not_live"
@@ -4044,7 +4143,9 @@ refusalCode =
         ReReviewLeft {} -> "re_review_left"
         NoRequirement -> "no_requirement"
         ReviewersPastCap {} -> "reviewers_past_cap"
+        UnownedCauses {} -> "unowned_causes"
         ShardOutsidePlan -> "shard_outside_plan"
+        OwnerOutsidePlan -> "owner_outside_plan"
         StrictHatch {} -> "strict_hatch"
         UnreadyResearch {} -> "unready_research"
         ResearchSpent {} -> "research_spent"
