@@ -68,6 +68,7 @@ import State.Category.Fuel (Fuel (..), fuelName)
 import State.Golden (golden)
 import State.LineCounts (LineCounts (..), Lines (..))
 import State.Requirement (Version (..))
+import State.Review.Cause qualified as Cause
 import State.Review.Finding (
     Location (..),
     atLine,
@@ -2007,6 +2008,12 @@ eventGoldens =
                 (Log.Inherited, Log.EarlierThreads, "")
                     : [(Log.Gathered, kind, "the text gathered") | kind <- [minBound ..]]
           ]
+    , CausesListed
+        ( Cause.Listing
+            [titled "an empty body drops the request - verified, src/Api.hs:40"]
+            1
+        )
+        :| [CausesListed (Cause.Listing [] 0)]
     , ShardPlanned
         ( Log.Shard
             (shardId "api")

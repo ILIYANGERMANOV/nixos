@@ -104,6 +104,7 @@ import State.Category.Fuel (Fuel)
 import State.LineCounts (Lines)
 import State.Requirement.Id (RequirementId)
 import State.Review.BodyKind (BodyKind (..), bodyKindText)
+import State.Review.Cause (Listing, noListing)
 import State.Review.Finding (
     Category (Requirement),
     ConcernId (..),
@@ -159,6 +160,8 @@ data ReviewLog = ReviewLog
     -- ^ What reviewers' hand-backs said that the kernel did not read: apart from 'found', as a concern has no place nor severity.
     , judged :: Map RequirementId (Judgement, NonBlank)
     -- ^ The latest reviewer's judgement of each requirement, and its reason.
+    , causes :: Listing
+    -- ^ The causes the risk's skeptics listed: none in a log older than causes.
     }
     deriving stock (Eq, Show)
 
@@ -173,6 +176,7 @@ empty =
         , found = Map.empty
         , concerns = Map.empty
         , judged = Map.empty
+        , causes = noListing
         }
 
 -- | A reviewer's concern as its hand-back left it, in the slot it came from, and how the lead settled it.

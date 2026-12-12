@@ -11,6 +11,7 @@ module State.Review.Handback (
     omission,
     parseBlock,
     findingBlocks,
+    numberedHeader,
     renderBlockError,
     renderBlock,
     renderFinding,
@@ -262,19 +263,34 @@ findingsIn known = \case
 -- | Whether a finding's header named its severity, or it took Minor for none.
 data Rating = Rated | Unrated
 
-{- | The header as @F<k> ...@, from @F1@, a CommonMark bullet (@- F1@,
-@* F1@, @+ F1@) or bold (@**F1**@).
--}
+-- | The header as @F<k> ...@ ('numberedHeader').
 findingHeader :: Text -> Maybe Text
-findingHeader line = do
+findingHeader = numberedHeader 'F'
+
+{- | The header as @<letter><n> ...@, from @F1@, a CommonMark bullet (@- F1@,
+@* F1@, @+ F1@) or bold (@**F1**@). The id may close with a mark, @F1.@,
+@F1:@ or @F1)@, kept in the header: a finding's id with one reads as no
+number ('findingOf').
+-}
+numberedHeader :: Char -> Text -> Maybe Text
+numberedHeader letter line = do
     let (k, afterK) = word (unbulleted line)
         header =
             maybe
                 (unbulleted line)
                 (<> afterK)
                 (Text.stripPrefix "**" k >>= Text.stripSuffix "**")
-    guard (numbered 'F' header)
+    guard (numbered letter (idUnmarked header))
     pure header
+
+-- | The line less the mark closing its first word: @C1. x@ reads as @C1 x@.
+idUnmarked :: Text -> Text
+idUnmarked line = case Text.breakOn " " line of
+    (k, rest)
+        | Just (front, mark) <- Text.unsnoc k
+        , mark `elem` ['.', ':', ')'] ->
+            front <> rest
+    _ -> line
 
 -- | The line less a CommonMark bullet before it: @- @, @* @ or @+ @.
 unbulleted :: Text -> Text

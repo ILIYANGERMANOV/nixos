@@ -2488,6 +2488,7 @@ eventHatch = \case
     Event.ReviewerPlanted {} -> Nothing
     Event.ReviewerDropped {} -> Nothing
     Event.ReviewGathered {} -> Nothing
+    Event.CausesListed {} -> Nothing
     Event.ShardPlanned {} -> Nothing
     Event.ShardDropped {} -> Nothing
     Event.FileDeferred {} -> Nothing

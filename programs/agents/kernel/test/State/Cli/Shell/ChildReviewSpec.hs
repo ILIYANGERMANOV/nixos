@@ -623,9 +623,10 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                     ( \line -> "recorded" `Text.isPrefixOf` line && not ("gathered" `Text.isInfixOf` line)
                     )
                     gathered
-                    `shouldBe` [ "recorded 11 gather.done -> risk"
-                               , "recorded 12 risk.enough -> risk/notes"
-                               , "recorded 13 risk/notes.done -> review_plan"
+                    `shouldBe` [ "recorded 5 causes_listed -> gather"
+                               , "recorded 12 gather.done -> risk"
+                               , "recorded 13 risk.enough -> risk/notes"
+                               , "recorded 14 risk/notes.done -> review_plan"
                                ]
                 gathered `shouldContain` ["  at review_plan: a step you run"]
                 [(kind, origin) | (kind, origin, _) <- sources]
@@ -683,6 +684,31 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
 
             filter ("shard the diff by context: " `Text.isInfixOf`) advice
                 `shouldBe` [ "  shard the diff by context: state shard add <id> --title \"<title>\" --why \"<why>\" --assign <path>... [--context <path>]... [--port <path>]... [--after <id>,...] [--tests]"
+                           ]
+
+        it "lists the skeptic's causes at review_plan, each with no owner yet" $ \world -> do
+            engineer <-
+                engineerDeriskedAtReview
+                    world
+                    "READY 3 causes found, 2 hold\nC1. empty input crashes the parser - verified, src/Parse.hs:12\n**C2.** the cache never expires - unchecked"
+            baseReview world engineer
+            advice <- succeeded =<< state world ["next"]
+
+            filter
+                (\line -> any (`Text.isInfixOf` line) ["causes that hold", "- owner: "])
+                advice
+                `shouldBe` [ "  the skeptics' causes that hold, each to be owned by one reviewer:"
+                           , "    C1 empty input crashes the parser - verified, src/Parse.hs:12 - owner: none"
+                           , "    C2 the cache never expires - unchecked - owner: none"
+                           ]
+
+        it "says loudly at review_plan when the skeptic listed no cause line" $ \world -> do
+            engineer <- engineerResearchedAtReview world
+            baseReview world engineer
+            advice <- succeeded =<< state world ["next"]
+
+            filter ("LOUD: " `Text.isInfixOf`) advice
+                `shouldBe` [ "  LOUD: 1 skeptic hand-back(s) listed no C<n>. line: read their causes in the risk below, as no id lists them"
                            ]
 
         it
@@ -744,7 +770,11 @@ reviewHere world parent = startedIn world (reviewInit parent)
 skeptic in its derisk, each spawned and handed back by the hooks; its id.
 -}
 engineerResearchedAtReview :: IORef World -> IO Text
-engineerResearchedAtReview world = do
+engineerResearchedAtReview world = engineerDeriskedAtReview world "READY it breaks on empty input"
+
+-- | 'engineerResearchedAtReview' with the skeptic's hand-back this text.
+engineerDeriskedAtReview :: IORef World -> Text -> IO Text
+engineerDeriskedAtReview world skepticText = do
     _ <- drive world atResearch
     researched world "researcher" "a1" "READY callers of parse"
     _ <-
@@ -754,7 +784,7 @@ engineerResearchedAtReview world = do
             , Record ["gather/notes.done"]
             , Record ["derisk.research"]
             ]
-    researched world "skeptic" "a2" "READY it breaks on empty input"
+    researched world "skeptic" "a2" skepticText
     _ <-
         driveOn
             world
