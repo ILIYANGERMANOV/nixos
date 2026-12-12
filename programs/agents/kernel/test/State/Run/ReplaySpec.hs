@@ -95,6 +95,13 @@ spec = describe "an in-flight log, as stored" $ do
     then its cleanup.done, a step since retired (#810).
     -}
     implemented <- runIO (stored "engineer-implemented")
+    {- An engineer run's fix round, through the commands over the doubles:
+    after a child review kept three rows, two fix slices of one row each and
+    a pick.loop on two rows refused for them, the second widened to the
+    third row and the pick.loop on all three, then each fixer sent, handed
+    back (the first touching an interface) and merged, and the fix's join.
+    -}
+    fixSlices <- runIO (stored "engineer-fix-slices")
     {- A review run cut after its reviewers handed back and the
     await_reviewers.done the lead recorded, before the reviewers were a fork
     whose await goes on by itself.
@@ -239,6 +246,7 @@ spec = describe "an in-flight log, as stored" $ do
             , (tenXGraph, tenXLog)
             , (g, midReview)
             , (g, implemented)
+            , (g, fixSlices)
             , (g, textVerdicts)
             ]
         , let state = snd (replayed graph rows)
@@ -290,6 +298,12 @@ spec = describe "an in-flight log, as stored" $ do
         ( golden
             "replay/engineer-implemented.txt"
             (views steps g implemented)
+        )
+    it
+        "replays a fix round's two fix slices, merged and joined, to re_review with their fixers' Touches"
+        ( golden
+            "replay/engineer-fix-slices.txt"
+            (views steps g fixSlices)
         )
     it
         "replays an engineer run past its review by text verdicts to describe"
