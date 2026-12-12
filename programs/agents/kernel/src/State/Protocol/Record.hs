@@ -545,14 +545,10 @@ sliceAddUsage = "state slice add <id> [--after <id>,...] \"<brief>\""
 fixSliceAddUsage :: Text
 fixSliceAddUsage = "state slice add <id> [--row <label>]... [--unmet R<number>]... \"<brief>\""
 
-{- | @state shard add@ as the advice names it: @--after@ only where the
-review's shards wait ("State.Review.Log.shardsWait").
--}
-shardAddUsage :: Bool -> Text
-shardAddUsage waits =
-    "state shard add <id> --title \"<title>\" --why \"<why>\" --assign <path>... [--context <path>]... [--port <path>]..."
-        <> (if waits then " [--after <id>,...]" else "")
-        <> " [--tests]"
+-- | @state shard add@ as the advice names it.
+shardAddUsage :: Text
+shardAddUsage =
+    "state shard add <id> --title \"<title>\" --why \"<why>\" --assign <path>... [--context <path>]... [--port <path>]... [--tests]"
 
 shardDropUsage :: Text
 shardDropUsage = shardDropCommand "<id>"

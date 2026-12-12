@@ -1,6 +1,5 @@
 {- | A reviewer's packet: what its brief carries besides its task. Its
-shard, the other shards, the findings raised on the shards it waits on and
-the sources the review gathered. Pure, so the same log gives the same
+shard, the other shards and the sources the review gathered. Pure, so the same log gives the same
 packet.
 -}
 module State.Review.Packet (
@@ -13,7 +12,6 @@ module State.Review.Packet (
 import Data.Bifunctor (first)
 import Data.Char (isSpace)
 import Data.Foldable (toList)
-import Data.List (nub)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
@@ -21,14 +19,11 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import State.Review.BodyKind (Reader (ReviewerSlot), readBy)
 import State.Review.Cause (Cause (..), causeIdText, causes, ownedBy)
-import State.Review.Finding (Path, findingIdText, pathText)
-import State.Review.Handback (renderFinding)
+import State.Review.Finding (Path, pathText)
 import State.Review.Log (
     Change (..),
     Diff (..),
     DiffFile (..),
-    Logged (..),
-    RaisedIn (..),
     Refusal (UnknownShard),
     Remaining (..),
     ReviewLog (..),
@@ -41,21 +36,19 @@ import State.Review.Log (
     remaining,
     slotShards,
     sourceKindText,
-    waitsOn,
  )
 import State.Review.Render (Hunk (..))
 import State.Review.Reviewer (ReviewerId (..))
 import State.Review.Seed (Reach (..), shardsPerReviewer)
 import State.Review.Skip (filterName)
 import State.Review.Slot (Slot (..))
-import State.Run.Id (ShardId, shardIdText)
+import State.Run.Id (shardIdText)
 import State.Show (tshow)
 import State.Step.Artifact (nonBlankText)
 
 {- | The packet of a slot: what its earlier attempts left it, then its
 shards, a paired lane's two ('slotShards'). A whole-diff slot gets the
-sources alone: no shard is planned, so it has no other shard to map nor one
-to wait on. Refused for a shard the plan lacks.
+sources alone: no shard is planned, so it has no other shard to map. Refused for a shard the plan lacks.
 -}
 packet :: ReviewLog -> Slot -> Either Refusal Text
 packet log' slot = case (slot.shard, slotShards log' slot) of
@@ -69,15 +62,6 @@ packet log' slot = case (slot.shard, slotShards log' slot) of
                     , owned
                     , yourShards (portsShown slot.reviewer) shards
                     , shardMap (filter ((`notElem` own) . (.id)) (Map.elems log'.plan))
-                    , findingsBefore
-                        log'
-                        ( nub
-                            [ before
-                            | shard <- toList shards
-                            , before <- waitsOn shard
-                            , before `notElem` own
-                            ]
-                        )
                     , gathered
                     ]
                 )
@@ -202,25 +186,6 @@ shardMap = \case
             , ". Assigned: "
             , Text.intercalate ", " (map pathText (toList shard.assigned))
             ]
-
-{- | The findings this round raised on each shard the slot waits on; nothing
-when it waits on none.
--}
-findingsBefore :: ReviewLog -> [ShardId] -> [Text]
-findingsBefore log' = \case
-    [] -> []
-    after -> "## Findings on the shards before yours" : concatMap raisedOn after
-  where
-    raisedOn shardId =
-        ["", "### " <> shardIdText shardId, ""] <> case raised shardId of
-            [] -> ["None raised."]
-            findings -> concatMap (renderFinding findingIdText) findings
-    raised shardId =
-        [ logged.finding
-        | logged <- Map.elems log'.found
-        , ThisRound (Planned shard) _ <- [logged.place]
-        , shard == shardId
-        ]
 
 {- | The diff's index, then each gathered source a reviewer reads, in
 reading priority; nothing before the gather.

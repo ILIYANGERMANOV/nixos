@@ -8,7 +8,6 @@ module State.Cli.Shell.ChildReviewSpec (spec) where
 
 import Control.Monad ((<=<))
 import Data.Entity.Event (EventRow (..))
-import Data.Foldable (for_)
 import Data.IORef (IORef, modifyIORef', readIORef)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
@@ -711,14 +710,12 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                                , "- R2 (v1): Two"
                                ]
 
-        it "offers its shards an --after at review_plan" $ \world -> do
+        it "offers its shards no --after at review_plan" $ \world -> do
             engineer <- engineerResearchedAtReview world
             baseReview world engineer
             advice <- succeeded =<< state world ["next"]
 
-            filter ("shard the diff by context: " `Text.isInfixOf`) advice
-                `shouldBe` [ "  shard the diff by context: state shard add <id> --title \"<title>\" --why \"<why>\" --assign <path>... [--context <path>]... [--port <path>]... [--after <id>,...] [--tests]"
-                           ]
+            filter ("--after" `Text.isInfixOf`) advice `shouldBe` []
 
         it "lists the skeptic's causes at review_plan, each with no owner yet" $ \world -> do
             engineer <- engineerDeriskedAtReview world twoCauses
@@ -907,42 +904,28 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                 `shouldBe` [ "  LOUD: 1 skeptic hand-back(s) listed no C<n>. line: read their causes in the risk below, as no id lists them"
                            ]
 
-        it
-            "refuses to drop a shard another waits on, and drops one seams alone waits on"
-            $ \world -> do
-                engineer <- engineerResearchedAtReview world
-                baseReview world engineer
-                modifyIORef'
+        it "refuses a shard add naming --after: no shard waits on another" $ \world -> do
+            engineer <- engineerResearchedAtReview world
+            baseReview world engineer
+            modifyIORef' world (withChanges [(Review.path "src/Api.hs", Hunk 1 1)])
+            _ <- succeeded =<< state world ["next"]
+            refused <-
+                state
                     world
-                    ( withChanges
-                        [ (Review.path file, Hunk 1 1)
-                        | file <- ["src/Api.hs", "src/Ui.hs", "src/Wire.hs"]
-                        ]
-                    )
-                _ <- succeeded =<< state world ["next"]
-                for_
-                    [ ("api", "src/Api.hs", [])
-                    , ("ui", "src/Ui.hs", [])
-                    , ("seams", "src/Wire.hs", [])
-                    , ("wire", "src/Wire.hs", ["--after", "api"])
+                    [ "shard"
+                    , "add"
+                    , "api"
+                    , "--title"
+                    , "the api"
+                    , "--why"
+                    , "it changes"
+                    , "--assign"
+                    , "src/Api.hs"
+                    , "--after"
+                    , "ui"
                     ]
-                    $ \(shard, assigned, after) ->
-                        succeeded
-                            =<< state
-                                world
-                                ( ["shard", "add", shard, "--title", "the " <> shard, "--why", "it changes"]
-                                    <> ["--assign", assigned]
-                                    <> after
-                                )
-                refused <- state world ["shard", "drop", "api"]
-                _ <- succeeded =<< state world ["shard", "drop", "ui"]
 
-                (refused.code, take 1 refused.err)
-                    `shouldBe` ( 2
-                               ,
-                                   [ "state shard: api - these shards wait on it: wire. A shard is dropped once none waits on it"
-                                   ]
-                               )
+            (refused.code, take 1 refused.err) `shouldBe` (2, ["Invalid option `--after'"])
 
         it "refuses its gather, writing nothing, when the parent's log does not read" $ \world -> do
             engineer <- engineerAtReview world

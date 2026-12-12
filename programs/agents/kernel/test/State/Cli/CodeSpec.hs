@@ -91,7 +91,6 @@ import State.Run.Id (
     Digest (..),
     EventId (..),
     EventRef (..),
-    seamsShard,
     sliceIdText,
  )
 import State.Run.RunGen (flowGraph, g, loadSteps, runAt)
@@ -156,20 +155,23 @@ spec = do
         it "law: a fix line re-adding a shard adds the same shard, its scope too"
             . hedgehog
             $ do
+                let missing = Review.path "gone/Old.hs"
                 shard <-
                     forAll
-                        -- As the parser reads it: paths it keeps, --after in order, each once.
+                        -- As the parser reads it: paths it keeps, none of them the missing port.
                         ( Gen.filter
                             ( \shard ->
                                 all shardPathRoundTrips (toList shard.assigned <> shard.context <> shard.ports)
-                                    && Set.toAscList (Set.fromList shard.after) == shard.after
+                                    && missing `notElem` shard.ports
                             )
                             genShard
                         )
-                -- The fix drops seams from --after, giving back the shard as drawn.
+                -- The fix drops the missing port, giving back the shard as drawn.
                 let refused =
                         FoldRefused
-                            (ReviewRefused (Log.AfterSeams shard {Log.after = shard.after <> [seamsShard]}))
+                            ( ReviewRefused
+                                (Log.PortsMissing shard {Log.ports = shard.ports <> [missing]} (missing :| []))
+                            )
                 [ event
                   | fix <- toList (fixesOf refused)
                   , (_, _, OnRun (Record (Plain event)), _) <-
@@ -709,28 +711,25 @@ constructorSamples given =
         , ReviewRefused (Log.ShardTaken (shardId "api"))
         , ReviewRefused (Log.UnknownShard (shardId "api"))
         , ReviewRefused Log.MixedShards
-        , ReviewRefused (Log.ShardNeeded (shardId "api") (shardId "seams" :| []))
         , ReviewRefused (Log.ShardReviewed (shardId "api") (given.reviewer :| []))
         , ReviewRefused (Log.Unassigned (Review.path "src/Api.hs" :| []))
         , ReviewRefused (Log.Unmatched (Review.path "src/Gone.hs" :| []))
         , ReviewRefused
             ( Log.SeamsMissing
-                (shardOf "api" ["src/Api.hs"] [] :| [shardOf "ui" ["src/Ui.hs"] []])
+                (shardOf "api" ["src/Api.hs"] :| [shardOf "ui" ["src/Ui.hs"]])
             )
-        , ReviewRefused (Log.SeamsAfter (shardOf "seams" ["src/Wire.hs"] ["api", "ui"]))
-        , ReviewRefused (Log.AfterSeams (shardOf "ui" ["src/Ui.hs"] ["api", "seams"]))
         , ReviewRefused
-            (Log.SeamsTests (shardOf "seams" ["src/Wire.hs"] []) {Log.scope = Log.TestsOnly})
+            (Log.SeamsTests (shardOf "seams" ["src/Wire.hs"]) {Log.scope = Log.TestsOnly})
         , ReviewRefused
             ( Log.ShardTooLarge
-                (Log.ReadShard (shardOf "api" ["src"] []))
+                (Log.ReadShard (shardOf "api" ["src"]))
                 ( Review.path "src/F1.hs"
                     :| [Review.path ("src/F" <> Text.pack (show n) <> ".hs") | n <- [2 .. 13 :: Int]]
                 )
             )
         , ReviewRefused
             ( Log.PortsMissing
-                (shardOf "api" ["src/Api.hs"] []) {Log.ports = [Review.path "src/Old.hs"]}
+                (shardOf "api" ["src/Api.hs"]) {Log.ports = [Review.path "src/Old.hs"]}
                 (Review.path "src/Old.hs" :| [])
             )
         , ReviewRefused (Log.NothingToDefer (Review.path "gen"))
@@ -820,9 +819,9 @@ epic = epicNamed "auth"
 shardPathRoundTrips :: Path -> Bool
 shardPathRoundTrips path = Log.shardPath (pathText path) == Just path
 
--- | A shard under this id, assigning these paths, after these shards.
-shardOf :: Text -> [Text] -> [Text] -> Log.Shard
-shardOf id' assigned after =
+-- | A shard under this id, assigning these paths.
+shardOf :: Text -> [Text] -> Log.Shard
+shardOf id' assigned =
     Log.Shard
         (shardId id')
         (titled ("the " <> id'))
@@ -830,5 +829,4 @@ shardOf id' assigned after =
         (Review.path <$> NonEmpty.fromList assigned)
         []
         []
-        (map shardId after)
         Log.Whole

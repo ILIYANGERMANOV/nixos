@@ -806,7 +806,7 @@ genShardId = Gen.element shardIds
 shardIds :: [ShardId]
 shardIds = map shardId ["api", "ui", "db", "docs"]
 
--- | A shard planned under the id: one file, after none.
+-- | A shard planned under the id: one file.
 plannedShard :: ShardId -> Log.Shard
 plannedShard shard =
     Log.Shard
@@ -814,7 +814,6 @@ plannedShard shard =
         (titled "a part of the diff")
         (titled "its files change together")
         (ReviewFixture.path "src/Main.hs" :| [])
-        []
         []
         []
         Log.Whole
@@ -851,7 +850,7 @@ genSplitRef = \case
     Whole -> pure Log.WholeDiff
     Sharded -> Log.Planned <$> genShardId
 
--- | A shard of one to three files, reading a few more, porting from none to a few, after none to a few others, of either scope.
+-- | A shard of one to three files, reading a few more, porting from none to a few, of either scope.
 genShard :: Gen Log.Shard
 genShard =
     Log.Shard
@@ -861,7 +860,6 @@ genShard =
         <*> Gen.nonEmpty (Range.linear 1 3) Review.genPath
         <*> Gen.list (Range.linear 0 2) Review.genPath
         <*> Gen.list (Range.linear 0 2) Review.genPath
-        <*> Gen.list (Range.linear 0 2) genShardId
         <*> Gen.enumBounded
 
 -- | The diff's index of a few files, or a text of any kind, empty too.
@@ -959,10 +957,10 @@ genOwner = Gen.choice [Cause.OwnedBy <$> genLaneSlot, Cause.Settled <$> genNonBl
 genLaneSlot :: Gen Cause.LaneSlot
 genLaneSlot = Cause.LaneSlot <$> Gen.enumBounded <*> genShardRef
 
--- | A reviewer planted on a shard, waiting on none to a few slots.
+-- | A reviewer planted on a shard.
 genPlaced :: Gen Placed
 genPlaced =
-    Placed <$> genReviewer <*> genShardRef <*> Gen.list (Range.linear 0 2) genSlot
+    Placed <$> genReviewer <*> genShardRef
 
 -- | A requirement from any source, its text one line.
 genRequirement :: Gen Requirement.Requirement

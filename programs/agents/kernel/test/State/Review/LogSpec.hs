@@ -225,7 +225,7 @@ spec = describe "State.Review.Log" $ do
 
     describe "the files a slot has left" $ do
         let onApi = Slot (LaneId TestsLane) (Planned (shardId "api"))
-            apiPlan = plannedAll [planShard "api" ["src"] []]
+            apiPlan = plannedAll [planShard "api" ["src"]]
         it
             "leaves each file its shard assigns, none filtered, deferred nor deleted, less those an attempt read"
             $ let log' =
@@ -297,8 +297,8 @@ spec = describe "State.Review.Log" $ do
                     fileOf id' = "src/" <> id' <> ".hs"
                     log' =
                         plannedAll
-                            ( [planShard id' [fileOf id'] [] | id' <- ids]
-                                <> [planShard "seams" [fileOf "seams"] []]
+                            ( [planShard id' [fileOf id'] | id' <- ids]
+                                <> [planShard "seams" [fileOf "seams"]]
                             )
                             `withIndex` map (changed . fileOf) ("seams" : ids)
                     slots =
@@ -689,29 +689,17 @@ spec = describe "State.Review.Log" $ do
             coverage after' === coverage before
 
     describe "a plan's shards" $ do
-        it "plans a shard only after shards planned already" $
-            planned (planShard "api" ["src/Api.hs"] ["ui"]) empty
-                `shouldBe` Left (UnknownShard (shardId "ui"))
-
-        it
-            "drops a shard once no shard waits on it, seams whatever after it stored, and one it lacks as a no-op"
-            $ let three =
+        it "drops a shard no live reviewer sits on, and one it lacks as a no-op" $
+            let three =
                     plannedAll
-                        [ planShard "api" ["src"] []
-                        , planShard "ui" ["ui"] ["api"]
-                        , planShard "seams" ["src"] ["api", "ui"]
-                        ]
-               in ( shardDropped [] (shardId "api") three
-                  , Map.keys . (.plan) <$> shardDropped [] (shardId "ui") three
-                  , shardDropped [] (shardId "docs") three
-                  )
-                    `shouldBe` ( Left (ShardNeeded (shardId "api") (shardId "ui" :| []))
-                               , Right [shardId "api", shardId "seams"]
-                               , Right three
-                               )
+                        [planShard "api" ["src"], planShard "ui" ["ui"], planShard "seams" ["src"]]
+             in ( Map.keys . (.plan) <$> shardDropped [] (shardId "api") three
+                , shardDropped [] (shardId "docs") three
+                )
+                    `shouldBe` (Right [shardId "seams", shardId "ui"], Right three)
 
         it "refuses to drop a shard a live reviewer's slot sits on, naming those slots" $
-            let two = plannedAll [planShard "api" ["src"] [], planShard "seams" ["src"] ["api"]]
+            let two = plannedAll [planShard "api" ["src"], planShard "seams" ["src"]]
                 onSeams = Slot (GroupId 1) (Planned (shardId "seams"))
                 onApi = Slot (GroupId 2) (Planned (shardId "api"))
              in shardDropped [onApi, onSeams] (shardId "seams") two
@@ -743,7 +731,7 @@ spec = describe "State.Review.Log" $ do
 
         it "refuses an assigned path that covers no file of the diff" $
             planHolds
-                ( plannedAll [planShard "api" ["src/Api.hs", "src/Gone.hs"] []]
+                ( plannedAll [planShard "api" ["src/Api.hs", "src/Gone.hs"]]
                     `withIndex` [changed "src/Api.hs"]
                 )
                 `shouldBe` Left (Unmatched (path "src/Gone.hs" :| []))
@@ -751,7 +739,7 @@ spec = describe "State.Review.Log" $ do
         it
             "holds with no shard over a diff one reviewer reads whole, or with no diff index to cover"
             $ ( planHolds (empty `withIndex` [changed "src/Api.hs"])
-              , planHolds (plannedAll [planShard "api" ["src/Gone.hs"] []])
+              , planHolds (plannedAll [planShard "api" ["src/Gone.hs"]])
               )
                 `shouldBe` (Right (), Right ())
 
@@ -774,17 +762,17 @@ spec = describe "State.Review.Log" $ do
                                )
 
         it
-            "law Seams: two or more shards hold seams, planned anywhere and with any after an older kernel stored"
+            "law Seams: two or more shards hold seams, planned anywhere"
             $ let index = [changed "src/Api.hs", changed "ui/App.tsx"]
                   holds = planHolds . (`withIndex` index) . plannedAll
-                  api' = planShard "api" ["src"] []
-                  ui = planShard "ui" ["ui"] []
+                  api' = planShard "api" ["src"]
+                  ui = planShard "ui" ["ui"]
                in map
                     holds
-                    [ [planShard "api" ["src", "ui"] []]
+                    [ [planShard "api" ["src", "ui"]]
                     , [api', ui]
-                    , [planShard "seams" ["src"] [], api', ui]
-                    , [api', ui, planShard "seams" ["src"] ["api"]]
+                    , [planShard "seams" ["src"], api', ui]
+                    , [api', ui, planShard "seams" ["src"]]
                     ]
                     `shouldBe` [ Right ()
                                , Left (SeamsMissing (api' :| [ui]))
@@ -793,20 +781,17 @@ spec = describe "State.Review.Log" $ do
                                ]
 
         it
-            "law: seams waits on no shard, wherever it is planned and whatever after an older kernel stored"
-            . hedgehog
-            $ do
-                count <- forAll (Gen.int (Range.linear 1 5))
-                at <- forAll (Gen.int (Range.linear 0 count))
-                let (before, after) = splitAt at ["s" <> Text.pack (show n) | n <- [1 .. count]]
-                stored <- forAll (Gen.subsequence before)
-                let shards ids = [planShard id' ["src"] [] | id' <- ids]
-                    seams = planShard "seams" ["src"] stored
-                    order = shardOrder (plannedAll (shards before <> [seams] <> shards after))
-                lookup
-                    (Planned (shardId "seams"))
-                    [(ordered.ref, ordered.waitsFor) | ordered <- NonEmpty.toList order]
-                    === Just []
+            "orders the plan's shards in reverse id order, as the posted review lists them"
+            $ map
+                (.ref)
+                ( NonEmpty.toList
+                    ( shardOrder
+                        ( plannedAll
+                            [planShard "api" ["src"], planShard "seams" ["src"], planShard "ui" ["ui"]]
+                        )
+                    )
+                )
+                `shouldBe` map (Planned . shardId) ["ui", "seams", "api"]
 
         it "law: dropping any shard but seams keeps a plan that holds" . hedgehog $ do
             count <- forAll (Gen.int (Range.linear 2 5))
@@ -814,7 +799,7 @@ spec = describe "State.Review.Log" $ do
             let ids = ["s" <> Text.pack (show n) | n <- [1 .. count]]
                 log' =
                     plannedAll
-                        ([planShard id' ["src"] [] | id' <- ids] <> [planShard "seams" ["src"] []])
+                        ([planShard id' ["src"] | id' <- ids] <> [planShard "seams" ["src"]])
             (shardDropped [] (shardId ("s" <> Text.pack (show dropped))) log' >>= planHolds)
                 === Right ()
 
@@ -825,38 +810,21 @@ spec = describe "State.Review.Log" $ do
                     ]
                 many' =
                     (empty `withIndex` index)
-                        { plan = (plannedAll [planShard "api" ["lib"] []]).plan
+                        { plan = (plannedAll [planShard "api" ["lib"]]).plan
                         }
-                -- A child of an engineer run: its code context is inherited, so its shards may wait.
-                child =
-                    either (error . show) id $
-                        gathered Inherited (Body CodeContext "## researcher\n\ncallers") many'
-            it "refuses seams after named shards: it starts with the first reviewers" $
-                plannable onDisk (planShard "seams" ["src/F1.hs"] ["api"]) child
-                    `shouldBe` Left (SeamsAfter (planShard "seams" ["src/F1.hs"] ["api"]))
-
-            it "refuses a shard after seams, which reviews alongside every shard" $
-                plannable onDisk (planShard "ui" ["src/F1.hs"] ["api", "seams"]) child
-                    `shouldBe` Left (AfterSeams (planShard "ui" ["src/F1.hs"] ["api", "seams"]))
 
             it "refuses seams tests-only, and takes a named shard tests-only" $
-                let testsOnly id' = (planShard id' ["src/F1.hs"] []) {scope = TestsOnly}
-                 in ( plannable onDisk (testsOnly "seams") child
-                    , plannable onDisk (testsOnly "ui") child
+                let testsOnly id' = (planShard id' ["src/F1.hs"]) {scope = TestsOnly}
+                 in ( plannable onDisk (testsOnly "seams") many'
+                    , plannable onDisk (testsOnly "ui") many'
                     )
                         `shouldBe` (Left (SeamsTests (testsOnly "seams")), Right ())
 
-            it
-                "refuses a shard after named shards in a review of its own research, and takes it under an engineer run"
-                $ let ui = planShard "ui" ["src/F1.hs"] ["api"]
-                   in (plannable onDisk ui many', plannable onDisk ui child)
-                        `shouldBe` (Left (SeamsAfter ui), Right ())
-
             it "refuses a shard covering more files of the diff than its cap, naming them" $
-                plannable onDisk (planShard "ui" ["src"] []) many'
+                plannable onDisk (planShard "ui" ["src"]) many'
                     `shouldBe` Left
                         ( ShardTooLarge
-                            (ReadShard (planShard "ui" ["src"] []))
+                            (ReadShard (planShard "ui" ["src"]))
                             (NonEmpty.fromList (map (.path) index))
                         )
 
@@ -865,7 +833,7 @@ spec = describe "State.Review.Log" $ do
                 $ let marked change' = case index of
                         file : rest -> change' file : rest
                         [] -> []
-                      ui = plannable onDisk (planShard "ui" ["src"] [])
+                      ui = plannable onDisk (planShard "ui" ["src"])
                    in ( ui (empty `withIndex` marked (\file -> file {filtered = Just Generated}))
                       , ui (empty `withIndex` marked (\file -> file {change = Deleted}))
                       , ui
@@ -876,7 +844,7 @@ spec = describe "State.Review.Log" $ do
 
             it
                 "refuses a shard porting from a path neither on disk nor deleted, naming it, and takes the others"
-                $ let porting from = (planShard "ui" ["src/F1.hs"] []) {ports = map path from}
+                $ let porting from = (planShard "ui" ["src/F1.hs"]) {ports = map path from}
                       gone =
                         empty
                             `withIndex` [changed "src/F1.hs", (changed "old/Gone.hs") {change = Deleted}]
@@ -1261,7 +1229,7 @@ spec = describe "State.Review.Log" $ do
     leaks = findingAt "1.G1.1" (InFile (path "src/Pool.hs")) Major
     -- Two shards that both assign src/Ui.hs.
     twoShards =
-        plannedAll [planShard "api" ["src"] [], planShard "ui" ["src/Ui.hs", "docs"] []]
+        plannedAll [planShard "api" ["src"], planShard "ui" ["src/Ui.hs", "docs"]]
             `withIndex` twoShardFiles
     twoShardFiles = map changed ["src/Api.hs", "src/Ui.hs", "docs/Guide.md"]
 
@@ -1345,12 +1313,12 @@ lockedOf = \case
 onDisk :: Path -> Bool
 onDisk = const True
 
--- | A shard planned under this id, assigning these paths, after these shards.
-planShard :: Text -> [Text] -> [Text] -> Shard
+-- | A shard planned under this id, assigning these paths.
+planShard :: Text -> [Text] -> Shard
 planShard id' assigned = shardOver id' (path <$> NonEmpty.fromList assigned)
 
-shardOver :: Text -> NonEmpty Path -> [Text] -> Shard
-shardOver id' assigned after =
+shardOver :: Text -> NonEmpty Path -> Shard
+shardOver id' assigned =
     Shard
         (shardId id')
         (titled "a part of the diff")
@@ -1358,7 +1326,6 @@ shardOver id' assigned after =
         assigned
         []
         []
-        (map shardId after)
         ReviewLog.Whole
 
 plannedAll :: [Shard] -> ReviewLog
@@ -1445,10 +1412,10 @@ they overlap; two or more end with seams.
 -}
 shardsOf :: Bool -> NonEmpty Path -> [Shard]
 shardsOf overlap entries = case mapMaybe nonEmpty parts of
-    [one] -> [shardOver "s0" one []]
+    [one] -> [shardOver "s0" one]
     several ->
-        zipWith (\one part -> shardOver one part []) ids several
-            <> [shardOver "seams" (NonEmpty.head entries :| []) []]
+        zipWith shardOver ids several
+            <> [shardOver "seams" (NonEmpty.head entries :| [])]
   where
     ids = ["s" <> Text.pack (show n) | n <- [0 :: Int ..]]
     parts =

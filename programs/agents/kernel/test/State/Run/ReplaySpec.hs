@@ -47,7 +47,7 @@ import State.Review.Fixtures (findingId, prUrl, reviewFacts, text)
 import State.Review.Log qualified as Log
 import State.Review.Report qualified as Report
 import State.Review.Reviewer (Lane (ScreamLane), ReviewerId (..))
-import State.Review.Slot (Slot (..))
+import State.Review.Slot (Placed (..), Slot (..))
 import State.Run.Codec qualified as Codec
 import State.Run.Event (
     Envelope (..),
@@ -55,6 +55,7 @@ import State.Run.Event (
     StateName (..),
     stepTook,
  )
+import State.Run.EventGen (shardId)
 import State.Run.Fold (
     Refusal (NoEdge),
     RunState (..),
@@ -214,6 +215,23 @@ spec = describe "an in-flight log, as stored" $ do
           )
             <$> replay reviewGraph (logOf fiveSent)
             `shouldBe` Right [(4, Reviewer.Failed)]
+    {- A review run from before the shards' second wave was retired (#838),
+    written by hand at version 1: ui after api, seams after both, and the
+    tests lane's slot on each, waiting on those of the shards before it.
+    -}
+    oldWave <- runIO (stored "review-old-wave")
+    it
+        "replays a version 1 log of shards waiting on shards, every slot sent at once"
+        $ ( \state ->
+                ( Map.keys state.review.plan
+                , map (.shard) (Reviewer.sendable Max state.reviewers)
+                )
+          )
+            <$> replay reviewGraph (logOf oldWave)
+            `shouldBe` Right
+                ( map shardId ["api", "seams", "ui"]
+                , map (Log.Planned . shardId) ["api", "ui", "seams"]
+                )
     {- Run C with five findings and their triage written by hand at
     version 1, the shape before #805's categories and closed discard
     reasons: one kept, one dropped for each reason a new finding had.

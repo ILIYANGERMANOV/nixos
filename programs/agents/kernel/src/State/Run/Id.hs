@@ -89,7 +89,7 @@ parseShardId :: Text -> Either Text ShardId
 parseShardId = fmap ShardId . planWord "shard"
 
 {- | The shard a plan of two or more holds: its reviewers review where the
-other shards meet, starting with the first reviewers.
+other shards meet.
 -}
 seamsShard :: ShardId
 seamsShard = ShardId "seams"

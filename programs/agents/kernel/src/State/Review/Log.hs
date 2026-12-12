@@ -18,7 +18,6 @@ module State.Review.Log (
     planned,
     plannable,
     maxShardFiles,
-    waitsOn,
     shardDropped,
     deferred,
     deferrable,
@@ -73,7 +72,6 @@ module State.Review.Log (
     ReadOf (..),
     SourceOrigin (..),
     researchOrigin,
-    shardsWait,
     sourceOriginText,
     Source (..),
     SourceKind (..),
@@ -90,8 +88,7 @@ module State.Review.Log (
 ) where
 
 import Data.Either (partitionEithers)
-import Data.Foldable (maximumBy, toList, traverse_)
-import Data.Graph (flattenSCC, stronglyConnComp)
+import Data.Foldable (maximumBy, toList)
 import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -231,12 +228,8 @@ data Refusal
       FindingTaken FindingId
     | -- | Another shard under an id a shard holds already: an id is planned once.
       ShardTaken ShardId
-    | {- | A file read or a finding raised in a shard the lead never planned,
-      or a shard planned after one it has not.
-      -}
+    | -- | A file read or a finding raised in a shard the lead never planned.
       UnknownShard ShardId
-    | -- | A shard dropped while these shards wait on it: they are dropped first.
-      ShardNeeded ShardId (NonEmpty ShardId)
     | {- | A shard dropped while these live reviewers' slots sit on it: a
       locked one is never dropped, so it stays.
       -}
@@ -247,13 +240,6 @@ data Refusal
       Unmatched (NonEmpty Path)
     | -- | A plan of these two or more shards with no 'seamsShard' to review where they meet.
       SeamsMissing (NonEmpty Shard)
-    | {- | A shard that 'startsFirst' planned after named shards: it starts
-      with the first reviewers, so it names none. The name predates
-      headless reviews, whose shards all start first.
-      -}
-      SeamsAfter Shard
-    | -- | A shard planned after 'seamsShard', which reviews alongside every shard: none waits on it.
-      AfterSeams Shard
     | -- | A 'seamsShard' planned tests-only: it reviews where shards meet, whole.
       SeamsTests Shard
     | {- | A read of these files of the diff to plan ('toPlan'), more than
@@ -311,10 +297,8 @@ gatherComplete log' =
         Nothing -> Right ()
         Just missing -> Left (GatherIncomplete missing)
 
-{- | A shard joins the plan, after shards the plan holds, unless a file was
-read or a finding raised in the whole diff. The same shard again is a
-no-op. As each waits only on shards planned before it, and 'seamsShard' on
-none ('waitsOn'), the plan has no cycle.
+{- | A shard joins the plan, unless a file was read or a finding raised in
+the whole diff. The same shard again is a no-op.
 -}
 planned :: Shard -> ReviewLog -> Either Refusal ReviewLog
 planned shard log'
@@ -322,7 +306,6 @@ planned shard log'
     | otherwise =
         (\plan -> log' {plan})
             <$> loggedOnce (ShardTaken shard.id) id shard.id shard log'.plan
-            <* traverse_ (\after -> inPlan (Planned after) log'.plan) shard.after
   where
     readWhole =
         any ((== WholeDiff) . (.shard)) (Map.keys log'.coverage)
@@ -331,18 +314,15 @@ planned shard log'
         ThisRound ref _ -> ref == WholeDiff
         PostedIn _ -> False
 
-{- | Refused for a shard @state shard add@ must not plan: one that
-'startsFirst' after named shards, a shard after 'seamsShard', a tests-only
+{- | Refused for a shard @state shard add@ must not plan: a tests-only
 'seamsShard', one covering more than 'maxShardFiles' files of the diff to
 plan ('shardFiles'), or one porting from a path neither in the checkout,
 as the caller read it (@onDisk@), nor covering a file the diff deletes.
 Checked as the shard is added, never in the fold, so an older log, whose
-shards named any @--after@ and held any number of files, replays.
+shards held any number of files, replays.
 -}
 plannable :: (Path -> Bool) -> Shard -> ReviewLog -> Either Refusal ()
 plannable onDisk shard log'
-    | startsFirst log' shard.id, not (null shard.after) = Left (SeamsAfter shard)
-    | seamsShard `elem` shard.after = Left (AfterSeams shard)
     | shard.id == seamsShard, TestsOnly <- shard.scope = Left (SeamsTests shard)
     | Just missing <- nonEmpty (filter (not . ported) shard.ports) =
         Left (PortsMissing shard missing)
@@ -350,23 +330,6 @@ plannable onDisk shard log'
   where
     ported path = onDisk path || any (covers path) deleted
     deleted = [file.path | file <- diffFiles log', file.change == Deleted]
-
-{- | Whether a shard starts with the first reviewers, so @state shard add@
-refuses its @--after@: 'seamsShard' always, any shard where 'shardsWait'
-does not hold.
--}
-startsFirst :: ReviewLog -> ShardId -> Bool
-startsFirst log' shard = shard == seamsShard || not (shardsWait log')
-
-{- | Whether this review's shards may wait on the findings of others
-(@--after@): only under an engineer run, whose research it inherits
-('researchOrigin'). A headless review's waiting slots cost minutes and
-kept no finding (#838), so there every shard starts first.
--}
-shardsWait :: ReviewLog -> Bool
-shardsWait log' = case researchOrigin log' of
-    Inherited -> True
-    Gathered -> False
 
 {- | Refused when a read holds more than 'maxShardFiles' files. A deferral
 only shrinks a read, as none is undone, so a read that fits stays so.
@@ -386,31 +349,14 @@ shard within its tool-call budget and still follows related code.
 maxShardFiles :: Int
 maxShardFiles = 12
 
-{- | The shards a planned shard waits on: none for 'seamsShard', whatever
-@after@ an older kernel stored for it, so it starts with the first
-reviewers; else its own @after@.
--}
-waitsOn :: Shard -> [ShardId]
-waitsOn shard
-    | shard.id == seamsShard = []
-    | otherwise = shard.after
-
-{- | The shard leaves the plan, refused while another waits on it or any of
-these live reviewers' slots sits on it. Dropping one the plan lacks holds
-already.
+{- | The shard leaves the plan, refused while any of these live reviewers'
+slots sits on it. Dropping one the plan lacks holds already.
 -}
 shardDropped :: [Slot] -> ShardId -> ReviewLog -> Either Refusal ReviewLog
 shardDropped live shard log' =
-    case ( nonEmpty
-            [ other.id
-            | other <- Map.elems log'.plan
-            , shard `elem` waitsOn other
-            ]
-         , nonEmpty [slot | slot <- live, slot.shard == Planned shard]
-         ) of
-        (Just waiting, _) -> Left (ShardNeeded shard waiting)
-        (Nothing, Just sitting) -> Left (ShardReviewed shard sitting)
-        (Nothing, Nothing) -> Right log' {plan = Map.delete shard log'.plan}
+    case nonEmpty [slot | slot <- live, slot.shard == Planned shard] of
+        Just sitting -> Left (ShardReviewed shard sitting)
+        Nothing -> Right log' {plan = Map.delete shard log'.plan}
 
 {- | The diff's files under the path leave the plan for this reason
 ('skip'). The same deferral again is a no-op; another reason for the path
@@ -548,33 +494,24 @@ shardPath raw
   where
     trimmed = fromMaybe raw (Text.stripSuffix "/" raw)
 
-{- | The review's shards in dependency order, each with its scope, after
-the shards it waits on and with them: the whole diff alone while the plan
-has none.
+{- | The review's shards, each with its scope: the whole diff alone while
+the plan has none. The order is reverse id order, as the dependency sort
+the shards' retired second wave needed left it: paired lanes and the
+posted review's order (pr-review's test_post.py) rest on it.
 -}
 shardOrder :: ReviewLog -> NonEmpty OrderedShard
 shardOrder log' =
     case nonEmpty
-        ( concatMap
-            flattenSCC
-            ( stronglyConnComp
-                [ ( OrderedShard (Planned shard.id) shard.scope (map Planned waits)
-                  , shard.id
-                  , waits
-                  )
-                | shard <- Map.elems log'.plan
-                , let waits = waitsOn shard
-                ]
-            )
-        ) of
-        Nothing -> OrderedShard WholeDiff Whole [] :| []
+        [ OrderedShard (Planned shard.id) shard.scope
+        | shard <- reverse (Map.elems log'.plan)
+        ] of
+        Nothing -> OrderedShard WholeDiff Whole :| []
         Just ordered -> ordered
 
--- | A shard as 'shardOrder' lists it: its slot reference, scope and the shards it waits on.
+-- | A shard as 'shardOrder' lists it: its slot reference and scope.
 data OrderedShard = OrderedShard
     { ref :: ShardRef
     , shardScope :: ShardScope
-    , waitsFor :: [ShardRef]
     }
     deriving stock (Eq, Show)
 
@@ -1092,8 +1029,7 @@ diffFiles :: ReviewLog -> [DiffFile]
 diffFiles = maybe [] (.files) . diffOf
 
 {- | A part of the diff the lead gives its own reviewers: the files they
-review, the files they read for context, and the shards whose findings
-they see first.
+review and the files they read for context.
 -}
 data Shard = Shard
     { id :: ShardId
@@ -1103,7 +1039,6 @@ data Shard = Shard
     , context :: [Path]
     , ports :: [Path]
     -- ^ The files or directories whose code the shard's moves or rewrites: the bug lanes check it keeps their inputs.
-    , after :: [ShardId]
     , scope :: ShardScope
     }
     deriving stock (Eq, Show)

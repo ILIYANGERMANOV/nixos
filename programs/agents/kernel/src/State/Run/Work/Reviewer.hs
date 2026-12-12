@@ -1,8 +1,6 @@
 {- | A review run's reviewers as a kind of work ("State.Run.Work"): a
 slot per node, a reviewer on a shard ("State.Review.Slot"), each a span of
-the lead's session, waiting on the slots of its shard's @after@ shards.
-Any finished or dropped slot frees the slots waiting on it, and so does one
-that failed ('sendable').
+the lead's session. Every slot starts at once, waiting on none.
 
 A reviewer moves Planned, Running, then Done or Failed, read off its
 workers alone: no status is recorded. Its workers move by their spans, each
@@ -52,12 +50,11 @@ module State.Run.Work.Reviewer (
 ) where
 
 import Data.Bifunctor (first)
-import Data.Either (fromRight)
+import Data.Either (fromRight, rights)
 import Data.Foldable (find, toList)
-import Data.List (genericLength, nub, sortOn)
+import Data.List (genericLength, sortOn)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
-import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isNothing)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -78,17 +75,15 @@ import State.Review.Reviewer (
     laneRole,
     laneText,
     originText,
-    reviewerId,
     spawnable,
  )
-import State.Review.Seed (Reach (..), Tier (..), reachOf, shardsPerReviewer)
+import State.Review.Seed (Reach (..), Tier (..), shardsPerReviewer)
 import State.Review.Slot (
     Placed (..),
     Slot (..),
     parseSlot,
     placedSlot,
     readings,
-    slotReads,
     slotText,
  )
 import State.Review.Slot qualified as Slot
@@ -146,9 +141,10 @@ kind =
                 , inFlight = AtMost 24
                 }
         , key = placedSlot
-        , after = (.after)
+        , -- A reviewer waits on none: every slot starts with the first (#838).
+          after = const []
         , buildsOn = const []
-        , withAfter = \slots (Placed reviewer shard _) -> Placed reviewer shard slots
+        , withAfter = const id
         , -- A span is no child run: no child takes a reviewer.
           childNode = const Untasked
         , settles = absurd
@@ -166,7 +162,7 @@ data Refusal
     deriving stock (Eq, Show)
 
 {- | A slot planted at seq @n@ joins the plan, last: refused under an id the
-plan has or had, or waiting on a slot it lacks. No cap refuses it here:
+plan has or had. No cap refuses it here:
 'pastCap' is checked as the plants are recorded, so a log planted past
 today's cap still replays.
 -}
@@ -194,8 +190,8 @@ pastCap fuel events work = case compare slots (toInteger cap) of
 
 {- | The most shards a fresh plan of these locked lanes and groups may have
 within the cap at this Fuel, as 'planting' plants it, paired lanes on two
-shards a slot: one shard alone, or named shards and 'seamsShard' after them
-all. None when even one shard is past the cap.
+shards a slot: one shard alone, or named shards and 'seamsShard'. None
+when even one shard is past the cap.
 -}
 shardsFit :: Fuel -> [LockedReviewer] -> [NonEmpty RequirementId] -> Natural
 shardsFit fuel locked groups =
@@ -205,11 +201,10 @@ shardsFit fuel locked groups =
     fits count =
         isNothing
             (pastCap fuel (planting (freshPlan count) locked groups Work.empty) Work.empty)
-    freshPlan count = case [Slot.Planned shard | Right shard <- map named [1 .. count - 1]] of
-        [] -> OrderedShard (Slot.Planned seamsShard) Whole [] :| []
-        first' : rest ->
-            fmap (\shard -> OrderedShard shard Whole []) (first' :| rest)
-                <> (OrderedShard (Slot.Planned seamsShard) Whole (first' : rest) :| [])
+    freshPlan count =
+        fmap
+            (\shard -> OrderedShard (Slot.Planned shard) Whole)
+            (NonEmpty.prependList (rights (map named [1 .. count - 1])) (seamsShard :| []))
     -- "s1", "s2": one word each, so every one is a shard id.
     named n = newShardId ("s" <> tshow (n :: Natural))
 
@@ -233,15 +228,13 @@ dropped slot work = case slot.reviewer of
     LaneId _ -> Left (KeptLocked slot)
     GroupId _ -> first SpanRefused (Work.dropSpan kind slot work)
 
-{- | The events that plant a review's plan, its shards in dependency order
-each with its scope and those it waits on ("State.Review.Log.shardOrder"):
-each live group reviewer dropped, then on each shard in order a reviewer
-for each locked lane it lacks there whose slots start on it ('readings')
-and that 'plants' on its scope, and, on 'seamsShard', else on the only
-shard, one per group, numbered past every group the plan ever had, so no
-id comes back. A slot waits on every slot
-reading a shard its shards wait on, less its own shards, so a pair never
-waits on itself. The locked slots planted stay.
+{- | The events that plant a review's plan, its shards in order each with
+its scope ("State.Review.Log.shardOrder"): each live group reviewer
+dropped, then on each shard in order a reviewer for each locked lane it
+lacks there whose slots start on it ('readings') and that 'plants' on its
+scope, and, on 'seamsShard', else on the only shard, one per group,
+numbered past every group the plan ever had, so no id comes back. The
+locked slots planted stay.
 -}
 planting ::
     NonEmpty OrderedShard ->
@@ -251,19 +244,11 @@ planting ::
     [Event]
 planting shards locked groups work =
     [ReviewerDropped slot | slot@Slot {reviewer = GroupId _} <- live]
-        <> [ ReviewerPlanted
-                ( Placed
-                    reviewer
-                    shard
-                    (nub (concatMap slotsOn (waits (reviewerId reviewer) shard)))
-                )
-           | (shard, reviewer) <- new
-           ]
+        <> [ReviewerPlanted (Placed reviewer shard) | (shard, reviewer) <- new]
   where
     live = liveSlots work
     kept = [slot | slot@Slot {reviewer = LaneId _} <- live]
     order = [shard.ref | shard <- toList shards]
-    readBy reviewer = slotReads (reachOf reviewer) order
     newOn shard scope =
         [ Locked reviewer
         | reviewer <- locked
@@ -280,28 +265,11 @@ planting shards locked groups work =
     -- A plan of two or more shards holds seams ("State.Review.Log.planHolds").
     groupsOn =
         fromMaybe (NonEmpty.head shards).ref (find (== Slot.Planned seamsShard) order)
-    waits reviewer shard =
-        [ after
-        | own <- toList (readBy reviewer shard)
-        , Just ownAfter <- [lookup own afters]
-        , after <- ownAfter
-        , after `notElem` readBy reviewer shard
-        ]
-    afters = [(shard.ref, shard.waitsFor) | shard <- toList shards]
     new =
         [ (shard.ref, reviewer)
         | shard <- toList shards
         , reviewer <- newOn shard.ref shard.shardScope
         ]
-    -- Each shard's slots, kept ones first, each slot under every shard it reads.
-    readers =
-        Map.fromListWith
-            (flip (<>))
-            [ (read', [slot])
-            | slot <- kept <> [Slot (reviewerId reviewer) shard | (shard, reviewer) <- new]
-            , read' <- toList (readBy slot.reviewer slot.shard)
-            ]
-    slotsOn shard = Map.findWithDefault [] shard readers
     next =
         1
             + maximum
@@ -485,8 +453,7 @@ endingOf told = case toldWord told of
     AwaitWord -> HandedOver
 
 {- | The slots to send a worker to now, in the plan's order: none of its
-workers runs, none completed it, each slot it waits on finished, dropped or
-failed, and it has not taken its cap of workers. No more than the kind's
+workers runs, none completed it, and it has not taken its cap of workers. No more than the kind's
 'inFlight' less the workers running.
 -}
 sendable :: Fuel -> ReviewerWork -> [Placed]
