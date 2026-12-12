@@ -171,7 +171,7 @@ import State.Protocol.Record (
 import State.Protocol.Relay (childLeadRoom)
 import State.Protocol.Relay qualified as Relay
 import State.Requirement.Id (requirementIdText)
-import State.Review.BodyKind (BodyKind (LinkedIssue, PrBody, RepoRules))
+import State.Review.BodyKind (Reader (PlanLead), readBy)
 import State.Review.Finding (concernIdText, findingIdText)
 import State.Review.Handback (concernItems, renderFinding)
 import State.Review.Log (ReviewLog)
@@ -310,7 +310,7 @@ import State.Run.Work.Slice (
 import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
-import State.Show (firstLine, tshow)
+import State.Show (firstLine, sqlLoad, sqlText, tshow)
 import State.Step.Artifact (
     Label (..),
     Picks (..),
@@ -2676,9 +2676,8 @@ shardsLines =
     ]
 
 {- | At @review_plan@, the sources the lead writes requirements and shards
-from: the PR's title, text and trusted conversation, its linked issues and
-the repo's rule files, fenced as a reviewer's packet fences them
-("State.Review.Packet"). Nothing anywhere else.
+from ('PlanLead'), in reading priority, fenced as a reviewer's packet
+fences them ("State.Review.Packet"). Nothing anywhere else.
 -}
 planSources :: RunState -> [Text]
 planSources state = case (state.stopped, state.at) of
@@ -2692,15 +2691,28 @@ planSources state = case (state.stopped, state.at) of
                         kinds ->
                             [ ""
                             , Text.intercalate ", " (map Log.sourceKindText kinds)
-                                <> " cut to fit: gh pr view holds the PR's whole text"
+                                <> " cut to fit, whole in: "
+                                <> gatheredLoad state.run kinds
                             ]
     _ -> []
   where
     shown =
         framedSources
             planSourcesCap
-            (map Log.BodyOf [PrBody, LinkedIssue, RepoRules])
+            (map Log.BodyOf (readBy PlanLead))
             state.review
+
+-- | The @state sql@ that prints the run's gathered sources of these kinds whole.
+gatheredLoad :: RunId -> [Log.SourceKind] -> Text
+gatheredLoad run kinds =
+    sqlLoad
+        ( "select data ->> '$.source' as source, data ->> '$.body' as body"
+            <> " from events where run_id = "
+            <> sqlText (runIdText run)
+            <> " and type = 'gathered' and data ->> '$.source' in ("
+            <> Text.intercalate ", " (map (sqlText . Log.sourceKindText) kinds)
+            <> ") order by seq"
+        )
 
 {- | The most characters of source lines 'planSources' prints: a harness
 that cuts a long output keeps its tail (OpenCode past 50 KiB), so the

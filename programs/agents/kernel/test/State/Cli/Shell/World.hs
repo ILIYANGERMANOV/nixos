@@ -552,8 +552,8 @@ atPlanAt = atPlanOf id
 
 {- | 'atPlanAt' in the world 'onGitHub' gives, ctx giving the same diff of
 the branch from @main@, then changed by this: @state next@ gathers, then the
-context and risk loops each take a researcher's READY with facts and end by
-their records.
+risk loop takes a skeptic's READY with facts and ends by its records
+('researchedLoops').
 -}
 atPlanOf :: (World -> World) -> Text -> IORef World -> [Text] -> IO [Text]
 atPlanOf edit fuel world target = do

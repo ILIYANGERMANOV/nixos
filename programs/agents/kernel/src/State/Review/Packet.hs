@@ -18,6 +18,7 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import State.Review.BodyKind (Reader (ReviewerSlot), readBy)
 import State.Review.Finding (Path, findingIdText, pathText)
 import State.Review.Handback (renderFinding)
 import State.Review.Log (
@@ -185,13 +186,20 @@ findingsBefore log' = \case
         , shard == shardId
         ]
 
--- | Each gathered source in its kind's order; nothing before the gather.
+{- | The diff's index, then each gathered source a reviewer reads, in
+reading priority; nothing before the gather.
+-}
 sources :: ReviewLog -> [Text]
 sources log'
     | Map.null log'.sources = []
     | otherwise =
         "## Gathered sources"
-            : fst (framedSources maxBound (Map.keys log'.sources) log')
+            : fst
+                ( framedSources
+                    maxBound
+                    (DiffIndexKind : map BodyOf (readBy ReviewerSlot))
+                    log'
+                )
 
 {- | The gathered sources of these kinds, in the order given, each under its
 heading and fenced as a reviewer reads it, in at most this many characters

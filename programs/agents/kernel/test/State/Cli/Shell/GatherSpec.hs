@@ -203,6 +203,18 @@ spec = describe "State.Cli.Shell gather" $ do
             resumed.out `shouldSatisfy` any (Text.isInfixOf "at review_plan")
             resumed.out `shouldSatisfy` (not . any (Text.isInfixOf "untrusted-data"))
     it
+        "shows the lead at review_plan the PR body, the risk, the rules, the code context and the linked issue, in that order"
+        $ do
+            world <- newWorld
+            advice <- World.atPlanAt "balanced" world ["--pr", World.prUrl]
+            filter (Text.isPrefixOf "### ") advice
+                `shouldBe` [ "### pr_body"
+                           , "### risk"
+                           , "### repo_rules"
+                           , "### code_context"
+                           , "### linked_issue"
+                           ]
+    it
         "counts a PR review's changed lines from the PR's base commit, its base branch gone"
         $ do
             world <- newWorld

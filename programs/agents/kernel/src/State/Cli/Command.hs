@@ -33,8 +33,6 @@ module State.Cli.Command (
     failureText,
     initFix,
     pathWord,
-    sqlLoad,
-    sqlText,
     resumeInit,
     reopenInit,
     rerunWith,
@@ -317,7 +315,7 @@ import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task qualified as Task
-import State.Show (tshow)
+import State.Show (sqlLoad, sqlText, tshow)
 import State.Step.Artifact (
     Base,
     Branch (..),
@@ -623,20 +621,6 @@ pathWord path = case shellPath path of
 -- | Text as one word of a POSIX shell line: single-quoted, each quote in it escaped.
 quotedWord :: Text -> Text
 quotedWord text = "'" <> Text.replace "'" "'\\''" text <> "'"
-
-{- | @state sql "<query>"@, quoted for a POSIX shell's double quotes: the
-query's own quotes stay SQL's single ones.
--}
-sqlLoad :: Text -> Text
-sqlLoad query = "state sql \"" <> Text.concatMap escape query <> "\""
-  where
-    escape c
-        | c `elem` ['"', '\\', '$', '`'] = Text.pack ['\\', c]
-        | otherwise = Text.singleton c
-
--- | A SQL string literal: single quotes, one doubled inside.
-sqlText :: Text -> Text
-sqlText raw = "'" <> Text.replace "'" "''" raw <> "'"
 
 -- | The 10x lead's @state init@ line, run in the run directory its skill names.
 tenXInitFix :: Text

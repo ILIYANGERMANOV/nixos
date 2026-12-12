@@ -56,8 +56,6 @@ import State.Cli.Command (
     pathWord,
     reopenInit,
     resumeInit,
-    sqlLoad,
-    sqlText,
  )
 import State.Cli.Packet (
     Cost (..),
@@ -175,7 +173,7 @@ import State.Run.Work (
 import State.Run.Work qualified as Work
 import State.Run.Work.Task (TaskWork, childTaskId, pullRequest)
 import State.Run.Work.Task qualified as Task
-import State.Show (jsonText, timeText, tshow)
+import State.Show (jsonText, sqlLoad, sqlText, timeText, tshow)
 import State.Step.Artifact (baseText, epicNameText, nonBlankText)
 import State.Step.Catalog (AnyOutcome (..), Layer (..))
 import State.Step.Plan (Outcome (..))

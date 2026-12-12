@@ -285,6 +285,7 @@ test-suite state-test
     State.Protocol.RelaySpec
     State.Protocol.SlotFill
     State.RequirementSpec
+    State.Review.BodyKindSpec
     State.Review.FindingGen
     State.Review.FindingSpec
     State.Review.Fixtures
