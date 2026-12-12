@@ -211,9 +211,59 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             (refused.code, take 1 refused.err)
                 `shouldBe` ( 2
                            ,
-                               [ "state record: the requirement groups - 2 groups, past the cap of 1 at the run's Fuel"
+                               [ "state record: the requirement groups - 2 groups, past the cap of 1 for 2 live requirements at the run's Fuel"
                                ]
                            )
+
+        it "at Balanced, refuses a second group for 5 requirements, and a fifth for 21" $ \world -> do
+            _ <- atPlan world ["--pr", prUrl]
+            requirementsAdded world 5
+            few <- state world ["record", "review_plan.done", "code", "R1,R2", "R3,R4,R5"]
+            requirementsAdded world 16
+            many <-
+                state
+                    world
+                    [ "record"
+                    , "review_plan.done"
+                    , "code"
+                    , "R1,R2,R3"
+                    , "R4,R5"
+                    , "R6,R7"
+                    , "R8,R9"
+                    , "R10,R11,R12,R13,R14,R15,R16,R17,R18,R19,R20,R21"
+                    ]
+            map (\r -> (r.code, take 1 r.err)) [few, many]
+                `shouldBe` [
+                               ( 2
+                               ,
+                                   [ "state record: the requirement groups - 2 groups, past the cap of 1 for 5 live requirements at the run's Fuel"
+                                   ]
+                               )
+                           ,
+                               ( 2
+                               ,
+                                   [ "state record: the requirement groups - 5 groups, past the cap of 4 for 21 live requirements at the run's Fuel"
+                                   ]
+                               )
+                           ]
+
+        it "at Max, allows a group per 5 requirements and refuses one more" $ \world -> do
+            _ <- atPlanAt "max" world ["--pr", prUrl]
+            requirementsAdded world 6
+            advice <- succeeded =<< state world ["next"]
+            over <-
+                state world ["record", "review_plan.done", "code", "R1,R2", "R3,R4", "R5,R6"]
+            _ <-
+                succeeded
+                    =<< state world ["record", "review_plan.done", "code", "R1,R2,R3", "R4,R5,R6"]
+            (over.code, take 1 over.err)
+                `shouldBe` ( 2
+                           ,
+                               [ "state record: the requirement groups - 3 groups, past the cap of 2 for 6 live requirements at the run's Fuel"
+                               ]
+                           )
+            filter ("requirement groups:" `Text.isInfixOf`) advice
+                `shouldBe` ["  requirement groups: up to 2 for 6 live requirements"]
 
         it
             "at Low on a trivial diff, refuses any group, plants house-rules alone and still judges every requirement"
@@ -1886,6 +1936,15 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                , "fix: state init --notes \"/tmp/review-<owner>-<repo>-<slug>/\" --flow review --pr \"<pr-url>\""
                                ]
                            )
+
+-- | This many more requirements from the plan, each taking the next id.
+requirementsAdded :: IORef World -> Int -> IO ()
+requirementsAdded world n =
+    for_ [1 .. n] $ \i ->
+        succeeded
+            =<< state
+                world
+                ["requirement", "add", "--source", "plan", "Holds " <> Text.pack (show i)]
 
 -- | A Balanced review of a PR at @review_plan@, with requirements R1 and R2.
 atPlanWithRequirements :: IORef World -> IO ()

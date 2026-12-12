@@ -2096,12 +2096,13 @@ reviewed requirements state = \case
         (True, _ : _) -> Left GroupsOnTrivial
         (False, _) ->
             Bifunctor.first
-                (Ungroupable (map fst (Requirement.live requirements)))
+                (Ungroupable live)
                 ( Requirement.partition
-                    (atFuel (fuelOf state) Requirement.requirementGroups)
+                    (atFuel (fuelOf state) (Requirement.requirementGroups (genericLength live)))
                     requirements
                     groups
                 )
+    live = map fst (Requirement.live requirements)
 
 -- | The correction an @adjust@ records.
 correctedBy :: Outcome (s :: PlanStep) l -> Maybe Correction

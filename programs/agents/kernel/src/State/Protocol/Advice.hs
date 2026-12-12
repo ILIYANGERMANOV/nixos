@@ -170,6 +170,7 @@ import State.Protocol.Record (
  )
 import State.Protocol.Relay (childLeadRoom)
 import State.Protocol.Relay qualified as Relay
+import State.Requirement qualified as Requirement
 import State.Requirement.Id (requirementIdText)
 import State.Review.BodyKind (Reader (PlanLead), readBy)
 import State.Review.Finding (concernIdText, findingIdText)
@@ -2485,6 +2486,10 @@ atLine steps g state action more = case state.at of
                 place
                 ( reviewsLines state.start.flow
                     <> seededLines (fuelOf state)
+                    <> [ groupsCapLine
+                            (fuelOf state)
+                            (genericLength (Requirement.live state.requirements))
+                       ]
                     <> shardsLines (Log.shardsWait state.review)
                 )
         | place.name == stepName TriageS -> stepLines place (triageLines state.review)
@@ -2629,6 +2634,15 @@ seededLines fuel =
         : [ "a trivial diff at Low takes no group: record none; house-rules reviews it alone and you judge every requirement"
           | takesNoGroup fuel (Code Trivial)
           ]
+
+-- | The requirement-groups cap for the live requirements now: it moves as they do.
+groupsCapLine :: Fuel -> Natural -> Text
+groupsCapLine fuel live =
+    "requirement groups: up to "
+        <> tshow (atFuel fuel (Requirement.requirementGroups live))
+        <> " for "
+        <> tshow live
+        <> " live requirements"
 
 {- | The findings the triage still decides, each by the id its @--decide@
 names; the reviewers' hand-backs logged them ('Log.raised'). Then the

@@ -3331,7 +3331,13 @@ explain g strict fuel at = \case
         Requirement.TooManyGroups count cap ->
             refused
                 "the requirement groups"
-                (tshow count <> " groups, past the cap of " <> tshow cap <> " at the run's Fuel")
+                ( tshow count
+                    <> " groups, past the cap of "
+                    <> tshow cap
+                    <> " for "
+                    <> tshow (length live)
+                    <> " live requirements at the run's Fuel"
+                )
                 (regroupFix live)
     GroupsOnTrivial ->
         refused

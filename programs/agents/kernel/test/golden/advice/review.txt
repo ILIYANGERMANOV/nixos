@@ -63,6 +63,7 @@ RUN state record review_plan.done <docs-only|code|sensitive> [R<number>,... ...]
   next: do the task below, run the option that fits its result, then state next
   it reviews the diff from main to HEAD
   the tier and facts you record seed the locked reviewers, never dropped: state reviewers with the same --tier and switches names them first
+  requirement groups: up to 1 for 0 live requirements
   shard the diff by context: state shard add <id> --title "<title>" --why "<why>" --assign <path>... [--context <path>]... [--port <path>]... [--tests]
   with no shard one reviewer reads the diff whole, 12 files at most; every picked lane reviews every shard but a --tests one
   --tests marks a shard of tests alone: the blockers, regressions, data-model lanes skip it
