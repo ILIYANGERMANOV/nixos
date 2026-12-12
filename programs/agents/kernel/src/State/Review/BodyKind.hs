@@ -6,7 +6,6 @@ module State.Review.BodyKind (
     BodyKind (..),
     bodyKindText,
     Reader (..),
-    readsSource,
     readBy,
 ) where
 
@@ -44,6 +43,10 @@ the requirements and shards from them, or a reviewer, in its packet.
 data Reader = PlanLead | ReviewerSlot
     deriving stock (Eq, Show)
 
+-- | The kinds this reader is shown, in reading priority.
+readBy :: Reader -> [BodyKind]
+readBy reader = filter (readsSource reader) [minBound .. maxBound]
+
 -- | Whether this reader is shown this kind of source.
 readsSource :: Reader -> BodyKind -> Bool
 readsSource = \case
@@ -64,7 +67,3 @@ readsSource = \case
         LinkedIssue -> True
         SimilarPrs -> True
         EarlierThreads -> True
-
--- | The kinds this reader is shown, in reading priority.
-readBy :: Reader -> [BodyKind]
-readBy reader = filter (readsSource reader) [minBound .. maxBound]
