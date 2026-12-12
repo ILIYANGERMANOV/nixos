@@ -60,7 +60,8 @@ nothing; @focused@, @suspended@ and @target@ retired with the chief flow, the
 only one that wrote them; @tier.done@, @group.done@ and @judge.done@ retired
 with the review run's steps that wrote them, which @review_plan@ and
 @triage@ replace; @cleanup.done@ retired with the engineer's cleaner step
-(#810), which the review's unasked-scope duty replaces; the picks', @triaged@'s and the gathered diff's upcasters.
+(#810), which the review's unasked-scope duty replaces; the picks',
+@triaged@'s and the gathered diff's upcasters.
 -}
 shipped :: Upcasts
 shipped =

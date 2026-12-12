@@ -554,8 +554,7 @@ reviewerBrief steps g state agent slot = do
                 <> map
                     dutyLine
                     ( foldMap
-                        ( \tiered -> Reviewer.duties tiered.tier (Log.researchOrigin state.review) live slot
-                        )
+                        (\tiered -> Reviewer.duties tiered.tier origin live slot)
                         state.tiered
                     )
                 <> [""]
@@ -565,6 +564,7 @@ reviewerBrief steps g state agent slot = do
         )
   where
     live = Reviewer.liveSlots state.reviewers
+    origin = Log.researchOrigin state.review
     diffLine = \case
         Just Log.Diff {base = Just base, headSha = Just head'} ->
             [ "The review directory `$D`: line 1 of what `ctx diff "

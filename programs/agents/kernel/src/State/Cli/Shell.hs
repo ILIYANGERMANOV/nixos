@@ -2424,9 +2424,10 @@ stdinText what =
             . decodeUtf8'
 
 {- | Where the run here keeps the requirements its review is checked
-against ('Fold.requirementsAt'), a parent's read from the parent's log. Read
-without the lock: a parent's edit after the read is seen by the next
-command. With no run here none is read, and the command says there is none.
+against ('Fold.requirementsAt'), a parent's read from the parent's log with
+the scope the review holds the diff to. Read without the lock: a parent's
+edit after the read is seen by the next command. With no run here none is
+read, and the command says there is none.
 -}
 reviewingHere ::
     (Git :> es, Log :> es) => Eff es (Either Failure (RequirementsAt ParentReview))
@@ -2438,16 +2439,13 @@ reviewingHere =
         Nothing -> pure (Right OwnLog)
   where
     parentReview parent =
-        wholeLog parent <&> \case
-            Left failure -> Left failure
-            Right logged ->
-                ( \(_, state) ->
-                    ParentReview
-                        { requirements = state.requirements
-                        , scope = Resume.plannedScope state logged
-                        }
-                )
-                    <$> replayed parent logged
+        (>>= \logged -> reviewOf logged . snd <$> replayed parent logged)
+            <$> wholeLog parent
+    reviewOf logged state =
+        ParentReview
+            { requirements = state.requirements
+            , scope = Resume.plannedScope state logged
+            }
 
 {- | What a child review reads of its parent run: the requirements it is
 checked against, and the scope it holds the diff to ('Resume.plannedScope'),
