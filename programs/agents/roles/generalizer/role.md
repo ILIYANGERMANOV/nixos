@@ -43,7 +43,8 @@ Never propose these:
 - An abstraction that fits only by shape: the engineering instructions say
   abstract the same concept, never merely the same shape.
 - A seam with one implementation (Seams in the engineering instructions).
-- A change that grows the interface.
+- A change whose interface is bigger than the cases it replaces. An
+  extension counts only what it adds to the existing concept.
 
 ## Where to look
 

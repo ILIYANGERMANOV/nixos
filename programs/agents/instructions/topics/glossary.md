@@ -127,7 +127,8 @@ _Avoid_: for the text a step gives its runner, say task text
 
 **Slice**:
 One unit of an engineer's plan: one implementer's brief, plus the slices whose
-merged work it builds on. A fix slice is one fixer's share of a pick's findings.
+merged work it builds on. A fix slice is one fixer's share of a pick's findings
+and Not met requirements.
 
 **Epic**:
 An integration branch that collects the PRs of a run's tasks.
