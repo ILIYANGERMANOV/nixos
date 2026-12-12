@@ -248,13 +248,13 @@ import State.Run.Event (
         ReviewerMoved,
         ShardDropped,
         ShardPlanned,
-        SliceAdded,
         SliceDropped,
         TaskDropped,
         Took
     ),
     FlowName (..),
     Handover (..),
+    Label (..),
     Note (..),
     RefusalCode (..),
     Repo,
@@ -264,6 +264,7 @@ import State.Run.Event (
     RunLabel,
     Slice (Slice),
     SliceId,
+    SliceJob (..),
     SliceMove (..),
     SpanId (..),
     Start (flow),
@@ -1359,30 +1360,45 @@ commandInfo steps scope argv =
                 <$> textArgument "<id>"
     sliceAdd =
         freeText "add" "Add a slice at any step: it joins the plan, last" $
-            ( \raw after brief ->
-                OnRun . Record . Plain . SliceAdded
-                    <$> (Slice <$> sliceIdOf raw <*> maybe (Right []) sliceDeps after <*> briefOf brief)
+            ( \raw after (rows, unmet) brief ->
+                ( \one deps given rids ->
+                    OnRun (Record (AddsSlice rows rids (Slice one deps given . maybe Builds Fixes)))
+                )
+                    <$> sliceIdOf raw
+                    <*> maybe (Right []) sliceDeps after
+                    <*> briefOf brief
+                    <*> unmet
             )
                 <$> textArgument "<id>"
                 <*> optional sliceAfter
+                <*> fixOptions
                 <*> sentence "<brief>"
     sliceChange =
         freeText
             "change"
             "Change a slice at any step: once a worker was sent, its brief's next version"
-            $ ( \raw after given ->
-                    ( \slice waits brief -> OnRun (Record (ChangesSlice slice (rebriefed waits brief)))
+            $ ( \raw after (rows, unmet) given ->
+                    ( \slice waits brief rids ->
+                        OnRun (Record (ChangesSlice slice rows rids (rebriefed waits brief)))
                     )
                         <$> sliceIdOf raw
                         <*> traverse sliceDeps after
                         <*> traverse (briefOf . Text.unwords) given
+                        <*> unmet
               )
                 <$> textArgument "<id>"
                 <*> optional sliceAfter
+                <*> fixOptions
                 <*> optional (some (textArgument "<brief>"))
     -- The slice with each part given in place of its own.
-    rebriefed waits brief (Slice one deps old) =
-        Slice one (fromMaybe deps waits) (fromMaybe old brief)
+    rebriefed waits brief fixes (Slice one deps old job) =
+        Slice one (fromMaybe deps waits) (fromMaybe old brief) (maybe job Fixes fixes)
+    -- Either flag makes a fix slice: the review rows and unmet requirements its fixer fixes.
+    fixOptions =
+        (\rows unmet -> (map Label rows, traverse requirementIdOf unmet))
+            <$> many (textOption "row" "<label>" "a review row the slice's fixer fixes")
+            <*> many
+                (textOption "unmet" "R<number>" "an unmet requirement the slice's fixer fixes")
     sliceDrop =
         sub "drop" "Drop a slice no implementer runs on and no live slice waits on" $
             fmap (OnRun . Record . Plain . SliceDropped) . sliceIdOf <$> textArgument "<id>"
@@ -2463,6 +2479,7 @@ recordingHatch = \case
     OnTasks {} -> Nothing
     NeedDone {} -> Nothing
     MovesTask {} -> Nothing
+    AddsSlice {} -> Nothing
     ChangesSlice {} -> Nothing
     AddsRequirement {} -> Nothing
     Judging {} -> Nothing

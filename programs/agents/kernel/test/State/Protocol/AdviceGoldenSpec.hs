@@ -68,6 +68,7 @@ import State.Run.Event (
     Shape (..),
     Slice (..),
     SliceEnding (..),
+    SliceJob (..),
     SliceMove (..),
     SpanEnding (..),
     SpanId (..),
@@ -293,7 +294,7 @@ sliceScenes =
             <> sentDone "S1"
             <> [ merged "S1"
                , sent "S3" 1
-               , SliceChanged (Slice (sliceId "S3") [] (titled "build S3, then test it"))
+               , SliceChanged (Slice (sliceId "S3") [] (titled "build S3, then test it") Builds)
                ]
         )
     , Scene
@@ -311,7 +312,7 @@ sliceScenes =
         Max
         ( toImplement
             <> [ sent "S1" 1
-               , SliceChanged (Slice (sliceId "S1") [] (titled "build S1, then test it"))
+               , SliceChanged (Slice (sliceId "S1") [] (titled "build S1, then test it") Builds)
                , SliceMoved (sliceId "S1") (WorkerEnded 1 BriefDone)
                ]
         )

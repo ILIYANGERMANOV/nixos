@@ -244,7 +244,6 @@ import State.Run.Event (
     Asking (..),
     Base,
     BreakdownTasks (..),
-    Check,
     Child (..),
     ChildTask (..),
     DraftPr,
@@ -255,11 +254,11 @@ import State.Run.Event (
     Instruction (..),
     InstructionKind (..),
     Judgement (..),
-    Label,
     Need,
     Note,
     Picks (..),
     PlanCall (ParentDecided),
+    Problem (..),
     Response,
     RunFlow (..),
     RunId,
@@ -572,9 +571,6 @@ one left as it was.
 -}
 data Round = Round {opened :: Natural, found :: Set Problem}
     deriving stock (Eq, Show)
-
-data Problem = Row Label | Unmet VerdictKey | Failing Check
-    deriving stock (Eq, Ord, Show)
 
 data Refusal
     = -- | The log's first line is not @started@.

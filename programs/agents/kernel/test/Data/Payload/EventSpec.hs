@@ -150,6 +150,7 @@ import State.Run.Event (
     Op (..),
     Picks (..),
     PlanCall (..),
+    Problem (..),
     Provider (..),
     RefusalCode (..),
     Reply (..),
@@ -162,6 +163,8 @@ import State.Run.Event (
     Session (..),
     Sha (..),
     Shape (..),
+    Slice (..),
+    SliceJob (..),
     SliceMove (..),
     Source (..),
     SpanEnding (..),
@@ -1017,6 +1020,31 @@ spec = describe "Data.Payload.Event" $ do
                 , ",\"files\":3,\"lines_added\":7"
                 ]
                 `shouldBe` [False, False, False]
+
+    describe "a slice's job" $ do
+        let added = SliceAdded . Slice (sliceId "s1") [] (titled "build s1")
+            withRows keys =
+                (.event)
+                    <$> known
+                        ( decodeRow
+                            shipped
+                            (eventRow (line 2 (added Builds)))
+                                { Row.payload =
+                                    "{\"slice\":\"s1\",\"deps\":[],\"brief\":\"build s1\"" <> keys <> "}"
+                                }
+                        )
+        it "reads a slice with no rows key, as written before the key, as building" $
+            withRows "" `shouldBe` Right (added Builds)
+        it "reads rows as the review rows and unmet requirements a fix slice fixes" $
+            withRows
+                ",\"rows\":[{\"kind\":\"row\",\"label\":\"A\"},{\"kind\":\"unmet\",\"key\":{\"kind\":\"keyed\",\"requirement\":\"R2\",\"version\":1}}]"
+                `shouldBe` Right
+                    (added (Fixes (Row (Label "A") :| [Unmet (Keyed (requirementId 2) (Version 1))])))
+        it "refuses rows [], which no fix slice has" $
+            isRight (withRows ",\"rows\":[]") `shouldBe` False
+        it "refuses a failing check in rows: a fix slice fixes what a review pick names" $
+            isRight (withRows ",\"rows\":[{\"kind\":\"failing\",\"check\":\"build\"}]")
+                `shouldBe` False
 
     it
         "reads a review plan's sweep hit off docs-only, as a tier before its refusal held it, as dropped"

@@ -24,6 +24,7 @@ import State.Run.Event (
     Slice (..),
     SliceEnding (..),
     SliceId,
+    SliceJob (..),
     SliceMove (..),
     Source (..),
     SpanEnding (..),
@@ -338,7 +339,7 @@ spec = describe "State.Run.Work.Slice" $ do
     planned = foldM (&) Work.empty
     add slice deps = Slice.added Low 1 (sliceOf slice deps)
     change slice deps = Slice.changed (sliceOf slice deps)
-    rebrief slice brief = Slice.changed (Slice (s slice) [] (titled brief))
+    rebrief slice brief = Slice.changed (Slice (s slice) [] (titled brief) Builds)
     send = movedBy Low . Send
     sendAt fuel = movedBy fuel (Send "s1")
     stop = movedBy Low (Stop "s1")
@@ -437,7 +438,7 @@ movedBy fuel move work = case move of
             work
     Stop slice -> Slice.moved fuel (Stamp 9) (sliceId slice) WorkerStopped work
     Merge slice -> Slice.moved fuel (Stamp 9) (sliceId slice) (SliceMerged sha Nothing) work
-    Rebrief slice brief -> Slice.changed (Slice (sliceId slice) [] (titled brief)) work
+    Rebrief slice brief -> Slice.changed (Slice (sliceId slice) [] (titled brief) Builds) work
 
 -- | A worker sent to the slice at its live version.
 sent :: SliceWork -> SliceId -> SliceMove

@@ -138,6 +138,7 @@ import State.Run.Event (
     Label (..),
     Need (..),
     Picks (..),
+    Problem,
     RunId,
     Sha,
     Slice,
@@ -225,10 +226,19 @@ data Recording
       nothing ('State.Run.Fold.holdsAlready').
       -}
       MovesTask TaskId TaskState
-    | {- | The slice of this id, as the run holds it, edited: the shell logs it
-      whole.
+    | {- | A slice joins the plan. Its fix problems as typed, each @--row@
+      label and @--unmet@ id: the shell keys each id as 'Judging''s, and
+      gives none when neither flag was typed.
       -}
-      ChangesSlice SliceId (Slice -> Slice)
+      AddsSlice [Label] [RequirementId] (Maybe (NonEmpty Problem) -> Slice)
+    | {- | The slice of this id, as the run holds it, edited, its fix problems
+      typed as 'AddsSlice''s: the shell logs it whole.
+      -}
+      ChangesSlice
+        SliceId
+        [Label]
+        [RequirementId]
+        (Maybe (NonEmpty Problem) -> Slice -> Slice)
     | {- | The slice's move, given the slice's live version. One that holds
       already logs nothing ('State.Run.Work.Slice.holds').
       -}

@@ -578,7 +578,8 @@ typing = describe "typeHandback" $ do
     atImplementV2 =
         runAt
             ( fuelSet Balanced
-                : take 19 happyPath <> [SliceChanged (Slice s1 [] (titled "a new brief"))]
+                : take 19 happyPath
+                    <> [SliceChanged (Slice s1 [] (titled "a new brief") Event.Builds)]
             )
     -- At the slices' await, two implementers at work, one per slice of the plan.
     twoImplementing =

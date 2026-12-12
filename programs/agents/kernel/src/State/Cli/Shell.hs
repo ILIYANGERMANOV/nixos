@@ -26,6 +26,7 @@ import Data.Bifunctor qualified as Bifunctor
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as LBS
+import Data.Containers.ListUtils (nubOrd)
 import Data.Either (fromRight, partitionEithers)
 import Data.Foldable (for_, toList, traverse_)
 import Data.Functor (($>), (<&>))
@@ -375,6 +376,7 @@ import State.Run.Event (
     Model,
     NonBlank,
     Picks (..),
+    Problem (Row, Unmet),
     RefusalCode (..),
     Repo,
     ReviewerMove (..),
@@ -2390,7 +2392,8 @@ execute steps = \case
             OnTasks _ _ -> Nothing
             NeedDone _ _ -> Nothing
             MovesTask _ _ -> Nothing
-            ChangesSlice _ _ -> Nothing
+            AddsSlice {} -> Nothing
+            ChangesSlice {} -> Nothing
             MovesSlice _ _ -> Nothing
             AddsRequirement _ -> Nothing
             Judging _ _ -> Nothing
@@ -3742,7 +3745,8 @@ recordedAs after recording written = case recording of
     OnTasks _ _ -> recorded written
     NeedDone _ _ -> recorded written
     MovesTask _ _ -> recorded written
-    ChangesSlice _ _ -> recorded written
+    AddsSlice {} -> recorded written
+    ChangesSlice {} -> recorded written
     MovesSlice _ _ -> recorded written
 
 {- | Each requirement these lines edit, as it stands after them: @R1 (v2):
@@ -4297,7 +4301,8 @@ fileRead recording file = case recording of
     OnTasks _ _ -> ([], "")
     NeedDone _ _ -> ([], "")
     MovesTask _ _ -> ([], "")
-    ChangesSlice _ _ -> ([], "")
+    AddsSlice {} -> ([], "")
+    ChangesSlice {} -> ([], "")
     MovesSlice _ _ -> ([], "")
     AddsRequirement _ -> ([], "")
     Judging _ _ -> ([], "")
@@ -4323,7 +4328,8 @@ decisionsOf = \case
     OnTasks _ _ -> []
     NeedDone _ _ -> []
     MovesTask _ _ -> []
-    ChangesSlice _ _ -> []
+    AddsSlice {} -> []
+    ChangesSlice {} -> []
     MovesSlice _ _ -> []
     AddsRequirement _ -> []
     Judging _ _ -> []
@@ -4456,9 +4462,11 @@ namedEvent g state reviewed judged worktreeHead n = \case
     NeedDone ref note -> Right (UserNeededDone ref.seq note)
     MovesTask task moved ->
         onTask task (`TaskMoved` moved)
-    ChangesSlice slice edit ->
-        SliceChanged . edit
-            <$> refusedAs
+    AddsSlice rows rids slice -> SliceAdded . slice <$> fixes rows rids
+    ChangesSlice slice rows rids edit ->
+        (\typed found -> SliceChanged (edit typed found))
+            <$> fixes rows rids
+            <*> refusedAs
                 ( Bifunctor.first
                     (Fold.SliceRefused . Work.SpanGraph)
                     (Work.known Slice.kind slice state.slices)
@@ -4476,16 +4484,13 @@ namedEvent g state reviewed judged worktreeHead n = \case
   where
     keyed verdicts =
         Map.fromList
-            <$> traverse
-                ( \(rid, judgement) ->
-                    (,judgement)
-                        <$> refusedAs
-                            ( Bifunctor.first
-                                Fold.RequirementRefused
-                                (Requirement.verdictKey rid reviewed)
-                            )
-                )
-                verdicts
+            <$> traverse (\(rid, judgement) -> (,judgement) <$> keyedAt rid) verdicts
+    keyedAt rid =
+        refusedAs
+            (Bifunctor.first Fold.RequirementRefused (Requirement.verdictKey rid reviewed))
+    -- A fix slice's problems in the order typed, each once: none when no flag was typed.
+    fixes rows rids =
+        nonEmpty . nubOrd . (map Row rows <>) . map Unmet <$> traverse keyedAt rids
     {- Right after its child review run, the pick's verdicts are the child's:
     a typed one may only repeat it. Its rows are the child's, or the subset
     typed. -}

@@ -5,13 +5,21 @@ itself only once every slice is merged.
 module State.Cli.Shell.SliceSpec (spec) where
 
 import Data.IORef (modifyIORef')
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.Text qualified as Text
 import State.Cli.Shell.World
+import State.Requirement (Version (..))
 import State.Run.Event (
     Envelope (..),
-    Event (SliceMoved),
+    Event (SliceAdded, SliceChanged, SliceMoved),
+    Label (..),
+    Problem (..),
+    Slice (..),
+    SliceJob (..),
     SliceMove (SliceMerged),
+    VerdictKey (..),
  )
+import State.Run.EventGen (requirementId, titled)
 import State.Step.Artifact (shaText)
 import Test.Hspec (
     Spec,
@@ -127,6 +135,35 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
             events <- loggedEvents world
             drop (length events - 3) events
                 `shouldBe` ["slice_added", "slice_changed", "slice_dropped"]
+
+        it "makes a fix slice of --row and --unmet among the brief's words" $ \world -> do
+            _ <- drive world [Record ["fuel.set", "balanced"]]
+            addRequirements world
+            _ <-
+                succeeded
+                    =<< state world ["slice", "add", "S1", "Fix", "--row", "A", "it", "--unmet", "R2"]
+            _ <-
+                succeeded =<< state world ["slice", "change", "S1", "--row", "B", "--row", "B"]
+            _ <- succeeded =<< state world ["slice", "change", "S1", "Fix", "it", "well"]
+            events <- logged world
+            let unmetR2 = Unmet (Keyed (requirementId 2) (Version 1))
+            [(slice.brief, slice.job) | slice <- slicesLogged events]
+                `shouldBe` [ (titled "Fix it", Fixes (Row (Label "A") :| [unmetR2]))
+                           , (titled "Fix it", Fixes (Row (Label "B") :| []))
+                           , (titled "Fix it well", Fixes (Row (Label "B") :| []))
+                           ]
+
+        it "adds a slice with neither flag as one that builds" $ \world -> do
+            _ <- drive world [Record ["fuel.set", "balanced"]]
+            _ <- succeeded =<< state world ["slice", "add", "S1", "Build", "it"]
+            events <- logged world
+            map (.job) (slicesLogged events) `shouldBe` [Builds]
+
+        it "refuses a fix slice's --unmet requirement the run does not hold" $ \world -> do
+            _ <- drive world [Record ["fuel.set", "balanced"]]
+            refused <- state world ["slice", "add", "S1", "--unmet", "R9", "Fix", "it"]
+            refused.code `shouldBe` 2
+            loggedEvents world >>= (`shouldNotContain` ["slice_added"])
 
         it "refuses a cycle, an unknown slice and a duplicate id, each with a fix line" $ \world -> do
             _ <- drive world [Record ["fuel.set", "balanced"]]
@@ -395,3 +432,11 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
 -- | From the start to @slice@, at Balanced.
 atSliceStep :: [Act]
 atSliceStep = Record ["fuel.set", "balanced"] : toSliceStep
+
+-- | The slices adds and changes logged whole, in log order.
+slicesLogged :: [Envelope] -> [Slice]
+slicesLogged events =
+    concat
+        [ [s | SliceAdded s <- [e.event]] <> [s | SliceChanged s <- [e.event]]
+        | e <- events
+        ]

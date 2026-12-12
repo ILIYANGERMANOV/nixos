@@ -41,8 +41,10 @@ import Data.Bifunctor (first)
 import Data.Entity.Event (EventRow (..))
 import Data.Entity.Run (RunRow (..))
 import Data.Field qualified as Field
+import Data.Foldable (toList)
 import Data.Functor ((<&>))
 import Data.Int (Int64)
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
@@ -157,6 +159,7 @@ import State.Run.Event (
     Asker (..),
     Asking (..),
     Branch (..),
+    Check (..),
     Checkout (..),
     Child (..),
     ChildTask (..),
@@ -169,12 +172,14 @@ import State.Run.Event (
     Handover (..),
     Harness (..),
     Instruction (..),
+    Label (..),
     Link (..),
     Need (..),
     Note (..),
     Op (..),
     Parent (..),
     Principal (..),
+    Problem (..),
     RefusalCode (..),
     Reply (..),
     Repo,
@@ -187,6 +192,7 @@ import State.Run.Event (
     Session (..),
     Slice (..),
     SliceId,
+    SliceJob (..),
     SliceMove (..),
     Source (..),
     SpanEnding (..),
@@ -1251,12 +1257,17 @@ depsData = \case
     DepsKept -> mempty
     DepsSet deps -> "deps" .= map taskIdText (Set.toList deps)
 
--- | A slice, flat: its id under @slice@, as every slice event names it.
+{- | A slice, flat: its id under @slice@, as every slice event names it. A
+build slice writes no @rows@ key, so a row from before the key reads as one.
+-}
 sliceData :: Slice -> Series
 sliceData slice =
     "slice" .= sliceIdText slice.id
         <> "deps" .= map sliceIdText slice.deps
         <> "brief" .= Artifact.nonBlankText slice.brief
+        <> case slice.job of
+            Builds -> mempty
+            Fixes problems -> pair "rows" (list problemEncoding (toList problems))
 
 sliceOf :: Object -> Parser Slice
 sliceOf obj =
@@ -1264,6 +1275,33 @@ sliceOf obj =
         <$> sliceIdAt obj
         <*> (obj .: "deps" >>= traverse sliceIdNamed)
         <*> (obj .: "brief" >>= named "non-blank line" Artifact.parseNonBlank)
+        <*> (obj .:? "rows" >>= maybe (pure Builds) sliceJobOf)
+
+sliceJobOf :: [Value] -> Parser SliceJob
+sliceJobOf raw =
+    traverse problemOf raw
+        >>= maybe (fail "a fix slice fixes one problem at least") (pure . Fixes)
+            . NonEmpty.nonEmpty
+
+{- | A problem is the union by @kind@: a review row by its label, or a
+requirement unmet, its verdict key under @key@. A failing check is written as
+@failing@ but never read: a fix slice fixes what a review pick names.
+-}
+problemEncoding :: Problem -> Encoding
+problemEncoding =
+    pairs . \case
+        Row (Label label) -> tag "row" <> "label" .= label
+        Unmet key -> tag "unmet" <> pair "key" (pairs (Artifact.verdictKeyData key))
+        Failing (Check check) -> tag "failing" <> "check" .= check
+
+problemOf :: Value -> Parser Problem
+problemOf = tagged "problem" $ \obj -> \case
+    "row" -> Row . Label <$> obj .: "label"
+    "unmet" -> Unmet <$> (obj .: "key" >>= withObject "verdict key" Artifact.verdictKeyOf)
+    "failing" ->
+        fail
+            "a fix slice fixes review rows and unmet requirements, never a failing check"
+    other -> unknownCase "problem" other
 
 requirementIdData :: Requirement.RequirementId -> Series
 requirementIdData rid = "requirement" .= Requirement.requirementIdText rid
