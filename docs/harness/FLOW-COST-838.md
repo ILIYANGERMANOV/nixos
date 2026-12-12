@@ -15,9 +15,9 @@ unless it says otherwise.
 | | before | after | change |
 |---|--:|--:|--:|
 | Dogfood review, wM (DeepSeek) | 10.961 (#826) | 6.538 (#852) | -40% |
-| Dogfood review, Review step | 25.5 min | 40.0 min | +57% |
-| Haiku review Max, wM | 0.908 | 0.608 | -33% |
-| Haiku review Max, wall | 3.2 min | 2.9 min | -9% |
+| Dogfood review, kernel wall | 25.0 min | 39.4 min | +58% |
+| Haiku review Max, wM (Haiku fixture data, #797, n=1) | 0.908 | 0.608 | -33% |
+| Haiku review Max, wall (Haiku fixture data, #797, n=1) | 3.2 min | 2.9 min | -9% |
 | Scream and cleaner spawns, epic-head dry runs | | 0 | |
 
 - The two dogfood PRs differ in size (247 and 184 lines) and in head.
@@ -202,13 +202,21 @@ spans only.
 | r04 pre-#803 | local Claude | 81 first reviews; r12: 50 with a size | 0.48 | 0.947 mean | 4.9 min mean | 8.6 mean | |
 | r04/r12 post-#803 | local Claude | 11 first reviews, 2026-12-09 to 12-10 | 2.10 | 3.981 mean | 11.7 min mean | 35.4 mean | |
 | epic child runs | local Claude, pre-epic | 11 first reviews, 2026-12-11 to 12-12 | 3.26 | 3.67 median | 9.5 min median | 37 median | 24 in 8 of 11 |
-| r22 | headless DeepSeek | 5 dogfood runs | | | 28-46 min | 10-101 spans | 24 cap |
-| dogfood #826 | headless DeepSeek, pre-epic | n=1 | 44.4 | 10.961 | 25.5 min | 29 spans | 24 |
-| dogfood #852 | headless DeepSeek, epic | n=1 | 35.5 | 6.538 | 40.0 min | 17 spans | 15 |
+| r22 | headless DeepSeek | 5 dogfood runs, 2026-12-10 14:35 to 18:21 UTC | | | 24.8-41.8 min | 10-101 spans | 24 cap |
+| dogfood #826 | headless DeepSeek, pre-epic | n=1 | 44.4 | 10.961 | 25.0 min | 29 spans | 24 |
+| dogfood #852 | headless DeepSeek, epic | n=1 | 35.5 | 6.538 | 39.4 min | 17 spans | 15 |
 
 Formulas:
 
 - wM per 1k lines = sum of wM / sum of changed lines x 1000.
+- Wall, per source:
+  - Dry runs, dogfood and epic child runs: the kernel wall, the root
+    run's first step visit to its entering `out`.
+  - r04 and r12: the review run's kernel step visits (`v_steps`).
+  - r22: the kernel's first step visit to its last, from each run's
+    `kernel-v2.db`. With CI idle added, r22 reads 28.2-46.2 min.
+  - The dogfood table's "Review step" row is the jobs API's `Review`
+    step, start to end. It is not used in this table.
 - r04 and r12 count the lead and the reviewers, from transcripts. The
   dogfood counts workers only.
 - r22's worker cost, 5.83 $ to 4.24 $, is a simulation. Read it as a
