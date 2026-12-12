@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # ssh reads what askpass prints as an answer, so a refusal must print nothing.
 
-load ../shell-check/test_helper
+bats_load_library test_helper.bash
 
 setup() {
   export beep=beep

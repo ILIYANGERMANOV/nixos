@@ -38,10 +38,10 @@ typos *ARGS:
     nix run --inputs-from . nixpkgs#typos -- {{ ARGS }}
 
 # Holds words that must not be disclosed, so it is committed nowhere — seeded
-# once by home activation, then left unmanaged. Path mirrors programs/typos,
-# which is the source of truth. Note that already-running Neovim instances keep
-# the old list until their typos_lsp restarts: <leader>ad does that for you,
-# editing by hand does not.
+# once by home activation, then left unmanaged. Path mirrors kategory's
+# programs/typos, which is the source of truth. Note that already-running
+# Neovim instances keep the old list until their typos_lsp restarts: <leader>ad
+# does that for you, editing by hand does not.
 #
 # Edit the private global typos allowlist in Neovim
 typos-edit:
@@ -70,13 +70,6 @@ tech NAME: (_build-checks (NAME + "-.*"))
 # Check Markdown links and anchors offline, as CI does
 links: (_build-checks "links")
 
-# CMD is quick-typecheck, quick-test, build, test, lint or format; see
-# .claude/rules/haskell.md.
-#
-# Run a Haskell kernel runner, such as `just kernel quick-test State.Table`
-kernel CMD *ARGS:
-    nix run .#kernel-{{ CMD }} -- {{ ARGS }}
-
 # Builds this system's checks whose name matches `pattern`. Matching nothing
 # fails: a typo in a group name must not pass with nothing built. A pass prints
 # no build log. A failure prints nix's errors with each tail swapped for the
@@ -104,36 +97,39 @@ _build-checks pattern:
     }
     echo "All good (${#checks[@]})"
 
-# The ceilings, in tokens (ceil(bytes / 4)), live in programs/agents/budget.json
-# and programs/claude-code/budget/budget.json. Above one, checks.claude-config
-# and this recipe fail, naming each OVER row; `shared` is what every role loads.
-#
-# Print instruction, skill listing and per-agent sizes against their ceilings
-skill-budget:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    system=$(nix eval --impure --raw --expr builtins.currentSystem)
-    report=$(nix build --no-link --print-out-paths ".#checks.$system.claude-config.report")
-    cat "$report"
-
 # Advisory, and never part of `check`: see docs/adr/0010-mutation-testing.md.
-# Writes .mutation/mutation-diff.{json,md}; tool output goes to .mutation/mutation.log.
+# Mutates what mutation-targets.toml lists. Writes .mutation/mutation-diff.{json,md};
+# tool output goes to .mutation/mutation.log.
 #
 # List the mutants on the lines changed since the merge-base with `base`
-mutation-diff $base="origin/main":
-    nix run .#mutation -- diff "$base"
+mutation-diff $base="origin/main": (_kategory "mutation" "diff" base)
 
-# List every mutant of the mutated Python and TypeScript logic
-mutation:
-    nix run .#mutation -- full
+# List every mutant of the mutated Python logic
+mutation: (_kategory "mutation" "full")
 
-# Never part of `check`: it runs the real Claude Code, see its probe.py.
-# Run it after a Claude Code or any agent update; `--update` rewrites the snapshot,
-# `--live` runs the live probe on haiku with your login (live.py).
+# Never part of `check`: it runs the real Claude Code, see kategory's probe.py.
+# Run it after a Claude Code or any agent update; `--live` runs the live probe on
+# haiku with your login (live.py). No `--update`: the snapshot is kategory's, in
+# the read-only store, so a diff to accept is a kategory pull request.
 #
-# Snapshot the hook contract of the pinned Claude Code and diff it
+# Snapshot the hook contract of the pinned Claude Code and diff it with kategory's
 probe-agents-hooks *ARGS:
-    nix run .#probe-agents-hooks -- programs/claude-code/hooks/contract/snapshot.json {{ ARGS }}
+    #!/usr/bin/env bash
+    set -euo pipefail
+    snapshot=$(nix eval --impure --raw --expr '(import ./adapters/kategory.nix {
+      inherit ((builtins.getFlake (toString ./.))) inputs;
+      pkgs = throw "hookSnapshot needs no pkgs";
+    }).hookSnapshot')
+    just _kategory probe-agents-hooks "$snapshot" {{ ARGS }}
+
+# Runs kategory's package PKG as this flake's lock pins it. `--impure` on
+# purpose: `getFlake` keeps this flake's `follows`, so kategory builds with
+# this nixpkgs and llm-agents; `--inputs-from .` would drop them. The `''`
+# names the expression itself as the installable: without it `nix run` reads
+# the first of ARGS as an attribute path into the expression.
+[private]
+_kategory PKG *ARGS:
+    nix run --impure --expr '(builtins.getAttr builtins.currentSystem (builtins.getFlake (toString ./.)).inputs.kategory.packages).{{ PKG }}' '' -- {{ ARGS }}
 
 # In the shell-tests check's environment. Runs one after another: its programs
 # have the fixed work dir /tmp/factory-check baked in.
@@ -147,11 +143,10 @@ bats-repeat file n="20":
     nix develop ".#checks.$system.shell-tests" -c bash -c \
       'for i in $(seq "$1"); do bats "$2" || { echo "failed on run $i of $1" >&2; exit 1; }; done' _ {{ n }} {{ file }}
 
-# Run all checks (lint + architecture + format + spell + skill budget + flake check)
+# Run all checks (lint + architecture + format + spell + flake check)
 check:
     just lint
     just architecture
     just format --ci
     just typos
-    just skill-budget
     nix flake check

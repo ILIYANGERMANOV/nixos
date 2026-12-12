@@ -7,28 +7,17 @@
 # commands, Tailscale - and each records how it was called.
 # On Linux the egress rules also go through `nft --check`, the same validation
 # NixOS runs when it builds the host.
+# Takes default.nix's arguments, and names only those it uses itself.
 {
   pkgs,
   lib ? pkgs.lib,
-  shellCheck,
   skillsLink,
-  trustScript,
-  deny,
   mkSkillsCheck,
-}:
+  ...
+}@args:
 
 let
-  factory = import ./. {
-    inherit
-      pkgs
-      lib
-      shellCheck
-      skillsLink
-      trustScript
-      deny
-      mkSkillsCheck
-      ;
-  };
+  factory = import ./. args;
 
   policy = factory.managedSettingsValue;
   mainPushDeny = [
@@ -189,8 +178,6 @@ let
     root = ./.;
     fileset = lib.fileset.unions [
       ./test_helper.bash
-      # A fragment its suite sources: it builds into no program of its own.
-      ./trust.sh
       (lib.fileset.fileFilter (file: file.hasExt "bats") ./.)
     ];
   };

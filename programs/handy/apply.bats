@@ -1,12 +1,12 @@
 #!/usr/bin/env bats
 
-load ../shell-check/test_helper
+bats_load_library test_helper.bash
 
+# keyed-json-update is kategory's, on PATH from the check (flake.nix).
 setup() {
   store="$BATS_TEST_TMPDIR/com.pais.handy/settings_store.json"
   export nix_settings="$BATS_TEST_TMPDIR/nix.json"
   echo '{"selected_model": "whisper-large-v3-turbo", "bindings": {"transcribe": {"current_binding": "option_right"}}}' >"$nix_settings"
-  script_on_path keyed-json-update "$BATS_TEST_DIRNAME/../keyed-json/update.sh"
 }
 
 apply() { bash -euo pipefail "$BATS_TEST_DIRNAME/apply.sh" "$store"; }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # shellcheck disable=SC2016,SC2119,SC2120 # a stub's body expands when the stub runs, and not every test passes arguments
 
-load ../shell-check/test_helper
+bats_load_library test_helper.bash
 
 setup() {
   export WORK="$BATS_TEST_TMPDIR" askpass=/nix/store/askpass openssh=ssh

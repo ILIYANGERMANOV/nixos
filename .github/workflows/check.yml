@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-  # pnpm-hash.yml runs CI on the commit it pushes, which no push event can do.
   workflow_dispatch:
 
 permissions:
@@ -87,7 +86,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tech: [shell, ts, python, lua, haskell]
+        tech: [shell, python, lua]
     environment:
       name: ${{ github.ref == 'refs/heads/main' && 'cachix' || '' }}
       deployment: false

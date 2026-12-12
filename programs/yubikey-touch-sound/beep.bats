@@ -4,7 +4,7 @@
 # wait on each outcome, and no claim on how many times the sound played. beep
 # counts whole seconds, so a window of 2 lasts between 1 and 2: 1 can last no time.
 
-load ../shell-check/test_helper
+bats_load_library test_helper.bash
 
 setup() {
   export WORK="$BATS_TEST_TMPDIR"

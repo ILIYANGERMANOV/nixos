@@ -1,0 +1,8 @@
+# What `just mutation-diff` and `just mutation` mutate in this repository.
+# Read by kategory's programs/mutation/mutation_diff.py.
+[python.modules]
+cache_check = "just/cache-check/cache_check.py"
+disk_plan = "programs/software-factory/disk_plan.py"
+
+[python.test-support]
+tests = ["just/cache-check/expensive-builds.deny"]

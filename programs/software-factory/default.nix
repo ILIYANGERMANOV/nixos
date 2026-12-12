@@ -3,7 +3,7 @@
 # and the root units it may start. Plain functions and derivations - no
 # hosts, no users, no systemd units. modules/nixos/server and
 # modules/home/factory wire them in. The agents' workflow instructions belong
-# to the factory profile, in programs/agents/profiles/factory/lead.md.
+# to the factory profile, in kategory's programs/agents/profiles/factory/lead.md.
 #
 # The scripts call `systemctl` from PATH rather than bundling systemd: the
 # server's units put the system profile on PATH, and it keeps them buildable -

@@ -19,13 +19,20 @@ Personal nix-darwin / NixOS configuration for macOS-first development. Primary m
 
 ---
 
-## Try the harness
+## Agent harness
 
-`claude-kategory` is Claude Code with this repo's agent harness: give
-`/engineer` a task and it plans, asks you the decisions, builds and opens a
-pull request. One `nix run`, nothing to clone. Install, update and the
-disclaimer: [docs/KATEGORY.md](docs/KATEGORY.md). How it works and why:
-[docs/harness/README.md](docs/harness/README.md).
+The agent harness (`claude-kategory`, `opencode-kategory`, the PR review
+pipeline) moved to [Ivy-Apps/kategory](https://github.com/Ivy-Apps/kategory).
+This repo consumes it as the `kategory` flake input. Install, update and the
+PR review pipeline:
+[docs/KATEGORY.md](https://github.com/Ivy-Apps/kategory/blob/main/docs/KATEGORY.md).
+
+An install from this repo stops upgrading. Reinstall from kategory:
+
+```shell
+nix profile remove claude-kategory
+nix profile add github:Ivy-Apps/kategory#claude-kategory
+```
 
 ---
 
@@ -34,14 +41,8 @@ disclaimer: [docs/KATEGORY.md](docs/KATEGORY.md). How it works and why:
 **NixVim** — `programs/nvim/`  
 Full Neovim config via NixVim. LSP client config lives in `programs/nvim/languages/`; language binaries are installed via `modules/home/languages/`. Supports Haskell, TypeScript, Elixir, Nix, D2, YAML, and MDC.
 
-**Claude Code** — `programs/claude-code/`  
-Three flavors (`claude`, `claude-ts`, `claude-web-ui`) with shared base settings, MCP server wiring, and a custom statusline binary. Each flavor wraps the `claude` CLI and writes `~/.claude/settings.json` and `~/.claude/CLAUDE.md` at launch.
-
-**Agents** — `programs/agents/`  
-Agent-agnostic configuration shared by every coding agent. `instructions/` holds the prose, composed by `lib/instructions.nix` in layers (agent, context, role, topic): `instructions/agent.md` applies to every agent, subagent roles included, and `profiles/factory/` adds the software factory's; each agent program installs it the way its tool expects (Claude Code reads only `~/.claude/CLAUDE.md`, so that is where it lands). Agent-specific code stays in that agent's own program.
-
-**Skills** — `programs/agents/skills/`  
-Agent skills pinned in the flake. Third-party sets are declared as `flake = false` inputs and installed from an explicit allowlist; custom skills are plain `SKILL.md` files under `programs/agents/skills/custom/`. Each Claude flavor relinks `~/.claude/skills` at launch from its own set. `nix flake check` validates every skill's frontmatter.
+**Agent harness** - `inputs.kategory`  
+Claude Code and OpenCode flavors, agent instructions, skills and the PR review pipeline come from [Ivy-Apps/kategory](https://github.com/Ivy-Apps/kategory). Change them there, then bump the input here.
 
 **Ghostty** — `modules/home/terminal.nix`  
 Terminal with TokyoNight theme, JetBrains Mono Nerd Font, and zsh + Starship + fzf / zoxide / eza / ripgrep.
@@ -63,9 +64,6 @@ modules/
   nixos/            — NixOS system-level config
 programs/
   nvim/             — NixVim Neovim config (core/, languages/)
-  agents/           — agent-agnostic config (instructions, skill catalog, subagent roles)
-    skills/         — agent skill catalog (custom/ holds committed skills)
-  claude-code/      — Claude Code flavors + statusline
 shells/             — dev shells for install workflows
 docs/               — setup and operations guides
 just/               — Justfile recipes
@@ -98,7 +96,7 @@ just check
 # Mutants no test kills on the lines changed since origin/main (advisory)
 just mutation-diff
 
-# Every mutant of the mutated Python and TypeScript (advisory)
+# Every mutant of the mutated Python (advisory)
 just mutation
 
 # Rebuild and switch (macOS)

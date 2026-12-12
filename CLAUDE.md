@@ -7,7 +7,7 @@ Mono-repo for NixOS, nix-darwin, and dev-shell configs. Entry point: `flake.nix`
 ```
 flake.nix       - outputs: devShells, nixosConfigurations, darwinConfigurations
 lib/            - system builder helpers (NixOS, Darwin, dev shells)
-adapters/       - bind flake inputs to host-agnostic programs (agents.nix, claude-code.nix)
+adapters/       - bind flake inputs to host-agnostic programs (kategory.nix: every kategory path nixos binds)
 hosts/          - per-host identity (hostname, user)
 modules/*.nix   - modules shared by NixOS and Darwin
 modules/nixos/  - NixOS-only system configuration (server/ - factories only,
@@ -15,9 +15,7 @@ modules/nixos/  - NixOS-only system configuration (server/ - factories only,
 modules/macos/  - nix-darwin-only system configuration
 modules/home/   - Home Manager configuration shared across all hosts
 programs/       - reusable, host-agnostic program configs
-programs/agents/- agent-agnostic config shared by every coding agent (instructions, skills, subagent roles)
-programs/tech-checks/ - `<tech>-<kind>` checks, treefmt
-programs/shell-check/ - `writeShellApplication` and its rules
+programs/tech-checks/ - `lua-<kind>` checks; shell and python checks come from kategory
 shells/         - dev shells (default for repo recipes, nixos-install, darwin-install)
 secrets/        - sops-encrypted: common.yaml (global) + hosts/<hostname>.yaml
 deslop/         - the architecture rules `deslop check .` enforces, and their baseline
@@ -87,15 +85,13 @@ program needs a flake input.
 **Run the narrowest rung that covers the edit; `just check` runs once, at the end.**
 `nix flake check` evaluates every host: never iterate with it.
 
-1. A skill, subagent role or instruction `.md` edit: `nix build --no-link .#checks.x86_64-linux.agents`,
-   `.#checks.x86_64-linux.claude-config` (size ceilings: `just skill-budget`)
+1. A `.claude/skills` edit: `nix build --no-link .#checks.x86_64-linux.skills`
    and `.#checks.x86_64-linux.typos`.
-2. A `programs/<x>` edit: build that program's check - `claude-code`, `claude-config`,
-   `python-tests` and `shell-embedded` for `programs/claude-code`, `shell-tests` for `programs/skills-link`, every
+2. A `programs/<x>` edit: build that program's check - `shell-tests` for
+   `programs/software-factory`, `shell-script-tests` for other `.bats` suites, every
    `nvim-*` and `just tech lua` for `programs/nvim`, `nvim-kotlin` plus
-   a `software-factory` host eval for `programs/kotlin`, `shell-tests`,
-   `playwright`, `qa` (Linux only) and `just tech ts` for `programs/playwright`,
-   `.claude/rules/haskell.md` for Haskell, `typos` - as `nix build --no-link .#checks.x86_64-linux.<name>`.
+   a `software-factory` host eval for `programs/kotlin`, `typos` - as
+   `nix build --no-link .#checks.x86_64-linux.<name>`.
 3. A `modules/` or `hosts/` edit: evaluate the touched host only, with
    `nix eval --raw .#nixosConfigurations.<host>.config.system.build.toplevel.drvPath`
    (`lenovo-old` or a factory) or
@@ -109,8 +105,7 @@ program needs a flake input.
 7. `nix develop -c just quick-check` before handing back mid-work: lint,
    architecture, format and every `checks` derivation for this system. On
    Linux that evaluates each factory (`<factory>-activation`).
-8. `nix develop -c just check` once on the final state, run as the Checks
-   rules in `programs/agents/instructions/lead.md` say. Never after a
+8. `nix develop -c just check` once on the final state. Never after a
    docs-only edit or behind a chained build, lint or test.
 
 ## Dependency Updates
@@ -129,17 +124,13 @@ Details: `.claude/rules/dependency-updates.md`, loaded when touching the flake.
 Details: `.claude/rules/secrets.md`, loaded when touching secrets or modules that
 declare them.
 
-## Agent Configuration
+## Agent harness
 
-**`programs/agents/` is the vendor-free frontend; each agent's own program is a
-thin backend.**
+**The agent harness lives in [Ivy-Apps/kategory](https://github.com/Ivy-Apps/kategory),
+consumed here as `inputs.kategory`. Change it there, then bump the input here.**
 
-**The logic ladder: pure Haskell >> impure Haskell >> hooks >> prose**
-(`.claude/rules/agents-logic-ladder.md`).
-
-Before any agent design read `programs/agents/VISION.md`.
-Details: `.claude/rules/agents-*.md` and `claude-code-*.md`, each loaded only
-under its folder; why: `docs/adr/0011-agent-compiler.md`.
+Its rules, ADRs, vision and install docs live there too.
+`adapters/kategory.nix` binds every kategory path nixos uses besides its `lib`.
 
 ## Software factory
 

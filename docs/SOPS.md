@@ -177,8 +177,9 @@ sudo nixos-rebuild switch --flake .#lenovo-old   # or: just darwin-rebuild
 ## Adding a secret-gated feature
 
 A feature that needs a secret must disable itself where the secret is absent,
-rather than assume every host has it. `programs/claude-code` is the worked
-example.
+rather than assume every host has it. The worked example is kategory's
+`programs/claude-code` ([Ivy-Apps/kategory](https://github.com/Ivy-Apps/kategory)),
+which nixos consumes as `inputs.kategory`.
 
 Catalog entries map an environment variable to the **secret name** that fills
 it, never to a path:

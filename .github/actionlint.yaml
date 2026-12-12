@@ -1,6 +1,3 @@
-paths:
-  .github/workflows/pr-review.yml:
-    ignore:
-      # GitHub documents job.workflow_repository and job.workflow_sha, but
-      # actionlint does not know them yet: rhysd/actionlint#707.
-      - 'property "workflow_(repository|sha)" is not defined'
+# actionlint's config. Empty: no workflow here needs an ignore. Kategory's
+# shell-actionlint passes it by path, so the file must exist.
+{}

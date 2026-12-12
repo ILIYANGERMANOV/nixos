@@ -7,6 +7,26 @@ let
 in
 {
   shellCheck = import "${k}/programs/shell-check" { inherit pkgs; };
+  # The directory holding test_helper.bash, for BATS_LIB_PATH: a copy of it
+  # alone, as kategory's own `../shell-check` literal gives its check.
+  shellCheckDir = builtins.path {
+    name = "shell-check";
+    path = "${k}/programs/shell-check";
+  };
+  formatter = import "${k}/programs/tech-checks/formatter.nix" { inherit pkgs; };
+  # The tech-check groups, functions of the repository root and the harness
+  # pieces they run: see each file's arguments.
+  shellChecks = import "${k}/programs/tech-checks/shell.nix";
+  pythonChecks = import "${k}/programs/tech-checks/python.nix";
+  # `{ pkgs, src }`: zizmor over src's .github.
+  zizmorCheck = import "${k}/programs/zizmor/check.nix";
+  ghcidScript = builtins.path {
+    name = "ghcid.sh";
+    path = "${k}/programs/haskell/ghcid.sh";
+  };
+  # What `just probe-agents-hooks` diffs the pinned Claude Code against. Needs
+  # no `pkgs`, so the recipe evaluates it without one.
+  hookSnapshot = "${k}/programs/claude-code/hooks/contract/snapshot.json";
   playwright = import "${k}/programs/playwright" { inherit pkgs; };
   techTools = import "${k}/programs/tech-checks/tools.nix" { inherit pkgs; };
   vale = import "${k}/programs/agents/vale" { inherit pkgs; };

@@ -1,4 +1,0 @@
-[
-{"rows":["A","B"],"verdicts":[{"kind":"keyed","requirement":"R1","version":1,"outcome":"met"},{"kind":"keyed","requirement":"R2","version":2,"outcome":"not_met"},{"kind":"legacy","text":"the docs build","outcome":"unverified"}]},
-{"rows":[],"verdicts":[]}
-]
