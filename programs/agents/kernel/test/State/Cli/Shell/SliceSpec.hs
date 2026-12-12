@@ -4,15 +4,28 @@ itself only once every slice is merged.
 -}
 module State.Cli.Shell.SliceSpec (spec) where
 
-import Data.IORef (modifyIORef')
+import Data.IORef (IORef, modifyIORef')
+import Data.List.NonEmpty (NonEmpty (..))
+import Data.Set qualified as Set
 import Data.Text qualified as Text
+import State.Category.Fuel (Area (..))
+import State.Category.Step (SomeOutcome (..))
 import State.Cli.Shell.World
+import State.Requirement (Version (..))
 import State.Run.Event (
     Envelope (..),
-    Event (SliceMoved),
+    Event (SliceAdded, SliceChanged, SliceMoved, Took),
+    Label (..),
+    Problem (..),
+    Slice (..),
+    SliceJob (..),
     SliceMove (SliceMerged),
+    VerdictKey (..),
  )
-import State.Step.Artifact (shaText)
+import State.Run.EventGen (requirementId, titled)
+import State.Step.Artifact (Commit (touches), shaText)
+import State.Step.Catalog (AnyOutcome (..), Layer (ReviewLayer))
+import State.Step.Review (Outcome (FixDone), Sing (Fix))
 import Test.Hspec (
     Spec,
     before,
@@ -128,6 +141,35 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
             drop (length events - 3) events
                 `shouldBe` ["slice_added", "slice_changed", "slice_dropped"]
 
+        it "makes a fix slice of --row and --unmet among the brief's words" $ \world -> do
+            _ <- drive world [Record ["fuel.set", "balanced"]]
+            addRequirements world
+            _ <-
+                succeeded
+                    =<< state world ["slice", "add", "S1", "Fix", "--row", "A", "it", "--unmet", "R2"]
+            _ <-
+                succeeded =<< state world ["slice", "change", "S1", "--row", "B", "--row", "B"]
+            _ <- succeeded =<< state world ["slice", "change", "S1", "Fix", "it", "well"]
+            events <- logged world
+            let unmetR2 = Unmet (Keyed (requirementId 2) (Version 1))
+            [(slice.brief, slice.job) | slice <- slicesLogged events]
+                `shouldBe` [ (titled "Fix it", Fixes (Row (Label "A") :| [unmetR2]))
+                           , (titled "Fix it", Fixes (Row (Label "B") :| []))
+                           , (titled "Fix it well", Fixes (Row (Label "B") :| []))
+                           ]
+
+        it "adds a slice with neither flag as one that builds" $ \world -> do
+            _ <- drive world [Record ["fuel.set", "balanced"]]
+            _ <- succeeded =<< state world ["slice", "add", "S1", "Build", "it"]
+            events <- logged world
+            map (.job) (slicesLogged events) `shouldBe` [Builds]
+
+        it "refuses a fix slice's --unmet requirement the run does not hold" $ \world -> do
+            _ <- drive world [Record ["fuel.set", "balanced"]]
+            refused <- state world ["slice", "add", "S1", "--unmet", "R9", "Fix", "it"]
+            refused.code `shouldBe` 2
+            loggedEvents world >>= (`shouldNotContain` ["slice_added"])
+
         it "refuses a cycle, an unknown slice and a duplicate id, each with a fix line" $ \world -> do
             _ <- drive world [Record ["fuel.set", "balanced"]]
             _ <- succeeded =<< state world ["slice", "add", "S1", "Build", "one"]
@@ -204,6 +246,15 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
 
             (,) <$> count "slice_stopped" world <*> count "span_ended" world
                 `shouldReturn` (1, 1)
+
+    describe "a fix slice" $ do
+        it "is sent a fixer, whose spawn the hook logs, never an implementer's" $ \world -> do
+            outs <- driveOut world fixDrawn
+            last outs `shouldContain` ["SPAWN fixer --slice s1 background: yes"]
+            _ <- succeeded =<< hook world "spawn" (spawnedSlice "s1")
+            byImplementer <- count "slice_spawned" world
+            _ <- succeeded =<< hook world "spawn" (spawnedWith "fixer" "a2" (fixBrief "s1"))
+            (byImplementer,) <$> count "slice_spawned" world `shouldReturn` (0, 1)
 
     describe "the lead's records when a hook misses" $ do
         it
@@ -378,9 +429,138 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
                            ]
             [counted | SliceMoved _ (SliceMerged _ counted) <- map (.event) events]
                 `shouldBe` [Nothing]
+
+    describe "a fix round's slices at the pick" $ do
+        it
+            "refuses a pick.loop leaving a picked row in no fix slice, its fix adding one"
+            $ \world -> do
+                _ <- drive world (atFirstPick 3 <> [fixSlice "f1" (rowFlags [1, 2])])
+
+                (said, fixes) <- refusal world "" ["record", "pick.loop"]
+
+                (said, fixes)
+                    `shouldBe` ( "state record: pick.loop - row 1.blockers.3 sit in no fix slice: each picked problem sits in one"
+                               ,
+                                   [ "state slice add \"<id>\" --row 1.blockers.3 \"<brief>\"  # or add them to a live fix slice with state slice change"
+                                   ]
+                               )
+                loopedAfter world fixes `shouldReturn` ["pick.loop -> fixers"]
+
+        it
+            "refuses a fix slice holding a row the pick does not pick, its fix narrowing it"
+            $ \world -> do
+                _ <-
+                    drive
+                        world
+                        ( atFirstPick 4
+                            <> [fixSlice "f1" (rowFlags [1, 2]), fixSlice "f2" (rowFlags [3, 4])]
+                        )
+
+                (said, fixes) <- refusal world "" (pickLoop [1, 2, 3])
+
+                (said, fixes)
+                    `shouldBe` ( "state record: pick.loop - the fix slices hold row 1.blockers.4, which the pick does not pick"
+                               ,
+                                   [ "state slice change f2 --row 1.blockers.3  # so they fix only what the pick picks"
+                                   ]
+                               )
+                mapM_ (ranAsWritten world) fixes
+                recorded <$> (succeeded =<< state world (pickLoop [1, 2, 3]))
+                    `shouldReturn` ["pick.loop -> fixers"]
+
+        it "refuses a row in two fix slices, its fix keeping it in the first" $ \world -> do
+            _ <-
+                drive
+                    world
+                    ( atFirstPick 3
+                        <> [fixSlice "f1" (rowFlags [1, 2]), fixSlice "f2" (rowFlags [2, 3])]
+                    )
+
+            (said, fixes) <- refusal world "" ["record", "pick.loop"]
+
+            (said, fixes)
+                `shouldBe` ( "state record: pick.loop - row 1.blockers.2 sit in more than one fix slice: each sits in exactly one"
+                           ,
+                               [ "state slice change f2 --row 1.blockers.3  # so each stays in its first fix slice only"
+                               ]
+                           )
+            loopedAfter world fixes `shouldReturn` ["pick.loop -> fixers"]
+
+        it "refuses two fix slices for two problems, its fix merging them into one" $ \world -> do
+            _ <-
+                drive
+                    world
+                    (atFirstPick 2 <> [fixSlice "f1" (rowFlags [1]), fixSlice "f2" (rowFlags [2])])
+
+            (said, fixes) <- refusal world "" ["record", "pick.loop"]
+
+            (said, fixes)
+                `shouldBe` ( "state record: pick.loop - 2 fix slices for row 1.blockers.1, row 1.blockers.2: two problems or fewer take one, as a fixer's start costs more than the split saves"
+                           ,
+                               [ "state slice change f1 --row 1.blockers.1 --row 1.blockers.2 && state slice drop f2  # so one fix slice holds them all"
+                               ]
+                           )
+            loopedAfter world fixes `shouldReturn` ["pick.loop -> fixers"]
+
+        it "refuses a pick.final while a fix slice is live, its fix dropping it" $ \world -> do
+            _ <- drive world (atFirstPick 1 <> [fixSlice "f1" (rowFlags [1])])
+
+            (said, fixes) <- refusal world "" ["record", "pick.final"]
+
+            (said, fixes)
+                `shouldBe` ( "state record: pick.final - fix slices f1 are live: a final pick fixes nothing"
+                           ,
+                               [ "state slice drop f1  # a final pick needs no fixer"
+                               , "state record pick.loop  # with the same flags: their fixers fix them"
+                               ]
+                           )
+            mapM_ (ranAsWritten world) (take 1 fixes)
+            recorded <$> (succeeded =<< state world ["record", "pick.final"])
+                `shouldReturn` ["pick.final -> describe"]
+
+        it "keeps on the fix's join the union of its round's fixers' Touches" $ \world -> do
+            _ <- drive world (atFirstPick 3 <> touchedRound "f1" "f2" "auth" "interface")
+
+            joinedTouches world `shouldReturn` [Set.fromList [Interface, Auth]]
+
+        it "keeps an earlier round's Touches off a later fix's join" $ \world -> do
+            _ <-
+                drive
+                    world
+                    ( atFirstPick 3
+                        <> touchedRound "f1" "f2" "auth" "interface"
+                        <> [ Commit
+                           , Handback "review-lead" reviewed
+                           , fixSlice "f3" ["--row", "A"]
+                           , Record ["pick.loop", "--row", "A"]
+                           ]
+                        <> fixed "f3"
+                    )
+
+            joinedTouches world `shouldReturn` [Set.fromList [Interface, Auth], Set.empty]
+
+        it
+            "asks the re-review for the whole branch once a fixer touched an area its Fuel reviews whole"
+            $ \world -> do
+                _ <- drive world (atFirstPick 3 <> touchedRound "f1" "f2" "auth" "none")
+
+                said <- succeeded =<< state world ["next"]
+
+                said `shouldContain` ["  fixers touched: auth - a full review, no --fixes"]
+
+        it "asks the re-review for the fixes alone when no fixer touched such an area" $ \world -> do
+            _ <- drive world (atFirstPick 3 <> touchedRound "f1" "f2" "interface" "none")
+
+            said <- succeeded =<< state world ["next"]
+
+            said `shouldContain` ["  fixers touched: interface - a --fixes review"]
   where
     -- Slice s1 drawn and the run at the slices' await, no worker sent.
     drawnOnly = atSliceStep <> [Slicing ["add", "s1", "Build", "it"], Record ["slice.done"]]
+    fixDrawn =
+        atSliceStep
+            <> [Slicing ["add", "s1", "--row", "A", "Fix", "it"], Record ["slice.done"]]
+    fixBrief slice = "Slice: " <> slice <> "\nBrief: v1\n\nFix it.\n"
     -- The spawn hook sends s1's implementer a1, its spawner's hook binding it.
     sentByHook world = do
         _ <- succeeded =<< hook world "spawn" (spawnedSlice "s1")
@@ -391,7 +571,51 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
     sentDoneMerged slice = [Slicing ["spawned", slice], SliceHandback slice ready, Merged slice]
     handBack world slice report =
         succeeded =<< stateIn world report ["handback", "implementer", "--slice", slice]
+    -- At Balanced, the first pick after a child review that kept this many rows ('childFindings').
+    atFirstPick kept = atReview <> [Commit, ChildReview [] kept []]
+    -- The @--row@ flags of these of the child's rows, by number.
+    rowFlags = concatMap (\k -> ["--row", childRow k])
+    childRow k = "1.blockers." <> Text.pack (show (k :: Int))
+    pickLoop rows = ["record", "pick.loop"] <> rowFlags rows
+    -- The first fix line run as written, then the pick.loop it refused: its recorded lines.
+    loopedAfter world fixes = do
+        mapM_ (ranAsWritten world) (take 1 fixes)
+        recorded <$> (succeeded =<< state world ["record", "pick.loop"])
+    {- The child's three rows fixed by two fix slices, the first holding two,
+    each fixer's Touches: line naming these areas, then the fix's join.
+    -}
+    touchedRound first second firstAreas secondAreas =
+        [ fixSlice first (rowFlags [1, 2])
+        , fixSlice second (rowFlags [3])
+        , Record ["pick.loop"]
+        , Slicing ["spawned", first]
+        , Slicing ["spawned", second]
+        , FixerHandback first (touching firstAreas)
+        , FixerHandback second (touching secondAreas)
+        , Merged first
+        , Merged second
+        , FixJoined
+        ]
+    touching areas _ = "READY\nDone.\nTouches: " <> areas <> "\n"
+    -- The areas each fix's join logged, in log order.
+    joinedTouches :: IORef World -> IO [Set.Set Area]
+    joinedTouches world =
+        ( \events ->
+            [ commit.touches
+            | Took _ (AnyOutcome ReviewLayer (SomeOutcome Fix _ (FixDone commit))) <-
+                map (.event) events
+            ]
+        )
+            <$> logged world
 
 -- | From the start to @slice@, at Balanced.
 atSliceStep :: [Act]
 atSliceStep = Record ["fuel.set", "balanced"] : toSliceStep
+
+-- | The slices adds and changes logged whole, in log order.
+slicesLogged :: [Envelope] -> [Slice]
+slicesLogged events =
+    concat
+        [ [s | SliceAdded s <- [e.event]] <> [s | SliceChanged s <- [e.event]]
+        | e <- events
+        ]

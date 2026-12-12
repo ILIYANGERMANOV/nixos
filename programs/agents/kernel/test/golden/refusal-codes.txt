@@ -130,3 +130,8 @@ no_live_requirement
 duplicate_not_kept
 no_file_at_head
 past_file_end
+fix_problem_unpicked
+fix_slices_overlap
+fix_problem_unsliced
+too_many_fix_slices
+fix_slice_live

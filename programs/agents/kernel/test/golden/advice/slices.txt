@@ -104,7 +104,7 @@ RUN end your turn
   each call takes its own SPAWN line's background; wait for each: a background child dies when you hand back
   if a hook missed: after the spawn, if state next does not count it running, run state slice spawned <id> once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback implementer --slice <id>, or echo FAILED "<why>" | state handback implementer --slice <id> if it died with none
   options:
-    end your turn - until a running slice's implementer hands back: its hand-back is recorded, then state next
+    end your turn - until a running slice's worker hands back: its hand-back is recorded, then state next
   fuel: max
   slice S1: running
   slice S2: waits on S1
@@ -130,10 +130,10 @@ Build: one implementer per ready slice, each on its own branch and worktree off 
 
 == implementers, every slice dropped, an implementer briefed for no slice running
 RUN one option below
-  at implementers: no slice in the plan, 1 implementer still running
+  at implementers: no slice in the plan, 1 slice worker still running
   options:
     state slice add <id> [--after <id>,...] "<brief>" - a slice joins the plan
-    end your turn - until the running implementer hands back: the await then moves on by itself
+    end your turn - until the running slice worker hands back: the await then moves on by itself
   fuel: max
 Build: one implementer per ready slice, each on its own branch and worktree off the PR branch. Record each worktree's absolute path before its spawn: `state slice worktree <id> <path>`. Its prompt names the slice on a `Slice: <id>` line, runs `state brief implementer --slice <id>` and pastes its output, which then holds its `Worktree:` line. Merge each done slice into the PR branch and push it, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
 

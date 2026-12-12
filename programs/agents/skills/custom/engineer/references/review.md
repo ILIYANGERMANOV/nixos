@@ -1,7 +1,7 @@
 # The review loop
 
 The Review flow and Ship's CI fix. You drive the loop: a fresh review-lead
-per round, a fixer between rounds. Round 1 is a child review run. Never
+per round, fix slices between rounds. Round 1 is a child review run. Never
 review the code yourself.
 
 ## Requirements
@@ -49,7 +49,7 @@ per fixed row. A diff that
 changes a skill gets a dry run in round 1, as your Skill dry run row says: one fresh
 `subagent_type: skill-dry-run` agent, given every changed skill's path and the branch,
 walks each on a toy task. The first
-pick refuses rows the child did not find: the dry run's go in the fixer's
+pick refuses rows the child did not find: the dry run's go in a fix slice's
 brief.
 
 ## Picking rows
@@ -76,6 +76,27 @@ even with no findings. `clean` is only for a re-review you record by hand that f
 A return that starts `NEEDS_DECISION plan wrong` is a question: fix and
 record no row, security included. A re-plan's round 1 finds the rows again.
 
+## Fix slices
+
+A `pick.loop` sends the picked problems to fix slices: its picked rows, or
+all rows with no `--row`, and its Not met requirements. Add the slices
+before you record it:
+`state slice add <id> --row <label>... --unmet R<n>... "<brief>"`.
+
+- Each picked problem sits in exactly one slice, or `pick.loop` is refused.
+- 2 problems or fewer take one slice.
+- Problems that edit the same files share a slice. The rest split, so the
+  fixers run in parallel.
+- `pick.final` is refused while a fix slice is live.
+
+Each slice runs as SKILL.md's Implement says: its own worktree and branch
+off the PR branch. Paste `state brief fixer --slice <id>` output into every
+fixer's prompt, as for an implementer, never an id line alone. Merge each
+done slice into the PR branch, push it and run `state slice merged`. Once
+all merged, record the PR head, the full sha: `state record fix.done <sha>`.
+The kernel records the union of the round's fixers' `Touches:` lines with
+it.
+
 ## Final rows
 
 The loop's one exit, at every Fuel. At describe, one pr-describer gets R0
@@ -96,7 +117,10 @@ cannot fix is a question.
 ## Later rounds and the CI fix
 
 A requirement a `--fixes` review answers "unchanged" keeps its latest verdict.
-A fix whose recorded `Touches:` line names what your Full review of a fix
-to row names gets a review of the whole branch: no `--fixes`. So does an
-implementer's CI fix with no `Touches:` line. A CI fix notifies nobody: the
+A `re_review` runs after the last fix slice merged, so its `--fixes`
+range holds every fixer's commits. A fix round whose recorded `Touches:` union
+names what your Full review of a fix to row names gets a review of the
+whole branch: no `--fixes`. So does an implementer's CI fix with no
+`Touches:` line. At `re_review`, `state next` prints the round's union and
+the review it calls for. A CI fix notifies nobody: the
 next notification is on ready.

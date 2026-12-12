@@ -1,8 +1,8 @@
 {-# LANGUAGE TypeData #-}
 
 {- | The steps of the review block: join the child review run's findings,
-then, while they hold rows, pick the rows to fix, fix them and re-review
-the fix. 'Review' is historical.
+then, while they hold rows, pick the rows to fix, fix each fix slice, join
+the fixes and re-review them. 'Review' is historical.
 -}
 module State.Step.Review (
     ReviewStep (..),
@@ -28,15 +28,16 @@ import State.Step.Artifact (
     picksOf,
  )
 
-type data ReviewStep = Review | Judged | PickRows | Fix | ReReview
+type data ReviewStep = Review | Judged | PickRows | FixSlice | Fix | ReReview
 
 instance StepSet ReviewStep where
     type Raises s = '[]
 
     type Sig Review = '( 'Diff, 'Just 'Diff, 'Findings)
     type Sig Judged = '( 'List 'Findings, 'Nothing, 'Findings)
-    type Sig PickRows = '( 'Findings, 'Just 'Diff, 'Findings)
-    type Sig Fix = '( 'Findings, 'Nothing, 'Diff)
+    type Sig PickRows = '( 'Findings, 'Just 'Diff, 'List 'Findings)
+    type Sig FixSlice = '( 'Findings, 'Nothing, 'Diff)
+    type Sig Fix = '( 'List 'Diff, 'Nothing, 'Diff)
     type Sig ReReview = '( 'Diff, 'Just 'Diff, 'Findings)
 
     data Sing s where
@@ -48,6 +49,7 @@ instance StepSet ReviewStep where
         Review :: Sing Review
         Judged :: Sing Judged
         PickRows :: Sing PickRows
+        FixSlice :: Sing FixSlice
         Fix :: Sing Fix
         ReReview :: Sing ReReview
 
@@ -58,11 +60,20 @@ instance StepSet ReviewStep where
         JudgedDone :: Outcome Judged 'Continued
         PickFinal :: Picks -> Outcome PickRows 'Exited
         PickLoop :: Picks -> Outcome PickRows 'Continued
+        -- \| A fixer fixed its slice: the forked child's own done, which no parent records.
+        FixSliceDone :: Outcome FixSlice 'Continued
+        -- \| The fix slices' branches merged: the lead records the PR branch's head.
         FixDone :: Commit -> Outcome Fix 'Continued
         ReReviewClean :: Sha -> Outcome ReReview 'Exited
         ReReviewRows :: Sha -> Outcome ReReview 'Continued
 
-    layerSteps = [SomeStep Judged, SomeStep PickRows, SomeStep Fix, SomeStep ReReview]
+    layerSteps =
+        [ SomeStep Judged
+        , SomeStep PickRows
+        , SomeStep FixSlice
+        , SomeStep Fix
+        , SomeStep ReReview
+        ]
       where
         _listsEvery :: Sing (s :: ReviewStep) -> ()
         _listsEvery = \case
@@ -70,6 +81,7 @@ instance StepSet ReviewStep where
             Review -> ()
             Judged -> ()
             PickRows -> ()
+            FixSlice -> ()
             Fix -> ()
             ReReview -> ()
 
@@ -78,6 +90,7 @@ instance StepSet ReviewStep where
             Review -> "review"
             Judged -> "judged"
             PickRows -> "pick"
+            FixSlice -> "fix_slice"
             Fix -> "fix"
             ReReview -> "re_review"
 
@@ -85,6 +98,7 @@ instance StepSet ReviewStep where
         Review -> ExitsOr (OutcomeName "clean") (OutcomeName "rows")
         Judged -> PureJoin (OutcomeName "done")
         PickRows -> ExitsOr (OutcomeName "final") (OutcomeName "loop")
+        FixSlice -> ChildDone (OutcomeName "done")
         Fix -> Continues (OutcomeName "done")
         ReReview -> ExitsOr (OutcomeName "clean") (OutcomeName "rows")
 
@@ -94,6 +108,7 @@ instance StepSet ReviewStep where
         o@JudgedDone -> packed Judged o
         o@(PickFinal _) -> packed PickRows o
         o@(PickLoop _) -> packed PickRows o
+        o@FixSliceDone -> packed FixSlice o
         o@(FixDone _) -> packed Fix o
         o@(ReReviewClean _) -> packed ReReview o
         o@(ReReviewRows _) -> packed ReReview o
@@ -104,6 +119,7 @@ instance StepSet ReviewStep where
         JudgedDone -> mempty
         PickFinal picks -> picksData picks
         PickLoop picks -> picksData picks
+        FixSliceDone -> mempty
         FixDone commit -> commitData commit
         ReReviewClean sha -> headData sha
         ReReviewRows sha -> headData sha
@@ -114,6 +130,7 @@ instance StepSet ReviewStep where
         , Decoder Judged (const (pure JudgedDone))
         , Decoder PickRows (fmap PickFinal . picksOf)
         , Decoder PickRows (fmap PickLoop . picksOf)
+        , Decoder FixSlice (const (pure FixSliceDone))
         , Decoder Fix (fmap FixDone . commitOf)
         , Decoder ReReview (fmap ReReviewClean . headOf)
         , Decoder ReReview (fmap ReReviewRows . headOf)

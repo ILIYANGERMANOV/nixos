@@ -106,6 +106,8 @@ module State.Run.Event (
     DepsEdit (..),
     SliceId,
     Slice (..),
+    SliceJob (..),
+    Problem (..),
     SliceMove (..),
     SliceEnding (..),
     ReviewerMove (..),
@@ -138,6 +140,7 @@ import Numeric.Natural (Natural)
 import State.Artifact (AbsPath, Artifact, Uri)
 import State.Category.Effect (Waiting (..))
 import State.Category.Flow (ScopePath, qualifyEvent)
+import State.Category.Fuel (Area)
 import State.Category.Step (EventName, Outcome, StateName (..))
 import State.FlowName (LedFlow (..))
 import State.LineCounts (LineCounts)
@@ -771,11 +774,22 @@ sets them to these, none to many.
 data DepsEdit = DepsKept | DepsSet (Set TaskId)
     deriving stock (Eq, Show)
 
-{- | A slice of an engineer's plan: an implementer's brief, and the slices
-whose merged work it builds on.
+{- | A slice of an engineer's plan: its worker's brief, the slices whose
+merged work it builds on, and its job.
 -}
-data Slice = Slice {id :: SliceId, deps :: [SliceId], brief :: NonBlank}
+data Slice = Slice {id :: SliceId, deps :: [SliceId], brief :: NonBlank, job :: SliceJob}
     deriving stock (Eq, Show)
+
+{- | What a slice's worker does: builds the plan's work, or fixes these
+problems a review pick found. A fix slice holds rows and unmet requirements
+only: the boundary refuses 'Failing', which no review pick names.
+-}
+data SliceJob = Builds | Fixes (NonEmpty Problem)
+    deriving stock (Eq, Show)
+
+-- | What went wrong in a loop's round: a review row, an unmet requirement or a failing CI check.
+data Problem = Row Label | Unmet VerdictKey | Failing Check
+    deriving stock (Eq, Ord, Show)
 
 -- | What happened to a slice's worker, or to the slice's work.
 data SliceMove
@@ -785,8 +799,11 @@ data SliceMove
       WorkerStopped
     | {- | The slice's worker handed back for this version of its brief, its
       @Brief: v<n>@ line: a worker steered to a newer brief names that one.
+      Beside it, the areas a fix slice's fixer said it touched, its
+      @Touches:@ line: none when it named none, and always none for a slice
+      that builds, whose review is never cut short.
       -}
-      WorkerEnded Natural SliceEnding
+      WorkerEnded Natural SliceEnding (Set Area)
     | {- | The lead merged the slice's branch into the PR branch: its head
       then, and what the slice's workers changed, from the first one's base
       to the last one's head; none when no worker's commits were recorded.

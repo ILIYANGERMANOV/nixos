@@ -67,7 +67,7 @@ import State.Category.Step (
     StateName,
  )
 import State.Category.Ty (KnownTy, NotSum, TyOf (..))
-import State.Flow.Block (gather)
+import State.Flow.Block (gather, sliced)
 import State.Flow.Combinator (
     ChoiceS,
     choice,
@@ -80,6 +80,7 @@ import State.FlowName (FlowName (EngineerFlow))
 import State.Step.Build (BuildStep (..), Sing (..))
 import State.Step.Catalog (AnyOutcome (..), Layer (PickLayer), outcomeEvent)
 import State.Step.Fan (Sing (..), engineers)
+import State.Step.Fan qualified as Fan
 import State.Step.Pick (Sing (Pick), pickOutcomes)
 import State.Step.Plan (Sing (..))
 import State.Step.Review (Sing (..))
@@ -123,10 +124,18 @@ diffKit :: Kit 'Diff
 diffKit =
     Kit
         [AnyFlow (Do Refactor)]
-        [ AnyFlow (Do Review :> upTo 3 Refuse (Step PickRows) :> Do Fix)
+        [ AnyFlow
+            (sliced (Do Review :> upTo 3 Refuse (Step PickRows)) fixers FixSlice Fix)
         , AnyFlow
-            (Do ReReview :> Capped (UpTo <$> PerFuel 1 3 5) Refuse (Step PickRows) :> Do Fix)
+            ( sliced
+                (Do ReReview :> Capped (UpTo <$> PerFuel 1 3 5) Refuse (Step PickRows))
+                fixers
+                FixSlice
+                Fix
+            )
         ]
+  where
+    fixers = Group Fan.fixers (Agents Fan.fixer)
 
 prKit :: Kit 'PR
 prKit =

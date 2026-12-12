@@ -138,7 +138,7 @@ kind :: Kind AsSpan Slot Placed Void
 kind =
     Kind
         { noun = "reviewer"
-        , worker = Fan.reviewer
+        , workers = Set.singleton Fan.reviewer
         , runsAs =
             AsSpan
                 { respawns = MaxAttempts 4

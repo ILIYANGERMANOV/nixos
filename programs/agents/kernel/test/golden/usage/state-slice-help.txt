@@ -9,14 +9,14 @@ Available commands:
   add                      Add a slice at any step: it joins the plan, last
   change                   Change a slice at any step: once a worker was sent,
                            its brief's next version
-  drop                     Drop a slice no implementer runs on and no live slice
+  drop                     Drop a slice no worker runs on and no live slice
                            waits on
   worktree                 The slice's worktree, cut by git worktree add before
-                           its implementer is spawned: its workers' commits are
-                           read there
+                           its worker is spawned: its workers' commits are read
+                           there
   merged                   The slice's branch merged into the PR branch, at this
                            commit
-  spawned                  An implementer was sent to the slice, at its live
-                           version: when the spawn hook missed it
-  stopped                  The slice's implementer was stopped: when the stop
-                           hook missed it
+  spawned                  A worker was sent to the slice, at its live version:
+                           when the spawn hook missed it
+  stopped                  The slice's worker was stopped: when the stop hook
+                           missed it

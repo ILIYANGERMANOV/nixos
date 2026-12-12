@@ -248,14 +248,15 @@ import State.Run.Event (
         ReviewerMoved,
         ShardDropped,
         ShardPlanned,
-        SliceAdded,
         SliceDropped,
         TaskDropped,
         Took
     ),
     FlowName (..),
     Handover (..),
+    Label (..),
     Note (..),
+    Problem,
     RefusalCode (..),
     Repo,
     ReviewerMove (..),
@@ -264,6 +265,7 @@ import State.Run.Event (
     RunLabel,
     Slice (Slice),
     SliceId,
+    SliceJob (..),
     SliceMove (..),
     SpanId (..),
     Start (flow),
@@ -348,7 +350,6 @@ import State.Step.Artifact (
 import State.Step.Artifact qualified as Artifact
 import State.Step.Catalog (shownEdges)
 import State.Step.Catalog qualified as Catalog
-import State.Step.Fan (implementer)
 import State.Table (Steps, agentRoles, families, familyOf)
 import System.FilePath (dropTrailingPathSeparator, normalise)
 import Text.Read (readMaybe)
@@ -496,7 +497,7 @@ data Review
 data NextFormat = NextLines | ReadyList
     deriving stock (Eq, Show)
 
--- | The plan's node a worker's hand-back ends: an implementer's slice, or a reviewer's reviewer.
+-- | The plan's node a worker's hand-back ends: a slice worker's slice, or a reviewer's reviewer.
 data Worked = WorkedSlice SliceId | WorkedReviewer Review.Slot
     deriving stock (Eq, Show)
 
@@ -813,7 +814,7 @@ commandInfo steps scope argv =
                             "the child run handing back, when the hand-back names none"
                         )
                     <*> optional
-                        ( Left <$> textOption "slice" "<id>" "the slice an implementer worked"
+                        ( Left <$> textOption "slice" "<id>" "the slice its worker worked"
                             <|> Right
                                 <$> textOption
                                     "reviewer"
@@ -848,7 +849,7 @@ commandInfo steps scope argv =
                         <*> ( Right . Section . StateName
                                 <$> textOption "section" "<step>" "only the section of this step"
                                 <|> fmap OfSlice . sliceIdOf
-                                    <$> textOption "slice" "<id>" "the slice an implementer works"
+                                    <$> textOption "slice" "<id>" "the slice its worker works"
                                 <|> fmap OfReviewer . slotOf
                                     <$> textOption "reviewer" "<id>" "the reviewer a reviewer works"
                                 <|> Right . Whole . fmap TaskId
@@ -1006,11 +1007,11 @@ commandInfo steps scope argv =
                         <> sliceMerged
                         <> sliceMove
                             "spawned"
-                            "An implementer was sent to the slice, at its live version: when the spawn hook missed it"
+                            "A worker was sent to the slice, at its live version: when the spawn hook missed it"
                             WorkerSent
                         <> sliceMove
                             "stopped"
-                            "The slice's implementer was stopped: when the stop hook missed it"
+                            "The slice's worker was stopped: when the stop hook missed it"
                             (const WorkerStopped)
                     )
                 )
@@ -1359,37 +1360,52 @@ commandInfo steps scope argv =
                 <$> textArgument "<id>"
     sliceAdd =
         freeText "add" "Add a slice at any step: it joins the plan, last" $
-            ( \raw after brief ->
-                OnRun . Record . Plain . SliceAdded
-                    <$> (Slice <$> sliceIdOf raw <*> maybe (Right []) sliceDeps after <*> briefOf brief)
+            ( \raw after (rows, unmet) brief ->
+                ( \one deps given rids ->
+                    OnRun (Record (AddsSlice rows rids (Slice one deps given . maybe Builds Fixes)))
+                )
+                    <$> sliceIdOf raw
+                    <*> maybe (Right []) sliceDeps after
+                    <*> briefOf brief
+                    <*> unmet
             )
                 <$> textArgument "<id>"
                 <*> optional sliceAfter
+                <*> fixOptions
                 <*> sentence "<brief>"
     sliceChange =
         freeText
             "change"
             "Change a slice at any step: once a worker was sent, its brief's next version"
-            $ ( \raw after given ->
-                    ( \slice waits brief -> OnRun (Record (ChangesSlice slice (rebriefed waits brief)))
+            $ ( \raw after (rows, unmet) given ->
+                    ( \slice waits brief rids ->
+                        OnRun (Record (ChangesSlice slice rows rids (rebriefed waits brief)))
                     )
                         <$> sliceIdOf raw
                         <*> traverse sliceDeps after
                         <*> traverse (briefOf . Text.unwords) given
+                        <*> unmet
               )
                 <$> textArgument "<id>"
                 <*> optional sliceAfter
+                <*> fixOptions
                 <*> optional (some (textArgument "<brief>"))
     -- The slice with each part given in place of its own.
-    rebriefed waits brief (Slice one deps old) =
-        Slice one (fromMaybe deps waits) (fromMaybe old brief)
+    rebriefed waits brief fixes (Slice one deps old job) =
+        Slice one (fromMaybe deps waits) (fromMaybe old brief) (maybe job Fixes fixes)
+    -- Either flag makes a fix slice: the review rows and unmet requirements its fixer fixes.
+    fixOptions =
+        (\rows unmet -> (map Label rows, traverse requirementIdOf unmet))
+            <$> many (textOption "row" "<label>" "a review row the slice's fixer fixes")
+            <*> many
+                (textOption "unmet" "R<number>" "an unmet requirement the slice's fixer fixes")
     sliceDrop =
-        sub "drop" "Drop a slice no implementer runs on and no live slice waits on" $
+        sub "drop" "Drop a slice no worker runs on and no live slice waits on" $
             fmap (OnRun . Record . Plain . SliceDropped) . sliceIdOf <$> textArgument "<id>"
     sliceWorktree =
         sub
             "worktree"
-            "The slice's worktree, cut by git worktree add before its implementer is spawned: its workers' commits are read there"
+            "The slice's worktree, cut by git worktree add before its worker is spawned: its workers' commits are read there"
             $ ( \raw path ->
                     ( \slice worktree -> OnRun (Record (MovesSlice slice (const (WorktreeCut worktree))))
                     )
@@ -1613,7 +1629,7 @@ commandInfo steps scope argv =
             $ fmap (\reviewer -> OnRun (Record (Plain (ReviewerMoved reviewer ReviewerSent))))
                 . slotOf
                 <$> textArgument "<id>"
-    -- Only the role a reviewer runs as works it; an implementer works a slice.
+    -- Only the role a reviewer runs as works it; a slice's job's role is checked as its hand-back records.
     workedBy role = \case
         Left raw -> WorkedSlice <$> sliceIdOf raw
         Right raw ->
@@ -2344,6 +2360,11 @@ data CommandRefusal
       is left. The fold takes it, so a log that holds one still replays.
       -}
       ReReviewLeft (NonEmpty Requirement.RequirementId)
+    | {- | A pick that does not fit the fix slices live now
+      ('Fold.fixSlicing'). The fold takes it, so a log that holds one still
+      replays.
+      -}
+      FixSliceRefused Fold.FixSlicing
     | {- | A @review_plan.done@ of a review run with no parent while no
       requirement is live: its verdict would judge nothing.
       -}
@@ -2463,9 +2484,11 @@ recordingHatch = \case
     OnTasks {} -> Nothing
     NeedDone {} -> Nothing
     MovesTask {} -> Nothing
+    AddsSlice {} -> Nothing
     ChangesSlice {} -> Nothing
     AddsRequirement {} -> Nothing
     Judging {} -> Nothing
+    JoinsFix event -> eventHatch (event Set.empty)
     Picking {} -> Nothing
     Triaging {} -> Nothing
 
@@ -2631,6 +2654,7 @@ explainRefusal g strict fuel at = \case
                         `commented` "with the same --row flags: a fixer fixes them, then a re_review checks the fix"
                     )
                 )
+    FixSliceRefused refusal -> fixSlicingRefused refusal
     NoRequirement ->
         Failure
             BadInput
@@ -2868,6 +2892,110 @@ sqlRefused refusal =
             , "state sql \"SELECT sql FROM sqlite_schema\""
                 `commented` "it prints every table and view"
             )
+
+{- | A pick that does not fit the live fix slices, with the slice edits that
+make it fit: each fix line one command chain the lead runs before the pick
+again.
+-}
+fixSlicingRefused :: Fold.FixSlicing -> Failure
+fixSlicingRefused = \case
+    Fold.Unsliced live grouping -> case grouping of
+        Requirement.NotLive extra ->
+            loop
+                ("the fix slices hold " <> problemsText extra <> ", which the pick does not pick")
+                ( refit (\_ problem -> problem `notElem` extra) live
+                    `commented` "so they fix only what the pick picks"
+                )
+        Requirement.Overlapping twice ->
+            loop
+                ( problemsText twice
+                    <> " sit in more than one fix slice: each sits in exactly one"
+                )
+                ( refit (flip notElem) live
+                    `commented` "so each stays in its first fix slice only"
+                )
+        Requirement.Ungrouped left ->
+            loop
+                (problemsText left <> " sit in no fix slice: each picked problem sits in one")
+                ( Text.unwords
+                    ( ["state slice add", slot IdSlot]
+                        <> problemFlags (toList left)
+                        <> [slot BriefSlot]
+                    )
+                    `commented` "or add them to a live fix slice with state slice change"
+                )
+        Requirement.TooManyGroups count _ ->
+            loop
+                ( tshow count
+                    <> " fix slices for "
+                    <> problemsText (concatMap (toList . snd) live)
+                    <> ": two problems or fewer take one, as a fixer's start costs more than the split saves"
+                )
+                (merged live `commented` "so one fix slice holds them all")
+    Fold.FixSlicesLive ids ->
+        Failure
+            BadInput
+            "pick.final"
+            ( "fix slices "
+                <> Text.unwords (map sliceIdText (toList ids))
+                <> " are live: a final pick fixes nothing"
+            )
+            ( ( Text.intercalate
+                    " && "
+                    ["state slice drop " <> sliceIdText one | one <- toList ids]
+                    `commented` "a final pick needs no fixer"
+              )
+                :| [ "state record pick.loop"
+                        `commented` "with the same flags: their fixers fix them"
+                   ]
+            )
+  where
+    loop why fix = Failure BadInput "pick.loop" why (pure fix)
+
+{- | The slice edits that leave each live fix slice the problems the
+predicate keeps, given the problems of the slices before it: a change, or a
+drop once none is left. The slices it keeps whole are left alone.
+-}
+refit :: ([Problem] -> Problem -> Bool) -> [(SliceId, NonEmpty Problem)] -> Text
+refit keeps = Text.intercalate " && " . go []
+  where
+    go _ [] = []
+    go before ((one, problems) : rest) =
+        let kept = filter (keeps before) (toList problems)
+         in [sliceEdit one kept | kept /= toList problems]
+                <> go (before <> toList problems) rest
+
+-- | The first live fix slice takes every problem, the rest are dropped.
+merged :: [(SliceId, NonEmpty Problem)] -> Text
+merged live =
+    Text.intercalate
+        " && "
+        (zipWith sliceEdit (map fst live) (concatMap (toList . snd) live : repeat []))
+
+-- | The slice holds these problems from now on: a drop when none.
+sliceEdit :: SliceId -> [Problem] -> Text
+sliceEdit one = \case
+    [] -> "state slice drop " <> sliceIdText one
+    problems ->
+        Text.unwords ("state slice change" : sliceIdText one : problemFlags problems)
+
+-- | The @--row@ and @--unmet@ flags that name these problems to a fix slice.
+problemFlags :: [Problem] -> [Text]
+problemFlags = concatMap $ \case
+    Event.Row (Label label) -> ["--row", Artifact.shellWord label]
+    Event.Unmet (Artifact.Keyed rid _) -> ["--unmet", Requirement.requirementIdText rid]
+    -- A legacy verdict or a failing check: no pick picks one, no fix slice holds one.
+    Event.Unmet (Artifact.Legacy _) -> []
+    Event.Failing _ -> []
+
+problemsText :: (Foldable t) => t Problem -> Text
+problemsText = Text.intercalate ", " . map problemText . toList
+
+problemText :: Problem -> Text
+problemText = \case
+    Event.Row (Label label) -> "row " <> label
+    Event.Unmet key -> Artifact.verdictKeyText key <> " not met"
+    Event.Failing (Event.Check check) -> "failing " <> check
 
 {- | A refusal of the fold, as the reader acts on it: what, why, and the
 commands to run instead, from the edges out of where the run is that the
@@ -3889,22 +4017,20 @@ explain g strict fuel at = \case
         Work.Unstopped one ->
             refused
                 ("dropping " <> slice one)
-                "its implementer runs: its stop is recorded first"
+                "its worker runs: its stop is recorded first"
                 ( "state slice stopped "
                     <> sliceIdText one
                     <> " && state slice drop "
                     <> sliceIdText one
-                        `commented` "once its implementer is stopped"
+                        `commented` "once its worker is stopped"
                 )
+        -- A refusal names no job: the SPAWN line names the role the slice's job takes.
         Work.NotLive one v ->
             refused
                 ("version " <> versionText v <> " of " <> slice one)
                 "it is not the slice's live version: its brief changed since"
-                ( "state brief "
-                    <> roleText implementer
-                    <> " --slice "
-                    <> sliceIdText one
-                        `commented` "brief the implementer at the live version"
+                ( goOn
+                    `commented` "its SPAWN line briefs the slice's worker at the live version"
                 )
         Work.VersionDone one v ->
             choose
@@ -4141,6 +4267,13 @@ refusalCode =
             SqlNotOneStatement -> "sql_not_one_statement"
             SqlError {} -> "sql_error"
         ReReviewLeft {} -> "re_review_left"
+        FixSliceRefused inner -> case inner of
+            Fold.Unsliced _ grouping -> case grouping of
+                Requirement.NotLive {} -> "fix_problem_unpicked"
+                Requirement.Overlapping {} -> "fix_slices_overlap"
+                Requirement.Ungrouped {} -> "fix_problem_unsliced"
+                Requirement.TooManyGroups {} -> "too_many_fix_slices"
+            Fold.FixSlicesLive {} -> "fix_slice_live"
         NoRequirement -> "no_requirement"
         ReviewersPastCap {} -> "reviewers_past_cap"
         UnownedCauses {} -> "unowned_causes"

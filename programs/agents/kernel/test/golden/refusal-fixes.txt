@@ -26,7 +26,7 @@ still_open
 nothing_to_extend
   fix: state next
 no_single_state
-  fix: state override "<state>" "<why>"  # one of: fuel gather gather/researchers gather/notes gather/research interview derisk derisk/researchers derisk/notes derisk/derisk_research derisk_interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready gaps
+  fix: state override "<state>" "<why>"  # one of: fuel gather gather/researchers gather/notes gather/research interview derisk derisk/researchers derisk/notes derisk/derisk_research derisk_interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix_slice fixers fix re_review describe visual simplify_pr await_ci fix_pr ready gaps
 asked_twice
   fix: state next  # its answer is awaited
 not_pending
@@ -112,9 +112,9 @@ plan_full
   fix: state slice drop "<id>"  # a slice the plan no longer needs
   fix: state slice change "<id>" "<brief>"  # to fold the new work into a slice
 unstopped
-  fix: state slice stopped s1 && state slice drop s1  # once its implementer is stopped
+  fix: state slice stopped s1 && state slice drop s1  # once its worker is stopped
 not_live
-  fix: state brief implementer --slice s1  # brief the implementer at the live version
+  fix: state next  # its SPAWN line briefs the slice's worker at the live version
 version_done
   fix: state slice merged s1 "<sha>"  # once it merged
   fix: state slice change s1 "<brief>"  # for more work
@@ -283,6 +283,17 @@ no_file_at_head
   fix: state record triage.done --decide 1.blockers.c1=dropped:"<drop-reason>"  # a path and line the reviewed head holds, or another reason; with the other --decide, --note and --verdict flags it had
 past_file_end
   fix: state record triage.done --decide 1.blockers.2="<decision>"  # a path and line the reviewed head holds, or another reason; with the other --decide, --note and --verdict flags it had
+fix_problem_unpicked
+  fix: state slice change s1 --row F1  # so they fix only what the pick picks
+fix_slices_overlap
+  fix: state slice drop s1  # so each stays in its first fix slice only
+fix_problem_unsliced
+  fix: state slice add "<id>" --row F3 --unmet R4 "<brief>"  # or add them to a live fix slice with state slice change
+too_many_fix_slices
+  fix: state slice change s1 --row F1 --row F2 && state slice drop s9  # so one fix slice holds them all
+fix_slice_live
+  fix: state slice drop s1 && state slice drop s9  # a final pick needs no fixer
+  fix: state record pick.loop  # with the same flags: their fixers fix them
 at_work
   fix: state next  # until its child hands back
   fix: state record gone r7f2 "<why>"  # if its agent is gone

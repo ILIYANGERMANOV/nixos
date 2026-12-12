@@ -196,9 +196,14 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                     ["R1,R2"]
                     1
                     ["--verdict", "R1=met", "--verdict", "R2=not-met"]
+            _ <-
+                succeeded
+                    =<< state
+                        world
+                        ["slice", "add", "f1", "--row", "1.blockers.1", "--unmet", "R2", "Fix", "it"]
             picked <- succeeded =<< state world ["record", "pick.loop"]
 
-            recorded picked `shouldBe` ["pick.loop -> fix"]
+            recorded picked `shouldBe` ["pick.loop -> fixers"]
             lastEvent world
                 `shouldReturn` stepTook
                     (PickLoop (Picks (Set.singleton (Label "1.blockers.1")) (verdicts Met NotMet)))
@@ -351,10 +356,15 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                     , "--verdict"
                     , "R2=not-met"
                     ]
+            _ <-
+                succeeded
+                    =<< state
+                        world
+                        ["slice", "add", "f1", "--row", "1.blockers.2", "--unmet", "R2", "Fix", "it"]
             picked <-
                 succeeded =<< state world ["record", "pick.loop", "--row", "1.blockers.2"]
 
-            recorded picked `shouldBe` ["pick.loop -> fix"]
+            recorded picked `shouldBe` ["pick.loop -> fixers"]
             lastEvent world
                 `shouldReturn` stepTook
                     (PickLoop (Picks (Set.singleton (Label "1.blockers.2")) (verdicts Met NotMet)))
@@ -1067,15 +1077,16 @@ atSecondPick fuel world = do
     _ <-
         drive
             world
-            [ Record ["fuel.set", fuel]
-            , Override "spawn_review"
-            , Commit
-            , ChildReview [] 1 []
-            , Record ["pick.loop"]
-            , Handback "fixer" ready
-            , Commit
-            , Handback "review-lead" reviewed
-            ]
+            ( [ Record ["fuel.set", fuel]
+              , Override "spawn_review"
+              , Commit
+              , ChildReview [] 1 []
+              , fixSlice "f1" ["--row", "1.blockers.1"]
+              , Record ["pick.loop"]
+              ]
+                <> fixed "f1"
+                <> [Commit, Handback "review-lead" reviewed]
+            )
     addRequirements world
 
 -- | An engineer run at @/work@ holding requirements R1 and R2; its id.

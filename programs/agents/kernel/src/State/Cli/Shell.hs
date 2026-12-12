@@ -26,6 +26,7 @@ import Data.Bifunctor qualified as Bifunctor
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as LBS
+import Data.Containers.ListUtils (nubOrd)
 import Data.Either (fromRight, partitionEithers)
 import Data.Foldable (for_, toList, traverse_)
 import Data.Functor (($>), (<&>))
@@ -103,7 +104,7 @@ import State.Artifact (
     urlKindText,
  )
 import State.Category.Flow (ScopePath)
-import State.Category.Fuel (Fuel, unrecorded)
+import State.Category.Fuel (Area, Fuel, unrecorded)
 import State.Category.Graph (Node (..), OpenGraph (..), Place (..), atStepOf)
 import State.Category.Step (StateName, stateNameText, stepName)
 import State.Cli.Command (
@@ -375,6 +376,7 @@ import State.Run.Event (
     Model,
     NonBlank,
     Picks (..),
+    Problem (Row, Unmet),
     RefusalCode (..),
     Repo,
     ReviewerMove (..),
@@ -993,10 +995,11 @@ prompt names, else the run's own, the directory 'atRun' runs a hook in.
 spawnCheckout :: (Shell es) => Steps -> RunId -> Spawn -> Eff es Checkout
 spawnCheckout steps run spawn = do
     replayedState <- replayedRun run
-    let sliceTree = case (replayedState, Slice.briefSlice (familyOf steps spawn.role) spawn.brief) of
-            (Right state, Just slice) -> Slice.worktreeOf state.slices slice
-            (Left _, _) -> Nothing
-            (_, Nothing) -> Nothing
+    let sliceTree = case replayedState of
+            Right state ->
+                Slice.sliceWorked state.slices (familyOf steps spawn.role) spawn.brief
+                    >>= Slice.worktreeOf state.slices
+            Left _ -> Nothing
     checkoutAt (Work.workDir sliceTree spawn.brief ".")
 
 {- | The commit the span's checkout is at now, read before its end is
@@ -1888,7 +1891,7 @@ runAnswer steps call found want = case want of
         runPr >>= \pr -> onHook pr $ \stamp run ->
             let sources = hookSources run.state.run agent role message
                 said = either (failureText "handback") (.text)
-                -- An implementer's slice is the one its span's brief names.
+                -- A slice worker's slice is the one its span's brief names, if its job takes it.
                 ownLink = Monad.mfilter (\link -> link.run == run.state.run) linked
                 slice = ownLink >>= Fold.spanSlice run.state . (.spanId)
                 -- A reviewer's hand-back is settled first ('reviewerTold'), any other's told by its token.
@@ -2039,14 +2042,16 @@ runAnswer steps call found want = case want of
         CalledShell command -> Route.callsState command
         CalledRead _ -> False
         CalledTool _ -> False
-    {- An implementer briefed for a slice is its worker sent, at the version
-    its brief names, as @state slice spawned@ records it: a spawn the lead
-    recorded too holds already ('Slice.holds'), so it logs once.
+    {- A worker briefed for a slice its job takes is the slice's worker
+    sent, at the version its brief names, as @state slice spawned@ records
+    it: a spawn the lead recorded too holds already ('Slice.holds'), so it
+    logs once.
     -}
     sliceSent run spawn =
         [ (sliceSentSource run.state.run started.toolCall, SliceMoved slice sent)
         | Just started <- [spawn]
-        , Just slice <- [Slice.briefSlice (familyOf steps started.role) started.brief]
+        , Just slice <-
+            [Slice.sliceWorked run.state.slices (familyOf steps started.role) started.brief]
         , let sent =
                 WorkerSent
                     ( fromMaybe
@@ -2390,10 +2395,12 @@ execute steps = \case
             OnTasks _ _ -> Nothing
             NeedDone _ _ -> Nothing
             MovesTask _ _ -> Nothing
-            ChangesSlice _ _ -> Nothing
+            AddsSlice {} -> Nothing
+            ChangesSlice {} -> Nothing
             MovesSlice _ _ -> Nothing
             AddsRequirement _ -> Nothing
             Judging _ _ -> Nothing
+            JoinsFix _ -> Nothing
             Triaging {} -> Nothing
             Picking {} -> Nothing
         RecordUnknown _ -> Nothing
@@ -3730,6 +3737,7 @@ recordedAs after recording written = case recording of
     Plain _ -> requirementsEdited after written <> recorded written
     AddsRequirement _ -> requirementsEdited after written <> recorded written
     Judging _ _ -> recorded written
+    JoinsFix _ -> recorded written
     Triaging {} -> recorded written
     Picking {} -> recorded written
     AtHead _ -> recorded written
@@ -3742,7 +3750,8 @@ recordedAs after recording written = case recording of
     OnTasks _ _ -> recorded written
     NeedDone _ _ -> recorded written
     MovesTask _ _ -> recorded written
-    ChangesSlice _ _ -> recorded written
+    AddsSlice {} -> recorded written
+    ChangesSlice {} -> recorded written
     MovesSlice _ _ -> recorded written
 
 {- | Each requirement these lines edit, as it stands after them: @R1 (v2):
@@ -3861,7 +3870,7 @@ sliceMoveText :: SliceMove -> Text
 sliceMoveText = \case
     WorkerSent version -> "spawned v" <> tshow version
     WorkerStopped -> "stopped"
-    WorkerEnded version end ->
+    WorkerEnded version end _ ->
         "handed back v" <> tshow version <> " " <> Codec.sliceEndingText end
     SliceMerged sha _ -> "merged " <> Codec.shaText sha
     WorktreeCut worktree -> "worktree " <> Text.pack (absPathText worktree)
@@ -3975,7 +3984,17 @@ planOf steps worktreeHead file atHead unstoredEvidence absent reviewing judged g
             QId _ first = next
             n = first + genericLength registered
         event <-
-            unlogged (recordedEvent g state reviewed judged worktreeHead n recording)
+            unlogged
+                ( recordedEvent
+                    g
+                    state
+                    reviewed
+                    judged
+                    (Fold.touchedSince (Fold.roundOpened g state) kept)
+                    worktreeHead
+                    n
+                    recording
+                )
         unlogged (heldInHandover (strictness state.start) mode event)
         -- A strict review plans on research: a loop's enough waits for a READY researcher with facts.
         case (strictness state.start, Fold.unreadyResearch kept event) of
@@ -4004,10 +4023,12 @@ planOf steps worktreeHead file atHead unstoredEvidence absent reviewing judged g
         lacking a verdict. -}
         case ( Fold.reviewHolds reviewed state n event
              , Fold.unmetWithReReviewLeft g state event
+             , Fold.fixSlicing g state event
              ) of
-            (Right (), rid : more) -> Left (Refusing (ReReviewLeft (rid :| more)))
-            (Right (), []) -> Right ()
-            (Left _, _) -> Right ()
+            (Right (), rid : more, _) -> Left (Refusing (ReReviewLeft (rid :| more)))
+            (Right (), [], Just unfit) -> Left (Refusing (FixSliceRefused unfit))
+            (Right (), [], Nothing) -> Right ()
+            (Left _, _, _) -> Right ()
         let plants = Fold.plantedBy g state n event
             planted = maybe [] (.events) plants
         -- The plan's laws and cap are the command's: the fold takes any plan, so every log replays.
@@ -4297,10 +4318,12 @@ fileRead recording file = case recording of
     OnTasks _ _ -> ([], "")
     NeedDone _ _ -> ([], "")
     MovesTask _ _ -> ([], "")
-    ChangesSlice _ _ -> ([], "")
+    AddsSlice {} -> ([], "")
+    ChangesSlice {} -> ([], "")
     MovesSlice _ _ -> ([], "")
     AddsRequirement _ -> ([], "")
     Judging _ _ -> ([], "")
+    JoinsFix _ -> ([], "")
     Triaging {} -> ([], "")
     Picking {} -> ([], "")
 
@@ -4323,10 +4346,12 @@ decisionsOf = \case
     OnTasks _ _ -> []
     NeedDone _ _ -> []
     MovesTask _ _ -> []
-    ChangesSlice _ _ -> []
+    AddsSlice {} -> []
+    ChangesSlice {} -> []
     MovesSlice _ _ -> []
     AddsRequirement _ -> []
     Judging _ _ -> []
+    JoinsFix _ -> []
     Picking {} -> []
 
 -- | The events of an answer: forwarded first if still in triage, so one command takes it from triage to closed.
@@ -4388,13 +4413,15 @@ recordedEvent ::
     Requirements ->
     -- | For a pick, the latest child review run's judgement.
     Maybe Picks ->
+    -- | The areas this round's fixers touched, which the fix's join keeps.
+    Set Area ->
     Maybe Sha ->
     Natural ->
     Recording ->
     Either Failure Event
-recordedEvent g state reviewed judged worktreeHead n recording =
+recordedEvent g state reviewed judged touched worktreeHead n recording =
     Fold.inScope g state
-        <$> namedEvent g state reviewed judged worktreeHead n recording
+        <$> namedEvent g state reviewed judged touched worktreeHead n recording
 
 {- | The event a recording names, from HEAD;
 a gap met at the step the run is at, by the role its flow runs; and from
@@ -4406,12 +4433,14 @@ namedEvent ::
     RunState ->
     Requirements ->
     Maybe Picks ->
+    Set Area ->
     Maybe Sha ->
     Natural ->
     Recording ->
     Either Failure Event
-namedEvent g state reviewed judged worktreeHead n = \case
+namedEvent g state reviewed judged touched worktreeHead n = \case
     Plain event -> Right event
+    JoinsFix event -> Right (event touched)
     Filing gap ->
         Right
             ( Gapped
@@ -4456,9 +4485,11 @@ namedEvent g state reviewed judged worktreeHead n = \case
     NeedDone ref note -> Right (UserNeededDone ref.seq note)
     MovesTask task moved ->
         onTask task (`TaskMoved` moved)
-    ChangesSlice slice edit ->
-        SliceChanged . edit
-            <$> refusedAs
+    AddsSlice rows rids slice -> SliceAdded . slice <$> fixes rows rids
+    ChangesSlice slice rows rids edit ->
+        (\typed found -> SliceChanged (edit typed found))
+            <$> fixes rows rids
+            <*> refusedAs
                 ( Bifunctor.first
                     (Fold.SliceRefused . Work.SpanGraph)
                     (Work.known Slice.kind slice state.slices)
@@ -4476,16 +4507,13 @@ namedEvent g state reviewed judged worktreeHead n = \case
   where
     keyed verdicts =
         Map.fromList
-            <$> traverse
-                ( \(rid, judgement) ->
-                    (,judgement)
-                        <$> refusedAs
-                            ( Bifunctor.first
-                                Fold.RequirementRefused
-                                (Requirement.verdictKey rid reviewed)
-                            )
-                )
-                verdicts
+            <$> traverse (\(rid, judgement) -> (,judgement) <$> keyedAt rid) verdicts
+    keyedAt rid =
+        refusedAs
+            (Bifunctor.first Fold.RequirementRefused (Requirement.verdictKey rid reviewed))
+    -- A fix slice's problems in the order typed, each once: none when no flag was typed.
+    fixes rows rids =
+        nonEmpty . nubOrd . (map Row rows <>) . map Unmet <$> traverse keyedAt rids
     {- Right after its child review run, the pick's verdicts are the child's:
     a typed one may only repeat it. Its rows are the child's, or the subset
     typed. -}
