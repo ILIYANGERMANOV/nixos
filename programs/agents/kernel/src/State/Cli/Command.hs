@@ -1520,7 +1520,7 @@ commandInfo steps scope argv =
                             )
                 )
     shardDrop =
-        sub "drop" "Drop a shard at review_plan, while no shard waits on it" $
+        sub "drop" "Drop a shard at review_plan" $
             fmap (OnRun . Record . Plain . ShardDropped) . shardIdOf
                 <$> textArgument "<id>"
     shardDefer =
