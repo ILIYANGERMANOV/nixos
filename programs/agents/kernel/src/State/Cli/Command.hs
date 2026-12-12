@@ -1699,7 +1699,7 @@ commandInfo steps scope argv =
         [ "kinds: " <> choices kindName
         , "stop reasons: " <> choices reasonText
         , "roles: " <> Text.unwords (map roleText (agentRoles steps))
-        , "areas (--touches): " <> choices areaText
+        , "areas (a fixer's Touches: line): " <> choices areaText
         , ""
         , "Exit 0 ok; 2 bad usage, a bad log line or a refused event; 1 a git or disk failure."
         , "Exit 3: state report review's run is not finished, or no run reviews the PR."
