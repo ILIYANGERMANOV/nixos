@@ -6,6 +6,7 @@ import Data.Function ((&))
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Hedgehog (Gen, PropertyT, cover, forAll, (===))
@@ -20,6 +21,7 @@ import State.Run.Event (
     Envelope (..),
     Event (SliceAdded, SliceMoved, SpanEnded, SpanStarted, Started),
     Harness (..),
+    Problem (..),
     Sha (..),
     Slice (..),
     SliceEnding (..),
@@ -36,6 +38,7 @@ import State.Run.EventGen (
     absolutePath,
     fuelSet,
     genSha,
+    genSlice,
     genSliceId,
     line,
     logOf,
@@ -61,6 +64,8 @@ import State.Run.Work (
 import State.Run.Work qualified as Work
 import State.Run.Work.Slice (SliceWork)
 import State.Run.Work.Slice qualified as Slice
+import State.Step.Artifact (Label (..))
+import State.Step.Fan qualified as Fan
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
 
@@ -72,14 +77,30 @@ spec = describe "State.Run.Work.Slice" $ do
             version <- forAll (Gen.integral (Range.linear 1 50))
             above <- forAll (Gen.element ["", "Spawned for the plan.\n"])
             let prompt = above <> Text.unlines (Slice.briefHead slice version) <> "\nBuild it.\n"
-            Slice.briefSlice Slice.kind.worker prompt === Just slice
+            Slice.briefSlice implementer prompt === Just slice
             Slice.briefVersion prompt === Just version
         it "names no slice for another role, or a prompt with no Slice: line" $
             ( Slice.briefSlice (AgentRole "refactorer") "Slice: s1\nBrief: v1\n"
-            , Slice.briefSlice Slice.kind.worker "Build it.\nBrief: v1\n"
+            , Slice.briefSlice implementer "Build it.\nBrief: v1\n"
             , Slice.briefVersion "Slice: s1\nBrief: two\n"
             )
                 `shouldBe` (Nothing, Nothing, Nothing)
+
+    describe "a slice's job" $ do
+        it "takes a worker of its kind's families" $ hedgehog $ do
+            slice <- forAll genSlice
+            Hedgehog.assert (Set.member (Slice.roleOf slice.job) Slice.kind.workers)
+        it "is worked by its own role alone: an implementer builds, a fixer fixes" $ do
+            let work = planned [add "s1" [], Slice.added Low 1 fixS2]
+                briefed slice = "Slice: " <> slice <> "\nBrief: v1\n"
+                worked role slice = (\plan -> Slice.sliceWorked plan role (briefed slice)) <$> work
+            map
+                (uncurry worked)
+                [(implementer, "s1"), (fixer, "s2"), (fixer, "s1"), (implementer, "s2")]
+                `shouldBe` map Right [Just (s "s1"), Just (s "s2"), Nothing, Nothing]
+        it "still names a slice the plan lacks, for its record to be refused by name" $
+            Slice.sliceWorked Work.empty fixer "Slice: s9\nBrief: v1\n"
+                `shouldBe` Just (s "s9")
     describe "the plan" $ do
         it "takes slices in the order added, each waiting on the ones it names" $
             map (\slice -> (slice.id, slice.deps)) . Work.nodesOf Slice.kind
@@ -154,8 +175,8 @@ spec = describe "State.Run.Work.Slice" $ do
             spawned slice version base =
                 SpanStarted
                     ( SpanStart
-                        Slice.kind.worker
-                        Slice.kind.worker
+                        implementer
+                        implementer
                         (Harness "claude-code")
                         (Text.unlines (Slice.briefHead (s slice) version))
                         Nothing
@@ -340,6 +361,9 @@ spec = describe "State.Run.Work.Slice" $ do
     add slice deps = Slice.added Low 1 (sliceOf slice deps)
     change slice deps = Slice.changed (sliceOf slice deps)
     rebrief slice brief = Slice.changed (Slice (s slice) [] (titled brief) Builds)
+    fixS2 = Slice (s "s2") [] (titled "fix A") (Fixes (Row (Label "A") :| []))
+    implementer = Fan.implementer
+    fixer = Fan.fixer
     send = movedBy Low . Send
     sendAt fuel = movedBy fuel (Send "s1")
     stop = movedBy Low (Stop "s1")
@@ -434,7 +458,7 @@ movedBy fuel move work = case move of
             fuel
             (Stamp 9)
             (sliceId slice)
-            (WorkerEnded (Slice.briefedAt work (sliceId slice)) ending)
+            (WorkerEnded (Slice.briefedAt work (sliceId slice)) ending Set.empty)
             work
     Stop slice -> Slice.moved fuel (Stamp 9) (sliceId slice) WorkerStopped work
     Merge slice -> Slice.moved fuel (Stamp 9) (sliceId slice) (SliceMerged sha Nothing) work

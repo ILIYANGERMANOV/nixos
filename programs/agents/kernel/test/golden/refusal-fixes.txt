@@ -112,9 +112,9 @@ plan_full
   fix: state slice drop "<id>"  # a slice the plan no longer needs
   fix: state slice change "<id>" "<brief>"  # to fold the new work into a slice
 unstopped
-  fix: state slice stopped s1 && state slice drop s1  # once its implementer is stopped
+  fix: state slice stopped s1 && state slice drop s1  # once its worker is stopped
 not_live
-  fix: state brief implementer --slice s1  # brief the implementer at the live version
+  fix: state next  # its SPAWN line briefs the slice's worker at the live version
 version_done
   fix: state slice merged s1 "<sha>"  # once it merged
   fix: state slice change s1 "<brief>"  # for more work

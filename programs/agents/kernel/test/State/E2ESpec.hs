@@ -2131,7 +2131,7 @@ spec = describe "the state binary" $ do
                     (succeeded <=< state bin repo)
                 fix <- fixOf bin repo ["slice", "drop", "s1"]
                 fix
-                    `shouldBe` "state slice stopped s1 && state slice drop s1  # once its implementer is stopped"
+                    `shouldBe` "state slice stopped s1 && state slice drop s1  # once its worker is stopped"
                 followed bin fix repo ["slice", "stopped", "s1"]
                 followed bin fix repo ["slice", "drop", "s1"]
 

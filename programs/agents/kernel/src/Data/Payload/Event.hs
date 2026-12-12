@@ -80,7 +80,7 @@ import State.Artifact (
  )
 import State.Artifact qualified as Registry (Artifact (Url))
 import State.Category.Flow (roleText, unqualify)
-import State.Category.Fuel (parseByName)
+import State.Category.Fuel (Area, parseByName)
 import State.Category.Step (eventText)
 import State.FlowName (ledOf)
 import State.LineCounts (LineCounts (..), Lines (..))
@@ -274,6 +274,7 @@ import State.Run.Stopgap (StopgapAt (..), parseStopgapKey, stopgapKeyText)
 import State.Run.Tier (Tier (..), tierText)
 import State.Run.Trigger (parseTrigger, triggerText)
 import State.Step.Artifact (
+    areaName,
     named,
     parseRepo,
     planData,
@@ -567,8 +568,10 @@ eventData = \case
         "slice" .= sliceIdText slice <> case move of
             WorkerSent version -> "version" .= version
             WorkerStopped -> mempty
-            WorkerEnded version ending ->
-                "version" .= version <> "ending" .= sliceEndingText ending
+            WorkerEnded version ending touches ->
+                "version" .= version
+                    <> "ending" .= sliceEndingText ending
+                    <> touchedData touches
             SliceMerged sha counted ->
                 "head_sha" .= Field.encode Field.sha sha <> foldMap lineCountsData counted
             WorktreeCut worktree -> "worktree" .= absPathText worktree
@@ -814,6 +817,7 @@ eventOf kind obj = case kind of
             <*> ( WorkerEnded
                     <$> (obj .: "version" >>= ijsonNatural)
                     <*> (obj .: "ending" >>= named "slice ending" (parseByName sliceEndingText))
+                    <*> touchedOf obj
                 )
     "slice_merged" ->
         SliceMoved
@@ -1256,6 +1260,19 @@ depsData :: DepsEdit -> Series
 depsData = \case
     DepsKept -> mempty
     DepsSet deps -> "deps" .= map taskIdText (Set.toList deps)
+
+{- | The areas a slice's worker touched: none writes no @touches@ key, so a
+row from before the key reads as none.
+-}
+touchedData :: Set Area -> Series
+touchedData touches
+    | Set.null touches = mempty
+    | otherwise = "touches" .= map areaName (Set.toList touches)
+
+touchedOf :: Object -> Parser (Set Area)
+touchedOf obj =
+    maybe Set.empty Set.fromList
+        <$> (obj .:? "touches" >>= traverse (traverse (named "area" (parseByName areaName))))
 
 {- | A slice, flat: its id under @slice@, as every slice event names it. A
 build slice writes no @rows@ key, so a row from before the key reads as one.

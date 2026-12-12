@@ -961,7 +961,10 @@ spec = describe "State.Run.Fold" $ do
                            , stepTook SliceDone
                            ]
                         <> concatMap handedBack [s1, s2]
-            handedBack slice = [SliceMoved slice (WorkerSent 1), SliceMoved slice (WorkerEnded 1 BriefDone)]
+            handedBack slice =
+                [ SliceMoved slice (WorkerSent 1)
+                , SliceMoved slice (WorkerEnded 1 BriefDone Set.empty)
+                ]
             merged slice = SliceMoved slice (SliceMerged mergeSha Nothing)
             implementDone = stepTook (ImplementDone (Commit sha everyArea))
             at events = atName <$> replay g (logOf (started :| events))

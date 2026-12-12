@@ -19,7 +19,6 @@ module State.Table (
     familyOf,
     families,
     heads,
-    fixer,
     refactorer,
     checker,
     prDescriber,
@@ -87,7 +86,7 @@ heads =
     [ Fan.implementer
     , Fan.reviewer
     , Fan.researcher
-    , fixer
+    , Fan.fixer
     , refactorer
     , Fan.reviewLead
     , checker
@@ -96,10 +95,6 @@ heads =
     , prSimplifier
     , ciFixer
     ]
-
--- | The role that fixes what a review found: its hand-back names what it touched.
-fixer :: AgentRole
-fixer = AgentRole "fixer"
 
 -- | The role that refactors a branch: its hand-back follows the stop rule.
 refactorer :: AgentRole

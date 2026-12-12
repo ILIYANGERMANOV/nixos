@@ -367,7 +367,10 @@ genEvent =
             <*> Gen.choice
                 [ WorkerSent <$> genIJsonNatural
                 , pure WorkerStopped
-                , WorkerEnded <$> genIJsonNatural <*> Gen.enumBounded
+                , WorkerEnded
+                    <$> genIJsonNatural
+                    <*> Gen.enumBounded
+                    <*> Gen.set (Range.linear 0 3) Gen.enumBounded
                 , SliceMerged <$> genSha <*> Gen.maybe genLineCounts
                 , WorktreeCut <$> genAbsPath
                 ]

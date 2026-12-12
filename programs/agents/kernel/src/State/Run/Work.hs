@@ -182,8 +182,10 @@ node's id, @a@ a node, @s@ a status.
 data Kind w i a s = Kind
     { noun :: Text
     -- ^ What one node is called: @task@.
-    , worker :: AgentRole
-    -- ^ The role sent to a node.
+    , workers :: Set AgentRole
+    {- ^ The roles' families sent to a node: one per kind, but a slice's job
+    picks its own ("State.Run.Work.Slice"'s 'State.Run.Work.Slice.roleOf').
+    -}
     , runsAs :: w
     , key :: a -> i
     , after :: a -> [i]
@@ -1425,13 +1427,15 @@ retryLeft kind fuel work node =
     toInteger (tries kind work node) <= toInteger (atFuel fuel kind.runsAs.retries)
 
 {- | The node a worker of this family works, by its brief's first line that
-opens with the prefix and names one: only the kind's worker's family works
-one, so another role's prompt quoting the line names none.
+opens with the prefix and names one: only the kind's workers' families work
+one, so another role's prompt quoting the line names none. Which of them
+a node takes is the caller's to check, with the node in hand.
 -}
 briefNode ::
     Kind w i a s -> Text -> (Text -> Maybe i) -> AgentRole -> Text -> Maybe i
 briefNode kind prefix parse family brief
-    | family == kind.worker = listToMaybe (mapMaybe parse (linesAfter prefix brief))
+    | Set.member family kind.workers =
+        listToMaybe (mapMaybe parse (linesAfter prefix brief))
     | otherwise = Nothing
 
 -- | What follows the prefix on each line that opens with it, stripped.

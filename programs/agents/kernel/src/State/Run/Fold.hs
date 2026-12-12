@@ -483,16 +483,18 @@ data Worker = Worker
     }
     deriving stock (Eq, Show)
 
-{- | The plan node a worker's brief names: a slice, an implementer's
-('Slice.briefSlice'), a reviewer, a reviewer's ('Reviewer.briefSlot'),
+{- | The plan node a worker's brief names: a slice, its job's worker's
+('Slice.sliceWorked'), a reviewer, a reviewer's ('Reviewer.briefSlot'),
 or none, any other worker's or a brief naming no node of the plan.
 -}
 data WorkerNode = OnSlice SliceId | OnReviewer Slot | OnNoNode
     deriving stock (Eq, Show)
 
--- | The node a span's brief names: each kind's worker family reads only its own prefix.
-briefedNode :: AgentRole -> Text -> WorkerNode
-briefedNode family brief = case (Slice.briefSlice family brief, Reviewer.briefSlot family brief) of
+{- | The node a span's brief names: each kind's worker families read only
+their own prefix, and a slice only its job's worker.
+-}
+briefedNode :: SliceWork -> AgentRole -> Text -> WorkerNode
+briefedNode slices family brief = case (Slice.sliceWorked slices family brief, Reviewer.briefSlot family brief) of
     (Just slice, _) -> OnSlice slice
     (Nothing, Just reviewer) -> OnReviewer reviewer
     (Nothing, Nothing) -> OnNoNode
@@ -1196,7 +1198,12 @@ applyArm g state n = \case
     GapSourced target source -> (\after -> after {refused = Nothing}) <$> gapSourced state target source
     -- A reviewer's worker moves it by its span, its brief naming it, or by the lead's record ('ReviewerMoved').
     SpanStarted start ->
-        let worker = Worker start.role start.family n (briefedNode start.family start.brief)
+        let worker =
+                Worker
+                    start.role
+                    start.family
+                    n
+                    (briefedNode state.slices start.family start.brief)
          in going
                 ( (\moved -> moved {workers = state.workers <> [worker]})
                     <$> case worker.node of

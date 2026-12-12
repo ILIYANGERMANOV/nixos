@@ -189,7 +189,6 @@ import State.Table (
     agentRoles,
     ciFixer,
     familyOf,
-    fixer,
     prDescriber,
     prSimplifier,
     prVisualizer,
@@ -842,7 +841,7 @@ ruleOf family
                , ciFixer
                ] =
         Render.stopRule
-    | family == fixer = Render.stopRule <> Render.touchesRule
+    | family == Fan.fixer = Render.stopRule <> Render.touchesRule
     | family == Fan.reviewLead = Render.planWrong
     | otherwise = ""
 

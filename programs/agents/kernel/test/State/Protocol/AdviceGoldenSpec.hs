@@ -313,14 +313,14 @@ sliceScenes =
         ( toImplement
             <> [ sent "S1" 1
                , SliceChanged (Slice (sliceId "S1") [] (titled "build S1, then test it") Builds)
-               , SliceMoved (sliceId "S1") (WorkerEnded 1 BriefDone)
+               , ended "S1" BriefDone
                ]
         )
     , Scene
         "implementers, a slice handed back unfinished"
         Max
         ( toImplement
-            <> [sent "S1" 1, SliceMoved (sliceId "S1") (WorkerEnded 1 BriefHandedOver)]
+            <> [sent "S1" 1, ended "S1" BriefHandedOver]
         )
     , Scene
         "implementers at Low, a slice failed once, another out of retries"
@@ -359,8 +359,9 @@ sliceScenes =
     toImplement = fourDrawn <> [Took mempty (outcome SliceDone)]
     dropAll = map (SliceDropped . sliceId) ["S4", "S2", "S3", "S1"]
     sent slice version = SliceMoved (sliceId slice) (WorkerSent version)
-    sentDone slice = [sent slice 1, SliceMoved (sliceId slice) (WorkerEnded 1 BriefDone)]
-    failed slice = SliceMoved (sliceId slice) (WorkerEnded 1 BriefFailed)
+    ended slice ending = SliceMoved (sliceId slice) (WorkerEnded 1 ending Set.empty)
+    sentDone slice = [sent slice 1, ended slice BriefDone]
+    failed slice = ended slice BriefFailed
     merged slice = SliceMoved (sliceId slice) (SliceMerged mergeSha Nothing)
     spanFor slice = implementerSpan ("Slice: " <> slice <> "\nBrief: v1\n\nBuild it.\n")
     implementerSpan brief =

@@ -62,7 +62,7 @@ import Control.Applicative ((<|>))
 import Control.Monad (mfilter)
 import Data.Aeson (eitherDecodeStrictText, withObject, (.:))
 import Data.Aeson.Types (parseEither)
-import Data.Containers.ListUtils (nubOrdOn)
+import Data.Containers.ListUtils (nubOrd, nubOrdOn)
 import Data.Foldable (asum, find, toList)
 import Data.List (genericLength, sortOn)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -830,7 +830,7 @@ advise steps g facts state =
                     (fuelOf state)
                     askedKinds
                     state.endedUnreported
-                    (implementersRunning state)
+                    (sliceWorkersRunning state)
                     state.slices
                 , promptOf (row steps ImplementSlice)
                 )
@@ -1396,7 +1396,7 @@ atSlices ::
     Category.Fuel ->
     [Ask.Kind] ->
     Map SliceId (Maybe Text) ->
-    -- | The implementers running, on a live slice or not.
+    -- | The slices' workers running, on a live slice or not.
     Int ->
     SliceWork ->
     Action
@@ -1407,7 +1407,7 @@ atSlices fuel asked unreported running work = case slicesAtOnce fuel asked unrep
             Run
                 ( one
                     "end your turn"
-                    "until a running slice's implementer hands back: its hand-back is recorded, then state next"
+                    "until a running slice's worker hands back: its hand-back is recorded, then state next"
                 )
         ([], _ : _) ->
             Run
@@ -1425,7 +1425,7 @@ atSlices fuel asked unreported running work = case slicesAtOnce fuel asked unrep
     endTurn =
         commandOption
             "end your turn"
-            "until the running implementer hands back: the await then moves on by itself"
+            "until the running slice worker hands back: the await then moves on by itself"
 
 -- | The reviewers' await: the state of a review run's group of reviewers.
 reviewersAwait :: StateName
@@ -1474,7 +1474,7 @@ slicesAtOnce ::
 slicesAtOnce fuel asked unreported work =
     [ Run
         ( piped
-            (pipeHandback slice.id)
+            (pipeHandback slice)
             ( sliceText slice.id
                 <> "'s worker ended with no hand-back recorded: pipe it in"
                 <> closedOn closing
@@ -1483,8 +1483,8 @@ slicesAtOnce fuel asked unreported work =
     | (slice, standing) <- standings
     , Just closing <- [handbackMissing unreported slice.id standing]
     ]
-        <> [merge slice.id | (slice, Built) <- standings]
-        <> [ Spawn Slice.kind.worker (Just (ForSlice slice.id))
+        <> [merge slice | (slice, Built) <- standings]
+        <> [ Spawn (Slice.roleOf slice.job) (Just (ForSlice slice.id))
            | (slice, Sendable _) <- standings
            ]
         <> take
@@ -1506,8 +1506,11 @@ slicesAtOnce fuel asked unreported work =
     merge slice =
         Run
             ( one
-                ("state slice merged " <> sliceIdText slice <> " <sha>")
-                "its implementer is done: merge its branch into the PR branch, then record the merge commit"
+                ("state slice merged " <> sliceIdText slice.id <> " <sha>")
+                ( "its "
+                    <> roleText (Slice.roleOf slice.job)
+                    <> " is done: merge its branch into the PR branch, then record the merge commit"
+                )
             )
 
 {- | The slice's worker's closing message, if it left one, when it ended
@@ -1544,8 +1547,8 @@ closingWidth :: Int
 closingWidth = 120
 
 -- | The command that pipes a slice's worker's hand-back in by hand.
-pipeHandback :: SliceId -> Text
-pipeHandback slice = handbackCommand Slice.kind.worker (OnSlice slice)
+pipeHandback :: Slice -> Text
+pipeHandback slice = handbackCommand (Slice.roleOf slice.job) (OnSlice slice.id)
 
 {- | A slice as the lead reads it: at @slice@ (@drawing@), what it waits
 on; past it, where it stands, in words. A version shows only once a change
@@ -1563,7 +1566,7 @@ sliceLine fuel drawing unreported work slice =
         (False, _)
             | Just closing <- handbackMissing unreported slice.id standing ->
                 "its worker ended with no hand-back recorded: pipe it in with "
-                    <> pipeHandback slice.id
+                    <> pipeHandback slice
                     <> closedOn closing
         (False, RunsLive) -> "running" <> briefed
         (False, RunsStale) ->
@@ -2482,7 +2485,7 @@ atLine steps g state action more = case state.at of
                     ( missedHook
                         id
                         (Just (spawnedId "state slice spawned "))
-                        (spawnedId (roleText Slice.kind.worker <> " --slice "))
+                        (sliceRole <> " --slice " <> spawnedId "")
                     )
                 )
     At place
@@ -2534,6 +2537,11 @@ atLine steps g state action more = case state.at of
         _ -> Nothing
     spawnedId command = command <> maybe (slotName IdSlot) snd spawned
     spawnedRole = maybe "<role>" (roleText . fst) spawned
+    -- A slice's worker's role: the one SPAWN names, else the one every slice's job takes.
+    sliceRole = case (spawned, nubOrd (map (Slice.roleOf . (.job)) slices)) of
+        (Just (role, _), _) -> roleText role
+        (Nothing, [role]) -> roleText role
+        (Nothing, _) -> spawnedRole
     atPlace place what = "at " <> stateNameText (placeName place) <> ": " <> what
     -- What kind of step the run is at, what to do there, its facts; and what to do if a hook missed.
     stepLines place facts =
@@ -2578,10 +2586,10 @@ atLine steps g state action more = case state.at of
         listToMaybe
             [event | (event, _) <- shownEdges g place, event.outcome == spawnedOutcome]
     slices = Work.nodesOf Slice.kind state.slices
-    stillRunning = case implementersRunning state of
+    stillRunning = case sliceWorkersRunning state of
         0 -> " - add one"
-        1 -> ", 1 implementer still running"
-        n -> ", " <> tshow n <> " implementers still running"
+        1 -> ", 1 slice worker still running"
+        n -> ", " <> tshow n <> " slice workers still running"
     reviewers = Work.nodesOf Reviewer.kind state.reviewers
     -- A slice's merge is the status that frees the slices waiting on it.
     merged slice = Work.enabled Slice.kind state.slices slice.id
@@ -2618,10 +2626,10 @@ awaits = \case
     Stopped _ -> False
     Done _ -> False
 
--- | The implementers the run waits on: on a live slice, a dropped one or none.
-implementersRunning :: RunState -> Int
-implementersRunning state =
-    length (filter ((== Slice.kind.worker) . (.family)) state.workers)
+-- | The slices' workers the run waits on, of any job: on a live slice, a dropped one or none.
+sliceWorkersRunning :: RunState -> Int
+sliceWorkersRunning state =
+    length (filter ((`Set.member` Slice.kind.workers) . (.family)) state.workers)
 
 -- | What a review run reviews, in words.
 reviewsLines :: RunFlow -> [Text]

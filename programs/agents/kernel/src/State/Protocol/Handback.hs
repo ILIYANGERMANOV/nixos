@@ -106,8 +106,10 @@ import State.Run.Event (
     Said (..),
     Sha (..),
     Shape (..),
+    Slice (..),
     SliceEnding (..),
     SliceId,
+    SliceJob (..),
     SliceMove (..),
     SpanEnding (..),
     Stop,
@@ -134,6 +136,7 @@ import State.Run.Fold (
  )
 import State.Run.Gap (GapArea (..), GapLine, gapLineText, lineGap, parseGapLine)
 import State.Run.HandbackRefusal (Refusal (..))
+import State.Run.Id (sliceIdText)
 import State.Run.Work (Kind (..))
 import State.Run.Work qualified as Work
 import State.Run.Work.Slice qualified as Slice
@@ -536,9 +539,11 @@ gapEvents here agent = map (Gapped . lineGap here agent)
 {- | The slice's worker ended by its hand-back, at the version its @Brief:@
 line names, else the one its latest running worker was briefed at: @READY@
 does the version, @FAILED@ or @BLOCKED@ fails it, and a @Remaining:@ line,
-a question or an @AWAIT@ hands it over unfinished. Only the implementer
-family, by the agent's family, works a slice; any other role's hand-back
-ends none.
+a question or an @AWAIT@ hands it over unfinished. A fix slice's fixer's
+@Touches:@ line is kept, none when it has none. Only the slice's job's
+worker, by the agent's family ('Slice.roleOf'), works a slice; any other
+role's hand-back ends none. An implementer works only a slice, while a
+fixer also works outside one: the 10x's fixer of a PR's requested changes.
 -}
 sliceEnded ::
     RunState ->
@@ -547,21 +552,44 @@ sliceEnded ::
     Maybe SliceId ->
     Handback ->
     Either Refusal [Event]
-sliceEnded state family agent slice handback = case (family == Slice.kind.worker, slice) of
+sliceEnded state family agent slice handback = case (Set.member family Slice.kind.workers, slice) of
     (False, _) -> Right []
-    (True, Nothing) ->
-        Left
-            ( Why
-                ( "an implementer's hand-back ends its slice: state handback "
-                    <> roleText agent
-                    <> " --slice <id>"
+    (True, Nothing)
+        | family == Slice.roleOf Builds ->
+            Left
+                ( Why
+                    ( "an implementer's hand-back ends its slice: state handback "
+                        <> roleText agent
+                        <> " --slice <id>"
+                    )
                 )
+        | otherwise -> Right []
+    (True, Just named) -> case Slice.roleOf . (.job) <$> live named of
+        Just worker
+            | worker /= family ->
+                Left
+                    ( Why
+                        ( Slice.sliceText named
+                            <> " is worked by its "
+                            <> roleText worker
+                            <> ": state handback "
+                            <> roleText worker
+                            <> " --slice "
+                            <> sliceIdText named
+                        )
+                    )
+        _ ->
+            ( \ending -> [SliceMoved named (WorkerEnded (version named) ending (touched named))]
             )
-    (True, Just named) ->
-        (\ending -> [SliceMoved named (WorkerEnded (version named) ending)])
-            <$> endingOf
+                <$> endingOf
   where
+    live = Work.lookupNode Slice.kind state.slices
     version named = fromMaybe (Slice.briefedAt state.slices named) handback.brief
+    -- A slice the plan lacks touches nothing: its record is refused by name.
+    touched named = case (.job) <$> live named of
+        Just (Fixes _) -> fromMaybe Set.empty handback.touches
+        Just Builds -> Set.empty
+        Nothing -> Set.empty
     endingOf = case (handback.remaining, handback.token) of
         (Just _, _) -> Right BriefHandedOver
         (Nothing, Just (Ready _)) -> Right BriefDone

@@ -995,10 +995,11 @@ prompt names, else the run's own, the directory 'atRun' runs a hook in.
 spawnCheckout :: (Shell es) => Steps -> RunId -> Spawn -> Eff es Checkout
 spawnCheckout steps run spawn = do
     replayedState <- replayedRun run
-    let sliceTree = case (replayedState, Slice.briefSlice (familyOf steps spawn.role) spawn.brief) of
-            (Right state, Just slice) -> Slice.worktreeOf state.slices slice
-            (Left _, _) -> Nothing
-            (_, Nothing) -> Nothing
+    let sliceTree = case replayedState of
+            Right state ->
+                Slice.sliceWorked state.slices (familyOf steps spawn.role) spawn.brief
+                    >>= Slice.worktreeOf state.slices
+            Left _ -> Nothing
     checkoutAt (Work.workDir sliceTree spawn.brief ".")
 
 {- | The commit the span's checkout is at now, read before its end is
@@ -1890,7 +1891,7 @@ runAnswer steps call found want = case want of
         runPr >>= \pr -> onHook pr $ \stamp run ->
             let sources = hookSources run.state.run agent role message
                 said = either (failureText "handback") (.text)
-                -- An implementer's slice is the one its span's brief names.
+                -- A slice worker's slice is the one its span's brief names, if its job takes it.
                 ownLink = Monad.mfilter (\link -> link.run == run.state.run) linked
                 slice = ownLink >>= Fold.spanSlice run.state . (.spanId)
                 -- A reviewer's hand-back is settled first ('reviewerTold'), any other's told by its token.
@@ -2041,14 +2042,16 @@ runAnswer steps call found want = case want of
         CalledShell command -> Route.callsState command
         CalledRead _ -> False
         CalledTool _ -> False
-    {- An implementer briefed for a slice is its worker sent, at the version
-    its brief names, as @state slice spawned@ records it: a spawn the lead
-    recorded too holds already ('Slice.holds'), so it logs once.
+    {- A worker briefed for a slice its job takes is the slice's worker
+    sent, at the version its brief names, as @state slice spawned@ records
+    it: a spawn the lead recorded too holds already ('Slice.holds'), so it
+    logs once.
     -}
     sliceSent run spawn =
         [ (sliceSentSource run.state.run started.toolCall, SliceMoved slice sent)
         | Just started <- [spawn]
-        , Just slice <- [Slice.briefSlice (familyOf steps started.role) started.brief]
+        , Just slice <-
+            [Slice.sliceWorked run.state.slices (familyOf steps started.role) started.brief]
         , let sent =
                 WorkerSent
                     ( fromMaybe
@@ -3865,7 +3868,7 @@ sliceMoveText :: SliceMove -> Text
 sliceMoveText = \case
     WorkerSent version -> "spawned v" <> tshow version
     WorkerStopped -> "stopped"
-    WorkerEnded version end ->
+    WorkerEnded version end _ ->
         "handed back v" <> tshow version <> " " <> Codec.sliceEndingText end
     SliceMerged sha _ -> "merged " <> Codec.shaText sha
     WorktreeCut worktree -> "worktree " <> Text.pack (absPathText worktree)

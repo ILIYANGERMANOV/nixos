@@ -242,6 +242,15 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
             (,) <$> count "slice_stopped" world <*> count "span_ended" world
                 `shouldReturn` (1, 1)
 
+    describe "a fix slice" $ do
+        it "is sent a fixer, whose spawn the hook logs, never an implementer's" $ \world -> do
+            outs <- driveOut world fixDrawn
+            last outs `shouldContain` ["SPAWN fixer --slice s1 background: yes"]
+            _ <- succeeded =<< hook world "spawn" (spawnedSlice "s1")
+            byImplementer <- count "slice_spawned" world
+            _ <- succeeded =<< hook world "spawn" (spawnedWith "fixer" "a2" (fixBrief "s1"))
+            (byImplementer,) <$> count "slice_spawned" world `shouldReturn` (0, 1)
+
     describe "the lead's records when a hook misses" $ do
         it
             "walks three slices from the spawns past the slices' await and its join, with no hook firing and no override"
@@ -418,6 +427,10 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
   where
     -- Slice s1 drawn and the run at the slices' await, no worker sent.
     drawnOnly = atSliceStep <> [Slicing ["add", "s1", "Build", "it"], Record ["slice.done"]]
+    fixDrawn =
+        atSliceStep
+            <> [Slicing ["add", "s1", "--row", "A", "Fix", "it"], Record ["slice.done"]]
+    fixBrief slice = "Slice: " <> slice <> "\nBrief: v1\n\nFix it.\n"
     -- The spawn hook sends s1's implementer a1, its spawner's hook binding it.
     sentByHook world = do
         _ <- succeeded =<< hook world "spawn" (spawnedSlice "s1")

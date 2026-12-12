@@ -140,6 +140,7 @@ import Numeric.Natural (Natural)
 import State.Artifact (AbsPath, Artifact, Uri)
 import State.Category.Effect (Waiting (..))
 import State.Category.Flow (ScopePath, qualifyEvent)
+import State.Category.Fuel (Area)
 import State.Category.Step (EventName, Outcome, StateName (..))
 import State.FlowName (LedFlow (..))
 import State.LineCounts (LineCounts)
@@ -798,8 +799,11 @@ data SliceMove
       WorkerStopped
     | {- | The slice's worker handed back for this version of its brief, its
       @Brief: v<n>@ line: a worker steered to a newer brief names that one.
+      Beside it, the areas a fix slice's fixer said it touched, its
+      @Touches:@ line: none when it named none, and always none for a slice
+      that builds, whose review is never cut short.
       -}
-      WorkerEnded Natural SliceEnding
+      WorkerEnded Natural SliceEnding (Set Area)
     | {- | The lead merged the slice's branch into the PR branch: its head
       then, and what the slice's workers changed, from the first one's base
       to the last one's head; none when no worker's commits were recorded.

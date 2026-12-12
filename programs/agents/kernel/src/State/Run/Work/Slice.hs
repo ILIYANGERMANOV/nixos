@@ -1,6 +1,7 @@
 {- | The engineer's slice as a kind of work ("State.Run.Work"): the slices
-the lead plans, an implementer sent to each as a span of the lead's session,
-and the merge of each slice's branch into the PR branch.
+the lead plans, a worker sent to each as a span of the lead's session (an
+implementer, or a fixer for a fix slice), and the merge of each slice's
+branch into the PR branch.
 
 A slice moves Planned, Running, Done, Merged. Only the merge is recorded as
 a status, at the slice's live brief version; the rest is read off its
@@ -18,6 +19,7 @@ open, for a successor.
 module State.Run.Work.Slice (
     SliceWork,
     Merged (..),
+    roleOf,
     kind,
     retries,
     successors,
@@ -32,6 +34,7 @@ module State.Run.Work.Slice (
     briefHead,
     briefLine,
     briefSlice,
+    sliceWorked,
     briefVersion,
     parseVersion,
     worktreeOf,
@@ -43,6 +46,7 @@ module State.Run.Work.Slice (
     standing,
 ) where
 
+import Control.Monad (mfilter)
 import Data.Bifunctor (first)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty)
@@ -50,6 +54,7 @@ import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (listToMaybe, mapMaybe)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Read qualified as Text.Read
@@ -66,6 +71,7 @@ import State.Run.Event (
     Slice (..),
     SliceEnding (..),
     SliceId,
+    SliceJob (..),
     SliceMove (..),
     SpanId,
     SpanStart (..),
@@ -102,15 +108,24 @@ type SliceWork = Work SliceId Slice Merged (Map SliceId AbsPath)
 newtype Merged = Merged Sha
     deriving stock (Eq, Show)
 
-{- | An implementer per slice, as a span. Its caps by Fuel: live slices per
-plan, retries of a version and successors of a version ('retries',
-'successors').
+{- | The worker a slice's job takes: an implementer builds, a fixer fixes
+what a review pick found.
+-}
+roleOf :: SliceJob -> AgentRole
+roleOf = \case
+    Builds -> Fan.implementer
+    Fixes _ -> Fan.fixer
+
+{- | A worker per slice, of the role its job takes ('roleOf'), as a span.
+Its caps by Fuel: live slices per plan, retries of a version and successors
+of a version ('retries', 'successors').
 -}
 kind :: Kind AsSpan SliceId Slice Merged
 kind =
     Kind
         { noun = "slice"
-        , worker = Fan.implementer
+        , -- Each job's 'roleOf'.
+          workers = Set.fromList [Fan.implementer, Fan.fixer]
         , runsAs =
             AsSpan
                 { respawns = PerVersion {retries, successors}
@@ -175,7 +190,7 @@ moved ::
 moved fuel stamp slice move work = case move of
     WorkerSent version -> Work.sent kind fuel slice (Revision version) work
     WorkerStopped -> first SpanGraph (Work.halt kind slice work)
-    WorkerEnded version ending ->
+    WorkerEnded version ending _ ->
         Work.ended kind slice (Revision version) (endingOf ending) work
     SliceMerged sha _ ->
         Work.record stamp slice (Work.versionOf work slice) (Merged sha) work
@@ -196,7 +211,7 @@ holds fuel slice move work = case (Work.known kind slice work, move) of
     (Right _, SliceMerged sha _) -> Work.statusOf work slice == Just (Merged sha)
     (Right _, WorkerSent _) -> unchanged
     (Right _, WorkerStopped) -> unchanged
-    (Right _, WorkerEnded _ _) -> unchanged
+    (Right _, WorkerEnded {}) -> unchanged
     (Right _, WorktreeCut _) -> unchanged
   where
     -- Only a merge reads the stamp.
@@ -245,10 +260,23 @@ briefHead slice version = ["Slice: " <> sliceIdText slice, briefLine version]
 briefLine :: Natural -> Text
 briefLine version = "Brief: v" <> tshow version
 
--- | The slice a worker of this family works, by its first @Slice: <id>@ line ('briefHead').
+{- | The slice a worker of this family works, by its first @Slice: <id>@
+line ('briefHead'), whichever slice worker's family it is: with the plan in
+hand, 'sliceWorked' checks the slice's job takes it.
+-}
 briefSlice :: AgentRole -> Text -> Maybe SliceId
 briefSlice =
     Work.briefNode kind "Slice:" (either (const Nothing) Just . parseSliceId)
+
+{- | The slice a worker of this family works by its brief ('briefSlice'),
+unless the plan holds that slice for another role's job ('roleOf'). A slice
+the plan lacks is still named, so its record is refused by name.
+-}
+sliceWorked :: SliceWork -> AgentRole -> Text -> Maybe SliceId
+sliceWorked work family brief =
+    mfilter
+        (all ((== family) . roleOf . (.job)) . Work.lookupNode kind work)
+        (briefSlice family brief)
 
 -- | The version a prompt's @Brief: v<n>@ line names, its first such line ('briefHead').
 briefVersion :: Text -> Maybe Natural

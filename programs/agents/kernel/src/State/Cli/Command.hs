@@ -349,7 +349,6 @@ import State.Step.Artifact (
 import State.Step.Artifact qualified as Artifact
 import State.Step.Catalog (shownEdges)
 import State.Step.Catalog qualified as Catalog
-import State.Step.Fan (implementer)
 import State.Table (Steps, agentRoles, families, familyOf)
 import System.FilePath (dropTrailingPathSeparator, normalise)
 import Text.Read (readMaybe)
@@ -497,7 +496,7 @@ data Review
 data NextFormat = NextLines | ReadyList
     deriving stock (Eq, Show)
 
--- | The plan's node a worker's hand-back ends: an implementer's slice, or a reviewer's reviewer.
+-- | The plan's node a worker's hand-back ends: a slice worker's slice, or a reviewer's reviewer.
 data Worked = WorkedSlice SliceId | WorkedReviewer Review.Slot
     deriving stock (Eq, Show)
 
@@ -814,7 +813,7 @@ commandInfo steps scope argv =
                             "the child run handing back, when the hand-back names none"
                         )
                     <*> optional
-                        ( Left <$> textOption "slice" "<id>" "the slice an implementer worked"
+                        ( Left <$> textOption "slice" "<id>" "the slice its worker worked"
                             <|> Right
                                 <$> textOption
                                     "reviewer"
@@ -849,7 +848,7 @@ commandInfo steps scope argv =
                         <*> ( Right . Section . StateName
                                 <$> textOption "section" "<step>" "only the section of this step"
                                 <|> fmap OfSlice . sliceIdOf
-                                    <$> textOption "slice" "<id>" "the slice an implementer works"
+                                    <$> textOption "slice" "<id>" "the slice its worker works"
                                 <|> fmap OfReviewer . slotOf
                                     <$> textOption "reviewer" "<id>" "the reviewer a reviewer works"
                                 <|> Right . Whole . fmap TaskId
@@ -1007,11 +1006,11 @@ commandInfo steps scope argv =
                         <> sliceMerged
                         <> sliceMove
                             "spawned"
-                            "An implementer was sent to the slice, at its live version: when the spawn hook missed it"
+                            "A worker was sent to the slice, at its live version: when the spawn hook missed it"
                             WorkerSent
                         <> sliceMove
                             "stopped"
-                            "The slice's implementer was stopped: when the stop hook missed it"
+                            "The slice's worker was stopped: when the stop hook missed it"
                             (const WorkerStopped)
                     )
                 )
@@ -1400,12 +1399,12 @@ commandInfo steps scope argv =
             <*> many
                 (textOption "unmet" "R<number>" "an unmet requirement the slice's fixer fixes")
     sliceDrop =
-        sub "drop" "Drop a slice no implementer runs on and no live slice waits on" $
+        sub "drop" "Drop a slice no worker runs on and no live slice waits on" $
             fmap (OnRun . Record . Plain . SliceDropped) . sliceIdOf <$> textArgument "<id>"
     sliceWorktree =
         sub
             "worktree"
-            "The slice's worktree, cut by git worktree add before its implementer is spawned: its workers' commits are read there"
+            "The slice's worktree, cut by git worktree add before its worker is spawned: its workers' commits are read there"
             $ ( \raw path ->
                     ( \slice worktree -> OnRun (Record (MovesSlice slice (const (WorktreeCut worktree))))
                     )
@@ -1629,7 +1628,7 @@ commandInfo steps scope argv =
             $ fmap (\reviewer -> OnRun (Record (Plain (ReviewerMoved reviewer ReviewerSent))))
                 . slotOf
                 <$> textArgument "<id>"
-    -- Only the role a reviewer runs as works it; an implementer works a slice.
+    -- Only the role a reviewer runs as works it; a slice's job's role is checked as its hand-back records.
     workedBy role = \case
         Left raw -> WorkedSlice <$> sliceIdOf raw
         Right raw ->
@@ -3906,22 +3905,20 @@ explain g strict fuel at = \case
         Work.Unstopped one ->
             refused
                 ("dropping " <> slice one)
-                "its implementer runs: its stop is recorded first"
+                "its worker runs: its stop is recorded first"
                 ( "state slice stopped "
                     <> sliceIdText one
                     <> " && state slice drop "
                     <> sliceIdText one
-                        `commented` "once its implementer is stopped"
+                        `commented` "once its worker is stopped"
                 )
+        -- A refusal names no job: the SPAWN line names the role the slice's job takes.
         Work.NotLive one v ->
             refused
                 ("version " <> versionText v <> " of " <> slice one)
                 "it is not the slice's live version: its brief changed since"
-                ( "state brief "
-                    <> roleText implementer
-                    <> " --slice "
-                    <> sliceIdText one
-                        `commented` "brief the implementer at the live version"
+                ( goOn
+                    `commented` "its SPAWN line briefs the slice's worker at the live version"
                 )
         Work.VersionDone one v ->
             choose
