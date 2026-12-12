@@ -21,7 +21,7 @@ unless it says otherwise.
 | Scream and cleaner spawns, epic-head dry runs | | 0 | |
 
 - The two dogfood PRs differ in size (247 and 184 lines) and in head.
-  n=1. These are two facts, not a cause.
+  The rows show two facts, not a cause.
 - review-large stalls at `review_agents` on both the pre-epic base and
   the epic head. It is older than the epic: tracked in [#835][i835].
 
@@ -44,7 +44,6 @@ unless it says otherwise.
 - **Peak concurrency**: the most spans open at any span's start.
 - Dry-run wM adds the lead's session usage to the worker spans. The
   dogfood lead has no span: its wM is workers only.
-- Units are `min` and `M tokens`.
 
 ## Skill dry runs
 
@@ -93,7 +92,7 @@ Max, diff `origin/main...origin/epic/flow-cost` at `df801d43`.
 | F3 | missing output | `fixer/role.md:50` | no | the caller knows the branch and computes the merged sha |
 | F4 | ambiguity | `fixer/role.md:13` | no | the role says its caller merges the branch |
 | F5 | ambiguity | `fixer/role.md:40` | no | the brief names the slice |
-| G1 | contradiction | `generalizer/role.md:20` | fixed | an extension now counts only what it adds to the interface |
+| G1 | contradiction | `generalizer/role.md:20` | fixed | an extension now counts only what it adds to the existing concept |
 | G2 | ambiguity | `generalizer/role.md:56` | no | the sentence before states the purpose |
 | G3 | ambiguity | `generalizer/role.md:93` | no | Source names the reused symbol's `path:line` |
 | Q1 | contradiction | `requirement-reviewer/role.md:24` | fixed | now "Read that header and only your lines" |

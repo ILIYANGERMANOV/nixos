@@ -45,12 +45,13 @@ A `re_review` is a review-lead with no run: its prompt is "`<PR> --fixes
 `<sha>` the last return's `Reviewed head`, `<tier>` the first review's:
 the child run records it at `review_plan`: read it in `state dump <child run>`. Write `<path>` fresh each pass:
 `state requirements`, a line naming the plan's path for assumptions, then a "finding N is fixed: <What and Impact>" line
-per fixed row. A diff that
-changes a skill gets a dry run in round 1, as your Skill dry run row says: one fresh
-`subagent_type: skill-dry-run` agent, given every changed skill's path and the branch,
-walks each on a toy task. The first pick waits for its hand-back. It
-refuses rows the child did not find, so the dry run's findings ride
-along. At a `pick.loop` they go in a fix slice's brief. A slice needs one
+per fixed row.
+
+A diff that changes a skill gets a dry run in round 1, as your Skill dry run
+row says: one fresh `subagent_type: skill-dry-run` agent, given every changed
+skill's path and the branch, walks each on a toy task. The first pick waits
+for the dry run's hand-back. It refuses rows the child did not find, so the
+dry run's findings ride along. At a `pick.loop` they go in a fix slice's brief. A slice needs one
 picked flag, so with no picked problem the pick is `final`, and they go to
 the pr-describer with the final rows.
 
