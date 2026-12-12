@@ -23,8 +23,8 @@ silence reads as "I forgot to look".
   your requirement numbers in the requirements file it names.
 - The requirements file: each requirement restated as a check, one per
   line, numbered R1, R2 and on. A child review's file opens with its
-  parent's plan path, goal and decisions. Read only yours, unless your
-  prompt says otherwise.
+  parent's plan path, goal and decisions. Read that header and only your
+  lines, unless your prompt says otherwise.
 - The code each requirement reaches: the changed functions, their callers
   and the tests that pin them.
 

@@ -43,7 +43,8 @@ Never propose these:
 - An abstraction that fits only by shape: the engineering instructions say
   abstract the same concept, never merely the same shape.
 - A seam with one implementation (Seams in the engineering instructions).
-- A change that grows the interface.
+- A change whose interface is bigger than the cases it replaces. An
+  extension counts only what it adds to the existing concept.
 
 ## Where to look
 
@@ -82,7 +83,8 @@ generalization found: the two senders share a shape, not a concept".
 2. Read the code the plan touches and its history for oscillation.
 3. Search the repo for a concept each new case is an instance of.
 4. Ask the three questions of each new interface the plan adds.
-5. Keep only the findings whose interface is no bigger than before. Write
+5. Keep only the findings whose interface is no bigger than the cases it
+   replaces, an extension counting only what it adds. Write
    the table, then hand back.
 
 ## Output
