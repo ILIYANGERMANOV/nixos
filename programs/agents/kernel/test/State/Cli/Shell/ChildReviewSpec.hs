@@ -673,6 +673,15 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                                , "- R2 (v1): Two"
                                ]
 
+        it "offers its shards an --after at review_plan" $ \world -> do
+            engineer <- engineerResearchedAtReview world
+            baseReview world engineer
+            advice <- succeeded =<< state world ["next"]
+
+            filter ("shard the diff by context: " `Text.isInfixOf`) advice
+                `shouldBe` [ "  shard the diff by context: state shard add <id> --title \"<title>\" --why \"<why>\" --assign <path>... [--context <path>]... [--port <path>]... [--after <id>,...]"
+                           ]
+
         it "refuses its gather, writing nothing, when the parent's log does not read" $ \world -> do
             engineer <- engineerAtReview world
             baseReview world engineer

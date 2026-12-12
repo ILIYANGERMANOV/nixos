@@ -165,4 +165,5 @@ Test paths are under `programs/agents/kernel/` unless named in full.
 - #805: `seams` starts with the first reviewers, not after every shard.
   Its packet no longer holds the other shards' findings.
 - #838: amended by [ADR 0028](0028-review-core.md): the review's risk
-  block needs no researcher after the skeptic.
+  block needs no researcher after the skeptic, and a headless review's
+  `--after` is refused.

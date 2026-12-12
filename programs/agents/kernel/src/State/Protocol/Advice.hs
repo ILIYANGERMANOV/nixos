@@ -2483,7 +2483,10 @@ atLine steps g state action more = case state.at of
         | place.name == stepName ReviewPlanS ->
             stepLines
                 place
-                (reviewsLines state.start.flow <> seededLines (fuelOf state) <> shardsLines)
+                ( reviewsLines state.start.flow
+                    <> seededLines (fuelOf state)
+                    <> shardsLines state.review
+                )
         | place.name == stepName TriageS -> stepLines place (triageLines state.review)
         | place.name == reviewersAwait ->
             ( atPlace
@@ -2657,16 +2660,17 @@ triageLines review =
 {- | How a review splits its diff, at @review_plan@, and the laws its plan
 keeps ("State.Review.Log.planHolds").
 -}
-shardsLines :: [Text]
-shardsLines =
-    [ "shard the diff by context: " <> shardAddUsage
+shardsLines :: ReviewLog -> [Text]
+shardsLines review =
+    [ "shard the diff by context: " <> shardAddUsage review
     , "with no shard one reviewer reads the diff whole, "
         <> tshow Log.maxShardFiles
         <> " files at most; every picked lane reviews every shard"
     , "every changed file but a filtered, deferred or deleted one is in a shard"
     , "two or more shards hold shard "
         <> shardIdText seamsShard
-        <> ", with no --after: it waits on no shard; at most "
+        <> (if Log.shardsWait review then ", with no --after: it waits on no shard" else "")
+        <> "; at most "
         <> tshow Log.maxShardFiles
         <> " files of the diff a shard; "
         <> shardDropUsage

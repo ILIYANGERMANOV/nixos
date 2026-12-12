@@ -6,8 +6,10 @@ import Test.Hspec (Spec, describe, it, shouldBe)
 spec :: Spec
 spec = describe "State.Review.BodyKind" $ do
     it
-        "has the lead at review_plan read the PR body, risk, rules, code context and linked issue, in that order"
-        $ readBy PlanLead `shouldBe` [PrBody, Risk, RepoRules, CodeContext, LinkedIssue]
+        "has the lead at review_plan read the PR body, risk, rules, code context, linked issue and similar PRs, in that order"
+        $ readBy PlanLead
+            `shouldBe` [PrBody, Risk, RepoRules, CodeContext, LinkedIssue, SimilarPrs]
 
-    it "has a reviewer read every kind, in the same order" $
-        readBy ReviewerSlot `shouldBe` [minBound .. maxBound]
+    it "has a reviewer read every kind but similar PRs, in the same order" $
+        readBy ReviewerSlot
+            `shouldBe` [PrBody, Risk, RepoRules, CodeContext, LinkedIssue, EarlierThreads]
