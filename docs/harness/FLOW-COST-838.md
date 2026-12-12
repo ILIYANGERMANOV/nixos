@@ -75,7 +75,7 @@ Max, diff `origin/main...origin/epic/flow-cost` at `df801d43`.
 | E2 | contradiction | `SKILL.md:136` | no | forked states run in their await: `pick.loop` lands at fixers |
 | E3 | missing output | `SKILL.md:174` | no | `state next` prints the fix step's task, and `review.md` names `state record fix.done <sha>` |
 | E4 | ambiguity | `SKILL.md:242` | no | the why is plan text, not a `state slice add` argument |
-| R1 | ambiguity | `review.md:52` | fixed | the first pick now waits for the dry run's hand-back |
+| R1 | ambiguity | `review.md:52` | fixed | the dry run spawns with the child review; a lead the child wakes first records no pick and ends its turn |
 | R2 | contradiction | `review.md:94` | no | the specific rule comes first; the kernel accepts either split |
 | R3 | ambiguity | `review.md:53` | no | the same section names both flags |
 | R4 | ambiguity | `review.md:73` | no | `review.md:75` keeps the slug when a finding comes back |
@@ -92,7 +92,7 @@ Max, diff `origin/main...origin/epic/flow-cost` at `df801d43`.
 | F3 | missing output | `fixer/role.md:50` | no | the caller knows the branch and computes the merged sha |
 | F4 | ambiguity | `fixer/role.md:13` | no | the role says its caller merges the branch |
 | F5 | ambiguity | `fixer/role.md:40` | no | the brief names the slice |
-| G1 | contradiction | `generalizer/role.md:20` | fixed | an extension now counts only what it adds to the existing concept |
+| G1 | contradiction | `generalizer/role.md:20` | fixed | an extension now counts only what it adds to the existing concept, in the rule list and step 5 |
 | G2 | ambiguity | `generalizer/role.md:56` | no | the sentence before states the purpose |
 | G3 | ambiguity | `generalizer/role.md:93` | no | Source names the reused symbol's `path:line` |
 | Q1 | contradiction | `requirement-reviewer/role.md:24` | fixed | now "Read that header and only your lines" |
