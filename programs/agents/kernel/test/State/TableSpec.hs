@@ -24,7 +24,7 @@ import State.Category.Step (
     SomeStep (..),
     StateName (..),
  )
-import State.Review.Reviewer (groupRole, laneRole)
+import State.Review.Reviewer (groupRole, laneRole, spawnable)
 import State.Role (FlowName)
 import State.Run.RunGen (flowGraph, loadSteps, loadStepsWith)
 import State.Step.Catalog (AnyStep (..), stepNamed)
@@ -71,9 +71,9 @@ spec = describe "State.Table" $ do
             steps <- loadSteps
             for_ heads $ \head' -> lookup head' (families steps) `shouldBe` Just head'
 
-        it "lists each lane's role in the reviewer family" $ do
+        it "lists each spawnable lane's role in the reviewer family" $ do
             steps <- loadSteps
-            for_ [minBound .. maxBound] $ \lane ->
+            for_ (filter spawnable [minBound .. maxBound]) $ \lane ->
                 (laneRole lane, lookup (laneRole lane) (families steps))
                     `shouldBe` (laneRole lane, Just Fan.reviewer)
 

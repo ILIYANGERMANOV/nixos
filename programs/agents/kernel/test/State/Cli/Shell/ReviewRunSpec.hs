@@ -74,6 +74,12 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             `shouldContain` [ "  the tier and facts you record seed the locked reviewers, never dropped: state reviewers with the same --tier and switches names them first"
                             ]
 
+    it
+        "state next at review_plan of a review with no engineer parent offers no --after"
+        $ \world -> do
+            advice <- atPlan world ["--pr", prUrl]
+            filter ("--after" `Text.isInfixOf`) advice `shouldBe` []
+
     it "refuses a review run with no target, logging no run" $ \world -> do
         refused <- state world ["init", "--notes", "/notes", "--flow", "review"]
         (refused.code, refused.out, refused.err)
@@ -600,6 +606,35 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                , "reviewer blockers@api (locked, standard): planned"
                                ]
 
+        it "plants no blockers on a --tests shard, house-rules still reading it" $ \world -> do
+            atShards world
+            _ <- succeeded =<< state world ["shard", "drop", "ui"]
+            _ <-
+                succeeded
+                    =<< state
+                        world
+                        [ "shard"
+                        , "add"
+                        , "ui"
+                        , "--title"
+                        , "the ui"
+                        , "--why"
+                        , "it changes"
+                        , "--assign"
+                        , "src/Ui.hs"
+                        , "--tests"
+                        ]
+            _ <- succeeded =<< planShards world
+            listed <- reviewerLines world
+
+            listed
+                `shouldBe` [ "reviewer house-rules@ui (locked): planned"
+                           , "reviewer house-rules@seams (locked): planned"
+                           , "reviewer blockers@seams (locked, standard): planned"
+                           , "reviewer G1@seams (group of R1 R2): planned"
+                           , "reviewer blockers@api (locked, standard): planned"
+                           ]
+
         it "advises the seams slots with the first reviewers" $ \world -> do
             atShards world
             _ <- succeeded =<< planShards world
@@ -666,14 +701,14 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                )
 
         it
-            "refuses seams after named shards, and a shard after seams, each fix dropping the edge"
+            "refuses seams, or any shard of a review with no engineer parent, after named shards, each fix dropping --after"
             $ \world -> do
                 atShards world
                 _ <- succeeded =<< state world ["shard", "drop", "seams"]
                 seamsAfter <- addShard world "seams" ["src/Wire.hs"] ["api"]
-                afterSeams <- addShard world "wire" ["src/Wire.hs"] ["api", "seams"]
+                wireAfter <- addShard world "wire" ["src/Wire.hs"] ["api"]
 
-                map (\ran -> (ran.code, ran.err)) [seamsAfter, afterSeams]
+                map (\ran -> (ran.code, ran.err)) [seamsAfter, wireAfter]
                     `shouldBe` [
                                    ( 2
                                    ,
@@ -684,8 +719,8 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                ,
                                    ( 2
                                    ,
-                                       [ "state shard: wire - shard seams reviews alongside every shard, so none waits on it"
-                                       , "fix: state shard add wire --title 'the wire' --why 'it changes' --assign 'src/Wire.hs' --after api  # without seams in --after"
+                                       [ "state shard: wire - it starts with the first reviewers, so it names no --after"
+                                       , "fix: state shard add wire --title 'the wire' --why 'it changes' --assign 'src/Wire.hs'  # without --after"
                                        ]
                                    )
                                ]
@@ -733,7 +768,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             refusedPlanOf
                 world
                 ["--changes-model", "--changes-tests"]
-                "state record: review_plan.done - its plants leave 14 live reviewers, past the cap of 8 at the run's Fuel: 12 files fit, in 1 shard of 12"
+                "state record: review_plan.done - its plants leave 11 live reviewers, past the cap of 8 at the run's Fuel: 12 files fit, in 1 shard of 12"
 
         it
             "refuses a port outside the checkout, tells blockers a shard's ports and house-rules both its shards"
@@ -793,21 +828,6 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     , any ("Ports: " `Text.isPrefixOf`) pairedBrief
                     )
                     `shouldBe` (["## Your shards: ui, api"], False)
-
-        it
-            "refuses to drop a shard another waits on, and drops one seams alone waits on"
-            $ \world -> do
-                atShards world
-                _ <- succeeded =<< addShard world "wire" ["src/Wire.hs"] ["api"]
-                refused <- state world ["shard", "drop", "api"]
-                _ <- succeeded =<< state world ["shard", "drop", "ui"]
-
-                (refused.code, take 1 refused.err)
-                    `shouldBe` ( 2
-                               ,
-                                   [ "state shard: api - these shards wait on it: wire. A shard is dropped once none waits on it"
-                                   ]
-                               )
 
         it "refuses, on a regroup, to drop a shard its planted reviewers sit on" $ \world -> do
             atShards world

@@ -57,6 +57,7 @@ import State.Protocol.Record (
  )
 import State.Review.Finding qualified as Review
 import State.Review.Fixtures qualified as Review
+import State.Review.Log qualified as Log
 import State.Review.Reviewer (ReviewerId (GroupId))
 import State.Review.Seed (
     DiffFacts (..),
@@ -990,6 +991,25 @@ spec = describe "State.Cli.Command" $ do
                 `shouldBe` Left "no handover reason bored"
 
     describe "other commands" $ do
+        it "plans a shard tests-only with --tests, whole without" $
+            let add =
+                    [ "shard"
+                    , "add"
+                    , "api"
+                    , "--title"
+                    , "the API"
+                    , "--why"
+                    , "it changes"
+                    , "--assign"
+                    , "src"
+                    ]
+                scopeOf argv = case parse argv of
+                    Right (OnRun (Record (Plain (ShardPlanned shard)))) -> Right shard.scope
+                    Right _ -> Left "not a shard"
+                    Left why -> Left why
+             in map scopeOf [add, add <> ["--tests"]]
+                    `shouldBe` [Right Log.Whole, Right Log.TestsOnly]
+
         it "renders a role's Fuel rows by its name, for every role" $
             [ fuelRole
             | fuelRole <- fuelRoles

@@ -1410,7 +1410,7 @@ commandInfo steps scope argv =
         sub
             "add"
             "Add a shard at review_plan: its reviewers wait on those of its --after shards"
-            $ ( \raw title why assigned context ports after ->
+            $ ( \raw title why assigned context ports after scope' ->
                     OnRun . Record . Plain . ShardPlanned
                         <$> ( Log.Shard
                                 <$> shardIdOf raw
@@ -1420,6 +1420,7 @@ commandInfo steps scope argv =
                                 <*> traverse shardPathOf context
                                 <*> traverse shardPathOf ports
                                 <*> maybe (Right []) (afterOf newShardId) after
+                                <*> pure scope'
                             )
               )
                 <$> textArgument "<id>"
@@ -1448,6 +1449,16 @@ commandInfo steps scope argv =
                         "after"
                         "<id>,...|none"
                         "the shards added already whose findings its reviewers read first"
+                    )
+                <*> Optparse.flag
+                    Log.Whole
+                    Log.TestsOnly
+                    ( Optparse.long "tests"
+                        <> Optparse.help
+                            ( "its files are tests alone: the "
+                                <> Text.unpack Reviewer.skippingTests
+                                <> " lanes skip it"
+                            )
                     )
     concernRaise =
         sub
@@ -3186,6 +3197,11 @@ explain g strict fuel at = \case
                 ( shardAddOf shard {Log.after = filter (/= seamsShard) shard.after}
                     `commented` ("without " <> shardIdText seamsShard <> " in --after")
                 )
+        Log.SeamsTests shard ->
+            refused
+                (shardIdText shard.id)
+                "it reviews whole where the shards meet, so it is never tests-only"
+                (shardAddOf shard {Log.scope = Log.Whole} `commented` "without --tests")
         Log.ShardTooLarge read' files ->
             let (subject, holding, split) = case read' of
                     Log.ReadWhole ->
@@ -3574,6 +3590,9 @@ explain g strict fuel at = \case
                 <> [ "--after " <> Text.intercalate "," (map shardIdText shard.after)
                    | not (null shard.after)
                    ]
+                <> case shard.scope of
+                    Log.Whole -> []
+                    Log.TestsOnly -> ["--tests"]
             )
     firstFiles (file :| rest) = file :| take (Log.maxShardFiles - 1) rest
     requirementIds = Text.unwords . map Requirement.requirementIdText . toList
@@ -3981,6 +4000,7 @@ refusalCode =
                 Log.SeamsMissing {} -> "seams_missing"
                 Log.SeamsAfter {} -> "seams_after"
                 Log.AfterSeams {} -> "after_seams"
+                Log.SeamsTests {} -> "seams_tests"
                 Log.ShardTooLarge {} -> "shard_too_large"
                 Log.PortsMissing {} -> "ports_missing"
                 Log.NothingToDefer {} -> "nothing_to_defer"

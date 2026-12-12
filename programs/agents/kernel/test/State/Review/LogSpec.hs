@@ -64,14 +64,16 @@ import State.Review.Log (
     Diff (..),
     DiffFile (..),
     Logged (..),
+    OrderedShard (..),
     Raise (..),
     RaisedIn (..),
     ReadOf (..),
     Refusal (..),
     Remaining (..),
     ReviewLog (..),
-    Shard (Shard, ports),
+    Shard (Shard, ports, scope),
     ShardRef (..),
+    ShardScope (TestsOnly),
     SlotStanding (..),
     Source (..),
     SourceKind (..),
@@ -114,6 +116,7 @@ import State.Review.Log (
     unassigned,
     uncovered,
  )
+import State.Review.Log qualified as ReviewLog
 import State.Review.Render (Hunk (..), ReviewView (..))
 import State.Review.Reviewer (
     Depth (..),
@@ -775,7 +778,10 @@ spec = describe "State.Review.Log" $ do
                 let shards ids = [planShard id' ["src"] [] | id' <- ids]
                     seams = planShard "seams" ["src"] stored
                     order = shardOrder (plannedAll (shards before <> [seams] <> shards after))
-                lookup (Planned (shardId "seams")) (NonEmpty.toList order) === Just []
+                lookup
+                    (Planned (shardId "seams"))
+                    [(ordered.ref, ordered.waitsFor) | ordered <- NonEmpty.toList order]
+                    === Just []
 
         it "law: dropping any shard but seams keeps a plan that holds" . hedgehog $ do
             count <- forAll (Gen.int (Range.linear 2 5))
@@ -796,13 +802,30 @@ spec = describe "State.Review.Log" $ do
                     (empty `withIndex` index)
                         { plan = (plannedAll [planShard "api" ["lib"] []]).plan
                         }
+                -- A child of an engineer run: its code context is inherited, so its shards may wait.
+                child =
+                    either (error . show) id $
+                        gathered Inherited (Body CodeContext "## researcher\n\ncallers") many'
             it "refuses seams after named shards: it starts with the first reviewers" $
-                plannable onDisk (planShard "seams" ["src/F1.hs"] ["api"]) many'
+                plannable onDisk (planShard "seams" ["src/F1.hs"] ["api"]) child
                     `shouldBe` Left (SeamsAfter (planShard "seams" ["src/F1.hs"] ["api"]))
 
             it "refuses a shard after seams, which reviews alongside every shard" $
-                plannable onDisk (planShard "ui" ["src/F1.hs"] ["api", "seams"]) many'
+                plannable onDisk (planShard "ui" ["src/F1.hs"] ["api", "seams"]) child
                     `shouldBe` Left (AfterSeams (planShard "ui" ["src/F1.hs"] ["api", "seams"]))
+
+            it "refuses seams tests-only, and takes a named shard tests-only" $
+                let testsOnly id' = (planShard id' ["src/F1.hs"] []) {scope = TestsOnly}
+                 in ( plannable onDisk (testsOnly "seams") child
+                    , plannable onDisk (testsOnly "ui") child
+                    )
+                        `shouldBe` (Left (SeamsTests (testsOnly "seams")), Right ())
+
+            it
+                "refuses a shard after named shards in a review of its own research, and takes it under an engineer run"
+                $ let ui = planShard "ui" ["src/F1.hs"] ["api"]
+                   in (plannable onDisk ui many', plannable onDisk ui child)
+                        `shouldBe` (Left (SeamsAfter ui), Right ())
 
             it "refuses a shard covering more files of the diff than its cap, naming them" $
                 plannable onDisk (planShard "ui" ["src"] []) many'
@@ -1311,6 +1334,7 @@ shardOver id' assigned after =
         []
         []
         (map shardId after)
+        ReviewLog.Whole
 
 plannedAll :: [Shard] -> ReviewLog
 plannedAll = either (error . show) id . foldM (flip planned) empty

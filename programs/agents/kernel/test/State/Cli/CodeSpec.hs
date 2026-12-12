@@ -21,8 +21,10 @@ import State.Category.Fuel (Fuel (..))
 import State.Category.Graph (Node (..), OpenGraph (..), places)
 import State.Category.Step (EventName (..), OutcomeName (..))
 import State.Cli.Command (
+    Command (OnRun),
     CommandRefusal (..),
     Failure (..),
+    RunCommand (Record),
     explainRefusal,
     hatchOf,
     refusalCode,
@@ -31,13 +33,15 @@ import State.Cli.Query (SqlRefusal (..))
 import State.Cli.Route (Segment (..), segments, stateCommands)
 import State.FlowName (FlowName (ReviewFlow))
 import State.Golden (golden)
-import State.Protocol.Record (slotName)
+import State.Protocol.Record (Recording (Plain), slotName)
 import State.Protocol.SlotFill (fill)
 import State.Requirement qualified as Requirement
 import State.Review.Finding (
     ConcernId,
     LineCount (..),
+    Path,
     Undecided (OnConcern, OnFinding),
+    pathText,
  )
 import State.Review.Fixtures qualified as Review
 import State.Review.Log qualified as Log
@@ -48,6 +52,7 @@ import State.Run.Ask (Above (..), Kind (..), QId (..), Reply (..), qidText)
 import State.Run.Ask qualified as Ask
 import State.Run.Epic qualified as Epic
 import State.Run.Event (
+    Event (ShardPlanned),
     InstructionKind (GoalInstruction),
     RefusalCode (..),
     RunId,
@@ -62,6 +67,7 @@ import State.Run.EventGen (
     absolutePath,
     epicNamed,
     fuelSet,
+    genShard,
     genSliceId,
     genTaskId,
     oneLine,
@@ -74,7 +80,13 @@ import State.Run.EventGen (
  )
 import State.Run.Fold (Barred (..), Break (..), Refusal (..), RunState (..))
 import State.Run.Gap qualified as Gap
-import State.Run.Id (Digest (..), EventId (..), EventRef (..), sliceIdText)
+import State.Run.Id (
+    Digest (..),
+    EventId (..),
+    EventRef (..),
+    seamsShard,
+    sliceIdText,
+ )
 import State.Run.RunGen (flowGraph, g, loadSteps, runAt)
 import State.Run.Strictness (Hatch (..), Strictness (..))
 import State.Run.Work qualified as Work
@@ -133,6 +145,30 @@ spec = do
         it
             "runs as written once the agent's slots are filled: state commands, cd and && alone"
             $ concatMap (problems steps) (samplesWith ids) `shouldBe` []
+
+        it "law: a fix line re-adding a shard adds the same shard, its scope too"
+            . hedgehog
+            $ do
+                shard <-
+                    forAll
+                        -- As the parser reads it: paths it keeps, --after in order, each once.
+                        ( Gen.filter
+                            ( \shard ->
+                                all shardPathRoundTrips (toList shard.assigned <> shard.context <> shard.ports)
+                                    && Set.toAscList (Set.fromList shard.after) == shard.after
+                            )
+                            genShard
+                        )
+                -- The fix drops seams from --after, giving back the shard as drawn.
+                let refused =
+                        FoldRefused
+                            (ReviewRefused (Log.AfterSeams shard {Log.after = shard.after <> [seamsShard]}))
+                [ event
+                  | fix <- toList (fixesOf refused)
+                  , (_, _, OnRun (Record (Plain event)), _) <-
+                        stateCommands steps Nothing (fill fix)
+                  ]
+                    === [ShardPlanned shard]
 
         it "runs as written, and names the run's ids, whatever they are" . hedgehog $ do
             drawn <- forAll genIds
@@ -633,6 +669,8 @@ constructorSamples given =
         , ReviewRefused (Log.SeamsAfter (shardOf "seams" ["src/Wire.hs"] ["api", "ui"]))
         , ReviewRefused (Log.AfterSeams (shardOf "ui" ["src/Ui.hs"] ["api", "seams"]))
         , ReviewRefused
+            (Log.SeamsTests (shardOf "seams" ["src/Wire.hs"] []) {Log.scope = Log.TestsOnly})
+        , ReviewRefused
             ( Log.ShardTooLarge
                 (Log.ReadShard (shardOf "api" ["src"] []))
                 ( Review.path "src/F1.hs"
@@ -726,6 +764,10 @@ concern = Review.concernId "1.blockers.c1"
 epic :: EpicName
 epic = epicNamed "auth"
 
+-- | Whether @state shard add@ reads the path back as written: no @.@ or @..@ segment.
+shardPathRoundTrips :: Path -> Bool
+shardPathRoundTrips path = Log.shardPath (pathText path) == Just path
+
 -- | A shard under this id, assigning these paths, after these shards.
 shardOf :: Text -> [Text] -> [Text] -> Log.Shard
 shardOf id' assigned after =
@@ -737,3 +779,4 @@ shardOf id' assigned after =
         []
         []
         (map shardId after)
+        Log.Whole

@@ -753,7 +753,7 @@ spec = describe "Data.Payload.Event" $ do
                 waitingOn shard =
                     ReviewerPlanted
                         ( Placed
-                            (Locked Scream)
+                            (Locked DataModel)
                             Log.WholeDiff
                             [Slot (LaneId BlockersLane) (Log.Planned shard)]
                         )
@@ -949,6 +949,36 @@ spec = describe "Data.Payload.Event" $ do
                         Known _ -> False
                         Retired _ -> False
                     )
+
+    describe "a shard's scope" $ do
+        let shard scope =
+                ShardPlanned
+                    ( Log.Shard
+                        (shardId "api")
+                        (titled "the API")
+                        (titled "it changes")
+                        (Review.path "src" :| [])
+                        []
+                        []
+                        []
+                        scope
+                    )
+            decodedWith keys =
+                (.event)
+                    <$> known
+                        ( decodeRow
+                            shipped
+                            (eventRow (line 2 (shard Log.Whole)))
+                                { Row.payload =
+                                    "{\"shard\":\"api\",\"title\":\"the API\",\"why\":\"it changes\",\"assigned\":[\"src\"],\"context\":[],\"after\":[]"
+                                        <> keys
+                                        <> "}"
+                                }
+                        )
+        it
+            "reads a shard an older kernel wrote, with no tests key, and one of tests false, as whole"
+            $ map decodedWith ["", ",\"tests\":false", ",\"tests\":true"]
+                `shouldBe` map (Right . shard) [Log.Whole, Log.Whole, Log.TestsOnly]
 
     describe "a slice's worktree and size" $ do
         let merged counted = SliceMoved (sliceId "s1") (SliceMerged mergeHead counted)
@@ -1986,8 +2016,20 @@ eventGoldens =
             [Review.path "src/Db.hs"]
             [Review.path "src/OldApi.hs"]
             [shardId "db"]
+            Log.Whole
         )
-        :| []
+        :| [ ShardPlanned
+                ( Log.Shard
+                    (shardId "specs")
+                    (titled "the API's tests")
+                    (titled "they pin the handlers")
+                    (Review.path "test/Api" :| [])
+                    []
+                    []
+                    []
+                    Log.TestsOnly
+                )
+           ]
     , ShardDropped (shardId "api") :| []
     , FileDeferred
         (Review.path "vendor")

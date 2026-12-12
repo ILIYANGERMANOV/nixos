@@ -2483,7 +2483,10 @@ atLine steps g state action more = case state.at of
         | place.name == stepName ReviewPlanS ->
             stepLines
                 place
-                (reviewsLines state.start.flow <> seededLines (fuelOf state) <> shardsLines)
+                ( reviewsLines state.start.flow
+                    <> seededLines (fuelOf state)
+                    <> shardsLines (Log.shardsWait state.review)
+                )
         | place.name == stepName TriageS -> stepLines place (triageLines state.review)
         | place.name == reviewersAwait ->
             ( atPlace
@@ -2655,18 +2658,24 @@ triageLines review =
             : map ("  " <>) (toList (concernItems logged.concern))
 
 {- | How a review splits its diff, at @review_plan@, and the laws its plan
-keeps ("State.Review.Log.planHolds").
+keeps ("State.Review.Log.planHolds"), naming @--after@ only where its
+shards wait ("State.Review.Log.shardsWait").
 -}
-shardsLines :: [Text]
-shardsLines =
-    [ "shard the diff by context: " <> shardAddUsage
+shardsLines :: Bool -> [Text]
+shardsLines waits =
+    [ "shard the diff by context: " <> shardAddUsage waits
     , "with no shard one reviewer reads the diff whole, "
         <> tshow Log.maxShardFiles
-        <> " files at most; every picked lane reviews every shard"
+        <> " files at most; every picked lane reviews every shard but a --tests one"
+    , "--tests marks a shard of tests alone: the "
+        <> Reviewer.skippingTests
+        <> " lanes skip it"
+    , "a shard holding goldens, schemas, behaviour-encoding fixtures, seed data or credential-like files is not tests-only"
     , "every changed file but a filtered, deferred or deleted one is in a shard"
     , "two or more shards hold shard "
         <> shardIdText seamsShard
-        <> ", with no --after: it waits on no shard; at most "
+        <> (if waits then ", with no --after: it waits on no shard" else "")
+        <> "; at most "
         <> tshow Log.maxShardFiles
         <> " files of the diff a shard; "
         <> shardDropUsage

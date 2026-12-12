@@ -16,6 +16,8 @@ It amends ADR 0025 and ADR 0026:
 | 0025 | Considered option: "A separate derisk step after the gather, or one skeptic only. Rejected" | one skeptic only is taken for the review; a separate derisk step stays rejected |
 | 0026 | "**Strict gather.** Planning needs one research and one derisk hand-back that is READY with a body." | planning needs one skeptic hand-back with facts after line 1: READY, NEEDS_DECISION or BLOCKED |
 | 0026 | Law Gather: "a 4th gather respawn is refused and the run stops" | unchanged, over the `risk` loop alone |
+| 0025 | "`state shard add` refuses ... any `--after` on `seams`" | it also refuses any `--after` in a review with no engineer parent: there every shard starts with the first reviewers ([`startsFirst`](../../programs/agents/kernel/src/State/Review/Log.hs)). A child of an engineer run keeps the wave |
+| 0025 | "`state shard add <id> --title --why --assign <path>... [--context <path>]... [--after <id>,...]`" | it also takes `--tests` for a shard of tests alone. The single lanes (blockers, regressions, data-model) plant no slot on it ([`planting`](../../programs/agents/kernel/src/State/Run/Work/Reviewer.hs)). `seams` is never tests-only |
 
 ```text
 before  fuel > gather > context loop > risk loop > review_plan > ...
@@ -44,8 +46,12 @@ now     fuel > gather > risk loop > reviewCore
   unchanged.
 - **review_plan reads the risk.** Its advice prints the sources in
   `BodyKind` order, filtered by who reads them: the PR body, the risk,
-  the repo's rules, the code context and the linked issue. The cap stays.
-  A cut source names the `state sql` that reads it.
+  the repo's rules, the code context, the linked issue and the similar
+  PRs. The cap stays. A cut source names the `state sql` that reads it.
+  A reviewer's packet holds no similar PRs.
+- **Only an engineer child's shards wait.** A headless review's shards
+  all start with the first reviewers. Its advice shows no `--after`, and
+  `state shard add` refuses one, with the `seams` refusal and fix line.
 
 Per the [logic ladder](../../.claude/rules/agents-logic-ladder.md), the
 auto `enough` is kernel output the lead reads from `state next`, not a
@@ -60,6 +66,7 @@ hook.
 | No lead turn | a child of an engineer run reaches `review_plan` with no lead record | `test/State/Cli/Shell/ChildReviewSpec.hs` |
 | Skeptic only | a standalone review spawns only the skeptic before `review_plan` | `test/State/Cli/Shell/ReviewRunSpec.hs` |
 | Old logs | a log that took the `context` loop still decodes | `test/State/Run/ReplaySpec.hs` |
+| Readers | the plan lead reads the similar PRs, a reviewer never | `test/State/Review/BodyKindSpec.hs`, `PacketSpec.hs` |
 
 Test paths are under `programs/agents/kernel/`.
 
@@ -88,3 +95,6 @@ Test paths are under `programs/agents/kernel/`.
 
 - #838: one review core, the kernel takes an inherited gather, only
   research hand-backs are sources.
+- #838: similar PRs reach only the plan lead. A headless review plans no
+  `--after` wave.
+- #838: a `--tests` shard skips the single lanes.

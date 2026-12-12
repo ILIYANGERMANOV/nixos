@@ -521,10 +521,14 @@ slot s = "\"" <> slotName s <> "\""
 sliceAddUsage :: Text
 sliceAddUsage = "state slice add <id> [--after <id>,...] \"<brief>\""
 
--- | @state shard add@ as the advice and a fix name it.
-shardAddUsage :: Text
-shardAddUsage =
-    "state shard add <id> --title \"<title>\" --why \"<why>\" --assign <path>... [--context <path>]... [--port <path>]... [--after <id>,...]"
+{- | @state shard add@ as the advice names it: @--after@ only where the
+review's shards wait ("State.Review.Log.shardsWait").
+-}
+shardAddUsage :: Bool -> Text
+shardAddUsage waits =
+    "state shard add <id> --title \"<title>\" --why \"<why>\" --assign <path>... [--context <path>]... [--port <path>]..."
+        <> (if waits then " [--after <id>,...]" else "")
+        <> " [--tests]"
 
 shardDropUsage :: Text
 shardDropUsage = shardDropCommand "<id>"

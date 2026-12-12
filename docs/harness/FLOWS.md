@@ -326,20 +326,22 @@ One review of a PR, or of the diff from a base, led by the review-lead:
    so the lead spends no turn there
    ([ADR 0028](../adr/0028-review-core.md)).
 3. **Plan the review** at `review_plan`: its advice prints the PR body,
-   the risk, the repo's rules, the code context and the linked issue, in
-   that order, up to its cap. Then the requirements (`R1`, `R2`,
+   the risk, the repo's rules, the code context, the linked issue and the
+   similar PRs, in that order, up to its cap. Then the requirements (`R1`, `R2`,
    ...) in groups. A child run reads its parent's requirements. A
    standalone run adds them first, with `state requirement add`.
    - For a large diff, split it into shards by context with
-     `state shard add <id> --assign <path>...` (`--after <id>,...` for a
-     shard that reads another's findings).
+     `state shard add <id> --assign <path>...`. In a child of an engineer
+     run, `--after <id>,...` makes a shard read another's findings. A
+     headless review refuses it: every shard starts first.
    - Every file must sit in some shard, at most 12 files of the diff a
      shard. Two or more shards hold the `seams` shard, with no `--after`:
      it starts with the first reviewers.
    - `state record review_plan.done <tier> <groups>` records the tier and
      facts. The kernel seeds the locked reviewers from them by one rule,
      house-rules always.
-   - Each locked lane reviews each shard; requirement groups go on
+   - Each locked lane reviews each shard. A `--tests` shard holds tests
+     alone, so blockers, regressions and data-model skip it. Requirement groups go on
      `seams`, or the only shard. The slots per plan are capped
      ([ADR 0025](../adr/0025-review-shards-on-the-work-graph.md)).
 4. **Fork** one reviewer per slot, a lane or group on a shard. Slots with
