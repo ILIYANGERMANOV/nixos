@@ -16,7 +16,7 @@ Three kinds of state stand out. Every other state keeps the plain look.
 
 | Look | Meaning | Examples |
 |---|---|---|
-| Blue fill, blue border | Scheduler: a fork or await that starts the ready items of a work graph as their dependencies finish | implementer slices (`implementers`), reviewers (`review_agents`) |
+| Blue fill, blue border | Scheduler: a fork or await that starts the ready items of a work graph as their dependencies finish | implementer slices (`implementers`), fix slices (`fixers`), reviewers (`review_agents`) |
 | Dashed purple border | Sub-flow: a fork or await whose workers are child runs, each a whole flow | review under engineer (`review`), delegates (`delegates`) |
 | Blue fill, dashed purple border | Both: a scheduler whose workers are child runs | 10x tasks, each an engineer run (`engineers`) |
 | Amber fill | Join: the kernel passes it by itself once its await is done | `implement`, `judged` |
@@ -40,8 +40,10 @@ The recommended flow for one task. From a task to a ready pull request:
    catch.
 4. **Review**: one child review run, led by a review-lead. It judges each
    requirement (`R1`, `R2`, ...) the lead recorded at confirm. If it finds
-   rows: pick, fix, re-review, in a loop. `pick.final` is refused while a
-   requirement is not met and a re-review is left.
+   rows: pick, fix, re-review, in a loop. The pick splits its rows into fix
+   slices, one fixer each, run and merged as Build's slices are.
+   `pick.final` is refused while a requirement is not met and a re-review
+   is left.
 5. **Describe** the PR: describe, add visuals, simplify the text.
 6. **Ship**: wait for CI, fix it, mark the PR ready.
 7. **Gaps**: the lead logs the gaps the run hit but never logged, and
@@ -413,7 +415,7 @@ stateDiagram-v2
 
 | Runner | States | What it does |
 |---|---|---|
-| lead (`you` in `state render states`) | `fuel`, `gather`, `interview`, `plan`, `present`, `confirm`, `draft`, `slice`, `pick`, `await_ci`, `ready`, `gaps`, `breakdown`, `merge`, `review_plan`, `triage`, `handback`, ... | decides, asks the user, records outcomes. A review-lead never asks the user: it answers every question itself |
+| lead (`you` in `state render states`) | `fuel`, `gather`, `interview`, `plan`, `present`, `confirm`, `draft`, `slice`, `pick`, `fix`, `await_ci`, `ready`, `gaps`, `breakdown`, `merge`, `review_plan`, `triage`, `handback`, ... | decides, asks the user, records outcomes. A review-lead never asks the user: it answers every question itself |
 | `researcher` | `research`, `derisk_research` | finds facts |
 | `skeptic` (researcher family) | `derisk_research` | runs a pre-mortem on the notes so far: how could the work fail? |
 | `simplify-plan` | `simplify_plan` | reports where a plan could be simpler |
@@ -424,12 +426,12 @@ stateDiagram-v2
 | `implementer` | `implement_slice` | builds one slice of the plan |
 | `refactorer` | `refactor` | one refactor pass |
 | `review-lead` | `re_review` | one review pass of the fix; round 1 is a child review run, which a review-lead leads |
-| `fixer` | `fix` | fixes the review rows a pick chose |
+| `fixer` | `fix_slice` | fixes one fix slice: its share of the rows a pick chose |
 | `pr-describer` | `describe` | writes the PR body, row R0, and fixes the final round's rows |
 | `pr-visualizer` | `visual` | adds the PR body's visuals, row V0 |
 | `pr-simplifier` | `simplify_pr` | shortens the PR body, row S0, and hands back `Simplified: <sha>` |
 | `ci-fixer` | `fix_pr` | fixes red CI or rebases, and edits the body when the fix changes it |
-| await | `*/researchers`, `implementers`, `review`, `review_agents`, `engineers`, `delegates` | waits for every worker or child run to hand back. An await over child runs (`review`, `engineers`, `delegates`) counts only the child runs: the span the spawn hook opens for each is telemetry |
+| await | `*/researchers`, `implementers`, `fixers`, `review`, `review_agents`, `engineers`, `delegates` | waits for every worker or child run to hand back. An await over child runs (`review`, `engineers`, `delegates`) counts only the child runs: the span the spawn hook opens for each is telemetry |
 | join | `implement`, `judged` | passes at once after its await: no one records it |
 | fan-out | `spawn_engineers`, `spawn_delegates`, `spawn_review` | starts one child run per task, or one child review run |
 
