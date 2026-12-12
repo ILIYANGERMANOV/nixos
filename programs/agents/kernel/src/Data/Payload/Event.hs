@@ -83,6 +83,7 @@ import State.Category.Step (eventText)
 import State.FlowName (ledOf)
 import State.LineCounts (LineCounts (..), Lines (..))
 import State.Requirement qualified as Requirement
+import State.Review.Cause qualified as Cause
 import State.Review.Finding qualified as Review
 import State.Review.Handback (Concern (..), concernItems)
 import State.Review.Log (
@@ -594,6 +595,9 @@ eventData = \case
                         <> pair "files" (list diffFileEncoding diff.files)
                         <> foldMap linesData diff.lines
                 Log.Body _ body -> "body" .= body
+    CausesListed listed ->
+        "causes" .= map Artifact.nonBlankText listed.titles
+            <> "silent" .= listed.silent
     ShardPlanned shard ->
         "shard" .= shardIdText shard.id
             <> "title" .= Artifact.nonBlankText shard.title
@@ -853,6 +857,12 @@ eventOf kind obj = case kind of
                                     <*> linesOf obj
                                 )
                     BodyOf bodyKind -> Log.Body bodyKind <$> obj .: "body"
+                )
+    "causes_listed" ->
+        CausesListed
+            <$> ( Cause.Listing
+                    <$> (obj .: "causes" >>= traverse (named "cause title" Artifact.parseNonBlank))
+                    <*> obj .: "silent"
                 )
     "shard" ->
         ShardPlanned

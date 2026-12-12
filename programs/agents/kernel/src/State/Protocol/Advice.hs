@@ -173,6 +173,7 @@ import State.Protocol.Relay qualified as Relay
 import State.Requirement qualified as Requirement
 import State.Requirement.Id (requirementIdText)
 import State.Review.BodyKind (Reader (PlanLead), readBy)
+import State.Review.Cause qualified as Cause
 import State.Review.Finding (concernIdText, findingIdText)
 import State.Review.Handback (concernItems, renderFinding)
 import State.Review.Log (ReviewLog)
@@ -319,6 +320,7 @@ import State.Step.Artifact (
     VerdictKey (..),
     judgementText,
     named,
+    nonBlankText,
     parseSha,
     shaText,
     verdictKeyText,
@@ -2491,6 +2493,7 @@ atLine steps g state action more = case state.at of
                             (genericLength (Requirement.live state.requirements))
                        ]
                     <> shardsLines (Log.shardsWait state.review)
+                    <> causesLines state.review.causes
                 )
         | place.name == stepName TriageS -> stepLines place (triageLines state.review)
         | place.name == reviewersAwait ->
@@ -2697,6 +2700,31 @@ shardsLines waits =
     , shardDeferUsage
         <> " leaves files no reviewer needs out of the plan; they still count as unread"
     ]
+
+{- | At @review_plan@, each cause the risk's skeptics listed, by its id,
+with its owner, and a loud line when a skeptic listed none in the @C<n>@
+format: its causes are in the risk alone. None for a review whose skeptics
+never handed back.
+-}
+causesLines :: Cause.Listing -> [Text]
+causesLines listed =
+    [ "the skeptics' causes that hold, each to be owned by one reviewer:"
+    | not (null causes)
+    ]
+        <> [ "  "
+                <> Cause.causeIdText cause.id
+                <> " "
+                <> nonBlankText cause.title
+                <> " - owner: none"
+           | cause <- causes
+           ]
+        <> [ "LOUD: "
+                <> tshow listed.silent
+                <> " skeptic hand-back(s) listed no C<n>. line: read their causes in the risk below, as no id lists them"
+           | listed.silent > 0
+           ]
+  where
+    causes = Cause.causes listed
 
 {- | At @review_plan@, the sources the lead writes requirements and shards
 from ('PlanLead'), in reading priority, fenced as a reviewer's packet

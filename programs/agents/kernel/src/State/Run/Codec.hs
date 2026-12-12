@@ -172,6 +172,7 @@ eventType = \case
         ReviewerSent -> "reviewer_spawned"
         ReviewerHandedBack _ _ -> "reviewer_handed_back"
     ReviewGathered _ _ -> "gathered"
+    CausesListed _ -> "causes_listed"
     ShardPlanned _ -> "shard"
     ShardDropped _ -> "shard_dropped"
     FileDeferred _ _ -> "file_deferred"

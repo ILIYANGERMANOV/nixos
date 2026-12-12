@@ -160,6 +160,7 @@ import State.Protocol.Advice qualified as Advice
 import State.Protocol.Record (Option, commandOption)
 import State.Requirement (Version (..))
 import State.Requirement qualified as Requirement
+import State.Review.Cause qualified as Cause
 import State.Review.FindingGen (requirementId)
 import State.Review.FindingGen qualified as Review
 import State.Review.Fixtures qualified as ReviewFixture
@@ -379,6 +380,11 @@ genEvent =
                 , ReviewerHandedBack <$> genTold <*> Gen.maybe genText
                 ]
         , ReviewGathered <$> Gen.enumBounded <*> genSource
+        , CausesListed
+            <$> ( Cause.Listing
+                    <$> Gen.list (Range.linear 0 3) genNonBlank
+                    <*> Gen.integral (Range.linear 0 2)
+                )
         , ShardPlanned <$> genShard
         , ShardDropped <$> genShardId
         , FileDeferred <$> Review.genPath <*> genNonBlank

@@ -127,6 +127,7 @@ effectOf = \case
     ReviewerDropped _ -> Works
     ReviewerMoved _ _ -> Works
     ReviewGathered _ _ -> Works
+    CausesListed _ -> Works
     ShardPlanned _ -> Works
     ShardDropped _ -> Works
     FileDeferred _ _ -> Works

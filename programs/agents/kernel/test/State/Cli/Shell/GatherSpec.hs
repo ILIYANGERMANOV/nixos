@@ -166,6 +166,7 @@ spec = describe "State.Cli.Shell gather" $ do
                            , "finding -> gather"
                            , "gather.done -> risk"
                            , "risk.enough -> risk/notes"
+                           , "causes_listed -> risk/notes"
                            , "risk/notes.done -> review_plan"
                            , "reviewer_planted -> review_plan"
                            , "reviewer_planted -> review_plan"

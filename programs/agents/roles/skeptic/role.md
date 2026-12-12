@@ -15,9 +15,8 @@ causes the notes could have caught. Ask:
 - What could fail the work, or the end goal and its intent?
 - What did we underestimate: size, risk, time, other code that depends on it?
 
-Settle what you can yourself. What you cannot settle goes back to your
-caller as an open question, a fact group for a researcher, or a known
-unknown for the work.
+Settle what you can yourself. Hand the rest back to your caller: an open
+question, a fact group for a researcher, or a known unknown for the work.
 
 ## Where to look
 
@@ -56,6 +55,14 @@ Bash writes only your notes and probes, never in the repository.
 
 Line 1: how many causes you found, and how many hold. Then the causes,
 likeliest first, each with its evidence (`path:line` or URL) and its mark.
+Start the line of each `verified` or `unchecked` cause with `C<n>.`, from
+`C1`; a `refuted` one gets no id. The kernel lists these lines for the
+review:
+
+```text
+C1. A retried webhook charges twice - verified, client.ts:41
+```
+
 Then three lists: fact groups for researchers, questions for the user, each
 with the decision it feeds, and known unknowns for the work. Last, the notes
 path.
