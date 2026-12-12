@@ -20,7 +20,7 @@ import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole (..))
 import State.Category.Fuel (Fuel (..))
 import State.Requirement.Id (RequirementId)
-import State.Review.Log (ShardScope (..), SourceOrigin (..))
+import State.Review.Log (OrderedShard (..), ShardScope (..), SourceOrigin (..))
 import State.Review.Reviewer (
     Depth (..),
     Lane (..),
@@ -236,9 +236,9 @@ spec = describe "State.Run.Work.Reviewer" $ do
                 let named = [Slot.Planned (shardId ("s" <> tshow n)) | n <- [1 .. count]]
                     -- Seams waits on no shard, so the plan's order may put it anywhere.
                     order = take at named <> [seams] <> drop at named
-                    shards = case fmap (,Whole,[]) order of
+                    shards = case fmap (\shard -> OrderedShard shard Whole []) order of
                         first : rest -> first :| rest
-                        [] -> (seams, Whole, []) :| []
+                        [] -> OrderedShard seams Whole [] :| []
                     placed = [p | ReviewerPlanted p <- Reviewer.planting shards locked [] Work.empty]
                     readsOf lane =
                         [ toList (Slot.slotReads (shardsPerReviewer lane) order p.shard)
@@ -272,7 +272,9 @@ spec = describe "State.Run.Work.Reviewer" $ do
                         [ (p.reviewer, p.shard)
                         | ReviewerPlanted p <-
                             Reviewer.planting
-                                ((seams, Whole, []) :| zipWith (\shard scope -> (shard, scope, [])) named scopes')
+                                ( OrderedShard seams Whole []
+                                    :| zipWith (\shard scope -> OrderedShard shard scope []) named scopes'
+                                )
                                 locked
                                 [r n :| [] | n <- [1 .. groups]]
                                 Work.empty
@@ -985,13 +987,12 @@ genSlot =
 {- | The slot of a lane's reviewer on the whole diff.
 | A review's shards when it plans none: the whole diff alone.
 -}
-wholeOnly :: NonEmpty (ShardRef, ShardScope, [ShardRef])
+wholeOnly :: NonEmpty OrderedShard
 wholeOnly = allWhole ((WholeDiff, []) :| [])
 
 -- | Shards in plan order, each after its shards, all of 'Whole' scope.
-allWhole ::
-    NonEmpty (ShardRef, [ShardRef]) -> NonEmpty (ShardRef, ShardScope, [ShardRef])
-allWhole = fmap (\(shard, after) -> (shard, Whole, after))
+allWhole :: NonEmpty (ShardRef, [ShardRef]) -> NonEmpty OrderedShard
+allWhole = fmap (\(shard, after) -> OrderedShard shard Whole after)
 
 whole :: Lane -> Slot
 whole lane = Slot (LaneId lane) WholeDiff

@@ -58,7 +58,7 @@ import Data.List (genericLength, nub, sortOn)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isNothing)
+import Data.Maybe (fromMaybe, isNothing)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -67,7 +67,7 @@ import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole)
 import State.Category.Fuel (Fuel, PerFuel (..), atFuel)
 import State.Requirement.Id (RequirementId)
-import State.Review.Log (ShardScope (..), SourceOrigin (..))
+import State.Review.Log (OrderedShard (..), ShardScope (..), SourceOrigin (..))
 import State.Review.Reviewer (
     Lane (..),
     LockedReviewer,
@@ -84,7 +84,6 @@ import State.Review.Reviewer (
 import State.Review.Seed (Reach (..), Tier (..), reachOf, shardsPerReviewer)
 import State.Review.Slot (
     Placed (..),
-    ShardRef,
     Slot (..),
     parseSlot,
     placedSlot,
@@ -207,10 +206,10 @@ shardsFit fuel locked groups =
         isNothing
             (pastCap fuel (planting (freshPlan count) locked groups Work.empty) Work.empty)
     freshPlan count = case [Slot.Planned shard | Right shard <- map named [1 .. count - 1]] of
-        [] -> (Slot.Planned seamsShard, Whole, []) :| []
+        [] -> OrderedShard (Slot.Planned seamsShard) Whole [] :| []
         first' : rest ->
-            fmap (,Whole,[]) (first' :| rest)
-                <> ((Slot.Planned seamsShard, Whole, first' : rest) :| [])
+            fmap (\shard -> OrderedShard shard Whole []) (first' :| rest)
+                <> (OrderedShard (Slot.Planned seamsShard) Whole (first' : rest) :| [])
     -- "s1", "s2": one word each, so every one is a shard id.
     named n = newShardId ("s" <> tshow (n :: Natural))
 
@@ -245,7 +244,7 @@ reading a shard its shards wait on, less its own shards, so a pair never
 waits on itself. The locked slots planted stay.
 -}
 planting ::
-    NonEmpty (ShardRef, ShardScope, [ShardRef]) ->
+    NonEmpty OrderedShard ->
     [LockedReviewer] ->
     [NonEmpty RequirementId] ->
     ReviewerWork ->
@@ -263,7 +262,7 @@ planting shards locked groups work =
   where
     live = liveSlots work
     kept = [slot | slot@Slot {reviewer = LaneId _} <- live]
-    order = [shard | (shard, _, _) <- toList shards]
+    order = [shard.ref | shard <- toList shards]
     readBy reviewer = slotReads (reachOf reviewer) order
     newOn shard scope =
         [ Locked reviewer
@@ -279,9 +278,8 @@ planting shards locked groups work =
                , (n, group) <- zip [next ..] groups
                ]
     -- A plan of two or more shards holds seams ("State.Review.Log.planHolds").
-    groupsOn = case find (== Slot.Planned seamsShard) order of
-        Just seams -> seams
-        Nothing -> let (first', _, _) = NonEmpty.head shards in first'
+    groupsOn =
+        fromMaybe (NonEmpty.head shards).ref (find (== Slot.Planned seamsShard) order)
     waits reviewer shard =
         [ after
         | own <- toList (readBy reviewer shard)
@@ -289,11 +287,11 @@ planting shards locked groups work =
         , after <- ownAfter
         , after `notElem` readBy reviewer shard
         ]
-    afters = [(shard, after) | (shard, _, after) <- toList shards]
+    afters = [(shard.ref, shard.waitsFor) | shard <- toList shards]
     new =
-        [ (shard, reviewer)
-        | (shard, scope, _) <- toList shards
-        , reviewer <- newOn shard scope
+        [ (shard.ref, reviewer)
+        | shard <- toList shards
+        , reviewer <- newOn shard.ref shard.shardScope
         ]
     -- Each shard's slots, kept ones first, each slot under every shard it reads.
     readers =

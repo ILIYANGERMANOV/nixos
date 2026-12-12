@@ -2666,11 +2666,11 @@ shardsLines waits =
     [ "shard the diff by context: " <> shardAddUsage waits
     , "with no shard one reviewer reads the diff whole, "
         <> tshow Log.maxShardFiles
-        <> " files at most; every picked lane reviews every shard"
+        <> " files at most; every picked lane reviews every shard but a --tests one"
     , "--tests marks a shard of tests alone: the "
         <> Reviewer.skippingTests
         <> " lanes skip it"
-    , "a shard holding goldens, schemas or fixtures that encode behaviour is not tests-only"
+    , "a shard holding goldens, schemas, behaviour-encoding fixtures, seed data or credential-like files is not tests-only"
     , "every changed file but a filtered, deferred or deleted one is in a shard"
     , "two or more shards hold shard "
         <> shardIdText seamsShard

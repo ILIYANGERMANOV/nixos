@@ -64,6 +64,7 @@ import State.Review.Log (
     Diff (..),
     DiffFile (..),
     Logged (..),
+    OrderedShard (..),
     Raise (..),
     RaisedIn (..),
     ReadOf (..),
@@ -779,7 +780,7 @@ spec = describe "State.Review.Log" $ do
                     order = shardOrder (plannedAll (shards before <> [seams] <> shards after))
                 lookup
                     (Planned (shardId "seams"))
-                    [(ref, waits) | (ref, _, waits) <- NonEmpty.toList order]
+                    [(ordered.ref, ordered.waitsFor) | ordered <- NonEmpty.toList order]
                     === Just []
 
         it "law: dropping any shard but seams keeps a plan that holds" . hedgehog $ do

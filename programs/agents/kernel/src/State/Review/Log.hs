@@ -37,6 +37,7 @@ module State.Review.Log (
     handedBack,
     shardPath,
     shardOrder,
+    OrderedShard (..),
     reviewed,
     raised,
     raisedBy,
@@ -466,7 +467,7 @@ slotShards log' slot =
         planned'
         ( slotReads
             (reachOf slot.reviewer)
-            [ref | (ref, _, _) <- toList (shardOrder log')]
+            [ordered.ref | ordered <- toList (shardOrder log')]
             slot.shard
         )
   where
@@ -540,20 +541,31 @@ shardPath raw
 the shards it waits on and with them: the whole diff alone while the plan
 has none.
 -}
-shardOrder :: ReviewLog -> NonEmpty (ShardRef, ShardScope, [ShardRef])
+shardOrder :: ReviewLog -> NonEmpty OrderedShard
 shardOrder log' =
     case nonEmpty
         ( concatMap
             flattenSCC
             ( stronglyConnComp
-                [ ((Planned shard.id, shard.scope, map Planned waits), shard.id, waits)
+                [ ( OrderedShard (Planned shard.id) shard.scope (map Planned waits)
+                  , shard.id
+                  , waits
+                  )
                 | shard <- Map.elems log'.plan
                 , let waits = waitsOn shard
                 ]
             )
         ) of
-        Nothing -> (WholeDiff, Whole, []) :| []
+        Nothing -> OrderedShard WholeDiff Whole [] :| []
         Just ordered -> ordered
+
+-- | A shard as 'shardOrder' lists it: its slot reference, scope and the shards it waits on.
+data OrderedShard = OrderedShard
+    { ref :: ShardRef
+    , shardScope :: ShardScope
+    , waitsFor :: [ShardRef]
+    }
+    deriving stock (Eq, Show)
 
 {- | The round this review is: one past the latest round that posted on the
 PR, its summary or an earlier finding, else the first. An older kernel's log
@@ -1079,7 +1091,8 @@ data Shard = Shard
 {- | What of a shard's code its reviewers judge: all of it, or only its
 tests, which the single lanes skip ("State.Run.Work.Reviewer.plants"), as
 tests hold none of their bugs. The lead judges a shard tests-only: one
-holding goldens, schemas or fixtures that encode behaviour is not.
+holding goldens, schemas, fixtures that encode behaviour, seed data or
+credential-like files is not, as the blockers lane's sweep would skip them.
 -}
 data ShardScope = Whole | TestsOnly
     deriving stock (Eq, Show, Enum, Bounded)
