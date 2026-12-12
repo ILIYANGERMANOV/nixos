@@ -72,6 +72,7 @@ import State.Artifact (FileKind, parseUri, uriRule)
 import State.Artifact qualified as Artifact
 import State.Category.Flow (ScopePath, nameText, roleText, unqualify)
 import State.Category.Fuel (
+    Area,
     choices,
     parseByName,
     parseFuel,
@@ -248,6 +249,10 @@ data Recording
       requirement's version now, refusing an id unknown or dropped.
       -}
       Judging [(RequirementId, Judgement)] (Map VerdictKey Judgement -> Event)
+    | {- | The fix's join, given the areas this round's fixers touched: the
+      shell takes their union off the log ('State.Run.Fold.touchedSince').
+      -}
+      JoinsFix (Set Area -> Event)
     | {- | A pick's rows and verdicts, the verdicts keyed as 'Judging''s;
       with none typed in the review's first round, the child review run's
       judgement instead.
@@ -923,12 +928,14 @@ recordables =
            , atHead Refactor RefactorDone
            , picks PickRows PickFinal Picking
            , picks PickRows PickLoop Picking
-           , -- The join: the PR branch's head once every fix slice is merged.
+           , {- The join: the PR branch's head once every fix slice is merged.
+             The union of its fixers' Touches is stored on the join too, though
+             the log holds each: SQL and older readers see it on this event. -}
              outcome (builtEvent Fix FixDone) (slotName ShaSlot) [ShaSlot] [] $ \a -> case a.positional of
                 [raw] ->
                     maybe
                         (Left (raw <> " is not " <> shaRule))
-                        (\sha -> Right (Plain (tookIn a.scope (FixDone (Commit sha Set.empty)))))
+                        (\sha -> Right (JoinsFix (tookIn a.scope . FixDone . Commit sha)))
                         (parseSha raw)
                 _ -> Left "the PR branch's head once every fix slice is merged"
            , atHead ReReview ReReviewClean

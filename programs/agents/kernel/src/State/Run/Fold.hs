@@ -57,6 +57,10 @@ module State.Run.Fold (
     groupsWithinCap,
     openNeeds,
     unmetWithReReviewLeft,
+    FixSlicing (..),
+    fixSlicing,
+    roundOpened,
+    touchedSince,
     Append (..),
     Answering (..),
     handle,
@@ -155,6 +159,7 @@ import State.Category.Flow (
     scopePath,
  )
 import State.Category.Fuel (
+    Area,
     Fuel (..),
     PerFuel,
     SkipWhen (..),
@@ -265,6 +270,7 @@ import State.Run.Event (
     Said (Ended),
     Shape (..),
     SliceId,
+    SliceMove (..),
     SpanEnding (..),
     SpanId (..),
     Start (..),
@@ -622,7 +628,7 @@ data Refusal
     | {- | Requirement groups that are no partition of the live requirements,
       or past the cap: the live requirements, then why.
       -}
-      Ungroupable [RequirementId] Requirement.GroupingRefusal
+      Ungroupable [RequirementId] (Requirement.GroupingRefusal RequirementId)
     | -- | Requirement groups on a trivial diff at Low, which takes none ('takesNoGroup'): the lead judges each requirement itself.
       GroupsOnTrivial
     | -- | A child's event no fan-out holds, or a task added, where the run is at no fan-out's state and has none.
@@ -2133,9 +2139,9 @@ reviewed cap requirements state = \case
                 Capped ->
                     Requirement.cappedPartition
                         (atFuel (fuelOf state) (Requirement.requirementGroups (genericLength live)))
-                        requirements
+                        (Set.fromList live)
                         groups
-                Uncapped -> Requirement.partition requirements groups
+                Uncapped -> Requirement.partition (Set.fromList live) groups
     live = map fst (Requirement.live requirements)
 
 -- | The correction an @adjust@ records.
@@ -3417,15 +3423,39 @@ the first round of the innermost loop around it, or in no loop. A review's
 first pick is, right after its child review run.
 -}
 inFirstRound :: OpenGraph -> RunState -> Bool
-inFirstRound g state = case state.at of
+inFirstRound g state = maybe True ((== 1) . length) (roundsHere g state)
+
+-- | The rounds so far of the innermost loop around the run's state: none in no loop.
+roundsHere :: OpenGraph -> RunState -> Maybe (NonEmpty Round)
+roundsHere g state = case state.at of
     At place ->
         case sortOn
             (Set.size . (.body) . snd)
             (filter (Set.member place . (.body) . snd) (Map.toList g.loops)) of
-            (name, _) : _ -> maybe True ((== 1) . length) (Map.lookup name state.rounds)
-            [] -> True
-    Out -> True
-    Exit -> True
+            (name, _) : _ -> Map.lookup name state.rounds
+            [] -> Nothing
+    Out -> Nothing
+    Exit -> Nothing
+
+{- | The seq of the line that opened the run's round of the innermost loop
+around its state: 0, the whole log, in no loop.
+-}
+roundOpened :: OpenGraph -> RunState -> Natural
+roundOpened g state = maybe 0 ((.opened) . NonEmpty.last) (roundsHere g state)
+
+{- | The areas the fixers said they touched, the union of the @Touches:@
+lines of the slice hand-backs logged from this seq on: a set's union, so
+in any order. A slice that builds names none ('WorkerEnded'), so only fix
+slices add any.
+-}
+touchedSince :: Natural -> [Envelope] -> Set Area
+touchedSince opened logged =
+    mconcat
+        [ areas
+        | envelope <- logged
+        , envelope.seq >= opened
+        , SliceMoved _ (WorkerEnded _ _ areas) <- [envelope.event]
+        ]
 
 -- | A loop's rounds from its first, opened by the line of this seq.
 firstRound :: Natural -> NonEmpty Round
@@ -3470,6 +3500,58 @@ unmetWithReReviewLeft g state event =
   where
     reReviewLeft = not (all usedUp (budgetsHere g state))
 
+-- | Why a pick does not fit the fix slices live now ('Slice.liveFixes').
+data FixSlicing
+    = {- | A @pick.loop@ whose problems the live fix slices, each with its
+      problems, do not partition, or split too finely ('fixPartition').
+      -}
+      Unsliced [(SliceId, NonEmpty Problem)] (Requirement.GroupingRefusal Problem)
+    | -- | A @pick.final@ while these fix slices are live: a final pick fixes nothing.
+      FixSlicesLive (NonEmpty SliceId)
+    deriving stock (Eq, Show)
+
+{- | Why the shell refuses this pick, by the fix slices live now: a
+@pick.loop@'s problems sit each in exactly one ('fixPartition'), and a
+@pick.final@ takes none. None for another event. The fold takes such a pick,
+so a log that recorded one, or one older than fix slices, still replays.
+-}
+fixSlicing :: SliceWork -> Event -> Maybe FixSlicing
+fixSlicing slices event =
+    listToMaybe
+        [ refusal
+        | Just (_, AnyOutcome ReviewLayer (SomeOutcome _ _ outcome)) <- [outcomeOf event]
+        , Just refusal <- [pickSlicing (Slice.liveFixes slices) outcome]
+        ]
+
+pickSlicing ::
+    [(SliceId, NonEmpty Problem)] -> Outcome (s :: ReviewStep) l -> Maybe FixSlicing
+pickSlicing live = \case
+    PickLoop picks ->
+        either
+            (Just . Unsliced live)
+            (const Nothing)
+            (fixPartition (pickedProblems picks) (map snd live))
+    PickFinal _ -> FixSlicesLive <$> NonEmpty.nonEmpty (map fst live)
+    ReviewClean _ -> Nothing
+    ReviewRows _ -> Nothing
+    JudgedDone -> Nothing
+    FixSliceDone -> Nothing
+    FixDone _ -> Nothing
+    ReReviewClean _ -> Nothing
+    ReReviewRows _ -> Nothing
+
+{- | The fix slices' problems partition the picked ones, and two problems or
+fewer take one fix slice: a fixer's start costs more than such a split saves.
+-}
+fixPartition ::
+    Set Problem ->
+    [NonEmpty Problem] ->
+    Either (Requirement.GroupingRefusal Problem) ()
+fixPartition picked groups = case compare (Set.size picked) 2 of
+    GT -> Requirement.partition picked groups
+    EQ -> Requirement.cappedPartition 1 picked groups
+    LT -> Requirement.cappedPartition 1 picked groups
+
 -- | Every live requirement has a verdict at its version now, or which lack one.
 total :: Requirements -> EventName -> Set VerdictKey -> Either Refusal ()
 total requirements event judged =
@@ -3481,8 +3563,8 @@ total requirements event judged =
 -- | The rows a pick leaves to fix and the requirements it judged not met.
 reviewProblems :: Outcome (s :: ReviewStep) l -> Set Problem
 reviewProblems = \case
-    PickFinal picks -> picked picks
-    PickLoop picks -> picked picks
+    PickFinal picks -> pickedProblems picks
+    PickLoop picks -> pickedProblems picks
     ReviewClean _ -> Set.empty
     ReviewRows _ -> Set.empty
     JudgedDone -> Set.empty
@@ -3490,10 +3572,12 @@ reviewProblems = \case
     FixDone _ -> Set.empty
     ReReviewClean _ -> Set.empty
     ReReviewRows _ -> Set.empty
-  where
-    picked picks =
-        Set.map Row picks.rows
-            <> Set.map Unmet (Map.keysSet (Map.filter (== NotMet) picks.verdicts))
+
+-- | A pick's rows and the requirements it judged not met.
+pickedProblems :: Picks -> Set Problem
+pickedProblems picks =
+    Set.map Row picks.rows
+        <> Set.map Unmet (Map.keysSet (Map.filter (== NotMet) picks.verdicts))
 
 -- | A red CI's failing checks, and the PR a ready, or a skipped one, leaves.
 shipped :: Outcome (s :: ShipStep) l -> (Set Problem, Maybe Url)

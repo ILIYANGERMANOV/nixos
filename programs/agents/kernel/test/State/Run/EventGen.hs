@@ -46,6 +46,7 @@ module State.Run.EventGen (
     genTaskRef,
     genSliceId,
     genSlice,
+    genFixProblem,
     genShardId,
     genShardRef,
     genRaisedIn,

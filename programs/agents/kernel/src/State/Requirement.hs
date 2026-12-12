@@ -234,23 +234,26 @@ balancedCeiling = 4
 lowCeiling :: Natural
 lowCeiling = 1
 
--- | Why requirement groups are refused.
-data GroupingRefusal
-    = -- | Ids no live requirement has: unknown or dropped.
-      NotLive (NonEmpty RequirementId)
-    | -- | Ids in more than one group, or twice in one.
-      Overlapping (NonEmpty RequirementId)
-    | -- | Live requirements in no group.
-      Ungrouped (NonEmpty RequirementId)
+{- | Why groups are refused as a partition of a set: a review's
+requirement groups of the live requirements, or a pick's fix slices of
+the problems it picked.
+-}
+data GroupingRefusal k
+    = -- | Members of no element of the set: unknown, dropped or never picked.
+      NotLive (NonEmpty k)
+    | -- | Members in more than one group, or twice in one.
+      Overlapping (NonEmpty k)
+    | -- | Elements of the set in no group.
+      Ungrouped (NonEmpty k)
     | -- | More groups than the cap: the count, then the cap.
       TooManyGroups Natural Natural
     deriving stock (Eq, Show)
 
--- | The groups 'partition' the live requirements, and number no more than the cap.
+-- | The groups 'partition' the set, and number no more than the cap.
 cappedPartition ::
-    Natural -> Requirements -> [NonEmpty RequirementId] -> Either GroupingRefusal ()
-cappedPartition cap requirements groups = do
-    partition requirements groups
+    (Ord k) => Natural -> Set k -> [NonEmpty k] -> Either (GroupingRefusal k) ()
+cappedPartition cap whole groups = do
+    partition whole groups
     case compare count cap of
         GT -> Left (TooManyGroups count cap)
         EQ -> Right ()
@@ -258,20 +261,18 @@ cappedPartition cap requirements groups = do
   where
     count = genericLength groups
 
-{- | The groups partition the live requirements: each live requirement in
-exactly one group, every id in a group live. No live requirement and no
-group is a partition.
+{- | The groups partition the set: each element in exactly one group, every
+member of a group an element. An empty set and no group is a partition.
 -}
-partition ::
-    Requirements -> [NonEmpty RequirementId] -> Either GroupingRefusal ()
-partition requirements groups =
+partition :: (Ord k) => Set k -> [NonEmpty k] -> Either (GroupingRefusal k) ()
+partition whole groups =
     case ( NonEmpty.nonEmpty
-            [rid | rid <- Set.toAscList (Set.fromList grouped), Set.notMember rid alive]
+            [k | k <- Set.toAscList (Set.fromList grouped), Set.notMember k whole]
          , NonEmpty.nonEmpty
             ( Map.keys
-                (Map.filter (> (1 :: Int)) (Map.fromListWith (+) [(rid, 1) | rid <- grouped]))
+                (Map.filter (> (1 :: Int)) (Map.fromListWith (+) [(k, 1) | k <- grouped]))
             )
-         , NonEmpty.nonEmpty (Set.toAscList (Set.difference alive (Set.fromList grouped)))
+         , NonEmpty.nonEmpty (Set.toAscList (Set.difference whole (Set.fromList grouped)))
          ) of
         (Just unknown, _, _) -> Left (NotLive unknown)
         (Nothing, Just twice, _) -> Left (Overlapping twice)
@@ -279,7 +280,6 @@ partition requirements groups =
         (Nothing, Nothing, Nothing) -> Right ()
   where
     grouped = concatMap toList groups
-    alive = Set.fromList (map fst (live requirements))
 
 liveAt :: RequirementId -> Requirements -> Either Refusal Versioned
 liveAt rid (Requirements entries) = case Map.lookup rid entries of

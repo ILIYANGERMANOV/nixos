@@ -20,6 +20,7 @@ module State.Run.Work.Slice (
     SliceWork,
     Merged (..),
     roleOf,
+    liveFixes,
     kind,
     retries,
     successors,
@@ -67,6 +68,7 @@ import State.Run.Event (
     ChildTask (..),
     Envelope (..),
     Event (SpanEnded),
+    Problem,
     Sha,
     Slice (..),
     SliceEnding (..),
@@ -115,6 +117,17 @@ roleOf :: SliceJob -> AgentRole
 roleOf = \case
     Builds -> Fan.implementer
     Fixes _ -> Fan.fixer
+
+{- | The plan's fix slices not yet settled, in its order, each with the
+problems it fixes: a merged or dropped one is no longer live.
+-}
+liveFixes :: SliceWork -> [(SliceId, NonEmpty Problem)]
+liveFixes work =
+    [ (slice.id, problems)
+    | slice <- Work.nodesOf kind work
+    , not (Work.settledAt kind work slice.id)
+    , Fixes problems <- [slice.job]
+    ]
 
 {- | A worker per slice, of the role its job takes ('roleOf'), as a span.
 Its caps by Fuel: live slices per plan, retries of a version and successors

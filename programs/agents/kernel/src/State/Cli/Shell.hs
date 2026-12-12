@@ -104,7 +104,7 @@ import State.Artifact (
     urlKindText,
  )
 import State.Category.Flow (ScopePath)
-import State.Category.Fuel (Fuel, unrecorded)
+import State.Category.Fuel (Area, Fuel, unrecorded)
 import State.Category.Graph (Node (..), OpenGraph (..), Place (..), atStepOf)
 import State.Category.Step (StateName, stateNameText, stepName)
 import State.Cli.Command (
@@ -2400,6 +2400,7 @@ execute steps = \case
             MovesSlice _ _ -> Nothing
             AddsRequirement _ -> Nothing
             Judging _ _ -> Nothing
+            JoinsFix _ -> Nothing
             Triaging {} -> Nothing
             Picking {} -> Nothing
         RecordUnknown _ -> Nothing
@@ -3736,6 +3737,7 @@ recordedAs after recording written = case recording of
     Plain _ -> requirementsEdited after written <> recorded written
     AddsRequirement _ -> requirementsEdited after written <> recorded written
     Judging _ _ -> recorded written
+    JoinsFix _ -> recorded written
     Triaging {} -> recorded written
     Picking {} -> recorded written
     AtHead _ -> recorded written
@@ -3982,7 +3984,17 @@ planOf steps worktreeHead file atHead unstoredEvidence absent reviewing judged g
             QId _ first = next
             n = first + genericLength registered
         event <-
-            unlogged (recordedEvent g state reviewed judged worktreeHead n recording)
+            unlogged
+                ( recordedEvent
+                    g
+                    state
+                    reviewed
+                    judged
+                    (Fold.touchedSince (Fold.roundOpened g state) kept)
+                    worktreeHead
+                    n
+                    recording
+                )
         unlogged (heldInHandover (strictness state.start) mode event)
         -- A strict review plans on research: a loop's enough waits for a READY researcher with facts.
         case (strictness state.start, Fold.unreadyResearch kept event) of
@@ -4011,10 +4023,12 @@ planOf steps worktreeHead file atHead unstoredEvidence absent reviewing judged g
         lacking a verdict. -}
         case ( Fold.reviewHolds reviewed state n event
              , Fold.unmetWithReReviewLeft g state event
+             , Fold.fixSlicing state.slices event
              ) of
-            (Right (), rid : more) -> Left (Refusing (ReReviewLeft (rid :| more)))
-            (Right (), []) -> Right ()
-            (Left _, _) -> Right ()
+            (Right (), rid : more, _) -> Left (Refusing (ReReviewLeft (rid :| more)))
+            (Right (), [], Just unfit) -> Left (Refusing (FixSliceRefused unfit))
+            (Right (), [], Nothing) -> Right ()
+            (Left _, _, _) -> Right ()
         let plants = Fold.plantedBy g state n event
             planted = maybe [] (.events) plants
         -- The plan's laws and cap are the command's: the fold takes any plan, so every log replays.
@@ -4309,6 +4323,7 @@ fileRead recording file = case recording of
     MovesSlice _ _ -> ([], "")
     AddsRequirement _ -> ([], "")
     Judging _ _ -> ([], "")
+    JoinsFix _ -> ([], "")
     Triaging {} -> ([], "")
     Picking {} -> ([], "")
 
@@ -4336,6 +4351,7 @@ decisionsOf = \case
     MovesSlice _ _ -> []
     AddsRequirement _ -> []
     Judging _ _ -> []
+    JoinsFix _ -> []
     Picking {} -> []
 
 -- | The events of an answer: forwarded first if still in triage, so one command takes it from triage to closed.
@@ -4397,13 +4413,15 @@ recordedEvent ::
     Requirements ->
     -- | For a pick, the latest child review run's judgement.
     Maybe Picks ->
+    -- | The areas this round's fixers touched, which the fix's join keeps.
+    Set Area ->
     Maybe Sha ->
     Natural ->
     Recording ->
     Either Failure Event
-recordedEvent g state reviewed judged worktreeHead n recording =
+recordedEvent g state reviewed judged touched worktreeHead n recording =
     Fold.inScope g state
-        <$> namedEvent g state reviewed judged worktreeHead n recording
+        <$> namedEvent g state reviewed judged touched worktreeHead n recording
 
 {- | The event a recording names, from HEAD;
 a gap met at the step the run is at, by the role its flow runs; and from
@@ -4415,12 +4433,14 @@ namedEvent ::
     RunState ->
     Requirements ->
     Maybe Picks ->
+    Set Area ->
     Maybe Sha ->
     Natural ->
     Recording ->
     Either Failure Event
-namedEvent g state reviewed judged worktreeHead n = \case
+namedEvent g state reviewed judged touched worktreeHead n = \case
     Plain event -> Right event
+    JoinsFix event -> Right (event touched)
     Filing gap ->
         Right
             ( Gapped

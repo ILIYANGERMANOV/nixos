@@ -35,6 +35,7 @@ import State.FlowName (FlowName (ReviewFlow))
 import State.Golden (golden)
 import State.Protocol.Record (Recording (Plain), slotName)
 import State.Protocol.SlotFill (fill)
+import State.Requirement (Version (..))
 import State.Requirement qualified as Requirement
 import State.Review.Cause qualified as Cause
 import State.Review.Finding (
@@ -55,6 +56,7 @@ import State.Run.Epic qualified as Epic
 import State.Run.Event (
     Event (ShardPlanned),
     InstructionKind (GoalInstruction),
+    Label (..),
     RefusalCode (..),
     RunId,
     SliceId,
@@ -63,7 +65,9 @@ import State.Run.Event (
     Stop (..),
     StopReason (..),
     TaskId (..),
+    VerdictKey (..),
  )
+import State.Run.Event qualified as Event
 import State.Run.EventGen (
     absolutePath,
     causeId,
@@ -81,6 +85,7 @@ import State.Run.EventGen (
     uri,
  )
 import State.Run.Fold (Barred (..), Break (..), Refusal (..), RunState (..))
+import State.Run.Fold qualified as Fold
 import State.Run.Gap qualified as Gap
 import State.Run.Id (
     Digest (..),
@@ -246,6 +251,7 @@ reachableWhenStrict = \case
     OutsideRunTree {} -> True
     SqlRefused {} -> True
     ReReviewLeft {} -> True
+    FixSliceRefused {} -> False
     ReviewersPastCap {} -> True
     NoRequirement -> True
     UnownedCauses {} -> True
@@ -461,6 +467,9 @@ namesSlice =
     , "out_of_successors"
     , "out_of_attempts"
     , "never_sent"
+    , "fix_problem_unpicked"
+    , "fix_slices_overlap"
+    , "too_many_fix_slices"
     ]
 
 -- | The code, then each fix line, as the golden lists them.
@@ -588,10 +597,34 @@ constructorSamples given =
                     (Review.line 40)
                     (LineCount 12)
                 )
+           , FixSliceRefused
+                ( Fold.Unsliced
+                    [(slice, row "F1" :| [unmet 2]), (other, row "F2" :| [])]
+                    (Requirement.NotLive (unmet 2 :| []))
+                )
+           , FixSliceRefused
+                ( Fold.Unsliced
+                    [(other, row "F1" :| [row "F2"]), (slice, row "F2" :| [])]
+                    (Requirement.Overlapping (row "F2" :| []))
+                )
+           , FixSliceRefused
+                ( Fold.Unsliced
+                    [(slice, row "F1" :| [])]
+                    (Requirement.Ungrouped (row "F3" :| [unmet 4]))
+                )
+           , FixSliceRefused
+                ( Fold.Unsliced
+                    [(slice, row "F1" :| []), (other, row "F2" :| [])]
+                    (Requirement.TooManyGroups 2 1)
+                )
+           , FixSliceRefused (Fold.FixSlicesLive (slice :| [other]))
            ]
   where
     task = given.task
     slice = given.slice
+    other = sliceId "s9"
+    row = Event.Row . Label
+    unmet n = Event.Unmet (Keyed (requirementId n) (Version 1))
     qid = given.qid
     run = given.run
     folds =

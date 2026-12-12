@@ -51,7 +51,7 @@ import State.Category.FlowGen (
     threeWayGraph,
     threeWayPick,
  )
-import State.Category.Fuel (Fuel (..), everyArea)
+import State.Category.Fuel (Area, Fuel (..), everyArea)
 import State.Category.Graph (
     Arrow (..),
     Cap (..),
@@ -115,6 +115,7 @@ import State.Run.EventGen (
     bareGap,
     corrected,
     fuelSet,
+    genEnvelope,
     genEvent,
     genInstruction,
     genNonBlank,
@@ -235,6 +236,33 @@ import Test.Hspec.Hedgehog (hedgehog)
 
 spec :: Spec
 spec = describe "State.Run.Fold" $ do
+    describe "touchedSince, the union of a fix round's Touches" $ do
+        it "law: the union is the same in any order of the fixers' hand-backs"
+            . hedgehog
+            $ do
+                logged <- forAll (Gen.list (Range.linear 0 8) (genLineAt (Range.linear 0 20)))
+                shuffled <- forAll (Gen.shuffle logged)
+                touchedSince 10 shuffled === touchedSince 10 logged
+
+        it "law: a fixer's hand-back naming no Touches adds nothing" . hedgehog $ do
+            logged <- forAll (Gen.list (Range.linear 0 8) (genLineAt (Range.linear 0 20)))
+            at <- forAll (Gen.integral (Range.linear 10 20))
+            touchedSince 10 (logged <> [handbackAt at Set.empty]) === touchedSince 10 logged
+
+        it "law: an earlier round's hand-backs never change this round's union"
+            . hedgehog
+            $ do
+                earlier <- forAll (Gen.list (Range.linear 0 8) (genLineAt (Range.linear 0 9)))
+                logged <- forAll (Gen.list (Range.linear 0 8) (genLineAt (Range.linear 10 20)))
+                touchedSince 10 (earlier <> logged) === touchedSince 10 logged
+
+        it "holds every area a fixer of this round named" . hedgehog $ do
+            logged <- forAll (Gen.list (Range.linear 0 8) (genLineAt (Range.linear 0 20)))
+            areas <- forAll genAreas
+            at <- forAll (Gen.integral (Range.linear 10 20))
+            assert
+                (areas `Set.isSubsetOf` touchedSince 10 (logged <> [handbackAt at areas]))
+
     it
         "names every edge of the engineer, 10x, architect and review flows by exactly one kind of outcome"
         $
@@ -4092,3 +4120,21 @@ appendAll flow logged state = \case
         appendTo flow state logged envelope >>= \case
             Appended later -> appendAll flow (logged <> pure envelope) later rest
             AlreadyLogged -> appendAll flow logged state rest
+
+{- | A line logged at a seq in the range: any event, or a fixer's slice
+hand-back naming some areas.
+-}
+genLineAt :: Range.Range Natural -> Gen Envelope
+genLineAt seqs = do
+    at <- Gen.integral seqs
+    Gen.choice
+        [ (\envelope -> envelope {seq = at}) <$> genEnvelope
+        , handbackAt at <$> genAreas
+        ]
+
+-- | A fixer's slice hand-back at this seq, its @Touches:@ these areas.
+handbackAt :: Natural -> Set Area -> Envelope
+handbackAt at areas = line at (SliceMoved (sliceId "s1") (WorkerEnded 1 BriefDone areas))
+
+genAreas :: Gen (Set Area)
+genAreas = Set.fromList <$> Gen.subsequence [minBound .. maxBound]

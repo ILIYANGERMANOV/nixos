@@ -63,6 +63,7 @@ module State.Cli.Command (
 import Control.Applicative (many, optional, some, (<**>), (<|>))
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
+import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
@@ -256,6 +257,7 @@ import State.Run.Event (
     Handover (..),
     Label (..),
     Note (..),
+    Problem,
     RefusalCode (..),
     Repo,
     ReviewerMove (..),
@@ -2359,6 +2361,11 @@ data CommandRefusal
       is left. The fold takes it, so a log that holds one still replays.
       -}
       ReReviewLeft (NonEmpty Requirement.RequirementId)
+    | {- | A pick that does not fit the fix slices live now
+      ('Fold.fixSlicing'). The fold takes it, so a log that holds one still
+      replays.
+      -}
+      FixSliceRefused Fold.FixSlicing
     | {- | A @review_plan.done@ of a review run with no parent while no
       requirement is live: its verdict would judge nothing.
       -}
@@ -2482,6 +2489,7 @@ recordingHatch = \case
     ChangesSlice {} -> Nothing
     AddsRequirement {} -> Nothing
     Judging {} -> Nothing
+    JoinsFix event -> eventHatch (event Set.empty)
     Picking {} -> Nothing
     Triaging {} -> Nothing
 
@@ -2647,6 +2655,7 @@ explainRefusal g strict fuel at = \case
                         `commented` "with the same --row flags: a fixer fixes them, then a re_review checks the fix"
                     )
                 )
+    FixSliceRefused refusal -> fixSlicingRefused refusal
     NoRequirement ->
         Failure
             BadInput
@@ -2884,6 +2893,118 @@ sqlRefused refusal =
             , "state sql \"SELECT sql FROM sqlite_schema\""
                 `commented` "it prints every table and view"
             )
+
+{- | A pick that does not fit the live fix slices, with the slice edits that
+make it fit: each fix line one command chain the lead runs before the pick
+again.
+-}
+fixSlicingRefused :: Fold.FixSlicing -> Failure
+fixSlicingRefused = \case
+    Fold.Unsliced live grouping -> case grouping of
+        Requirement.NotLive extra ->
+            loop
+                ("the fix slices hold " <> problemsText extra <> ", which the pick does not pick")
+                ( refit (\_ problem -> problem `notElem` extra) live
+                    `commented` "so they fix only what the pick picks"
+                )
+        Requirement.Overlapping twice ->
+            loop
+                ( problemsText twice
+                    <> " sit in more than one fix slice: each sits in exactly one"
+                )
+                ( refit (flip notElem) live
+                    `commented` "so each stays in its first fix slice only"
+                )
+        Requirement.Ungrouped left ->
+            loop
+                (problemsText left <> " sit in no fix slice: each picked problem sits in one")
+                ( Text.unwords
+                    ( ["state slice add", slot IdSlot]
+                        <> problemFlags (toList left)
+                        <> [slot BriefSlot]
+                    )
+                    `commented` "or add them to a live fix slice with state slice change"
+                )
+        Requirement.TooManyGroups count _ ->
+            loop
+                ( tshow count
+                    <> " fix slices for "
+                    <> problemsText (concatMap (toList . snd) live)
+                    <> ": two problems or fewer take one, as a fixer's start costs more than the split saves"
+                )
+                (merged live `commented` "so one fix slice holds them all")
+    Fold.FixSlicesLive ids ->
+        Failure
+            BadInput
+            "pick.final"
+            ( "fix slices "
+                <> Text.unwords (map sliceIdText (toList ids))
+                <> " are live: a final pick fixes nothing"
+            )
+            ( ( Text.intercalate
+                    " && "
+                    ["state slice drop " <> sliceIdText one | one <- toList ids]
+                    `commented` "a final pick needs no fixer"
+              )
+                :| [ "state record pick.loop"
+                        `commented` "with the same flags: their fixers fix them"
+                   ]
+            )
+  where
+    loop why fix = Failure BadInput "pick.loop" why (pure fix)
+
+{- | The slice edits that leave each live fix slice the problems the
+predicate keeps, given the problems of the slices before it: a change, or a
+drop once none is left. The slices it keeps whole are left alone.
+-}
+refit :: ([Problem] -> Problem -> Bool) -> [(SliceId, NonEmpty Problem)] -> Text
+refit keeps = Text.intercalate " && " . go []
+  where
+    go _ [] = []
+    go before ((one, problems) : rest) =
+        let kept = filter (keeps before) (toList problems)
+         in [sliceEdit one kept | kept /= toList problems]
+                <> go (before <> toList problems) rest
+
+-- | The first live fix slice takes every problem, the rest are dropped.
+merged :: [(SliceId, NonEmpty Problem)] -> Text
+merged live =
+    Text.intercalate
+        " && "
+        (zipWith sliceEdit (map fst live) (concatMap (toList . snd) live : repeat []))
+
+-- | The slice holds these problems from now on: a drop when none.
+sliceEdit :: SliceId -> [Problem] -> Text
+sliceEdit one = \case
+    [] -> "state slice drop " <> sliceIdText one
+    problems ->
+        Text.unwords ("state slice change" : sliceIdText one : problemFlags problems)
+
+-- | The @--row@ and @--unmet@ flags that name these problems to a fix slice.
+problemFlags :: [Problem] -> [Text]
+problemFlags = concatMap $ \case
+    Event.Row (Label label) -> ["--row", labelWord label]
+    Event.Unmet (Artifact.Keyed rid _) -> ["--unmet", Requirement.requirementIdText rid]
+    -- A legacy verdict or a failing check: no pick picks one, no fix slice holds one.
+    Event.Unmet (Artifact.Legacy _) -> []
+    Event.Failing _ -> []
+
+problemsText :: (Foldable t) => t Problem -> Text
+problemsText = Text.intercalate ", " . map problemText . toList
+
+problemText :: Problem -> Text
+problemText = \case
+    Event.Row (Label label) -> "row " <> label
+    Event.Unmet key -> Artifact.verdictKeyText key <> " not met"
+    Event.Failing (Event.Check check) -> "failing " <> check
+
+-- | A label as one shell word: bare when it can be, else single-quoted.
+labelWord :: Text -> Text
+labelWord label = case not (Text.null label) && Text.all bare label of
+    True -> label
+    False -> quotedWord label
+  where
+    bare c = isAsciiUpper c || isAsciiLower c || isDigit c || c `elem` ("-_." :: String)
 
 {- | A refusal of the fold, as the reader acts on it: what, why, and the
 commands to run instead, from the edges out of where the run is that the
@@ -4155,6 +4276,13 @@ refusalCode =
             SqlNotOneStatement -> "sql_not_one_statement"
             SqlError {} -> "sql_error"
         ReReviewLeft {} -> "re_review_left"
+        FixSliceRefused inner -> case inner of
+            Fold.Unsliced _ grouping -> case grouping of
+                Requirement.NotLive {} -> "fix_problem_unpicked"
+                Requirement.Overlapping {} -> "fix_slices_overlap"
+                Requirement.Ungrouped {} -> "fix_problem_unsliced"
+                Requirement.TooManyGroups {} -> "too_many_fix_slices"
+            Fold.FixSlicesLive {} -> "fix_slice_live"
         NoRequirement -> "no_requirement"
         ReviewersPastCap {} -> "reviewers_past_cap"
         UnownedCauses {} -> "unowned_causes"
