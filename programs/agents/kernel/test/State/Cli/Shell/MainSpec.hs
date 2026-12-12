@@ -2522,7 +2522,7 @@ spec = describe "state over the doubles" $ do
                         `shouldBe` [
                                        ( 0
                                        ,
-                                           [ "locked reviewers: house-rules, blockers (deep), regressions, data-model, scream"
+                                           [ "locked reviewers: house-rules, blockers (deep), regressions, data-model"
                                            ]
                                        )
                                    , (0, ["locked reviewers: house-rules, blockers"])

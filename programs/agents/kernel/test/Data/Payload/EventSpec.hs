@@ -753,7 +753,7 @@ spec = describe "Data.Payload.Event" $ do
                 waitingOn shard =
                     ReviewerPlanted
                         ( Placed
-                            (Locked Scream)
+                            (Locked DataModel)
                             Log.WholeDiff
                             [Slot (LaneId BlockersLane) (Log.Planned shard)]
                         )

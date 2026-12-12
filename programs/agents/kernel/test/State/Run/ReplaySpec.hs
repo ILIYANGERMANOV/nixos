@@ -46,6 +46,8 @@ import State.Review.Finding qualified as Finding
 import State.Review.Fixtures (findingId, prUrl, reviewFacts, text)
 import State.Review.Log qualified as Log
 import State.Review.Report qualified as Report
+import State.Review.Reviewer (Lane (ScreamLane), ReviewerId (..))
+import State.Review.Slot (Slot (..))
 import State.Run.Codec qualified as Codec
 import State.Run.Event (
     Envelope (..),
@@ -104,6 +106,7 @@ spec = describe "an in-flight log, as stored" $ do
     -}
     judged <- runIO (stored "review-judged")
     oldReviewSpec awaited judged
+    retiredLaneSpec awaited
     {- An architect run that parked a forwarded question, reached out, then
     logged its answer, a note and a report: the rows the live store holds
     after out.
@@ -482,6 +485,23 @@ oldReviewSpec awaited judged = describe "a review run of the tier, group and jud
                            ]
             dumped <- World.succeeded =<< World.state world ["dump", run]
             length dumped `shouldBe` length (Text.lines judged)
+
+{- | A review whose blockers lane was the scream lane, retired since: its
+rows still read, and the run replays with the scream reviewer in its plan.
+-}
+retiredLaneSpec :: Text -> Spec
+retiredLaneSpec awaited =
+    describe "a review run of the retired scream lane" $
+        it "reads its scream rows and replays to gather, the scream slot planted" $
+            let screamed =
+                    Text.replace "\"reviewer\":\"blockers\"" "\"reviewer\":\"scream\""
+                        . Text.replace ",\"depth\":\"standard\"" ""
+                        $ awaited
+                (_, state) = replayed reviewGraph screamed
+             in ( nodeName state.at
+                , map (.reviewer) (Reviewer.liveSlots state.reviewers)
+                )
+                    `shouldBe` (StateName "gather", [LaneId ScreamLane, GroupId 1])
 
 {- | A log the graph refuses still tells what needs no edge of it: each gap
 it logged is projected, and takes a status or source event. Every other

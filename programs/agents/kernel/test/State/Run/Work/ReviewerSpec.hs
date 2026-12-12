@@ -141,12 +141,12 @@ spec = describe "State.Run.Work.Reviewer" $ do
             "runs a lane's reviewer as the lane's role and a group's as the requirement reviewer"
             $ map
                 Reviewer.roleOf
-                [LaneId BlockersLane, LaneId DataModelLane, LaneId ScreamLane, GroupId 2]
+                [LaneId BlockersLane, LaneId DataModelLane, LaneId TestsLane, GroupId 2]
                 `shouldBe` map
                     AgentRole
                     [ "blockers-reviewer"
                     , "data-model-reviewer"
-                    , "scream-reviewer"
+                    , "tests-reviewer"
                     , "requirement-reviewer"
                     ]
 
@@ -189,11 +189,11 @@ spec = describe "State.Run.Work.Reviewer" $ do
         it
             "plants a single lane on every shard, groups on seams, each after its shard's after shards' slots"
             $ let shards = (api, []) :| [(ui, []), (seams, [api, ui])]
-                  lanes = [Slot scream api, Slot scream ui]
-               in Reviewer.planting shards [Scream] [r 1 :| []] Work.empty
-                    `shouldBe` [ ReviewerPlanted (Placed (Locked Scream) api [])
-                               , ReviewerPlanted (Placed (Locked Scream) ui [])
-                               , ReviewerPlanted (Placed (Locked Scream) seams lanes)
+                  lanes = [Slot dataModel api, Slot dataModel ui]
+               in Reviewer.planting shards [DataModel] [r 1 :| []] Work.empty
+                    `shouldBe` [ ReviewerPlanted (Placed (Locked DataModel) api [])
+                               , ReviewerPlanted (Placed (Locked DataModel) ui [])
+                               , ReviewerPlanted (Placed (Locked DataModel) seams lanes)
                                , ReviewerPlanted (Placed (group 1 [1]) seams lanes)
                                ]
 
@@ -210,20 +210,20 @@ spec = describe "State.Run.Work.Reviewer" $ do
             $ let shards = (api, []) :| [(ui, [api]), (db, []), (seams, [api, ui, db])]
                   before =
                     [ Slot houseRules api
-                    , Slot scream api
-                    , Slot scream ui
+                    , Slot dataModel api
+                    , Slot dataModel ui
                     , Slot houseRules db
-                    , Slot scream db
+                    , Slot dataModel db
                     ]
-               in Reviewer.planting shards [HouseRules, Scream] [] Work.empty
+               in Reviewer.planting shards [HouseRules, DataModel] [] Work.empty
                     `shouldBe` [ ReviewerPlanted (Placed (Locked HouseRules) api [])
-                               , ReviewerPlanted (Placed (Locked Scream) api [])
+                               , ReviewerPlanted (Placed (Locked DataModel) api [])
                                , ReviewerPlanted
-                                    (Placed (Locked Scream) ui [Slot houseRules api, Slot scream api])
+                                    (Placed (Locked DataModel) ui [Slot houseRules api, Slot dataModel api])
                                , ReviewerPlanted (Placed (Locked HouseRules) db [])
-                               , ReviewerPlanted (Placed (Locked Scream) db [])
+                               , ReviewerPlanted (Placed (Locked DataModel) db [])
                                , ReviewerPlanted (Placed (Locked HouseRules) seams before)
-                               , ReviewerPlanted (Placed (Locked Scream) seams before)
+                               , ReviewerPlanted (Placed (Locked DataModel) seams before)
                                ]
 
         it
@@ -901,7 +901,7 @@ slots :: [Slot]
 slots =
     [ Slot reviewer shard
     | shard <- [WholeDiff, api, seams]
-    , reviewer <- [LaneId TestsLane, LaneId ScreamLane, GroupId 1, GroupId 2]
+    , reviewer <- [LaneId TestsLane, LaneId DataModelLane, GroupId 1, GroupId 2]
     ]
 
 {- | A review's tier and the live slots of its plan: the locked reviewers the
@@ -934,12 +934,12 @@ genLocked =
     Gen.filter
         (not . null)
         ( Gen.subsequence
-            [HouseRules, Blockers Standard, Regressions, DataModel, Tests, Scream]
+            [HouseRules, Blockers Standard, Regressions, DataModel, Tests]
         )
 
 genSmallReviewer :: Gen Reviewer
 genSmallReviewer =
-    Gen.element [Locked Tests, Locked Scream, group 1 [1], group 2 [2]]
+    Gen.element [Locked Tests, Locked DataModel, group 1 [1], group 2 [2]]
 
 genSmallShard :: Gen ShardRef
 genSmallShard = Gen.frequency [(4, pure WholeDiff), (1, pure api), (1, pure seams)]
@@ -982,9 +982,9 @@ group n requirements = case map r requirements of
     first' : rest -> Grouped n (first' :| rest)
     [] -> error "a group reviews one requirement at least"
 
-tests, scream, houseRules :: ReviewerId
+tests, dataModel, houseRules :: ReviewerId
 tests = LaneId TestsLane
-scream = LaneId ScreamLane
+dataModel = LaneId DataModelLane
 houseRules = LaneId HouseRulesLane
 
 -- | The slot of the tests lane's reviewer on the whole diff.

@@ -733,7 +733,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             refusedPlanOf
                 world
                 ["--changes-model", "--changes-tests"]
-                "state record: review_plan.done - its plants leave 14 live reviewers, past the cap of 8 at the run's Fuel: 12 files fit, in 1 shard of 12"
+                "state record: review_plan.done - its plants leave 11 live reviewers, past the cap of 8 at the run's Fuel: 12 files fit, in 1 shard of 12"
 
         it
             "refuses a port outside the checkout, tells blockers a shard's ports and house-rules both its shards"

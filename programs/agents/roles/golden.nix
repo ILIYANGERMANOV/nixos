@@ -327,20 +327,6 @@
       "topics/glossary.md"
     ];
   };
-  scream-reviewer = {
-    capabilities = [
-      "read"
-      "shell"
-    ];
-    skills = [ ];
-    operations = [ ];
-    prose = [
-      "shared/bar.md"
-      "topics/engineering.md"
-      "topics/fuel.md"
-      "topics/glossary.md"
-    ];
-  };
   tests-reviewer = {
     capabilities = [
       "read"
