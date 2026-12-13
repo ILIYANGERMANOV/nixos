@@ -36,8 +36,9 @@ accepted risks) and `docs/SOFTWARE-FACTORY.md` (runbook).
   root deploy and maintenance scripts (`ops/`), the admin agent's project
   (`admin/`), the egress nftables rules and the `factory` agent profile
   (`profile/`: its skills and the prose every factory session adds). What may
-  be deleted is decided in `disk_plan.py`, pure functions over read facts where unknown means keep, tested
-  by `test_disk_plan.py`; the bash around it only removes what it prints, and
+  be deleted is decided in `disk_plan.py`, pure functions over read facts
+  where unknown means keep, tested by `test_disk_plan.py`; the bash around it
+  only removes what it prints, and
   rechecks for a live session just before removing a worktree or a /qa run.
   `checks.shell-tests` (`check.nix`)
   tests them with bats, one suite beside each script (`ctl/disk.bats` for
