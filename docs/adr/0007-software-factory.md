@@ -77,6 +77,10 @@ On the box:
     `harness-dry-run`, which the classifier would deny as self-replication.
     It runs the harness on Haiku in a throwaway HOME under `$TMPDIR`. Neither
     covers a plain `claude` launch.
+  - An allow rule and an `autoMode.allow` exception both pass `apk-serve`. It
+    serves one APK through a transient `systemd-run --user` unit on port 3099,
+    inside the tailnet-only range, for 4 h after the last call. Neither covers
+    other servers, other ports or persistent units.
   - Deny rules match command text and are not a boundary, so they are a
     backstop to the classifier and to the account's own lack of privilege.
 - Nix builds are always sandboxed, and `factory` is an allowed but never a

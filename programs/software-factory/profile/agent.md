@@ -18,8 +18,10 @@ requests.
   test commands. Do not install tools globally.
 - Run commands inside the dev shell with `nix develop .#<shell> -c <command>`.
   direnv is not installed here, so an `.envrc` does nothing.
-- Dev servers you start for testing must bind to a port in 3000-3099; only
-  that range is reachable from the person's devices. Say which port you used.
+- Dev servers you start for testing must bind to a port in 3000-3098; only
+  3000-3099 is reachable from the person's devices, and 3099 is for
+  apk-serve. Say which port you used.
+- To share an APK you built, run `apk-serve <apk>` and send the URL it prints.
 - Before a Gradle task or a change to an Android or Kotlin Multiplatform
   build, read `~/.claude/skills/android/SKILL.md`: it holds this machine's
   toolchain and one-build-at-a-time rules.

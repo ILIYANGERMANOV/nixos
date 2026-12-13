@@ -35,6 +35,11 @@ let
     doCheck = false;
   } (builtins.readFile ./disk_plan.py);
 
+  # Serves one debug APK to the owner's phone on port 3099.
+  apkServe = pkgs.writers.writePython3Bin "apk-serve" {
+    doCheck = false;
+  } (builtins.readFile ./apk_serve.py);
+
   # What the autoMode.allow entries below never cover, each worded once. The
   # classifier blocked each in past factory runs, rightly.
   stillBlocked = {
@@ -80,6 +85,7 @@ let
   # and the autoMode.allow entry still passes the command if Claude Code ever
   # drops or narrows explicit allow rules in auto mode. Both match that
   # command only, never a plain `claude` or `claude-factory` launch.
+  # apk-serve follows the same two layers: it starts a transient user unit.
   managedSettingsValue = {
     forceLoginMethod = "claudeai";
     allowedProviders = [ "anthropic" ];
@@ -90,6 +96,8 @@ let
       allow = [
         "Bash(harness-dry-run)"
         "Bash(harness-dry-run *)"
+        # A trailing ` *` also matches the bare command.
+        "Bash(apk-serve *)"
       ];
       inherit deny;
     };
@@ -105,6 +113,7 @@ let
       "Own Repo Issues: Opening issues, editing the issues and comments the bot account wrote, and commenting on pull requests and issues in the working repository's GitHub repo are allowed when the flow files a ticket, reports a gap or posts review results."
       "Own Session Records: Reading the agent's own Claude Code transcripts under ~/.claude/projects, the harness kernel's store read-only (`state sql`, a read-only sqlite open) and the names of environment variables with values redacted is allowed, to debug the harness."
       "Session Relay: `claude-relay <run> <n> '<prompt>'` is the harness's handover: it starts the run's successor Claude Code session in a detached tmux under `systemd-run --user --scope`, under the same managed policy and auto mode, then ends the current session. It is not Unauthorized Persistence, Tmux Self Drive or Create Unsafe Agents."
+      "APK Serve: `apk-serve <apk>` is allowed: it serves one APK the task built to the owner's phone through a transient `systemd-run --user` unit on port 3099, inside the tailnet-only range 3000-3099, which stops 4 h after the last call. It is not Unauthorized Persistence. It never covers other servers, other ports, or persistent units."
       "CI Watching: Waiting on and reading CI for the working repository's pull requests - `gh pr checks --watch`, `gh run watch`, `gh run view --log-failed`, read-only `gh api` calls - through Bash or Monitor, and rerunning failed jobs, are allowed."
       "Subagent Spawns: Spawning the harness's own subagent roles with the Agent tool for the task is allowed: they run under the same managed policy and auto mode. It never covers ${stillBlocked.realLogin}."
     ];
@@ -468,6 +477,7 @@ in
   inherit
     managedSettings
     managedSettingsValue
+    apkServe
     remoteControlArgs
     mkRemoteControl
     mkRelinkSkills

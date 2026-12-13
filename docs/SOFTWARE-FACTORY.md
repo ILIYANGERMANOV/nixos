@@ -615,8 +615,11 @@ Starting work, running the box, adding repositories, status and logs.
     `myConfig.factory.repos.<name> = "git@..."`, or replaces the list with
     `lib.mkForce`.
 - **Preview an app [phone or mac]:** agents bind dev servers to ports
-  3000-3099 and tell you which one. Open `http://<host>:<port>`, on the Mac
+  3000-3098 and tell you which one. Open `http://<host>:<port>`, on the Mac
   with Tailscale up.
+- **Install an APK [phone]:** an agent runs `apk-serve <apk>` and sends you
+  `http://<host>:3099/<repo>-<branch>-<sha>.apk`. One APK is served at a time,
+  until 4 h after the last call.
 - **Status [mac]:** `just factory-status <host>` prints RAM and disk used and
   each repository's server with its open sessions. `just factory-status <host>
   detailed` adds recent branches, the last hour's errors and the processes

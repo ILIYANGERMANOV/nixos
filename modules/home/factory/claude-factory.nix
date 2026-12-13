@@ -103,6 +103,7 @@ in
       claude.factory.wrapper
       claude.factory.relay
       ctl
+      factory.apkServe
       harnessDryRun.cli
     ]
     ++ claude.factory.runtime;
