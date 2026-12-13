@@ -1,4 +1,4 @@
-# ─── Nix Darwin — Post-Install ───────────────────────────────────────────────
+# ─── Nix Darwin - Post-Install ───────────────────────────────────────────────
 # Day-to-day commands for managing a macOS nix-darwin configuration.
 
 # Rebuild and switch the system to the latest flake configuration.

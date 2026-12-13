@@ -156,7 +156,7 @@ in
         enable = true;
         settings.flavour = "latte";
       };
-      # Latte base colour — avoids black notify background on a light theme
+      # Latte base colour - avoids black notify background on a light theme
       plugins.notify.settings.backgroundColour = lib.mkForce "#eff1f5";
       # Override notify highlight groups so titles/icons are visible on light bg.
       # Hooked on ColorScheme so they survive any colorscheme reload.
@@ -164,7 +164,7 @@ in
         vim.api.nvim_create_autocmd("ColorScheme", {
           pattern = "*",
           callback = function()
-            -- Catppuccin Latte palette colours — dark enough to read on #eff1f5
+            -- Catppuccin Latte palette colours - dark enough to read on #eff1f5
             vim.api.nvim_set_hl(0, "NotifyERRORTitle", { fg = "#d20f39" })
             vim.api.nvim_set_hl(0, "NotifyERRORIcon", { fg = "#d20f39" })
             vim.api.nvim_set_hl(0, "NotifyERRORBorder", { fg = "#d20f39" })

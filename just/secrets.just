@@ -2,8 +2,8 @@
 
 # Secrets live in two files, matching the two scopes of `myConfig.secrets`:
 #
-#   secrets/common.yaml            global — every host decrypts it
-#   secrets/hosts/<hostname>.yaml  host   — only hosts that declare the secret
+#   secrets/common.yaml            global - every host decrypts it
+#   secrets/hosts/<hostname>.yaml  host   - only hosts that declare the secret
 #
 # The age private key is root-only by design (see docs/SOPS.md): sops-nix
 # decrypts as root during activation, so nothing needs a user-readable copy.

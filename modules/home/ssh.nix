@@ -26,7 +26,7 @@
 
         # Connection multiplexing. An ed25519-sk key demands a fresh physical tap
         # on *every* SSH session (the credential is enrolled user-presence-only,
-        # sk_flags 0x21 — the FIDO2 PIN gates enrollment and extraction, not
+        # sk_flags 0x21 - the FIDO2 PIN gates enrollment and extraction, not
         # per-signature use), and a single
         # `git push` on an LFS repo opens several (git-lfs-authenticate, the
         # receive-pack push, LFS transfers) within seconds of each other. Share one
@@ -35,7 +35,7 @@
         # SECURITY: ControlPersist keeps that authenticated connection alive in the
         # background, so anything running as this user can ride it to GitHub without
         # a tap until it expires. It does NOT expose the key (still in hardware) or
-        # allow use from another machine — only same-user piggybacking on THIS box
+        # allow use from another machine - only same-user piggybacking on THIS box
         # during the window. The window is idle time: it restarts whenever a git
         # operation reuses the master. On macOS it is 8h, so one tap covers a
         # working day of pushes and pulls, including a `temp-factory` run steered
@@ -57,7 +57,7 @@
           "~/.ssh/id_ed25519_sk_backup"
         ];
         # No AddKeysToAgent / UseKeychain: sk stubs carry no on-disk secret and
-        # require a physical tap per operation — there is nothing to cache.
+        # require a physical tap per operation - there is nothing to cache.
         ForwardAgent = false; # never expose the agent to remote hosts
         Compression = false;
         ServerAliveInterval = 60;

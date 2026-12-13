@@ -37,7 +37,7 @@ it simply has no reason to. The ADR records how to make it a real boundary.
 
 ---
 
-## Quick start — where the tools come from
+## Quick start - where the tools come from
 
 `age` and `sops` are installed by Home Manager on every host, so `just edit-secrets`
 works from a normal shell. `mkpasswd` is not: macOS cannot hash yescrypt at all,
@@ -55,7 +55,7 @@ nix develop .#darwin-install   # bootstrapping a Mac
 
 The age private key decrypts **everything** under `secrets/`, so it must be readable by `root` only. sops-nix decrypts during activation as root and never needs your user to read the key, so locking it down does not break rebuilds.
 
-> On macOS, keep the key at mode `600`, owned `root:wheel`. Do **not** leave it group-readable by `staff` — every admin user is in `staff`, so `640 root:staff` would let any local process (including malware running as you) read the master key.
+> On macOS, keep the key at mode `600`, owned `root:wheel`. Do **not** leave it group-readable by `staff` - every admin user is in `staff`, so `640 root:staff` would let any local process (including malware running as you) read the master key.
 
 Install the key from your password manager using the bundled recipe, which applies the correct ownership and permissions:
 
@@ -303,13 +303,13 @@ sops.secrets.my-new-secret = {
 
 ## Rotating the age key
 
-If the private key is compromised, follow all four steps — skipping any one of them leaves you exposed.
+If the private key is compromised, follow all four steps - skipping any one of them leaves you exposed.
 
 1. **Rotate the actual secrets** in every upstream service (generate new passwords, revoke old API tokens, etc.). The attacker already has your plaintext values; changing the SOPS wrapper does not invalidate stolen credentials.
 
 2. **Generate a new age key** on the machine and update `.sops.yaml` with the new public key (see "Adding a new machine" for the `.sops.yaml` format).
 
-3. **Rotate the SOPS Data Encryption Key (DEK).** `sops updatekeys` only re-wraps the outer key — it leaves the inner DEK unchanged, so anyone with the old private key and git history can still decrypt. Force a full DEK rotation with:
+3. **Rotate the SOPS Data Encryption Key (DEK).** `sops updatekeys` only re-wraps the outer key - it leaves the inner DEK unchanged, so anyone with the old private key and git history can still decrypt. Force a full DEK rotation with:
 
    ```bash
    sops -r -i secrets/common.yaml

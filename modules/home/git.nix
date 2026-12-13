@@ -52,7 +52,7 @@ in
       # this, git (or a GUI client) could fall back to macOS's /usr/bin/ssh, which
       # cannot use ed25519-sk keys and would break auth + signing. On macOS both
       # go through thin wrappers that sound an alert while the token waits for a
-      # tap — see programs/yubikey-touch-sound.
+      # tap - see programs/yubikey-touch-sound.
       core.sshCommand = sshCommand;
       gpg.ssh.program = sshKeygenCommand;
 

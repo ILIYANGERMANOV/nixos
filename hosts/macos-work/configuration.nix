@@ -1,7 +1,7 @@
 _: {
   networking.hostName = "macos-work";
 
-  # Determinate Nix manages its own daemon — disable nix-darwin's Nix management to avoid conflict.
+  # Determinate Nix manages its own daemon - disable nix-darwin's Nix management to avoid conflict.
   nix.enable = false;
 
   myConfig = {

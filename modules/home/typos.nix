@@ -14,7 +14,7 @@ in
 
   # The global allowlist is intentionally NOT Home Manager managed. It holds words
   # that must not be committed to this public repo, and <leader>ad has to be able
-  # to append to it — both rule out a read-only store path. Seed it once when it
+  # to append to it - both rule out a read-only store path. Seed it once when it
   # is missing, then never touch it again. See kategory's programs/typos for the
   # full rationale. 0600: this file is expected to accumulate words from private
   # work.

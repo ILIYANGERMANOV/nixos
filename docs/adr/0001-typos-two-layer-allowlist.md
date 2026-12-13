@@ -2,7 +2,7 @@
 
 `typos` runs on three surfaces (CLI, Neovim LSP, CI gate) and needs somewhere to
 record false positives. Because **this repo is public**, false positives hit while
-working in private repos — client names, internal codenames — cannot be committed
+working in private repos - client names, internal codenames - cannot be committed
 here. So there are two layers: a committed `.typos.toml` per project, and a
 mutable, untracked `~/.config/typos/typos.toml` for words whose disclosure
 matters. The private layer is intentionally **not** Home Manager managed, which is
@@ -13,14 +13,14 @@ a deliberate deviation from this repo's declarative-by-default rule.
 Two independent reasons, either one sufficient:
 
 1. **Disclosure.** A store-built config would have to be generated from something
-   committed to this public repo — the exact thing the layer exists to avoid.
+   committed to this public repo - the exact thing the layer exists to avoid.
 2. **Mutability.** The `<leader>ad` keymap appends the flagged word to the
    allowlist. A read-only store path cannot be appended to.
 
 Home Manager therefore *seeds* the file when it is absent and never touches it
 again. This is a one-time seed, not a managed value: later improvements to the
 seed in this repo do not reach already-provisioned machines. After that it is
-edited only by hand — `<leader>ad` from a typo in Neovim, or `just typos-edit`.
+edited only by hand - `<leader>ad` from a typo in Neovim, or `just typos-edit`.
 
 ## Why `--config` and not a file in `$HOME`
 
@@ -38,7 +38,7 @@ if !self.isolated {
 ```
 
 The walk ignores VCS roots and runs all the way to `/`, so a `~/typos.toml` *would*
-be discovered — but only for projects that have no config of their own. It would
+be discovered - but only for projects that have no config of their own. It would
 appear to work and then silently stop the moment a project grew a `.typos.toml`,
 including this one. The explicit `--config` / `init_options.config` channel is the
 only mechanism that genuinely layers: it loads into typos' *override* layer, where

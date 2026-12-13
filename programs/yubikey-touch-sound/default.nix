@@ -9,12 +9,12 @@
 #
 # There are two touch paths and they need different treatment:
 #
-#   * SSH auth (`git push`, `ssh`) — OpenSSH has a first-class hook here:
+#   * SSH auth (`git push`, `ssh`) - OpenSSH has a first-class hook here:
 #     sshconnect2.c:identity_sign() calls notify_start(), which forks
 #     $SSH_ASKPASS with the notification as argv[1] and SIGTERMs it the moment
 #     the touch lands (readpass.c). Exact timing, self-stopping. See `ssh`.
 #
-#   * Commit signing (`ssh-keygen -Y sign`) — no hook exists: sign_one() writes
+#   * Commit signing (`ssh-keygen -Y sign`) - no hook exists: sign_one() writes
 #     "Confirm user presence..." with a bare fprintf(stderr) and git captures
 #     the signer's stderr, so today nothing whatsoever reaches the terminal.
 #     Handled by beeping for the duration of the call. See `sshKeygen`.
@@ -26,10 +26,10 @@
   shellCheck,
   lib ? pkgs.lib,
   # Any stock macOS system sound. Hero is the loudest of them (-24 dBFS RMS,
-  # 0.54 peak — roughly 5 dB above Submarine and on par with herdr's chime).
+  # 0.54 peak - roughly 5 dB above Submarine and on par with herdr's chime).
   sound ? "/System/Library/Sounds/Hero.aiff",
   # afplay gain. 1.0 is the file as-is; higher amplifies past the system volume,
-  # which is the point — this has to cut through outdoor noise.
+  # which is the point - this has to cut through outdoor noise.
   volume ? "6",
   # Gap between repeats, in seconds.
   interval ? "0.7",
