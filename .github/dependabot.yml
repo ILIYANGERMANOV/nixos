@@ -10,7 +10,7 @@ updates:
       default-days: 0 # zizmor: ignore[dependabot-cooldown] llm-agents must update at once
     ignore:
       - dependency-name: "lanzaboote"
-    # Three groups, not one. A nixpkgs rev whose darwin closure is not cached
+    # Four groups, not one. A nixpkgs rev whose darwin closure is not cached
     # fails `just cache-check-aarch64-darwin`, and under a single group that red PR
     # would also hold back the cheap tool bumps - which is exactly what forced
     # the wholesale revert in 58f2f8e. Splitting lets the rest land while
@@ -33,17 +33,20 @@ updates:
           - "nix-darwin"
           - "sops-nix"
           - "disko"
-      # Agent tooling: the agent packages, the harness, their workspace
-      # manager, and every skill source. All self-contained and cheap to
-      # rebuild - llm-agents deliberately does not follow nixpkgs (see
-      # flake.nix), kategory follows llm-agents, so the two move together,
-      # skill repos are `flake = false`, and herdr is a Rust TUI that
-      # rebuilds in minutes. The glob means a new skill source is picked up
-      # without editing this.
+      # The agent harness alone. It changes often and the /deploy admin skill
+      # bumps it on its own, so a bad llm-agents or herdr rev must not hold
+      # it back. Its llm-agents input follows ours, so it needs no partner.
+      kategory:
+        patterns:
+          - "kategory"
+      # Agent tooling: the agent packages, their workspace manager and every
+      # skill source. All self-contained and cheap to rebuild - llm-agents
+      # deliberately does not follow nixpkgs (see flake.nix), skill repos are
+      # `flake = false`, and herdr is a Rust TUI that rebuilds in minutes. The
+      # glob means a new skill source is picked up without editing this.
       ai:
         patterns:
           - "llm-agents"
-          - "kategory"
           - "herdr"
           - "*skills*"
       # Anything not classified above, so nothing is ever left un-updated. An
