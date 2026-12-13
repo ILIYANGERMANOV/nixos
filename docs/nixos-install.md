@@ -3,10 +3,10 @@
 Step-by-step guide for installing (or re-installing) NixOS on a machine using disko for declarative disk partitioning and LUKS2 full-disk encryption.
 
 > [!WARNING]
-> Every disko step is **destructive** — it wipes and reformats the target disk. Double-check the device name before running anything.
+> Every disko step is **destructive** - it wipes and reformats the target disk. Double-check the device name before running anything.
 
 > [!TIP]
-> After cloning the repo, enter the NixOS install dev shell — it provides `just`, `git`, `age`, `sbctl`, `sops`, `nvim`, and all other tools needed for the install:
+> After cloning the repo, enter the NixOS install dev shell - it provides `just`, `git`, `age`, `sbctl`, `sops`, `nvim`, and all other tools needed for the install:
 > ```bash
 > nix develop .#nixos-install
 > ```
@@ -29,7 +29,7 @@ Step-by-step guide for installing (or re-installing) NixOS on a machine using di
 
 ---
 
-## Part 1 — Set up a new host in the repo
+## Part 1 - Set up a new host in the repo
 
 Skip this part if you are re-installing an existing host.
 
@@ -80,11 +80,11 @@ This asks for the password twice, hashes it with yescrypt and writes the hash st
 
 ### 1.6 Commit and push
 
-Push the new host config before you boot into the live ISO — you'll clone it from there.
+Push the new host config before you boot into the live ISO - you'll clone it from there.
 
 ---
 
-## Part 2 — Install on the machine
+## Part 2 - Install on the machine
 
 ### 2.1 Boot a NixOS live ISO
 
@@ -96,7 +96,7 @@ Download from https://nixos.org/download and write it to a USB drive. Boot the t
 lsblk
 ```
 
-Confirm the device name (e.g. `/dev/nvme0n1`, `/dev/sda`). Make sure it matches what's in `disk-config.nix`. Once the repo is cloned (step 2.3), `just list-disks` is a cleaner alternative — it shows only whole disks with their size and model.
+Confirm the device name (e.g. `/dev/nvme0n1`, `/dev/sda`). Make sure it matches what's in `disk-config.nix`. Once the repo is cloned (step 2.3), `just list-disks` is a cleaner alternative - it shows only whole disks with their size and model.
 
 ### 2.3 Clone the repo
 
@@ -119,12 +119,12 @@ sudo nix run github:nix-community/disko -- \
   --flake /tmp/nixos-config#<hostname>
 ```
 
-The `--flake` flag is required. `disk-config.nix` only sets `security.diskEncryption.device` — the full disk layout lives in `modules/nixos/security/disk-encryption.nix` and is only reachable through the NixOS module system, which the flake evaluation provides.
+The `--flake` flag is required. `disk-config.nix` only sets `security.diskEncryption.device` - the full disk layout lives in `modules/nixos/security/disk-encryption.nix` and is only reachable through the NixOS module system, which the flake evaluation provides.
 
 This will:
 1. Wipe and re-partition the disk (GPT).
 2. Format the ESP as vfat.
-3. Create the LUKS2 container — **you will be prompted for a passphrase. Choose a strong one and do not lose it.**
+3. Create the LUKS2 container - **you will be prompted for a passphrase. Choose a strong one and do not lose it.**
 4. Format the inner volume as btrfs with subvolumes.
 5. Mount everything under `/mnt`.
 
@@ -146,7 +146,7 @@ Then follow **one** of the two paths below depending on whether this is a new ho
 
 ---
 
-#### Path A — New host (no existing key)
+#### Path A - New host (no existing key)
 
 Generate a fresh key:
 
@@ -170,9 +170,9 @@ You will also need the public key in step 2.10 to authorise this machine in `.so
 
 ---
 
-#### Path B — Reinstall (key already exists in BitWarden)
+#### Path B - Reinstall (key already exists in BitWarden)
 
-Retrieve the `keys.txt` content from BitWarden and write it to disk. Do **not** use a file — write directly so the key never touches `/tmp` or shell history:
+Retrieve the `keys.txt` content from BitWarden and write it to disk. Do **not** use a file - write directly so the key never touches `/tmp` or shell history:
 
 ```bash
 sudo mkdir -p /mnt/var/lib/sops-age/
@@ -182,7 +182,7 @@ sudo chmod 600 /mnt/var/lib/sops-age/keys.txt
 sudo grep 'public key' /mnt/var/lib/sops-age/keys.txt
 ```
 
-No changes to `.sops.yaml` are needed — the key is the same one already authorised.
+No changes to `.sops.yaml` are needed - the key is the same one already authorised.
 
 > [!TIP]
 > `just restore-age-key` does all of the above. It prompts you to paste the full `keys.txt` content from BitWarden (via stdin / Ctrl+D), writes it with correct permissions, and validates that an `AGE-SECRET-KEY` line is present.
@@ -194,7 +194,7 @@ No changes to `.sops.yaml` are needed — the key is the same one already author
 lanzaboote needs the PKI bundle to exist before `nixos-install` can sign the boot files. Create the keys now while `/mnt` is still mounted.
 
 > [!WARNING]
-> The folder structure matters — lanzaboote expects keys inside a `keys/` subdirectory and also needs the `GUID` file in the parent. Getting this wrong causes a "Failed to read public key" error during install.
+> The folder structure matters - lanzaboote expects keys inside a `keys/` subdirectory and also needs the `GUID` file in the parent. Getting this wrong causes a "Failed to read public key" error during install.
 
 ```bash
 # 1. Generate keys in the default location
@@ -237,8 +237,8 @@ Remove the USB drive. The machine will boot into NixOS and prompt for the LUKS p
 ### 2.9 Enroll Secure Boot keys
 
 > [!IMPORTANT]
-> **Prerequisite — put the firmware into Setup Mode first.**
-> Boot into your UEFI/BIOS settings and find the Secure Boot section. Clear the factory OEM keys — the option is usually labelled "Clear Secure Boot Keys", "Delete All Variables", or "Restore Factory Keys → Clear". This puts the firmware into **Setup Mode**, which is required before you can enroll your own keys. Without this step `sbctl enroll-keys` will fail with a "system is not in Setup Mode" error.
+> **Prerequisite - put the firmware into Setup Mode first.**
+> Boot into your UEFI/BIOS settings and find the Secure Boot section. Clear the factory OEM keys - the option is usually labelled "Clear Secure Boot Keys", "Delete All Variables", or "Restore Factory Keys → Clear". This puts the firmware into **Setup Mode**, which is required before you can enroll your own keys. Without this step `sbctl enroll-keys` will fail with a "system is not in Setup Mode" error.
 
 After logging in, enroll the keys into the UEFI firmware:
 
@@ -266,9 +266,9 @@ sudo nixos-rebuild switch --flake /path/to/repo#<hostname>
 
 ---
 
-## Part 3 — Re-installing an existing host (destructive wipe)
+## Part 3 - Re-installing an existing host (destructive wipe)
 
-Re-installing is identical to Part 2. There is nothing special to do in the repo — the host config already exists.
+Re-installing is identical to Part 2. There is nothing special to do in the repo - the host config already exists.
 
 In step 2.5 use **Path B** (restore from BitWarden). The key stays the same, so `.sops.yaml` does not need updating and step 2.8 can be skipped.
 

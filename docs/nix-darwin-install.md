@@ -3,7 +3,7 @@
 Step-by-step guide for bootstrapping nix-darwin on a Mac using the `macos-main` host configuration already defined in this repo.
 
 > [!NOTE]
-> nix-darwin brings declarative macOS system configuration — the same model as NixOS but for macOS. It manages `/etc` files, system packages, user environments (via home-manager), launchd services, and shell integration without touching anything not declared in the config.
+> nix-darwin brings declarative macOS system configuration - the same model as NixOS but for macOS. It manages `/etc` files, system packages, user environments (via home-manager), launchd services, and shell integration without touching anything not declared in the config.
 
 ---
 
@@ -33,11 +33,11 @@ nix develop .#darwin-install
 This drops you into a shell with everything you need pre-loaded: `just`, `git`, `nvim` (with Nix LSP), `nixpkgs-fmt`, `age`, and `sops`. It also exports `SOPS_AGE_KEY_FILE` so all `sops` and `just edit-secrets` commands work without extra configuration, and prints a quick-reference of all available `just` commands on entry.
 
 > [!TIP]
-> All `just` commands in this guide can be run directly from inside this shell — no need to install anything else manually.
+> All `just` commands in this guide can be run directly from inside this shell - no need to install anything else manually.
 
 ---
 
-## Part 1 — Install Nix
+## Part 1 - Install Nix
 
 Skip this part if Nix is already installed (`nix --version` prints something).
 
@@ -47,7 +47,7 @@ Skip this part if Nix is already installed (`nix --version` prints something).
 curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix | sh -s -- install
 ```
 
-**Why this installer?** The official Nix installer leaves behind a multi-step mess to uninstall. The Determinate Systems installer (`nix-installer`) is fully reversible (`nix-installer uninstall`), sets up multi-user mode automatically, and enables flakes out of the box — no manual `nix.conf` editing needed.
+**Why this installer?** The official Nix installer leaves behind a multi-step mess to uninstall. The Determinate Systems installer (`nix-installer`) is fully reversible (`nix-installer uninstall`), sets up multi-user mode automatically, and enables flakes out of the box - no manual `nix.conf` editing needed.
 
 After installation, open a **new terminal** so the `nix` command is on your PATH.
 
@@ -59,7 +59,7 @@ nix --version
 
 ---
 
-## Part 2 — Prepare the machine
+## Part 2 - Prepare the machine
 
 ### 2.1 Check your architecture
 
@@ -78,7 +78,7 @@ The username in `hosts/macos-main/configuration.nix` must match your actual macO
 id -un   # prints your login name
 ```
 
-Open `hosts/macos-main/configuration.nix` and confirm `myConfig.user.name` matches the output exactly. If it doesn't, update it now — nix-darwin will fail activation with `primary user does not exist` otherwise.
+Open `hosts/macos-main/configuration.nix` and confirm `myConfig.user.name` matches the output exactly. If it doesn't, update it now - nix-darwin will fail activation with `primary user does not exist` otherwise.
 
 ### 2.3 Set the hostname
 
@@ -121,7 +121,7 @@ git clone <repo-url> ~/ivy-apps/repo/nixos
 cd ~/ivy-apps/repo/nixos
 ```
 
-Enter the darwin-install shell — all remaining steps should be run from inside it:
+Enter the darwin-install shell - all remaining steps should be run from inside it:
 
 ```bash
 nix develop .#darwin-install
@@ -149,7 +149,7 @@ Paste the key when prompted and press **Ctrl-D on a new line** to finish. The re
 
 ---
 
-## Part 3 — Bootstrap nix-darwin (first time only)
+## Part 3 - Bootstrap nix-darwin (first time only)
 
 ### 3.1 Run the bootstrap
 
@@ -162,7 +162,7 @@ sudo nix run --extra-experimental-features 'nix-command flakes' \
 > [!TIP]
 > Or use the just command: `just darwin-bootstrap macos-main`
 
-**Why `sudo`?** Recent nix-darwin requires activation to run as root — it writes to `/etc`, `/run/current-system`, and registers launchd services.
+**Why `sudo`?** Recent nix-darwin requires activation to run as root - it writes to `/etc`, `/run/current-system`, and registers launchd services.
 
 **Why `--extra-experimental-features`?** `sudo` drops your user environment. Passing the flag inline enables flakes without relying on your user's `nix.conf`.
 
@@ -184,7 +184,7 @@ darwin-rebuild --version
 
 ---
 
-## Part 4 — Verify the setup
+## Part 4 - Verify the setup
 
 ### 4.1 Check NeoVim
 
@@ -198,7 +198,7 @@ Neovim should launch with the Catppuccin theme, nvim-tree, Telescope, LSP, and a
 
 Ghostty is installed as a native macOS app via homebrew (managed declaratively by nix-darwin). Find it in `/Applications/Ghostty.app` or launch from Spotlight (`⌘ Space → Ghostty`).
 
-The config (`~/.config/ghostty/config`) is managed by home-manager — theme, font, and keybinds are all declared in `modules/home/terminal.nix`.
+The config (`~/.config/ghostty/config`) is managed by home-manager - theme, font, and keybinds are all declared in `modules/home/terminal.nix`.
 
 ### 4.3 Check the font
 
@@ -210,9 +210,9 @@ The JetBrainsMono Nerd Font must be present for Neovim devicons to render correc
 
 ---
 
-## Part 5 — Post-install: grant Ghostty Full Disk Access
+## Part 5 - Post-install: grant Ghostty Full Disk Access
 
-nix-darwin manages dotfiles via home-manager activation scripts that remove and re-create symlinks. Ghostty needs Full Disk Access for this to succeed — without it the activation aborts with a permission error.
+nix-darwin manages dotfiles via home-manager activation scripts that remove and re-create symlinks. Ghostty needs Full Disk Access for this to succeed - without it the activation aborts with a permission error.
 
 ### 5.1 Open Ghostty
 
@@ -231,7 +231,7 @@ Error: Unable to remove some files. Please enable Full Disk Access for your term
 under System Settings → Privacy & Security → Full Disk Access.
 ```
 
-That error is expected — it confirms Ghostty lacks the permission. Continue to the next step.
+That error is expected - it confirms Ghostty lacks the permission. Continue to the next step.
 
 ### 5.3 Grant Full Disk Access to Ghostty
 
@@ -249,7 +249,7 @@ The activation should now complete without errors. All home-manager symlinks wil
 
 ---
 
-## Part 6 — Day-to-day usage
+## Part 6 - Day-to-day usage
 
 ### Rebuild after config changes
 
@@ -276,7 +276,7 @@ darwin-rebuild build --flake .#macos-main
 darwin-rebuild rollback
 ```
 
-nix-darwin keeps every previous system generation — rollback is instant with no rebuilding.
+nix-darwin keeps every previous system generation - rollback is instant with no rebuilding.
 
 > [!TIP]
 > Or use the just command: `just darwin-rollback`
@@ -320,7 +320,7 @@ sudo chmod 750 /var/lib/sops-age
 sudo chmod 640 /var/lib/sops-age/keys.txt
 ```
 
-If the public key doesn't match `.sops.yaml`, you are using a different age key than the one that encrypted the secrets — copy the correct key from Bitwarden.
+If the public key doesn't match `.sops.yaml`, you are using a different age key than the one that encrypted the secrets - copy the correct key from Bitwarden.
 
 ### `primary user does not exist`
 
@@ -379,7 +379,7 @@ sudo mv /etc/zshenv /etc/zshenv.before-nix-darwin
 
 ### `darwin-rebuild: command not found` after bootstrap
 
-`source /etc/zshrc` does not work in an existing shell — open a new terminal instead.
+`source /etc/zshrc` does not work in an existing shell - open a new terminal instead.
 
 ### Nix daemon not running
 
@@ -391,7 +391,7 @@ error: cannot connect to daemon at '/nix/var/nix/daemon-socket/socket'
 sudo launchctl load /Library/LaunchDaemons/org.nixos.nix-daemon.plist
 ```
 
-If that fails, re-run the Determinate Systems installer — it handles daemon registration.
+If that fails, re-run the Determinate Systems installer - it handles daemon registration.
 
 ### Wrong architecture in `flake.nix`
 

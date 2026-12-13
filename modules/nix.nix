@@ -25,7 +25,7 @@ in
 
     # Isolate builds from the host: no access to your files or the network.
     # "relaxed" keeps normal builds sandboxed, but permits derivations that
-    # explicitly opt out (__noChroot / darwin sandbox profile) — e.g. dotnet-sdk,
+    # explicitly opt out (__noChroot / darwin sandbox profile) - e.g. dotnet-sdk,
     # pulled in transitively by pre-commit, which needs network to fetch NuGet.
     sandbox = "relaxed";
 

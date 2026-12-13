@@ -21,7 +21,7 @@ trap cleanup TERM INT HUP
 
 # Nothing outside can be relied on to stop us. A SIGKILLed ssh never
 # reaches notify_complete(), and a SIGKILLed or SIGTERMed signing wrapper
-# never runs its EXIT trap — either way this process is orphaned and
+# never runs its EXIT trap - either way this process is orphaned and
 # would beep until logout. No trap can cover SIGKILL, so police
 # ourselves: stop once the parent is gone, and in any case once the touch
 # window has closed.

@@ -54,7 +54,7 @@ let
 
       # Jump straight to a sidebar agent by position: prefix, then alt+N.
       # "1..9" is herdr's only range token, and alt is what keeps the bare
-      # prefix+1..9 digits on switch_tab — a user binding silently wins over a
+      # prefix+1..9 digits on switch_tab - a user binding silently wins over a
       # default one, so without alt this would take tab switching away.
       # Positions follow the sidebar (workspace, then tab, then pane) and skip
       # panes with no agent, so they stay put as long as the layout does.

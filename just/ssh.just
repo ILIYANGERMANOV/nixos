@@ -39,7 +39,7 @@ yubikey-verify-pin:
     echo ""
     ykman fido access verify-pin
     echo ""
-    echo "✓ PIN verified — you still know it, and the retry counter is reset to full."
+    echo "✓ PIN verified - you still know it, and the retry counter is reset to full."
 
 # Enroll the PRIMARY YubiKey for this host (generate the resident credential + stub).
 setup-yubikey-ssh:
@@ -50,7 +50,7 @@ enroll-backup-yubikey:
     @bash "{{ justfile_directory() }}/just/scripts/enroll-backup-yubikey.sh"
 
 # Restore the local stub file on a fresh/rebuilt machine from the plugged-in YubiKey.
-# Prompts for the FIDO2 PIN — this is why a stolen token alone is useless.
+# Prompts for the FIDO2 PIN - this is why a stolen token alone is useless.
 restore-ssh-stubs $which="primary":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -82,7 +82,7 @@ restore-ssh-stubs $which="primary":
     echo "Verify: ssh -T git@github.com"
 
 # Rotate this host's credential on the plugged-in YubiKey (delete + regenerate).
-# which: primary | backup (required) — selects the local stub file to replace.
+# which: primary | backup (required) - selects the local stub file to replace.
 [positional-arguments]
 rotate-ssh-key $which:
     @bash "{{ justfile_directory() }}/just/scripts/rotate-ssh-key.sh" "$@"
@@ -99,7 +99,7 @@ yubikey-test-sound:
     SSH_CMD=$(git config --get core.sshCommand)
     SIGN_CMD=$(git config --get gpg.ssh.program)
     echo "── 1/2  SSH auth ───────────────────────────────────"
-    echo "Contacting github.com — the alert should sound until you tap, then stop."
+    echo "Contacting github.com - the alert should sound until you tap, then stop."
     # ControlPath=none forces a fresh connection: a warm ControlMaster needs no
     # tap, and correctly stays silent.
     $SSH_CMD -o ControlPath=none -T git@github.com || true
@@ -112,7 +112,7 @@ yubikey-test-sound:
       echo "✓ SSH auth alerted. If you heard nothing, check the system volume."
       exit 0
     fi
-    echo "Signing a test payload — the alert should sound until you tap, then stop."
+    echo "Signing a test payload - the alert should sound until you tap, then stop."
     printf 'yubikey-test-sound' | \
       $SIGN_CMD -Y sign -n test -f "$HOME/.ssh/id_ed25519_sk.pub" - >/dev/null
     echo ""

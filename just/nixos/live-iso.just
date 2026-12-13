@@ -1,13 +1,13 @@
 # ─── Live ISO ────────────────────────────────────────────────────────────────
 # Run these from /tmp/nixos-config on the NixOS live USB.
 
-# List whole disks — copy PATH value into hosts/<hostname>/disk-config.nix
+# List whole disks - copy PATH value into hosts/<hostname>/disk-config.nix
 list-disks:
     @echo "Set security.diskEncryption.device to the PATH of the target disk:"
     @echo ""
     lsblk -d -o PATH,SIZE,MODEL
 
-# Partition, format (LUKS2 + btrfs), and mount the target disk — DESTRUCTIVE
+# Partition, format (LUKS2 + btrfs), and mount the target disk - DESTRUCTIVE
 disko $host:
     sudo nix run github:nix-community/disko -- \
         --mode disko \
@@ -24,12 +24,12 @@ restore-age-key:
     sudo tee /mnt/var/lib/sops-age/keys.txt > /dev/null
     sudo chmod 600 /mnt/var/lib/sops-age/keys.txt
     sudo grep -q "AGE-SECRET-KEY" /mnt/var/lib/sops-age/keys.txt \
-        || { echo "ERROR: no AGE-SECRET-KEY line found — check what you pasted"; exit 1; }
+        || { echo "ERROR: no AGE-SECRET-KEY line found - check what you pasted"; exit 1; }
     echo ""
     echo "Key restored. Public key:"
     sudo grep "public key" /mnt/var/lib/sops-age/keys.txt
 
-# Generate a fresh age key onto /mnt — ONLY use when rotating a compromised key.
+# Generate a fresh age key onto /mnt - ONLY use when rotating a compromised key.
 # The full key is displayed once. Save it to BitWarden before pressing Enter.
 generate-age-key:
     sudo mkdir -p /mnt/var/lib/sops-age
@@ -38,7 +38,7 @@ generate-age-key:
     sudo chmod 600 /mnt/var/lib/sops-age/keys.txt
     echo ""
     echo "╔══════════════════════════════════════════════════════════════╗"
-    echo "║  SAVE THE KEY BELOW TO BITWARDEN — THIS IS THE ONLY COPY    ║"
+    echo "║  SAVE THE KEY BELOW TO BITWARDEN - THIS IS THE ONLY COPY    ║"
     echo "╚══════════════════════════════════════════════════════════════╝"
     echo ""
     sudo cat /mnt/var/lib/sops-age/keys.txt

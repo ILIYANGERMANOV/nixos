@@ -1,4 +1,4 @@
-# ─── Nix Darwin — Install ────────────────────────────────────────────────────
+# ─── Nix Darwin - Install ────────────────────────────────────────────────────
 # One-time setup commands for bootstrapping nix-darwin on a new macOS machine.
 
 # Set all three macOS hostname values (required before first bootstrap).

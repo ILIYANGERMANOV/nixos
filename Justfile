@@ -31,13 +31,13 @@ format *ARGS:
 
 # `--inputs-from .` resolves nixpkgs through flake.lock, so this is the same
 # build the `typos` flake check runs in CI. Runs unwrapped, so it sees only the
-# committed .typos.toml — never the private global allowlist, exactly like CI.
+# committed .typos.toml - never the private global allowlist, exactly like CI.
 #
 # Spell check all files (pinned to flake.lock; identical to CI)
 typos *ARGS:
     nix run --inputs-from . nixpkgs#typos -- {{ ARGS }}
 
-# Holds words that must not be disclosed, so it is committed nowhere — seeded
+# Holds words that must not be disclosed, so it is committed nowhere - seeded
 # once by home activation, then left unmanaged. Path mirrors kategory's
 # programs/typos, which is the source of truth. Note that already-running
 # Neovim instances keep the old list until their typos_lsp restarts: <leader>ad
@@ -49,7 +49,7 @@ typos-edit:
     set -euo pipefail
     allowlist="$HOME/.config/typos/typos.toml"
     if [ ! -e "$allowlist" ]; then
-        echo "No global allowlist yet — run darwin-rebuild switch to seed it." >&2
+        echo "No global allowlist yet - run darwin-rebuild switch to seed it." >&2
         exit 1
     fi
     nvim "$allowlist"

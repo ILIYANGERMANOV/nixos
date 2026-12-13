@@ -1,4 +1,4 @@
-# Committed spell-check allowlist for this repo — the only layer CI sees.
+# Committed spell-check allowlist for this repo - the only layer CI sees.
 #
 # Words that must not be disclosed go in the private global allowlist instead
 # (~/.config/typos/typos.toml); see kategory's programs/typos. Everything here

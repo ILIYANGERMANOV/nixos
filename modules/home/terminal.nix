@@ -59,16 +59,16 @@ in
         ls = "eza --icons";
         ll = "eza -alF --icons";
 
-        # Git — core
+        # Git - core
         gs = "git status";
         gd = "git diff";
         gds = "git diff --staged";
 
-        # Git — staging & committing
+        # Git - staging & committing
         gad = "git add";
         gcm = "git commit -m";
 
-        # Git — branches
+        # Git - branches
         gb = "git branch";
         gbd = "git branch -D";
 
@@ -76,16 +76,16 @@ in
         gco = "git checkout";
         gcob = "git checkout -b";
 
-        # Git — remote
+        # Git - remote
         gp = "git pull";
         gpu = "git push";
         gpuf = "git push --force-with-lease";
 
-        # Git — log
+        # Git - log
         gl = "git log --graph --decorate";
         gll = "git log --graph --decorate --stat";
 
-        # Git — reset
+        # Git - reset
         grh = "git reset --hard";
         grs = "git reset --soft";
       };

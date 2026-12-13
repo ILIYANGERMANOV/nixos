@@ -38,13 +38,13 @@ nix profile add github:Ivy-Apps/kategory#claude-kategory
 
 ## Key Programs
 
-**NixVim** — `programs/nvim/`  
+**NixVim** - `programs/nvim/`  
 Full Neovim config via NixVim. LSP client config lives in `programs/nvim/languages/`; language binaries are installed via `modules/home/languages/`. Supports Haskell, TypeScript, Elixir, Nix, D2, YAML, and MDC.
 
 **Agent harness** - `inputs.kategory`  
 Claude Code and OpenCode flavors, agent instructions, skills and the PR review pipeline come from [Ivy-Apps/kategory](https://github.com/Ivy-Apps/kategory). Change them there, then bump the input here.
 
-**Ghostty** — `modules/home/terminal.nix`  
+**Ghostty** - `modules/home/terminal.nix`  
 Terminal with TokyoNight theme, JetBrains Mono Nerd Font, and zsh + Starship + fzf / zoxide / eza / ripgrep.
 
 ---
@@ -52,21 +52,21 @@ Terminal with TokyoNight theme, JetBrains Mono Nerd Font, and zsh + Starship + f
 ## Directory Structure
 
 ```
-flake.nix           — outputs: devShells, nixosConfigurations, darwinConfigurations
-hosts/              — per-host identity (hostname, user)
-  macos-main/       — primary nix-darwin machine
-  macos-work/       — secondary nix-darwin machine
-  lenovo-old/       — legacy NixOS machine
-lib/                — system builder helpers (NixOS, Darwin, dev shells)
+flake.nix           - outputs: devShells, nixosConfigurations, darwinConfigurations
+hosts/              - per-host identity (hostname, user)
+  macos-main/       - primary nix-darwin machine
+  macos-work/       - secondary nix-darwin machine
+  lenovo-old/       - legacy NixOS machine
+lib/                - system builder helpers (NixOS, Darwin, dev shells)
 modules/
-  home/             — Home Manager modules (thin wiring into programs/)
-  macos/            — nix-darwin system-level config
-  nixos/            — NixOS system-level config
+  home/             - Home Manager modules (thin wiring into programs/)
+  macos/            - nix-darwin system-level config
+  nixos/            - NixOS system-level config
 programs/
-  nvim/             — NixVim Neovim config (core/, languages/)
-shells/             — dev shells for install workflows
-docs/               — setup and operations guides
-just/               — Justfile recipes
+  nvim/             - NixVim Neovim config (core/, languages/)
+shells/             - dev shells for install workflows
+docs/               - setup and operations guides
+just/               - Justfile recipes
 ```
 
 ---

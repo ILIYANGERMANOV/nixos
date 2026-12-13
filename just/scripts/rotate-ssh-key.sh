@@ -24,7 +24,7 @@ ykman fido credentials list || true
 echo ""
 echo "Deleting the old 'ssh:$HOST' credential (PIN required)..."
 ykman fido credentials delete "ssh:$HOST" ||
-  echo "(none matched 'ssh:$HOST' — continuing to regenerate)"
+  echo "(none matched 'ssh:$HOST' - continuing to regenerate)"
 
 if [ -f "$KEY" ]; then
   BACKUP="$HOME/.ssh/backups/$(date +%Y%m%d_%H%M%S)"
