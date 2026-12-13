@@ -7,10 +7,9 @@
 #
 # Bump: take the version from https://github.com/Kotlin/kotlin-lsp/releases
 # and refresh both hashes with `nix store prefetch-file <url>`.
-{ pkgs }:
+{ pkgs, shellCheck }:
 let
   inherit (pkgs) lib stdenv;
-  shellCheck = import ../shell-check { inherit pkgs; };
 
   version = "263.7084.0";
   base = "https://download.jetbrains.com/language-server/kotlin-server/${version}";

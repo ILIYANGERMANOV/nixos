@@ -318,6 +318,32 @@
         "type": "github"
       }
     },
+    "kategory": {
+      "inputs": {
+        "deslop": [
+          "deslop"
+        ],
+        "llm-agents": [
+          "llm-agents"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797117474,
+        "narHash": "sha256-9nO9ABiO5B3wAf+bSAzGkmybRvuaAAiuYiHO58slfHA=",
+        "owner": "Ivy-Apps",
+        "repo": "kategory",
+        "rev": "46df6d229cfa065bb0eadfa1a34bece40472c8a2",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Ivy-Apps",
+        "repo": "kategory",
+        "type": "github"
+      }
+    },
     "lanzaboote": {
       "inputs": {
         "crane": "crane",
@@ -622,6 +648,7 @@
         "disko": "disko",
         "herdr": "herdr",
         "home-manager": "home-manager",
+        "kategory": "kategory",
         "lanzaboote": "lanzaboote",
         "llm-agents": "llm-agents",
         "nix-darwin": "nix-darwin",

@@ -28,21 +28,22 @@
   pkgs,
   inputs,
   root,
-  # Expert, as adapters/elixir.nix picks it. Passed in: a program never
+  # Expert as adapters/elixir.nix picks it, kotlin_lsp from adapters/kotlin.nix
+  # and the typos program from adapters/typos.nix. Passed in: a program never
   # imports an adapter.
   expert,
+  kotlinLsp,
+  typos,
 }:
 
 let
   inherit (pkgs) lib;
   inherit (pkgs.stdenv.hostPlatform) system;
 
-  kotlinLsp = (import "${root}/programs/kotlin" { inherit pkgs; }).lsp;
-
   nvim = inputs.nixvim.legacyPackages.${system}.makeNixvimWithModule {
     inherit pkgs;
     module = import "${root}/programs/nvim";
-    extraSpecialArgs = { inherit root; };
+    extraSpecialArgs = { inherit root typos; };
   };
 
   # Runs `body` in a real headless Neovim and fails the build on any

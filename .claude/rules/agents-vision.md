@@ -1,1 +1,0 @@
-../../programs/agents/VISION.md

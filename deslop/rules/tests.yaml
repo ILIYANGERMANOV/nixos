@@ -14,8 +14,6 @@ rules:
     description: A Python script has its test beside it, keeping its name literally.
     target: "**/{{script-name}}.py"
     exclude:
-      # Exercised by a suite with another name: a rule below requires that suite.
-      - "programs/opencode/scripted-model.py"
       # pytest's own setup for the tests below it, not a script.
       - "**/conftest.py"
     exists:
@@ -28,13 +26,6 @@ rules:
     exclude:
       # The tests themselves.
       - "**/test_*.py"
-      # Test helpers: only tests import them.
-      - "programs/agents/hooks/guards/shared/guard_harness.py"
-      - "programs/agents/hooks/guards/shared/bash_corpus.py"
-      - "programs/claude-code/hooks/adapter/transcript_fixtures.py"
-      - "programs/claude-code/hooks/adapter/recorded_events.py"
-      - "programs/agents/hooks/json_strategies.py"
-      - "programs/opencode/hooks/plugin_envelopes.py"
     exists:
       - module: "{{TARGET_DIR}}/test_{{first-part}}_{{last-part}}.py"
     fix: Add {{TARGET_DIR}}/test_{{first-part}}_{{last-part}}.py.
@@ -57,7 +48,6 @@ rules:
     exclude:
       # Test doubles for the bats suites and the checks.
       - "programs/software-factory/fakes/**"
-      - "programs/claude-code/relay/fakes/**"
 
       # Only echo: no logic to test.
       - "shells/*-install-banner.sh"
@@ -65,8 +55,6 @@ rules:
       # Straight-line build phases with no branch: a broken one fails its package.
       - "programs/herdr/darwin-post-patch.sh"
       - "programs/kotlin/lsp-install.sh"
-      - "programs/playwright/install-compiled.sh"
-      - "programs/tech-checks/python-tests.sh"
 
       # Exercised by a suite with another name: a rule below requires that suite.
       - "programs/software-factory/factory-rc.sh"
@@ -77,18 +65,6 @@ rules:
       - "programs/software-factory/ctl/main.sh"
       - "programs/software-factory/ctl/paths.sh"
       - "programs/software-factory/ops/state.sh"
-      - "programs/skills-link/link-skills.sh"
-      - "programs/claude-code/budget/budget-compare.sh"
-      - "programs/playwright/qa-frames.sh"
-      - "programs/playwright/qa-mp4.sh"
-
-      # A flake check's own script: it is the test.
-      - "programs/opencode/check.sh"
-      - "programs/claude-code/relay/e2e.sh"
-      - "programs/opencode/check-headless.sh"
-      - "programs/opencode/check-headless-review.sh"
-      # The setup the two above source: their check runs it.
-      - "programs/opencode/headless-prelude.sh"
 
       # Accepted without a test: what each needs cannot run in a check.
       # Runs on the server, and is read by eye.
@@ -120,13 +96,6 @@ rules:
   - id: typescript-modules-have-tests
     description: A TypeScript module has a Vitest suite beside it, named after it.
     target: "**/{{script-name}}.ts"
-    exclude:
-      # checks.qa's end-to-end scripts and what they share.
-      - "programs/playwright/qa-check*.ts"
-
-      # Exercised by a suite with another name: a rule below requires that suite.
-      - "programs/playwright/kit/session.ts"
-      - "programs/playwright/wallet/cli.ts"
     exists:
       - module: "{{TARGET_DIR}}/{{script-name}}.test.ts"
     fix: Add {{TARGET_DIR}}/{{script-name}}.test.ts.
@@ -172,45 +141,3 @@ rules:
       - module: "programs/software-factory/ops/deploy.bats"
       - module: "programs/software-factory/ops/maintenance.bats"
     fix: Restore the suite, or add ops/state.bats.
-
-  - id: link-skills-has-its-suite
-    description: factory-link-skills is exercised by the factory's skills.bats, which holds the runner.
-    target: "programs/skills-link/link-skills.sh"
-    exists:
-      - module: "programs/software-factory/skills.bats"
-    fix: Restore skills.bats.
-
-  - id: budget-compare-has-its-check
-    description: budget-compare is tested against bad and good sizes inside checks.claude-config.
-    target: "programs/claude-code/budget/budget-compare.sh"
-    exists:
-      - module: "programs/claude-code/config-check.nix"
-    fix: Restore config-check.nix, or test budget-compare elsewhere and say so here.
-
-  - id: scripted-model-has-its-check
-    description: The scripted model is exercised by checks.opencode-headless, which runs OpenCode against it.
-    target: "programs/opencode/scripted-model.py"
-    exists:
-      - module: "programs/opencode/check-headless.sh"
-    fix: Restore check-headless.sh, or add test_scripted-model.py.
-
-  - id: qa-evidence-tools-have-their-check
-    description: qa-mp4 and qa-frames are exercised by checks.qa through qa-check-tools.ts.
-    target: "programs/playwright/qa-*.sh"
-    exists:
-      - module: "programs/playwright/qa-check-tools.ts"
-    fix: Restore qa-check-tools.ts.
-
-  - id: qa-session-has-its-check
-    description: qa-session is exercised by checks.qa through qa-check-tools.ts.
-    target: "programs/playwright/kit/session.ts"
-    exists:
-      - module: "programs/playwright/qa-check-tools.ts"
-    fix: Restore qa-check-tools.ts.
-
-  - id: qa-wallet-cli-has-its-check
-    description: The qa-wallet command is exercised by checks.qa through qa-check.ts.
-    target: "programs/playwright/wallet/cli.ts"
-    exists:
-      - module: "programs/playwright/qa-check.ts"
-    fix: Restore qa-check.ts.

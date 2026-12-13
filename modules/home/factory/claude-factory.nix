@@ -14,20 +14,15 @@
 }:
 
 let
-  claude = import "${root}/adapters/claude-code.nix" {
-    inherit
-      root
-      pkgs
-      inputs
-      lib
-      ;
+  claude = inputs.kategory.lib.claude-code {
+    inherit pkgs lib;
     theme = themeConfig;
     secrets = secretsConfig;
   };
-  factory = import "${root}/programs/software-factory" { inherit pkgs lib; };
-  playwright = import "${root}/programs/playwright" { inherit pkgs; };
-  kotlin = import "${root}/programs/kotlin" { inherit pkgs; };
-  harnessDryRun = import "${root}/adapters/harness-dry-run.nix" { inherit root pkgs inputs; };
+  factory = import "${root}/adapters/software-factory.nix" { inherit inputs pkgs; };
+  inherit (import "${root}/adapters/kategory.nix" { inherit inputs pkgs; }) playwright;
+  kotlin = import "${root}/adapters/kotlin.nix" { inherit inputs pkgs; };
+  harnessDryRun = inputs.kategory.lib.harness-dry-run { inherit pkgs; };
 
   remoteControl = factory.mkRemoteControl {
     claude = claude.factory.wrapper;
@@ -100,7 +95,7 @@ in
 {
   imports = [ ./admin.nix ];
 
-  # The flavor wrapper puts the profile's runtime (listed in
+  # The flavor wrapper puts the profile's runtime (listed in kategory's
   # programs/agents/profiles/base/profile.nix) on PATH, but Remote Control
   # sessions run the unwrapped binary, so the factory installs it in the profile.
   home = {
@@ -177,8 +172,9 @@ in
   };
 
   systemd.user = {
-    # Every GHCi session's scope (programs/haskell/ghcid.sh, 16G each) lands in
-    # this slice, capped together so a few warm sessions cannot starve the box.
+    # Every GHCi session's scope (kategory's programs/haskell/ghcid.sh, 16G
+    # each) lands in this slice, capped together so a few warm sessions cannot
+    # starve the box.
     # Past it the kernel kills inside the slice, never claude-rc@. No MemoryHigh:
     # its reclaim stall is the pressure that makes oomd kill a whole unit.
     # checks.ghci-scope-names (flake.nix) pins this name to ghcid.sh and

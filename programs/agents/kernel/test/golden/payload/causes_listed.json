@@ -1,4 +1,0 @@
-[
-{"causes":["an empty body drops the request - verified, src/Api.hs:40"],"silent":1},
-{"causes":[],"silent":0}
-]

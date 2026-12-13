@@ -1,12 +1,13 @@
 # Handy (https://github.com/cjpais/Handy): push-to-talk dictation with a local
 # Whisper model. The app itself is a Homebrew cask (modules/macos/common.nix);
 # this holds what Nix presets for it.
-{ pkgs }:
+{
+  pkgs,
+  shellCheck,
+  keyedJsonUpdate,
+}:
 
 let
-  shellCheck = import ../shell-check { inherit pkgs; };
-  keyedJsonUpdate = import ../keyed-json { inherit pkgs; };
-
   # The keys Nix owns inside settings_store.json's `settings` object. Field
   # names and values follow Handy v0.10.1's src-tauri/src/settings.rs.
   settings = pkgs.writeText "handy-settings.json" (

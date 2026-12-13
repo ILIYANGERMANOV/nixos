@@ -33,14 +33,17 @@ updates:
           - "nix-darwin"
           - "sops-nix"
           - "disko"
-      # Agent tooling: the agent packages, their workspace manager, and every
-      # skill source. All self-contained and cheap to rebuild - llm-agents
-      # deliberately does not follow nixpkgs (see flake.nix), skill repos are
-      # `flake = false`, and herdr is a Rust TUI that rebuilds in minutes.
-      # The glob means a new skill source is picked up without editing this.
+      # Agent tooling: the agent packages, the harness, their workspace
+      # manager, and every skill source. All self-contained and cheap to
+      # rebuild - llm-agents deliberately does not follow nixpkgs (see
+      # flake.nix), kategory follows llm-agents, so the two move together,
+      # skill repos are `flake = false`, and herdr is a Rust TUI that
+      # rebuilds in minutes. The glob means a new skill source is picked up
+      # without editing this.
       ai:
         patterns:
           - "llm-agents"
+          - "kategory"
           - "herdr"
           - "*skills*"
       # Anything not classified above, so nothing is ever left un-updated. An
@@ -62,6 +65,7 @@ updates:
           - "sops-nix"
           - "disko"
           - "llm-agents"
+          - "kategory"
           - "herdr"
           - "*skills*"
 
@@ -74,22 +78,5 @@ updates:
       default-days: 7
     groups:
       ci-updates:
-        patterns:
-          - "*"
-
-  # The npm ecosystem is also how Dependabot updates pnpm lock files. It cannot
-  # update pnpmDeps.hash: .github/workflows/pnpm-hash.yml does.
-  - package-ecosystem: "npm"
-    directory: "/programs/playwright"
-    schedule:
-      interval: "weekly"
-      day: "friday"
-    cooldown:
-      default-days: 7
-    # Types only, at the version of nixpkgs' playwright-test.
-    ignore:
-      - dependency-name: "playwright"
-    groups:
-      qa-tools:
         patterns:
           - "*"

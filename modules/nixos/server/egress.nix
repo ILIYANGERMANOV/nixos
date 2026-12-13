@@ -4,11 +4,12 @@
 {
   config,
   root,
+  inputs,
   pkgs,
   ...
 }:
 let
-  factory = import "${root}/programs/software-factory" { inherit pkgs; };
+  factory = import "${root}/adapters/software-factory.nix" { inherit inputs pkgs; };
 in
 {
   networking.nftables = {

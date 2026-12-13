@@ -89,9 +89,8 @@ A change with an effect on us gets a probe in step 4.
 - Probe every change you mapped in step 2 on the old and the new binary, side
   by side. `${CLAUDE_SKILL_DIR}/references/probe-surfaces.md` lists the
   surfaces and how to probe each one.
-- While iterating on an OpenCode fix, run only its checks:
-  `nix build --no-link .#checks.x86_64-linux.opencode
-  .#checks.x86_64-linux.opencode-headless`.
+- The OpenCode checks (`opencode`, `opencode-headless`) live in
+  Ivy-Apps/kategory. Run them there while iterating on an OpenCode fix.
 - Run `nix develop -c just check` once, on the final state. Past about 60k
   tokens of context, hand it to a fresh `checker` agent instead.
 

@@ -1,5 +1,6 @@
 {
   root,
+  inputs,
   themeConfig,
   pkgs,
   ...
@@ -24,10 +25,15 @@ in
     imports = [
       (import "${root}/programs/nvim")
       # nixvim evaluates its own module tree, so this repo's `root` special arg
-      # does not carry into it. The dev shells supply it via
+      # does not carry into it. The dev shells supply it (and `typos`) via
       # makeNixvimWithModule's `extraSpecialArgs`; nixvim's Home Manager wrapper
-      # has no equivalent passthrough, so declare it directly.
-      { _module.args.root = root; }
+      # has no equivalent passthrough, so declare them directly.
+      {
+        _module.args = {
+          inherit root;
+          typos = import "${root}/adapters/typos.nix" { inherit inputs pkgs; };
+        };
+      }
     ];
   };
 }

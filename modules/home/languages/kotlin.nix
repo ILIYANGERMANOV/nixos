@@ -1,6 +1,11 @@
-{ root, pkgs, ... }:
+{
+  root,
+  inputs,
+  pkgs,
+  ...
+}:
 let
-  kotlin = import "${root}/programs/kotlin" { inherit pkgs; };
+  kotlin = import "${root}/adapters/kotlin.nix" { inherit inputs pkgs; };
 in
 {
   home = {

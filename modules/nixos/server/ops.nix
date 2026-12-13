@@ -9,11 +9,12 @@
   lib,
   pkgs,
   root,
+  inputs,
   ...
 }:
 let
   cfg = config.myConfig.factory.deploy;
-  factory = import "${root}/programs/software-factory" { inherit pkgs lib; };
+  factory = import "${root}/adapters/software-factory.nix" { inherit inputs pkgs; };
   stateDir = "/var/lib/factory-ops";
 
   deploy = factory.mkDeploy {

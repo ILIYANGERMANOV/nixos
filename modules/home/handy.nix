@@ -1,12 +1,13 @@
 {
   root,
+  inputs,
   pkgs,
   lib,
   config,
   ...
 }:
 let
-  handy = import "${root}/programs/handy" { inherit pkgs; };
+  handy = import "${root}/adapters/handy.nix" { inherit inputs pkgs; };
   appSupport = "Library/Application Support/com.pais.handy";
 in
 {

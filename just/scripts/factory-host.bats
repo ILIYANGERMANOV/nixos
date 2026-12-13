@@ -2,7 +2,7 @@
 # shellcheck disable=SC2016 # a stub's body expands when the stub runs
 # The flake is a stub printing what `nix eval` of lib.factories prints.
 
-load ../../programs/shell-check/test_helper
+bats_load_library test_helper.bash
 
 setup() {
   stub nix 'printf "software-factory hetzner\nsoftware-factory-lenovo thinkpad-t15p"'

@@ -3,7 +3,7 @@
 # Only what stands between bad input and the secrets file. Nothing here says how
 # the file is seeded.
 
-load ../../programs/shell-check/test_helper
+bats_load_library test_helper.bash
 
 setup() {
   export WORK="$BATS_TEST_TMPDIR"
