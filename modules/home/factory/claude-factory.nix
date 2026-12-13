@@ -14,7 +14,7 @@
 }:
 
 let
-  claude = inputs.kategory.lib.claude-code {
+  claude = (import "${root}/adapters/agent-flavors.nix" { inherit inputs pkgs; }).claude-code {
     inherit pkgs lib;
     theme = themeConfig;
     secrets = secretsConfig;

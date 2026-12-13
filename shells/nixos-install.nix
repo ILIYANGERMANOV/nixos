@@ -16,7 +16,9 @@ let
     };
   };
   inherit (import "${self}/adapters/kategory.nix" { inherit inputs pkgs; }) shellCheck;
-  claudeCode = inputs.kategory.lib.claude-code { inherit pkgs; };
+  claudeCode = (import "${self}/adapters/agent-flavors.nix" { inherit inputs pkgs; }).claude-code {
+    inherit pkgs;
+  };
 in
 pkgs.mkShell {
   packages =

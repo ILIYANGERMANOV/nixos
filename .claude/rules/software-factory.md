@@ -34,8 +34,9 @@ accepted risks) and `docs/SOFTWARE-FACTORY.md` (runbook).
 - `programs/software-factory/` holds the logic: managed settings (billing and
   permission policy), the Remote Control launchers, `factory-ctl` (`ctl/`), the
   root deploy and maintenance scripts (`ops/`), the admin agent's project
-  (`admin/`) and the egress nftables rules. What may be deleted is decided in
-  `disk_plan.py`, pure functions over read facts where unknown means keep, tested
+  (`admin/`), the egress nftables rules and the `factory` agent profile
+  (`profile/`: its skills and the prose every factory session adds). What may
+  be deleted is decided in `disk_plan.py`, pure functions over read facts where unknown means keep, tested
   by `test_disk_plan.py`; the bash around it only removes what it prints, and
   rechecks for a live session just before removing a worktree or a /qa run.
   `checks.shell-tests` (`check.nix`)
@@ -64,8 +65,9 @@ accepted risks) and `docs/SOFTWARE-FACTORY.md` (runbook).
   the factory only, wired by `modules/home/factory/android.nix`, the Remote
   Control units' environment and `nix-ld.nix`. The SDK licence is accepted
   there, not in nixpkgs' config. A missing SDK component is added to that SDK.
-- The `claude-factory` flavor is `factory` in `programs/claude-code`, deliberately
-  outside `packages` so no other host installs it.
+- The `claude-factory` flavor is kategory's `factory` flavor, deliberately
+  outside `packages` so no other host installs it. Its profile is
+  `programs/software-factory/profile/`, passed in by `adapters/agent-flavors.nix`.
 - Each factory has its own sops age key and `.sops.yaml` rule; `secrets/common.yaml`
   is not encrypted to it. A rule whose key is not generated yet holds the marker
   line `# <host>-age-key: not generated yet`, and the host has no secrets file

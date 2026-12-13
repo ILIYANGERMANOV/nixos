@@ -44,8 +44,9 @@ see `docs/adr/0008-deslop-enforces-the-architecture.md`.
 
 ### `programs/` - program logic lives here
 
-Plain Nix functions (not NixOS/HM modules) returning an attrset of derivations.
-They know nothing of hosts, users or activation, so home modules and dev shells reuse them.
+Plain Nix functions (not NixOS/HM modules) returning an attrset of derivations
+or plain Nix values, such as an agent profile. They know nothing of hosts,
+users or activation, so home modules and dev shells reuse them.
 
 ### `modules/home/` - thin wiring into Home Manager
 
@@ -75,8 +76,10 @@ program needs a flake input.
 
 ## Adding a New Program
 
-1. Create `programs/<name>/default.nix` as a plain function returning an attrset of derivations.
+1. Create `programs/<name>/default.nix` as a plain function returning an attrset of derivations
+   or plain Nix values.
 2. Create `modules/home/<name>.nix` as a thin HM wrapper that imports it via `root`.
+   A program used only through an adapter (`programs/agent-profiles`) needs none.
 3. Register the HM module in `modules/home/default.nix`.
 4. Optionally import `programs/<name>` directly in any `shells/` that need it.
 
@@ -131,6 +134,11 @@ consumed here as `inputs.kategory`. Change it there, then bump the input here.**
 
 Its rules, ADRs, vision and install docs live there too.
 `adapters/kategory.nix` binds every kategory path nixos uses besides its `lib`.
+
+nixos owns two profiles: `local` (`programs/agent-profiles/local/`) and
+`factory` (`programs/software-factory/profile/`). Change those here.
+`adapters/agent-flavors.nix` passes them to kategory as `profiles`, and is the
+only call site of kategory's `lib.claude-code` and `lib.opencode`.
 
 ## Software factory
 

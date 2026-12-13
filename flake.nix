@@ -282,7 +282,8 @@
         # runs with the harness env kategory's python.nix sets.
         // (
           let
-            claude = inputs.kategory.lib.claude-code {
+            flavors = import ./adapters/agent-flavors.nix { inherit inputs pkgs; };
+            claude = flavors.claude-code {
               inherit pkgs;
               # Synthetic paths, never read, so a wrapper's secret branches are
               # in the text `shell-embedded` lints.
@@ -334,7 +335,7 @@
             inherit pkgs claude;
             inherit (agents) guards state;
             # Only its hook adapter, which needs no OpenCode package.
-            opencode = inputs.kategory.lib.opencode { inherit pkgs; };
+            opencode = flavors.opencode { inherit pkgs; };
             # Only its fake gh, which needs no Claude Code.
             fakeGh = (inputs.kategory.lib.harness-dry-run { inherit pkgs; }).gh;
             root = ./.;
