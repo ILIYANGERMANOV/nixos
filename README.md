@@ -27,12 +27,16 @@ This repo consumes it as the `kategory` flake input. Install, update and the
 PR review pipeline:
 [docs/KATEGORY.md](https://github.com/Ivy-Apps/kategory/blob/main/docs/KATEGORY.md).
 
-An install from this repo stops upgrading. Reinstall from kategory:
+An install from this repo stops upgrading: `nix profile upgrade` only
+re-fetches the URL it was installed from. Reinstall from kategory once. Keep
+the quotes: zsh can read `#` as a glob character.
 
 ```shell
 nix profile remove claude-kategory
-nix profile add github:Ivy-Apps/kategory#claude-kategory
+nix profile add "github:Ivy-Apps/kategory#claude-kategory"
 ```
+
+From then on, update with `nix profile upgrade --refresh claude-kategory`.
 
 ---
 
