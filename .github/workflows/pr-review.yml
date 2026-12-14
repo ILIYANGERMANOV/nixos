@@ -1,0 +1,38 @@
+name: PR review
+
+# Reviews one pull request of this repository with kategory's headless PR
+# review, on DeepSeek, its default models: `gh workflow run pr-review.yml
+# -f pr=<number>`.
+#
+# The callee tracks kategory's epic/pr-review-pipeline branch, against
+# zizmor's hash-pin policy here: the user chose it for the pr-review epic, so
+# live QA runs follow the epic without a new nixos approval each time. Once the
+# epic merges, repin to a full commit SHA on kategory's main.
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: The pull request number to review.
+        type: string
+        required: true
+      debug:
+        description: Show the lead's output live in the public log, and upload OpenCode's database and logs, redacted, kept 1 day.
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  review:
+    # What the callee's two jobs need between them.
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: read
+    uses: Ivy-Apps/kategory/.github/workflows/pr-review.yml@epic/pr-review-pipeline # zizmor: ignore[unpinned-uses] tracks the epic until it merges, see above
+    with:
+      pr: ${{ inputs.pr }}
+      debug: ${{ inputs.debug }}
+    # Only the one key, never `secrets: inherit`.
+    secrets:
+      api-key: ${{ secrets.DEEPSEEK_API_KEY }}
