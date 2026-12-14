@@ -1,0 +1,37 @@
+name: PR review
+
+# Reviews one pull request of this repository with kategory's headless PR
+# review, on DeepSeek, its default models: `gh workflow run pr-review.yml
+# -f pr=<number>`.
+#
+# The callee is pinned to a full commit SHA, as zizmor's hash-pin policy here
+# requires: a branch or tag could move under us. To bump it, take the new
+# commit of Ivy-Apps/kategory and replace the SHA after `@` below.
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: The pull request number to review.
+        type: string
+        required: true
+      debug:
+        description: Show the lead's output live in the public log, and upload OpenCode's database and logs, redacted, kept 1 day.
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  review:
+    # What the callee's two jobs need between them.
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: read
+    uses: Ivy-Apps/kategory/.github/workflows/pr-review.yml@efed193488f5131af6593d1957ff2df7a44a2a56
+    with:
+      pr: ${{ inputs.pr }}
+      debug: ${{ inputs.debug }}
+    # Only the one key, never `secrets: inherit`.
+    secrets:
+      api-key: ${{ secrets.DEEPSEEK_API_KEY }}
