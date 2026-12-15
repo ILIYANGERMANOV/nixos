@@ -4,10 +4,9 @@ name: PR review
 # review, on DeepSeek, its default models: `gh workflow run pr-review.yml
 # -f pr=<number>`.
 #
-# The callee tracks kategory's epic/pr-review-pipeline branch, against
-# zizmor's hash-pin policy here: the user chose it for the pr-review epic, so
-# live QA runs follow the epic without a new nixos approval each time. Once the
-# epic merges, repin to a full commit SHA on kategory's main.
+# The callee tracks kategory's main on purpose, against zizmor's hash-pin
+# policy here: the user chose to always run the latest pipeline. Never repin it
+# to a commit SHA.
 on:
   workflow_dispatch:
     inputs:
@@ -29,7 +28,7 @@ jobs:
       contents: read
       pull-requests: write
       issues: read
-    uses: Ivy-Apps/kategory/.github/workflows/pr-review.yml@epic/pr-review-pipeline # zizmor: ignore[unpinned-uses] tracks the epic until it merges, see above
+    uses: Ivy-Apps/kategory/.github/workflows/pr-review.yml@main # zizmor: ignore[unpinned-uses] tracks kategory main on purpose, see above
     with:
       pr: ${{ inputs.pr }}
       debug: ${{ inputs.debug }}
