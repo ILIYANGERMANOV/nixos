@@ -91,9 +91,20 @@ let
   # session that requested it included. Servers pick up a new configuration
   # when they are next restarted (factory-ctl restart, or a reboot).
   keepOld.X-SwitchMethod = "keep-old";
+
+  # The token-usage listener must be up before a session reports to it.
+  serverUnit = keepOld // {
+    Wants = [ "state-listener.service" ];
+    After = [ "state-listener.service" ];
+  };
 in
 {
-  imports = [ ./admin.nix ];
+  imports = [
+    ./admin.nix
+    inputs.kategory.homeModules.state-listener
+  ];
+
+  services.state-listener.enable = true;
 
   # The flavor wrapper puts the profile's runtime (listed in kategory's
   # programs/agents/profiles/base/profile.nix) on PATH, but Remote Control
@@ -118,7 +129,7 @@ in
 
   systemd.user.services = {
     "claude-rc@" = {
-      Unit = keepOld // {
+      Unit = serverUnit // {
         Description = "Claude Code Remote Control for ~/repos/%i";
       };
       Service = serverService // {
@@ -134,7 +145,7 @@ in
     # is a build rather than this small server; ManagedOOMPreference would not
     # help, as oomd ignores it on a user unit under a root-owned slice.
     claude-rc-admin = {
-      Unit = keepOld // {
+      Unit = serverUnit // {
         Description = "Claude Code Remote Control for the factory admin agent";
       };
       Service = serverService // {

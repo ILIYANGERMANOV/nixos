@@ -133,7 +133,7 @@ declare them.
 consumed here as `inputs.kategory`. Change it there, then bump the input here.**
 
 Its rules, ADRs, vision and install docs live there too.
-`adapters/kategory.nix` binds every kategory path nixos uses besides its `lib`.
+`adapters/kategory.nix` binds every kategory path nixos uses besides its `lib` and `homeModules`.
 
 nixos owns two profiles: `local` (`programs/agent-profiles/local/`) and
 `factory` (`programs/software-factory/profile/`). Change those here.
