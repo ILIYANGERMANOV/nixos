@@ -56,7 +56,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # Kategory, the agent harness: the agents, Claude Code and OpenCode
-    # configs and their helpers. It shares these three inputs, so following
+    # configs and their helpers. It shares these four inputs, so following
     # them keeps one nixpkgs and lets the harness build the same derivations
     # it builds in its own repo. adapters/kategory.nix binds its internal paths.
     kategory = {
@@ -65,6 +65,7 @@
         nixpkgs.follows = "nixpkgs";
         llm-agents.follows = "llm-agents";
         deslop.follows = "deslop";
+        home-manager.follows = "home-manager";
       };
     };
   };
@@ -243,7 +244,8 @@
         # And the hardening only a host shows: the deploy and Cachix push
         # tokens readable by root alone, the push unit running as root with a
         # 60 s restart backoff, and NoNewPrivileges on the Remote Control
-        # units.
+        # units. And the token-usage listener: its unit exists, and each
+        # Remote Control unit wants it and starts after it.
         # The only checks that evaluate a host, so `just quick-check` pays for
         # them.
         // pkgs.lib.optionalAttrs pkgs.stdenv.isLinux (
@@ -252,6 +254,11 @@
             let
               inherit (self.nixosConfigurations.${host}) config;
               factory = config.home-manager.users.factory;
+              rcUnits = [
+                "claude-rc@"
+                "claude-rc-admin"
+              ];
+              listener = "state-listener.service";
             in
             pkgs.lib.nameValuePair "${host}-activation" (
               assert pkgs.lib.hasInfix "factory-relink-skills" factory.home.activation.relinkClaudeSkills.data;
@@ -265,13 +272,19 @@
                 in
                 !push.DynamicUser && push.RestartSec == 60
               ) "${host}: cachix-watch-store-agent must run as root and restart after 60 s";
-              assert pkgs.lib.assertMsg (pkgs.lib.all
-                (unit: factory.systemd.user.services.${unit}.Service.NoNewPrivileges)
-                [
-                  "claude-rc@"
-                  "claude-rc-admin"
-                ]
-              ) "${host}: the Remote Control units must set NoNewPrivileges";
+              assert pkgs.lib.assertMsg (pkgs.lib.all (
+                unit: factory.systemd.user.services.${unit}.Service.NoNewPrivileges
+              ) rcUnits) "${host}: the Remote Control units must set NoNewPrivileges";
+              assert pkgs.lib.assertMsg (
+                factory.systemd.user.services ? state-listener
+              ) "${host}: the factory must run the state-listener user unit";
+              assert pkgs.lib.assertMsg (pkgs.lib.all (
+                unit:
+                let
+                  inherit (factory.systemd.user.services.${unit}) Unit;
+                in
+                pkgs.lib.elem listener (Unit.Wants or [ ]) && pkgs.lib.elem listener (Unit.After or [ ])
+              ) rcUnits) "${host}: the Remote Control units must want and start after ${listener}";
               pkgs.emptyFile
             )
           ) factories
