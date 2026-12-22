@@ -162,22 +162,21 @@
                 touch "$out"
               '';
 
-          # That the CI jobs which only query substituters list the public
-          # caches of lib/caches.nix, or a cache guard reports false misses.
-          # They read no token, so the private caches stay out. Lines other
+          # That the CI jobs which only query substituters list the caches of
+          # lib/caches.nix, or a cache guard reports false misses. Lines other
           # than these two are the workflow's own.
           cache-guard-substituters =
             let
-              public = builtins.attrValues (import ./lib/caches.nix).public;
+              caches = builtins.attrValues (import ./lib/caches.nix);
               expected = ''
-                extra-substituters = ${toString (map (c: c.url) public)}
-                extra-trusted-public-keys = ${toString (map (c: c.key) public)}'';
+                extra-substituters = ${toString (map (c: c.url) caches)}
+                extra-trusted-public-keys = ${toString (map (c: c.key) caches)}'';
             in
             pkgs.runCommand "cache-guard-substituters" { nativeBuildInputs = [ pkgs.yq-go ]; } ''
               mirrors() {
                 got=$(yq '.jobs."'"$2"'".steps[] | select(.uses | test("^cachix/install-nix-action@")) | .with.extra_nix_config' "$1" \
                   | grep -E '^extra-(substituters|trusted-public-keys) ' || true)
-                [ "$got" = ${pkgs.lib.escapeShellArg expected} ] || { echo "ERROR: $1 job $2's extra_nix_config differs from lib/caches.nix public caches" >&2; exit 1; }
+                [ "$got" = ${pkgs.lib.escapeShellArg expected} ] || { echo "ERROR: $1 job $2's extra_nix_config differs from lib/caches.nix" >&2; exit 1; }
               }
               mirrors ${./.github/workflows/check.yml} cache-guard-aarch64-darwin
               mirrors ${./.github/workflows/check.yml} cache-guard-x86_64-linux
@@ -241,11 +240,10 @@
         // pkgs.lib.optionalAttrs (nvimChecks ? elixir) { nvim-elixir = nvimChecks.elixir; }
         # `<factory>-activation`: that the factory's home activation runs the
         # relink: a farm factory-gc may collect is otherwise never moved off.
-        # And the hardening only a host shows: the deploy and Cachix push
-        # tokens readable by root alone, the push unit running as root with a
-        # 60 s restart backoff, and NoNewPrivileges on the Remote Control
-        # units. And the token-usage listener: its unit exists, and each
-        # Remote Control unit wants it and starts after it.
+        # And the hardening only a host shows: the deploy token readable by
+        # root alone, and NoNewPrivileges on the Remote Control units. And the
+        # token-usage listener: its unit exists, and each Remote Control unit
+        # wants it and starts after it.
         # The only checks that evaluate a host, so `just quick-check` pays for
         # them.
         // pkgs.lib.optionalAttrs pkgs.stdenv.isLinux (
@@ -262,16 +260,9 @@
             in
             pkgs.lib.nameValuePair "${host}-activation" (
               assert pkgs.lib.hasInfix "factory-relink-skills" factory.home.activation.relinkClaudeSkills.data;
-              assert pkgs.lib.assertMsg (pkgs.lib.all (secret: config.sops.secrets.${secret}.owner == "root") [
-                "factory-deploy-token"
-                "cachix-push-token"
-              ]) "${host}: the deploy and Cachix push tokens must be root-only";
               assert pkgs.lib.assertMsg (
-                let
-                  push = config.systemd.services.cachix-watch-store-agent.serviceConfig;
-                in
-                !push.DynamicUser && push.RestartSec == 60
-              ) "${host}: cachix-watch-store-agent must run as root and restart after 60 s";
+                config.sops.secrets.factory-deploy-token.owner == "root"
+              ) "${host}: the deploy token must be root-only";
               assert pkgs.lib.assertMsg (pkgs.lib.all (
                 unit: factory.systemd.user.services.${unit}.Service.NoNewPrivileges
               ) rcUnits) "${host}: the Remote Control units must set NoNewPrivileges";

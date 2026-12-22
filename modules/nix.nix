@@ -1,18 +1,4 @@
-{
-  config,
-  lib,
-  caches,
-  ...
-}:
-let
-  urls = set: map (c: c.url) (lib.attrValues set);
-  keys = set: map (c: c.key) (lib.attrValues set);
-
-  # A private cache needs a read token, which only the `cachix-netrc` secret
-  # carries. A host without it trusts the keys but never asks those caches,
-  # so it gets no 401 warning on every build.
-  hasNetrc = config.myConfig.secrets ? cachix-netrc;
-in
+{ lib, caches, ... }:
 {
   nixpkgs.config.allowUnfree = true;
 
@@ -32,12 +18,7 @@ in
     # Block Import From Derivation: evaluating a flake can no longer trigger
     # arbitrary builds/code execution before you approve a build (supply-chain).
     allow-import-from-derivation = false;
-    extra-substituters = urls caches.public ++ lib.optionals hasNetrc (urls caches.private);
-    extra-trusted-public-keys = keys caches.public ++ keys caches.private;
-  }
-  // lib.optionalAttrs hasNetrc {
-    # Read by the root nix-daemon, one `machine <cache>.cachix.org password
-    # <token>` line per private cache.
-    netrc-file = config.sops.secrets.cachix-netrc.path;
+    extra-substituters = map (c: c.url) (lib.attrValues caches);
+    extra-trusted-public-keys = map (c: c.key) (lib.attrValues caches);
   };
 }

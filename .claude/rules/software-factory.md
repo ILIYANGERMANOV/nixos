@@ -47,10 +47,9 @@ accepted risks) and `docs/SOFTWARE-FACTORY.md` (runbook).
   through `factory-ctl` or an ops script's entry point, never inside a script.
   `checks.<factory>-activation` reads the relink hook off each factory's Home
   Manager config, a lazy partial eval. It also asserts the host hardening: the
-  deploy and Cachix push tokens owned by root, the `cachix-watch-store-agent`
-  unit running as root with a 60 s restart backoff, and NoNewPrivileges on the
-  Remote Control units. And that kategory's `state-listener` user unit exists
-  and each Remote Control unit has `Wants=` and `After=` on it.
+  deploy token owned by root, and NoNewPrivileges on the Remote Control units.
+  And that kategory's `state-listener` user unit exists and each Remote Control
+  unit has `Wants=` and `After=` on it.
 - **The admin agent runs the box; `factory-ctl` is its only tool.** Add an
   admin capability as a `factory-ctl` command with a scenario in its suite,
   then a skill in `admin/skills/` that calls it. Skills there are
