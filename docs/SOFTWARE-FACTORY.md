@@ -648,17 +648,6 @@ start with `import Mathlib`.
   --> :q, then exit         Lean stops, then the session ends
 ```
 
-**Once per phone [phone]**, in Termux (step 23):
-
-1. Add a backslash key, since Lean symbols are typed with it (`\to` gives `→`).
-   Put this in `~/.termux/termux.properties`, then run `termux-reload-settings`:
-   ```properties
-   extra-keys = [['ESC','BACKSLASH','CTRL','TAB','LEFT','DOWN','UP','RIGHT']]
-   ```
-2. Use a font with the maths symbols, or `⟶` and `𝟙` show as boxes. Save one,
-   such as JuliaMono Regular, as `~/.termux/font.ttf` and run
-   `termux-reload-settings`.
-
 **Every day [phone or mac]:**
 
 1. `ssh factory@<host>`, then `lean-play`.
@@ -666,6 +655,35 @@ start with `import Mathlib`.
 3. Done for now: close the app or the terminal. Nothing stops.
 4. Done for good: `:q` closes Neovim and stops Lean, then `exit` ends the
    session. An open Mathlib file holds 1 to 2 GB of memory until then.
+
+**On the phone: nothing to set up.** A new phone needs only Tailscale, Termux
+and `openssh` (step 23). Type on its normal keyboard, Samsung's included.
+Termux's own two rows have ESC, CTRL and TAB, and `\` is on the keyboard's
+symbols page.
+
+**Typing symbols:** in insert mode, type the short form, then a space or Tab.
+
+| Symbol | Meaning | Type |
+|---|---|---|
+| ≫ | composition | `\gg` |
+| 𝟙 | identity | `\b1` |
+| ⟶ | morphism | `\hom` |
+| → | function arrow | `\to` |
+| ⥤ | functor | `\functor` |
+| ⋙ | functor composition | `\ggg` |
+| ⟹ | natural transformation | `\nattrans` |
+| ≅ | isomorphism | `\iso` |
+| ∘ | function composition | `\o` |
+| ᵒᵖ | opposite | `\op` |
+| ⊗ | tensor | `\ox` |
+| ∀ | for all | `\all` |
+| ⟨ ⟩ | brackets | `\<>` |
+
+For any other symbol, put the cursor on it and press `<Space>\`: Neovim shows
+how to type it.
+
+Not tried on a real phone yet. A symbol or icon that Termux's default font lacks
+may show as a box.
 
 Good to know:
 
@@ -681,6 +699,23 @@ Good to know:
   keep, make it a Git repository and push it.
 - **Do not run `lake exe cache get`:** its files do not fit this Lean, and
   Mathlib is already there.
+
+**Optional, per phone [phone]:** Lean works without any of this. The first two go
+in `~/.termux/termux.properties`. Run `termux-reload-settings` after a change.
+
+- **One tap per symbol.** Replaces Termux's two rows of keys. The second row
+  types the symbol itself, in insert mode:
+  ```properties
+  extra-keys = [['ESC','BACKSLASH','CTRL','TAB','LEFT','DOWN','UP','RIGHT'],['≫','𝟙','⟶','⥤','≅','⟹','∘','⟨','⟩']]
+  ```
+- **If the Samsung keyboard garbles what you type.** Set this, and turn off
+  predictive text and auto spell check in the keyboard's settings. They can send
+  text in bursts, and a burst right after a symbol can land in the wrong place:
+  ```properties
+  enforce-char-based-input = true
+  ```
+- **If symbols show as boxes.** Save a font with the maths symbols, such as
+  JuliaMono Regular, as `~/.termux/font.ttf`.
 
 </details>
 
