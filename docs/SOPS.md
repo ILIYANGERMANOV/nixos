@@ -28,11 +28,10 @@ which host the value belongs to.
 A host **declares** the secrets it provides, and declaring one is a promise that
 a key of the same name exists in the matching file. A host that does not declare
 a secret does not get it, and configuration that depends on it disables itself
-there. That is why `macos-main` has no Figma MCP server and no placeholder Figma
-token. See `docs/adr/0005-host-scoped-secrets.md`.
+there. See `docs/adr/0005-host-scoped-secrets.md`.
 
 All hosts currently share one age key, so the split is organisational rather
-than a trust boundary - `macos-main` *could* decrypt `secrets/hosts/macos-work.yaml`,
+than a trust boundary - `macos-main` *could* decrypt `secrets/hosts/lenovo-old.yaml`,
 it simply has no reason to. The ADR records how to make it a real boundary.
 
 ---
@@ -111,7 +110,7 @@ that is the whole point of the split.
 
 ```bash
 just edit-secrets              # secrets/common.yaml   (global)
-just edit-secrets macos-work   # secrets/hosts/macos-work.yaml (host)
+just edit-secrets lenovo-old   # secrets/hosts/lenovo-old.yaml (host)
 ```
 
 SOPS decrypts in place and re-encrypts on save. The recipe creates the file if
@@ -173,36 +172,6 @@ sudo nixos-rebuild switch --flake .#lenovo-old   # or: just darwin-rebuild
 ```
 
 ---
-
-## Adding a secret-gated feature
-
-A feature that needs a secret must disable itself where the secret is absent,
-rather than assume every host has it. The worked example is kategory's
-`programs/claude-code` ([Ivy-Apps/kategory](https://github.com/Ivy-Apps/kategory)),
-which nixos consumes as `inputs.kategory`.
-
-Catalog entries map an environment variable to the **secret name** that fills
-it, never to a path:
-
-```nix
-figma = mkMcpServer {
-  command = "npx";
-  args = [ "-y" "figma-developer-mcp" "--stdio" ];
-  env.FIGMA_API_KEY = "figma-token";
-};
-```
-
-A server needing no secrets declares no `env`, and one needing two names both.
-Availability is all-or-nothing: every secret a server names must be declared.
-
-`programs/` never learns which host it is building for. It receives the
-`secrets` attrset as a parameter, drops entries whose secret is missing, and
-resolves the survivors to real paths. A flavor listing `figma` gets a working
-server on `macos-work` and `{}` on `macos-main`, with no host-specific code
-anywhere in `programs/`.
-
-Names are validated against the full catalog and read from the available one, so
-a typo aborts the build while an unavailable server stays silent.
 
 ## Setting a NixOS user's password
 

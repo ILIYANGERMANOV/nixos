@@ -21,22 +21,23 @@ Personal nix-darwin / NixOS configuration for macOS-first development. Primary m
 
 ## Agent harness
 
-The agent harness (`claude-kategory`, `opencode-kategory`, the PR review
-pipeline) moved to [Ivy-Apps/kategory](https://github.com/Ivy-Apps/kategory).
-This repo consumes it as the `kategory` flake input. Install, update and the
-PR review pipeline:
+The agent harness lives in [Ivy-Apps/kategory](https://github.com/Ivy-Apps/kategory).
+This repo consumes it as the `kategory` flake input. A rebuild installs its
+`claude-kategory` and `state` on every personal machine. Kategory also picks the
+Claude Code version, so `nix flake update kategory` is the only bump. How to use it:
 [docs/KATEGORY.md](https://github.com/Ivy-Apps/kategory/blob/main/docs/KATEGORY.md).
 
-An install from this repo stops upgrading: `nix profile upgrade` only
-re-fetches the URL it was installed from. Reinstall from kategory once. Keep
-the quotes: zsh can read `#` as a glob character.
+To run kategory's latest `main` without a rebuild, also install it in your nix
+profile. Keep the quotes: zsh can read `#` as a glob character.
 
 ```shell
-nix profile remove claude-kategory
 nix profile add "github:Ivy-Apps/kategory#claude-kategory"
+nix profile upgrade --refresh claude-kategory   # update it later
 ```
 
-From then on, update with `nix profile upgrade --refresh claude-kategory`.
+**The nix profile copy wins.** It comes first on `PATH`, so a kategory bump here
+does not change the `claude-kategory` you run. `type -a claude-kategory` lists
+both. To go back to the rebuild's copy, run `nix profile remove claude-kategory`.
 
 ---
 

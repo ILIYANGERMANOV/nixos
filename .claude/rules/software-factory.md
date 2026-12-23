@@ -68,7 +68,9 @@ accepted risks) and `docs/SOFTWARE-FACTORY.md` (runbook).
   there, not in nixpkgs' config. A missing SDK component is added to that SDK.
 - The `claude-factory` flavor is kategory's `factory` flavor, deliberately
   outside `packages` so no other host installs it. Its profile is
-  `programs/software-factory/profile/`, passed in by `adapters/agent-flavors.nix`.
+  `programs/software-factory/profile/`, bound in
+  `modules/home/factory/claude-factory.nix`. The shell checks in `flake.nix`
+  bind it too, to lint the same wrapper.
 - Each factory has its own sops age key and `.sops.yaml` rule; `secrets/common.yaml`
   is not encrypted to it. A rule whose key is not generated yet holds the marker
   line `# <host>-age-key: not generated yet`, and the host has no secrets file

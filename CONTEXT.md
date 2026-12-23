@@ -13,8 +13,8 @@ identity only - hostname and user - never configuration.
 _Avoid_: machine, system, box, node
 
 **Flavor**:
-A named wrapper binary around a single agent (`claude`, `claude-ts`,
-`claude-web-ui`) that owns its own settings, skills, instructions and MCP
+A named wrapper binary around a single agent (`claude-factory`,
+`claude-kategory`) that owns its own settings, skills, instructions and MCP
 servers for the duration of a launch.
 _Avoid_: profile, variant, mode
 
@@ -22,7 +22,7 @@ _Avoid_: profile, variant, mode
 
 **Secret**:
 A named credential stored encrypted in the repo and decrypted on the host by
-sops-nix. Its name is bare (`figma-token`), never qualified by host.
+sops-nix. Its name is bare (`gh-token`), never qualified by host.
 _Avoid_: token, credential, key
 
 **Scope**:

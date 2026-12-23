@@ -51,13 +51,10 @@ Every path an effect touches is in exactly one class.
 
 ### Known violations
 
-Not fixed yet. Each makes the result depend on prior state.
+Not fixed yet. It makes the result depend on prior state.
 
 | Case | Why the result depends on prior state |
 |---|---|
-| Macs: flavors share `~/.claude` | the flavor launched last wins |
-| Macs: rebuild writes the base settings | running sessions lose their flavor extras |
 | Factory: settings written at server start | stale until some server restarts |
-| Macs: `rm -rf ~/.claude/skills` | also deletes Claude's own `synced/` |
 
-Do not copy these patterns into new code.
+Do not copy this pattern into new code.
