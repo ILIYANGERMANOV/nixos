@@ -1,6 +1,6 @@
 ---
 name: bump-versions
-description: Bumps every dependency of this repository in one PR, with no regressions - every flake input, the open dependabot PRs, the dependabot npm files and the GitHub Action pins, each at its latest stable. Proves the bump with the cache guards, an eval of every host and the full check. On a regression it fixes our config, else keeps the old pin. Writes the PR body with a table of old and new versions, and closes the superseded dependabot PRs after the merge. Use when the user asks to update or bump the versions in this repository.
+description: Bumps every dependency of this repository in one PR, with no regressions - every flake input, the open dependabot PRs and the GitHub Action pins, each at its latest stable. Proves the bump with the cache guards, an eval of every host and the full check. On a regression it fixes our config, else keeps the old pin. Writes the PR body with a table of old and new versions, and closes the superseded dependabot PRs after the merge. Use when the user asks to update or bump the versions in this repository.
 disable-model-invocation: true
 argument-hint: "[inputs or PRs to focus on] [tips]"
 ---
@@ -15,8 +15,7 @@ A focus makes it a partial bump:
 - Run `nix flake update <input>` for each named input, never a bare
   `nix flake update`.
 - Touch only those inputs' dependabot groups (`.github/dependabot.yml`):
-  `kategory` has a group of its own. Skip the npm files and the action pins
-  unless named.
+  `kategory` has a group of its own. Skip the action pins unless named.
 - The PR supersedes only the dependabot PRs of those groups. Name each one,
   and say the others stay open.
 
@@ -42,8 +41,6 @@ source, so the PR body can cite it.
 
 - `nix flake update` (a partial bump: `nix flake update <input>`). Keep the
   inputs that stay on purpose.
-- Apply the dependabot npm bumps by hand, then recompute the pnpm hash. The
-  rule file says how the workflow does it.
 - Pin each GitHub Action to its latest stable release: the full SHA plus a
   `# vX.Y.Z` version comment. Read the release notes for breaking changes.
 - Fix what the bumps break, such as a new type error. Each fix is its own

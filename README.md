@@ -22,9 +22,10 @@ Personal nix-darwin / NixOS configuration for macOS-first development. Primary m
 ## Agent harness
 
 The agent harness lives in [Ivy-Apps/kategory](https://github.com/Ivy-Apps/kategory).
-This repo consumes it as the `kategory` flake input. A rebuild installs its
-`claude-kategory` and `state` on every personal machine. Kategory also picks the
-Claude Code version, so `nix flake update kategory` is the only bump. How to use it:
+This repo consumes it as the `kategory` flake input: change it there, then bump
+the input here. A rebuild installs its `claude-kategory` and `state` on every
+personal machine. Kategory also picks the Claude Code version, so
+`nix flake update kategory` is the only bump. How to use it:
 [docs/KATEGORY.md](https://github.com/Ivy-Apps/kategory/blob/main/docs/KATEGORY.md).
 
 To run kategory's latest `main` without a rebuild, also install it in your nix
@@ -45,9 +46,6 @@ both. To go back to the rebuild's copy, run `nix profile remove claude-kategory`
 
 **NixVim** - `programs/nvim/`  
 Full Neovim config via NixVim. LSP client config lives in `programs/nvim/languages/`; language binaries are installed via `modules/home/languages/`. Supports Haskell, TypeScript, Elixir, Lean, Nix, D2, YAML, and MDC.
-
-**Agent harness** - `inputs.kategory`  
-Claude Code and OpenCode flavors, agent instructions, skills and the PR review pipeline come from [Ivy-Apps/kategory](https://github.com/Ivy-Apps/kategory). Change them there, then bump the input here.
 
 **Ghostty** - `modules/home/terminal.nix`  
 Terminal with TokyoNight theme, JetBrains Mono Nerd Font, and zsh + Starship + fzf / zoxide / eza / ripgrep.

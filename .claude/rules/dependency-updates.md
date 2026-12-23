@@ -33,5 +33,3 @@ To hold back a bad Claude Code:
 To lift the hold, delete the line, then run `nix flake update kategory`. Deleting the line alone keeps the held version, with no warning.
 
 On a factory, `factory-ctl rollback` is the fast way out: it returns to the previous system generation.
-
-Dependabot's `npm` ecosystem updates `programs/playwright/pnpm-lock.yaml`, except `playwright`, which stays at nixpkgs' version. It cannot update `pnpmDeps.hash`, so `.github/workflows/pnpm-hash.yml` computes it with the base commit's flake, commits it to the Dependabot branch and dispatches `check.yml` there, because a push with `GITHUB_TOKEN` starts no CI.

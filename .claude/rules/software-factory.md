@@ -1,9 +1,7 @@
 ---
 paths:
   - "programs/software-factory/**"
-  - "programs/skills-link/**"
-  - "programs/claude-code/default.nix"
-  - "programs/claude-code/hooks/**"
+  - "adapters/software-factory.nix"
   - "programs/kotlin/**"
   - "programs/lean/**"
   - "modules/nixos/server/**"
