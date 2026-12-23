@@ -19,7 +19,7 @@
       # Which secrets this host provides, as name -> decrypted-file path.
       #
       # Paths only. `sops.secrets.<n>.path` is a build-time string such as
-      # "/run/secrets/figma-token"; producing it decrypts nothing. No secret
+      # "/run/secrets/gh-token"; producing it decrypts nothing. No secret
       # VALUE may ever enter evaluation - reading one with builtins.readFile
       # would bake the plaintext into a world-readable store path.
       #

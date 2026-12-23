@@ -76,7 +76,7 @@ in
     '';
     example = lib.literalExpression ''
       {
-        figma-token = { };                              # host-scoped (the default)
+        gh-token = { };                                 # host-scoped (the default)
         shared-thing = { scope = "global"; };            # every host
       }
     '';

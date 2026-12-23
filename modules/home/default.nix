@@ -4,12 +4,10 @@
     ./terminal.nix
     ./herdr.nix
     ./agents.nix
-    ./claude-code.nix
     ./bitwarden.nix
     ./git.nix
     ./ssh.nix
     ./typos.nix
-    ./temp-factory.nix
     ./handy.nix
     ./direnv.nix
     ./blockchain.nix

@@ -20,17 +20,17 @@
       "inputs": {
         "flake-parts": [
           "kategory",
-          "llm-agents-opencode",
+          "llm-agents",
           "flake-parts"
         ],
         "nixpkgs": [
           "kategory",
-          "llm-agents-opencode",
+          "llm-agents",
           "nixpkgs"
         ],
         "systems": [
           "kategory",
-          "llm-agents-opencode",
+          "llm-agents",
           "systems"
         ]
       },
@@ -51,15 +51,18 @@
     "bun2nix_2": {
       "inputs": {
         "flake-parts": [
-          "llm-agents",
+          "kategory",
+          "llm-agents-opencode",
           "flake-parts"
         ],
         "nixpkgs": [
-          "llm-agents",
+          "kategory",
+          "llm-agents-opencode",
           "nixpkgs"
         ],
         "systems": [
-          "llm-agents",
+          "kategory",
+          "llm-agents-opencode",
           "systems"
         ]
       },
@@ -220,7 +223,7 @@
       "inputs": {
         "nixpkgs-lib": [
           "kategory",
-          "llm-agents-opencode",
+          "llm-agents",
           "nixpkgs"
         ]
       },
@@ -241,7 +244,8 @@
     "flake-parts_3": {
       "inputs": {
         "nixpkgs-lib": [
-          "llm-agents",
+          "kategory",
+          "llm-agents-opencode",
           "nixpkgs"
         ]
       },
@@ -375,9 +379,7 @@
         "home-manager": [
           "home-manager"
         ],
-        "llm-agents": [
-          "llm-agents"
-        ],
+        "llm-agents": "llm-agents",
         "llm-agents-opencode": "llm-agents-opencode",
         "nixpkgs": [
           "nixpkgs"
@@ -423,10 +425,10 @@
     },
     "llm-agents": {
       "inputs": {
-        "bun2nix": "bun2nix_2",
-        "flake-parts": "flake-parts_3",
-        "nixpkgs": "nixpkgs_5",
-        "systems": "systems_2"
+        "bun2nix": "bun2nix",
+        "flake-parts": "flake-parts_2",
+        "nixpkgs": "nixpkgs_4",
+        "systems": "systems"
       },
       "locked": {
         "lastModified": 1798005845,
@@ -444,10 +446,10 @@
     },
     "llm-agents-opencode": {
       "inputs": {
-        "bun2nix": "bun2nix",
-        "flake-parts": "flake-parts_2",
-        "nixpkgs": "nixpkgs_4",
-        "systems": "systems"
+        "bun2nix": "bun2nix_2",
+        "flake-parts": "flake-parts_3",
+        "nixpkgs": "nixpkgs_5",
+        "systems": "systems_2"
       },
       "locked": {
         "lastModified": 1798005845,
@@ -739,7 +741,6 @@
         "home-manager": "home-manager",
         "kategory": "kategory",
         "lanzaboote": "lanzaboote",
-        "llm-agents": "llm-agents",
         "nix-darwin": "nix-darwin",
         "nixpkgs": "nixpkgs_6",
         "nixpkgs-unstable": "nixpkgs-unstable",
