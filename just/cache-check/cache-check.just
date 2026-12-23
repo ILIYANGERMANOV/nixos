@@ -30,7 +30,9 @@ cache-check-x86_64-linux:
       echo "cache-check-x86_64-linux: could not confirm that cache.nixos.org has the prebuilt Mathlib and Lean (a miss or a network error, see above): $archive" >&2
       exit 1
     }
-    for host in $(nix eval --raw .#lib.factories --apply 'f: toString (builtins.attrNames f)'); do
+    # Not in the `for` line, where `set -e` ignores a failed eval.
+    hosts=$(nix eval --raw .#lib.factories --apply 'f: toString (builtins.attrNames f)')
+    for host in $hosts; do
       {{ just_executable() }} _cache-check "cache-check-x86_64-linux $host" ".#nixosConfigurations.$host.config.system.build.toplevel"
     done
 
