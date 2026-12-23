@@ -542,7 +542,7 @@ in
 
           function editor.expect_no_error(what)
             local messages = editor.lua([[return vim.api.nvim_exec2("messages", { output = true }).output]])
-            expect(file .. ": " .. what, messages:match("E%d+:.*") or messages:match("[Ee]rror.*"), nil)
+            expect(file .. ": " .. what, messages:match("E%d+:.*") or messages:lower():match("error.*"), nil)
           end
 
           function editor.expect_exit(what)
