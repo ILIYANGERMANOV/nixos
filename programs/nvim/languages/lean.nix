@@ -85,23 +85,27 @@
       # already in step is left alone: the user may have resized it by hand.
       #
       # No window may move while the command-line window is open (E11). It is
-      # still open at its CmdwinLeave, hence the schedule.
+      # still open at its CmdwinLeave, hence the schedule. On a small screen it
+      # also takes rows from the infoview and does not give them back, so a
+      # shorter infoview gets its height again there.
       event = [
         "VimResized"
         "TabEnter"
         "CmdwinLeave"
       ];
       callback.__raw = ''
-        vim.schedule_wrap(function()
+        vim.schedule_wrap(function(args)
           local infoview = require("lean.infoview").get_current_infoview()
           if not infoview or vim.fn.getcmdwintype() ~= "" then
             return
           end
           -- Rounded up, as lean.nvim does.
           local height = math.ceil(require("lean.config")().infoview.height * vim.o.lines)
-          if infoview.__height ~= height then
+          local window = infoview.window
+          local squeezed = args.event == "CmdwinLeave" and window and window:height() < height
+          if infoview.__height ~= height or squeezed then
             infoview.__height = height
-            if infoview.window then
+            if window then
               infoview:move_to_bottom()
             end
           end

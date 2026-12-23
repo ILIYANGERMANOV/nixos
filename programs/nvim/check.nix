@@ -751,6 +751,19 @@ in
           editor.expect_exit("exits after the command-line window", ":qa!<CR>")
         end
 
+        -- Given: a small screen, where the command-line window takes rows from the
+        -- infoview. When: it closes on the same screen. Then: the code and the
+        -- infoview are readable.
+        do
+          local editor = open_lean("plain/a.lean", 113, 18)
+          editor.keys("q:")
+          editor.expect("command-line window opens", "return vim.fn.getcmdwintype()", ":")
+          editor.keys(":q<CR>")
+          editor.expect("command-line window closes", "return vim.fn.getcmdwintype()", "")
+          editor.expect("readable after the command-line window, same screen", readable_at(113, 18), true)
+          editor.expect_exit("exits after the command-line window, same screen", ":qa!<CR>")
+        end
+
         -- When: symbols are typed. Then: each becomes its character.
         do
           local editor = open_lean("plain/a.lean", 113, 38)
