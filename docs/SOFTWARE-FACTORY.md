@@ -576,7 +576,7 @@ sentence to the README and open a PR". You should get:
 
 ## Part 6 - Daily use
 
-Starting work, running the box, adding repositories, status and logs.
+Starting work, running the box, adding repositories, status, logs and Lean.
 
 <details>
 <summary><b>Daily use</b></summary>
@@ -632,6 +632,90 @@ Starting work, running the box, adding repositories, status and logs.
   <repo>`. It stops the repository's server (it refuses while sessions are
   live) and deletes its clone after you type its name again. Unpushed work in
   it is lost.
+
+### Prove things in Lean
+
+Only on `software-factory-lenovo`. Lean 4 and Mathlib come with the system:
+nothing to install and no project to set up. Any `.lean` file in `~/lean` can
+start with `import Mathlib`.
+
+```
+[phone] or [mac]  ssh factory@<host>
+  --> [box]  lean-play      opens ~/lean, or the session you left
+  --> [box]  nvim x.lean    code on top, live goals below
+  --> close the app         everything keeps running; lean-play brings it back
+  or
+  --> :q, then exit         Lean stops, then the session ends
+```
+
+**Every day [phone or mac]:**
+
+1. `ssh factory@<host>`, then `lean-play`.
+2. `nvim x.lean`. The first `import Mathlib` takes a few seconds.
+3. Done for now: close the app or the terminal. Nothing stops.
+4. Done for good: `:q` closes Neovim and stops Lean, then `exit` ends the
+   session. An open Mathlib file holds 1 to 2 GB of memory until then.
+
+**On the phone: nothing to set up.** A new phone needs only Tailscale, Termux
+and `openssh` (step 23). Type on its normal keyboard, Samsung's included.
+Termux's own two rows have ESC, CTRL and TAB, and `\` is on the keyboard's
+symbols page.
+
+**Typing symbols:** in insert mode, type the short form, then a space or Tab.
+
+| Symbol | Meaning | Type |
+|---|---|---|
+| ≫ | composition | `\gg` |
+| 𝟙 | identity | `\b1` |
+| ⟶ | morphism | `\hom` |
+| → | function arrow | `\to` |
+| ⥤ | functor | `\functor` |
+| ⋙ | functor composition | `\ggg` |
+| ⟹ | natural transformation | `\nattrans` |
+| ≅ | isomorphism | `\iso` |
+| ∘ | function composition | `\o` |
+| ᵒᵖ | opposite | `\op` |
+| ⊗ | tensor | `\ox` |
+| ∀ | for all | `\all` |
+| ⟨ ⟩ | brackets | `\<>` |
+
+For any other symbol, put the cursor on it and press `<Space>\`: Neovim shows
+how to type it.
+
+Not tried on a real phone yet. A symbol or icon that Termux's default font lacks
+may show as a box.
+
+Good to know:
+
+- **The connection drops:** the session, Neovim and unsaved edits stay. Connect
+  again and run `lean-play`. It works from another device too, and the screen
+  then fits the device you used last.
+- **Neovim says it found a swap file [box]:** the box rebooted, or Neovim was
+  killed, with unsaved edits. Press `R`, then any key, check the text and save
+  with `:w`. Then run `:e` and press `D` to delete the old swap file. What you
+  typed in the last 10 seconds or so may be missing. If the prompt says the
+  process is `STILL RUNNING`, press `Q`: the file is open in another Neovim.
+- **`~/lean` has no backup.** It is one folder on one disk. For work you want to
+  keep, make it a Git repository and push it.
+- **Do not run `lake exe cache get`:** its files do not fit this Lean, and
+  Mathlib is already there.
+
+**Optional, per phone [phone]:** Lean works without any of this. The first two go
+in `~/.termux/termux.properties`. Run `termux-reload-settings` after a change.
+
+- **One tap per symbol.** Replaces Termux's two rows of keys. The second row
+  types the symbol itself, in insert mode:
+  ```properties
+  extra-keys = [['ESC','BACKSLASH','CTRL','TAB','LEFT','DOWN','UP','RIGHT'],['≫','𝟙','⟶','⥤','≅','⟹','∘','⟨','⟩']]
+  ```
+- **If the Samsung keyboard garbles what you type.** Set this, and turn off
+  predictive text and auto spell check in the keyboard's settings. They can send
+  text in bursts, and a burst right after a symbol can land in the wrong place:
+  ```properties
+  enforce-char-based-input = true
+  ```
+- **If symbols show as boxes.** Save a font with the maths symbols, such as
+  JuliaMono Regular, as `~/.termux/font.ttf`.
 
 </details>
 

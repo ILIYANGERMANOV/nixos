@@ -5,6 +5,7 @@ paths:
   - "programs/claude-code/default.nix"
   - "programs/claude-code/hooks/**"
   - "programs/kotlin/**"
+  - "programs/lean/**"
   - "modules/nixos/server/**"
   - "modules/home/factory/**"
   - "hosts/software-factory/**"
@@ -66,6 +67,9 @@ accepted risks) and `docs/SOFTWARE-FACTORY.md` (runbook).
   the factory only, wired by `modules/home/factory/android.nix`, the Remote
   Control units' environment and `nix-ld.nix`. The SDK licence is accepted
   there, not in nixpkgs' config. A missing SDK component is added to that SDK.
+- **Lean is on the Lenovo only**, behind `myConfig.factory.lean.enable`
+  (`modules/nixos/server/lean.nix`, `programs/lean`). `lean-play` must never
+  reference `toolchain`: CI builds it, and would fetch 11 GB of Mathlib.
 - The `claude-factory` flavor is kategory's `factory` flavor, deliberately
   outside `packages` so no other host installs it. Its profile is
   `programs/software-factory/profile/`, bound in

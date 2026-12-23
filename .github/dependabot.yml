@@ -46,7 +46,7 @@ updates:
       # curated group, not a failure. `lanzaboote` is in `ignore` above, so it
       # stays out of this and every other group.
       #
-      # `nixpkgs-unstable` (Expert only) stays here on purpose: in
+      # `nixpkgs-unstable` (Expert and Lean only) stays here on purpose: in
       # `nixpkgs-core` a bad unstable rev would hold back the 26.05 bumps,
       # and the `nixpkgs` pattern there matches that exact name only.
       ungrouped:

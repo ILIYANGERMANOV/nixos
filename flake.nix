@@ -35,11 +35,13 @@
       url = "github:nix-darwin/nix-darwin/nix-darwin-26.05";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # A second nixpkgs, read by adapters/elixir.nix for Expert alone: 26.05
-    # ships Expert 0.1.5, and 0.2 is the one whose references and call
-    # hierarchy work across an umbrella. nixpkgs-unstable, not
-    # nixos-unstable, for the reason ADR 0004 gives: the darwin jobset gates
-    # it, so its darwin binaries are cached. Nothing follows it.
+    # A second nixpkgs, read by adapters/elixir.nix for Expert and
+    # adapters/lean.nix for Lean, and by nothing else. 26.05 ships Expert
+    # 0.1.5, and 0.2 is the one whose references and call hierarchy work across
+    # an umbrella. The Mathlib of 26.05 is not in cache.nixos.org.
+    # nixpkgs-unstable, not nixos-unstable, for the reason ADR 0004 gives: the
+    # darwin jobset gates it, so its darwin binaries are cached. Nothing
+    # follows it.
     nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     herdr = {
       url = "github:ogulcancelik/herdr";
@@ -138,6 +140,12 @@
           # ruff's hover and basedpyright's organize imports off, ruff as its
           # formatter, and that <leader>tt runs `pytest <file>`.
           nvim-python = nvimChecks.python;
+
+          # That a .lean file keeps its infoview below the code at every size,
+          # types symbols, indents, quits like any other file and shares one
+          # server with the Nix store, driven by keys in a real terminal UI
+          # against a fake server.
+          nvim-lean = nvimChecks.lean;
 
           # Spell check. Pinned to the locked nixpkgs deliberately: typos' dictionary
           # is its product and grows with every release, so a floating version could
@@ -304,7 +312,11 @@
                 (import ./adapters/handy.nix { inherit inputs pkgs; }).apply
                 yubikey.ssh
                 yubikey.sshKeygen
-              ];
+              ]
+              # Needs systemd.
+              ++
+                pkgs.lib.optional pkgs.stdenv.isLinux
+                  (import ./adapters/lean.nix { inherit inputs pkgs; }).lean-play;
               ownSuites = [ ./programs/software-factory ];
             };
           in
