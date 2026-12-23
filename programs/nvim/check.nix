@@ -21,10 +21,11 @@
 # basedpyright, because what it asserts (the client capabilities sent at
 # initialize) exists only on an attached client, and Expert, whose cross-app
 # answers are the point of it. `checks.nvim-lean` attaches a fake one instead,
-# in further editors it runs in ptys. Elsewhere nothing is `:edit`ed, no filetype is
-# set, and the `root_dir` hooks are called directly on named buffers. That
-# keeps them hermetic and fast, and is also their limit - the TypeScript one
-# proves which server claims a root, not that the server then starts.
+# in further editors it runs in ptys. Elsewhere nothing is `:edit`ed, no
+# filetype is set, and the `root_dir` hooks are called directly on named
+# buffers. That keeps them hermetic and fast, and is also their limit - the
+# TypeScript one proves which server claims a root, not that the server then
+# starts.
 {
   pkgs,
   inputs,
@@ -78,6 +79,11 @@ let
           end
         end
 
+        -- The output of `:messages` from its first error on, or nil without one.
+        local function first_error(messages)
+          return messages:match("E%d+:.*") or messages:lower():match("error.*")
+        end
+
         local finished = false
 
         local function finish()
@@ -89,7 +95,7 @@ let
           -- Then: nothing raised an error along the way. This catches a broken
           -- Lua chunk, not a server that fails to start.
           local messages = vim.api.nvim_exec2("messages", { output = true }).output
-          if messages:match("E%d+:") or messages:lower():match("error") then
+          if first_error(messages) then
             table.insert(failures, "messages: " .. messages)
           end
 
@@ -462,8 +468,8 @@ in
 
   # What Lean needs from this config only shows in a terminal UI of a given
   # size: where the infoview sits, what a resize leaves of the code, whether
-  # `:q` really exits. So each case runs a second real editor in a pty and types
-  # into it. The server is a fake: Lean with Mathlib is 6 GB.
+  # `:q` really exits. So each such case runs a real editor of its own in a pty
+  # and types into it. The server is a fake: Lean with Mathlib is 6 GB.
   lean =
     let
       # A Mathlib file as the store holds it, with the lakefile that would make
@@ -542,10 +548,16 @@ in
 
           function editor.expect_no_error(what)
             local messages = editor.lua([[return vim.api.nvim_exec2("messages", { output = true }).output]])
-            expect(file .. ": " .. what, messages:match("E%d+:.*") or messages:lower():match("error.*"), nil)
+            expect(file .. ": " .. what, first_error(messages), nil)
           end
 
-          function editor.expect_exit(what)
+          function editor.expect_mode(mode)
+            editor.expect("mode", "return vim.api.nvim_get_mode().mode", mode)
+          end
+
+          -- Types `keys`, which must end the editor, and returns whether they did.
+          function editor.expect_exit(what, keys)
+            editor.keys(keys)
             local code = vim.fn.jobwait({ job }, 5000)[1]
             expect(file .. ": " .. what, code, 0)
             return code == 0
@@ -592,111 +604,8 @@ in
           ]]):format(columns, rows)
         end
 
-        local function open_lean(file, columns, rows)
-          local editor = open(file, columns, rows)
-          editor.expect("shows the goal", goal_shown, true)
-          return editor
-        end
-
-        -- Given a Lean file on each screen, a folded phone with its keyboard up,
-        -- an unfolded one and a desktop. Then the infoview is below the code, and
-        -- both stay readable through every resize.
-        local screens = { { 47, 31 }, { 113, 18 }, { 200, 50 } }
-        for _, first in ipairs(screens) do
-          local editor = open_lean("plain/a.lean", first[1], first[2])
-          for _, screen in ipairs({ first, screens[1], screens[2], screens[3], screens[1], screens[3], screens[2] }) do
-            editor.resize(screen[1], screen[2])
-            local at = ("from %dx%d to %dx%d"):format(first[1], first[2], screen[1], screen[2])
-            editor.expect("readable " .. at, readable_at(screen[1], screen[2]), true)
-            editor.expect("infoview below " .. at, stack, { "lean", "leaninfo" })
-          end
-          editor.expect_no_error("resizing raises no error")
-          editor.keys(":qa!<CR>")
-          editor.expect_exit(":qa! exits")
-        end
-
-        -- When symbols are typed. Then each becomes its character.
-        local editor = open_lean("plain/a.lean", 113, 38)
-        for keys, symbol in pairs({ ["\\to"] = "→", ["\\hom"] = "⟶", ["\\gg"] = "≫", ["\\b1"] = "𝟙" }) do
-          editor.keys("o")
-          editor.expect("inserts", "return vim.api.nvim_get_mode().mode", "i")
-          editor.keys(keys .. " ")
-          editor.expect(keys, "return vim.trim(vim.api.nvim_get_current_line())", symbol)
-          editor.keys("<Esc>")
-          editor.expect("back to normal", "return vim.api.nvim_get_mode().mode", "n")
-        end
-
-        -- When Enter follows `:= by`. Then the next line is indented.
-        editor.keys("ggO")
-        editor.expect("inserts", "return vim.api.nvim_get_mode().mode", "i")
-        editor.keys("example : True := by<CR>trivial")
-        editor.expect("indents after := by", "return vim.api.nvim_buf_get_lines(0, 0, 2, false)", {
-          "example : True := by",
-          "  trivial",
-        })
-        editor.keys("<Esc>")
-        editor.expect("back to normal", "return vim.api.nvim_get_mode().mode", "n")
-
-        -- When the diff view opens a second infoview window. Then no error, with
-        -- one preview window per tab.
-        editor.keys("<Space>dx")
-        editor.expect("diff view opens", stack, { "lean", "leaninfo", "leaninfo" })
-        editor.expect_no_error("the diff view raises no error")
-
-        -- Then the resolved config has no image probe, and no Lean came with the
-        -- editor.
-        editor.expect("graphics off", [[return require("lean.config")().graphics.enabled]], false)
-        editor.expect("no lean on PATH", [[return vim.fn.executable("lean")]], 0)
-        editor.keys(":qa!<CR>")
-        editor.expect_exit(":qa! exits with the diff view open")
-
-        -- Given a folder with and without a `.git`, so a server with and without
-        -- a root. When <leader>gd lands in the store. Then the same server serves
-        -- both files.
-        for _, file in ipairs({ "plain/a.lean", "repo/a.lean" }) do
-          local jumper = open_lean(file, 113, 38)
-          jumper.keys("<Space>gd")
-          jumper.expect("jumps into the store", "return vim.api.nvim_buf_get_name(0)", vim.env.LEAN_DEFINITION)
-          jumper.expect("the store file has a server", [[return #vim.lsp.get_clients({ bufnr = 0, name = "leanls" })]], 1)
-          jumper.expect("one server", [[return #vim.lsp.get_clients({ name = "leanls" })]], 1)
-          jumper.keys(":qa!<CR>")
-          jumper.expect_exit(":qa! exits from a store file")
-        end
-
-        -- When the last Lean window is left. Then Neovim exits, and the three
-        -- that write have written.
-        for name, case in pairs({
-          q = { keys = ":q<CR>", first = "example (n : Nat) : n = n := by" },
-          wq = { keys = "dd:wq<CR>", first = "  rfl" },
-          x = { keys = "dd:x<CR>", first = "  rfl" },
-          ZZ = { keys = "ddZZ", first = "  rfl" },
-        }) do
-          local file = "plain/" .. name .. ".lean"
-          local leaver = open_lean(file, 47, 31)
-          leaver.record_more(name .. ".more")
-          leaver.keys(case.keys)
-          if leaver.expect_exit(name .. " exits") then
-            expect(name .. " leaves on disk", vim.fn.readfile(file)[1], case.first)
-            expect(name .. " turns more off", vim.fn.readfile(name .. ".more"), { "false" })
-          end
-        end
-
-        -- Given unsaved edits. When `:q`. Then it is refused and all stays. The
-        -- <CR> dismisses the refusal.
-        local unsaved = open_lean("plain/a.lean", 47, 31)
-        unsaved.keys("dd")
-        unsaved.expect("is edited", "return vim.bo.modified", true)
-        unsaved.keys(":q<CR><CR>")
-        unsaved.expect("refuses to quit", "return vim.v.errmsg:match('^E%d+') ~= nil", true)
-        unsaved.expect("code and infoview stay", stack, { "lean", "leaninfo" })
-        unsaved.expect("the edit stays", "return vim.api.nvim_buf_get_lines(0, 0, -1, false)", { "  rfl" })
-        unsaved.keys(":qa!<CR>")
-        unsaved.expect_exit(":qa! exits")
-
-        -- Given a text file. Then it has no Lean key, its options do not change
-        -- when a Lean file opens beside it, and `more` stays on at exit in a
-        -- session with no Lean.
-        local local_options = [[
+        -- Every window and buffer option of the top window, the text file's.
+        local text_options = [[
           local win = vim.fn.win_getid(1)
           local target = { win = { win = win }, buf = { buf = vim.api.nvim_win_get_buf(win) } }
           local values = {}
@@ -707,7 +616,9 @@ in
           end
           return values
         ]]
-        local lean_keys = [[
+
+        -- The keys that mention Lean, in the same window.
+        local text_lean_keys = [[
           local text = vim.api.nvim_win_get_buf(vim.fn.win_getid(1))
           local found = {}
           for _, mode in ipairs({ "n", "i", "x" }) do
@@ -719,28 +630,148 @@ in
           end
           return found
         ]]
-        local text = open("plain/a.txt", 113, 38)
-        text.expect("opens", "return vim.bo.filetype", "text")
-        text.expect("no Lean key", lean_keys, {})
-        text.record_more("text.more")
-        text.keys(":q<CR>")
-        text.expect_exit(":q exits")
-        expect("a session without Lean keeps more", vim.fn.readfile("text.more"), { "true" })
 
-        local beside = open("plain/a.txt", 113, 38)
-        beside.expect("opens", "return vim.bo.filetype", "text")
-        local before = beside.lua(local_options)
-        beside.keys(":belowright split plain/a.lean<CR>")
-        beside.expect("shows the goal", goal_shown, true)
-        beside.expect("no Lean key beside a Lean file", lean_keys, {})
-        local after = beside.lua(local_options)
-        -- These two follow from the split: less height, and no focus.
-        after.scroll, after.statusline = nil, nil
-        for name, value in pairs(after) do
-          expect("option beside a Lean file: " .. name, value, before[name])
+        local function open_lean(file, columns, rows)
+          local editor = open(file, columns, rows)
+          editor.expect("shows the goal", goal_shown, true)
+          return editor
         end
-        beside.keys(":qa!<CR>")
-        beside.expect_exit(":qa! exits")
+
+        local function open_text()
+          local editor = open("plain/a.txt", 113, 38)
+          editor.expect("opens", "return vim.bo.filetype", "text")
+          return editor
+        end
+
+        -- Then: the resolved config has no image probe.
+        expect("graphics off", require("lean.config")().graphics.enabled, false)
+
+        -- Then: no Lean came with the editor, where it would hide the user's own.
+        expect("no lean on PATH", vim.fn.executable("lean"), 0)
+
+        -- Given: a Lean file on each screen, a folded phone with its keyboard up,
+        -- an unfolded one and a desktop. When: it changes to every other one.
+        -- Then: the infoview is below the code, and both stay readable.
+        local screens = { { 47, 31 }, { 113, 18 }, { 200, 50 } }
+        for _, first in ipairs(screens) do
+          local editor = open_lean("plain/a.lean", first[1], first[2])
+          for _, screen in ipairs({ first, screens[1], screens[2], screens[3], screens[1], screens[3], screens[2] }) do
+            editor.resize(screen[1], screen[2])
+            local at = ("from %dx%d to %dx%d"):format(first[1], first[2], screen[1], screen[2])
+            editor.expect("readable " .. at, readable_at(screen[1], screen[2]), true)
+            editor.expect("infoview below " .. at, stack, { "lean", "leaninfo" })
+          end
+          editor.expect_no_error("resizing raises no error")
+          editor.expect_exit("exits after resizing", ":qa!<CR>")
+        end
+
+        -- When: symbols are typed. Then: each becomes its character.
+        do
+          local editor = open_lean("plain/a.lean", 113, 38)
+          for keys, symbol in pairs({ ["\\to"] = "→", ["\\hom"] = "⟶", ["\\gg"] = "≫", ["\\b1"] = "𝟙" }) do
+            editor.keys("o")
+            editor.expect_mode("i")
+            editor.keys(keys .. " ")
+            editor.expect(keys, "return vim.trim(vim.api.nvim_get_current_line())", symbol)
+            editor.keys("<Esc>")
+            editor.expect_mode("n")
+          end
+          editor.expect_exit("exits after typing symbols", ":qa!<CR>")
+        end
+
+        -- When: Enter follows `:= by`. Then: the next line is indented.
+        do
+          local editor = open_lean("plain/a.lean", 113, 38)
+          editor.keys("ggO")
+          editor.expect_mode("i")
+          editor.keys("example : True := by<CR>trivial")
+          editor.expect("indents after := by", "return vim.api.nvim_buf_get_lines(0, 0, 2, false)", {
+            "example : True := by",
+            "  trivial",
+          })
+          editor.keys("<Esc>")
+          editor.expect_mode("n")
+          editor.expect_exit("exits after indenting", ":qa!<CR>")
+        end
+
+        -- When: the diff view opens a second infoview window. Then: no error,
+        -- though Neovim allows one preview window per tab.
+        do
+          local editor = open_lean("plain/a.lean", 113, 38)
+          editor.keys("<Space>dx")
+          editor.expect("diff view opens", stack, { "lean", "leaninfo", "leaninfo" })
+          editor.expect_no_error("the diff view raises no error")
+          editor.expect_exit("exits with the diff view open", ":qa!<CR>")
+        end
+
+        -- Given: a folder with and without a `.git`, so a server with and without
+        -- a root. When: <leader>gd lands in the store. Then: the same server
+        -- serves both files.
+        for _, file in ipairs({ "plain/a.lean", "repo/a.lean" }) do
+          local editor = open_lean(file, 113, 38)
+          editor.keys("<Space>gd")
+          editor.expect("jumps into the store", "return vim.api.nvim_buf_get_name(0)", vim.env.LEAN_DEFINITION)
+          editor.expect("the store file has a server", [[return #vim.lsp.get_clients({ bufnr = 0, name = "leanls" })]], 1)
+          editor.expect("one server", [[return #vim.lsp.get_clients({ name = "leanls" })]], 1)
+          editor.expect_exit("exits from a store file", ":qa!<CR>")
+        end
+
+        -- When: the last Lean window is left. Then: Neovim exits with `more` off,
+        -- and the three that write have written.
+        for name, case in pairs({
+          q = { keys = ":q<CR>", first = "example (n : Nat) : n = n := by" },
+          wq = { keys = "dd:wq<CR>", first = "  rfl" },
+          x = { keys = "dd:x<CR>", first = "  rfl" },
+          ZZ = { keys = "ddZZ", first = "  rfl" },
+        }) do
+          local file = "plain/" .. name .. ".lean"
+          local editor = open_lean(file, 47, 31)
+          editor.record_more(name .. ".more")
+          if editor.expect_exit(name .. " exits", case.keys) then
+            expect(name .. " leaves on disk", vim.fn.readfile(file)[1], case.first)
+            expect(name .. " turns more off", vim.fn.readfile(name .. ".more"), { "false" })
+          end
+        end
+
+        -- Given: unsaved edits. When: `:q`. Then: it is refused and all stays.
+        do
+          local editor = open_lean("plain/a.lean", 47, 31)
+          editor.keys("dd")
+          editor.expect("is edited", "return vim.bo.modified", true)
+          -- The second <CR> dismisses the refusal.
+          editor.keys(":q<CR><CR>")
+          editor.expect("refuses to quit", "return vim.v.errmsg:match('^E%d+') ~= nil", true)
+          editor.expect("code and infoview stay", stack, { "lean", "leaninfo" })
+          editor.expect("the edit stays", "return vim.api.nvim_buf_get_lines(0, 0, -1, false)", { "  rfl" })
+          editor.expect_exit("exits after the refusal", ":qa!<CR>")
+        end
+
+        -- Given: a session that never opens Lean. Then: its text file has no Lean
+        -- key, and `more` stays on at exit.
+        do
+          local editor = open_text()
+          editor.expect("no Lean key", text_lean_keys, {})
+          editor.record_more("text.more")
+          editor.expect_exit(":q exits", ":q<CR>")
+          expect("a session without Lean keeps more", vim.fn.readfile("text.more"), { "true" })
+        end
+
+        -- When: a Lean file opens beside a text file. Then: the text file gains no
+        -- Lean key, and its options do not change.
+        do
+          local editor = open_text()
+          local before = editor.lua(text_options)
+          editor.keys(":belowright split plain/a.lean<CR>")
+          editor.expect("shows the goal", goal_shown, true)
+          editor.expect("no Lean key beside a Lean file", text_lean_keys, {})
+          local after = editor.lua(text_options)
+          -- These two follow from the split: less height, and no focus.
+          after.scroll, after.statusline = nil, nil
+          for name, value in pairs(after) do
+            expect("option beside a Lean file: " .. name, value, before[name])
+          end
+          editor.expect_exit("exits with a Lean file beside", ":qa!<CR>")
+        end
 
         finish()
       '';
