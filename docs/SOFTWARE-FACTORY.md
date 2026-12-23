@@ -576,7 +576,7 @@ sentence to the README and open a PR". You should get:
 
 ## Part 6 - Daily use
 
-Starting work, running the box, adding repositories, status and logs.
+Starting work, running the box, adding repositories, status, logs and Lean.
 
 <details>
 <summary><b>Daily use</b></summary>
@@ -632,6 +632,55 @@ Starting work, running the box, adding repositories, status and logs.
   <repo>`. It stops the repository's server (it refuses while sessions are
   live) and deletes its clone after you type its name again. Unpushed work in
   it is lost.
+
+### Prove things in Lean
+
+Only on `software-factory-lenovo`. Lean 4 and Mathlib come with the system:
+nothing to install and no project to set up. Any `.lean` file in `~/lean` can
+start with `import Mathlib`.
+
+```
+[phone] or [mac]  ssh factory@<host>
+  --> [box]  lean-play      opens ~/lean, or the session you left
+  --> [box]  nvim x.lean    code on top, live goals below
+  --> close the app         everything keeps running; lean-play brings it back
+  or
+  --> :q, then exit         Lean stops, then the session ends
+```
+
+**Once per phone [phone]**, in Termux (step 23):
+
+1. Add a backslash key, since Lean symbols are typed with it (`\to` gives `→`).
+   Put this in `~/.termux/termux.properties`, then run `termux-reload-settings`:
+   ```properties
+   extra-keys = [['ESC','BACKSLASH','CTRL','TAB','LEFT','DOWN','UP','RIGHT']]
+   ```
+2. Use a font with the maths symbols, or `⟶` and `𝟙` show as boxes. Save one,
+   such as JuliaMono Regular, as `~/.termux/font.ttf` and run
+   `termux-reload-settings`.
+
+**Every day [phone or mac]:**
+
+1. `ssh factory@<host>`, then `lean-play`.
+2. `nvim x.lean`. The first `import Mathlib` takes a few seconds.
+3. Done for now: close the app or the terminal. Nothing stops.
+4. Done for good: `:q` closes Neovim and stops Lean, then `exit` ends the
+   session. An open Mathlib file holds 1 to 2 GB of memory until then.
+
+Good to know:
+
+- **The connection drops:** the session, Neovim and unsaved edits stay. Connect
+  again and run `lean-play`. It works from another device too, and the screen
+  then fits the device you used last.
+- **Neovim says it found a swap file [box]:** the box rebooted, or Neovim was
+  killed, with unsaved edits. Press `R`, then any key, check the text and save
+  with `:w`. Then run `:e` and press `D` to delete the old swap file. What you
+  typed in the last 10 seconds or so may be missing. If the prompt says the
+  process is `STILL RUNNING`, press `Q`: the file is open in another Neovim.
+- **`~/lean` has no backup.** It is one folder on one disk. For work you want to
+  keep, make it a Git repository and push it.
+- **Do not run `lake exe cache get`:** its files do not fit this Lean, and
+  Mathlib is already there.
 
 </details>
 

@@ -90,14 +90,22 @@ rather than solved: the alternative is a second nixpkgs input plus per-system
 is rebuilt rarely. `docs/NON-DARWIN-NIXOS-ISSUES.md` tracks what to do if it
 starts hurting.
 
-One second nixpkgs input exists all the same: `nixpkgs-unstable`, read by
-`adapters/elixir.nix` for the Expert language server alone, because 26.05
-ships a release too old to navigate an umbrella. It is the exception, not
-the per-system split rejected above. Nothing follows it and no other package
-comes from it, so the lock grows by one entry. It tracks `nixpkgs-unstable`,
-not `nixos-unstable`, for the reason this ADR gives: the darwin jobset gates
-it. `just cache-check-aarch64-darwin` covers it, since Expert is in the
-`macos-main` closure.
+One second nixpkgs input exists all the same: `nixpkgs-unstable`. Two adapters
+read it: `adapters/elixir.nix` for the Expert language server, because 26.05
+ships a release too old to navigate an umbrella, and `adapters/lean.nix` for
+Lean and Mathlib, because the Mathlib of 26.05 is not in `cache.nixos.org`. It
+is the exception, not the per-system split rejected above. Nothing follows it
+and no other package comes from it, so the lock grows by one entry. It tracks
+`nixpkgs-unstable`, not `nixos-unstable`, for the reason this ADR gives: the
+darwin jobset gates it. `just cache-check-aarch64-darwin` covers Expert, which
+is in the `macos-main` closure.
+
+Lean is on one factory only, so `just cache-check-x86_64-linux` covers it, and
+not through the denylist. nixpkgs splits Mathlib in two: an archive Hydra
+builds, and the package that unpacks it, which no cache has. Both have the same
+derivation name, so a pattern for it would reject every plan. The recipe asks
+`cache.nixos.org` for the archive and its closure instead, which holds the Lean
+toolchain too.
 
 `modules/home/languages/haskell.nix` hard-pins `haskell.packages.ghc9103`. That
 is currently also nixpkgs' default `haskellPackages` compiler, which is the only

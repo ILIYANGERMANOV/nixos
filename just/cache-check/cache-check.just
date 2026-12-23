@@ -15,10 +15,21 @@ cache-check-aarch64-darwin: (_cache-check "cache-check-aarch64-darwin" ".#darwin
 
 # Every factory in `factories` (flake.nix) is x86_64-linux.
 #
-# Fail if rebuilding any software factory would build anything on the expensive-builds denylist.
+# Mathlib is asked for by name, not on the denylist: its prebuilt archive shares
+# a derivation name with the unpacked copy, which is always built locally. The
+# archive's closure holds the Lean toolchain too. No --json, which exits 0 on a
+# miss, and --refresh, because Nix remembers a miss for an hour.
+#
+# Fail if a software factory would compile Mathlib, Lean or anything on the expensive-builds denylist.
 cache-check-x86_64-linux:
     #!/usr/bin/env bash
     set -euo pipefail
+    archive=$(nix eval --impure --raw --expr 'let inherit (builtins.getFlake (toString ./.)) inputs; in
+      (import ./adapters/lean.nix { inherit inputs; pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux; }).mathlib-archive')
+    nix path-info --refresh --recursive --store https://cache.nixos.org "$archive" >/dev/null || {
+      echo "cache-check-x86_64-linux: could not confirm that cache.nixos.org has the prebuilt Mathlib and Lean (a miss or a network error, see above): $archive" >&2
+      exit 1
+    }
     for host in $(nix eval --raw .#lib.factories --apply 'f: toString (builtins.attrNames f)'); do
       {{ just_executable() }} _cache-check "cache-check-x86_64-linux $host" ".#nixosConfigurations.$host.config.system.build.toplevel"
     done

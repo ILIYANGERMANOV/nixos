@@ -38,11 +38,13 @@
     # Intentionally NOT following nixpkgs: llm-agents tracks nixpkgs-unstable
     # so we always get the latest claude-code release. flake.lock pins the rev.
     llm-agents.url = "github:numtide/llm-agents.nix";
-    # A second nixpkgs, read by adapters/elixir.nix for Expert alone: 26.05
-    # ships Expert 0.1.5, and 0.2 is the one whose references and call
-    # hierarchy work across an umbrella. nixpkgs-unstable, not
-    # nixos-unstable, for the reason ADR 0004 gives: the darwin jobset gates
-    # it, so its darwin binaries are cached. Nothing follows it.
+    # A second nixpkgs, read by adapters/elixir.nix for Expert and
+    # adapters/lean.nix for Lean, and by nothing else. 26.05 ships Expert
+    # 0.1.5, and 0.2 is the one whose references and call hierarchy work across
+    # an umbrella. The Mathlib of 26.05 is not in cache.nixos.org.
+    # nixpkgs-unstable, not nixos-unstable, for the reason ADR 0004 gives: the
+    # darwin jobset gates it, so its darwin binaries are cached. Nothing
+    # follows it.
     nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     herdr = {
       url = "github:ogulcancelik/herdr";
@@ -322,7 +324,11 @@
                 (import ./adapters/handy.nix { inherit inputs pkgs; }).apply
                 yubikey.ssh
                 yubikey.sshKeygen
-              ];
+              ]
+              # Needs systemd.
+              ++
+                pkgs.lib.optional pkgs.stdenv.isLinux
+                  (import ./adapters/lean.nix { inherit inputs pkgs; }).lean-play;
               ownSuites = [ ./programs/software-factory ];
             };
           in
