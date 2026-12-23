@@ -142,6 +142,12 @@
           # formatter, and that <leader>tt runs `pytest <file>`.
           nvim-python = nvimChecks.python;
 
+          # That a .lean file keeps its infoview below the code at every size,
+          # types symbols, indents, quits like any other file and shares one
+          # server with the Nix store, driven by keys in a real terminal UI
+          # against a fake server.
+          nvim-lean = nvimChecks.lean;
+
           # Spell check. Pinned to the locked nixpkgs deliberately: typos' dictionary
           # is its product and grows with every release, so a floating version could
           # turn CI red with no change to this repo. Sees only the committed

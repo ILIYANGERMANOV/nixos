@@ -7,6 +7,7 @@
 - `programs/nvim/languages/*.nix` - LSP client config only (`package = null` on all servers except `nil_ls`). No `extraPackages` for language tooling.
 - `modules/home/languages/*.nix` - global LSP binaries and dev tools installed via Home Manager (e.g. `hls`, `fourmolu`, `vtsls`).
 - `nil_ls` is the only LSP with its binary baked into Neovim - Nix files have no project dev shell.
+- Lean has no binary here and none in `modules/home/languages/`: lean.nvim runs whatever `lean` is on PATH, which only a host that installs it has. `dependencies.lean.enable = false` keeps nixvim from baking its own in.
 
 **direnv** (enabled in `modules/home/default.nix` via `programs.direnv.nix-direnv`) auto-activates a project's dev shell on `cd`. Project flakes only need a `.envrc` containing `use flake`. This puts project-pinned LSP binaries (e.g. GHC-matched HLS) on PATH, which Neovim's lspconfig picks up automatically.
 
