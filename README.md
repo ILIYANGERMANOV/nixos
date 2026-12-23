@@ -43,7 +43,7 @@ From then on, update with `nix profile upgrade --refresh claude-kategory`.
 ## Key Programs
 
 **NixVim** - `programs/nvim/`  
-Full Neovim config via NixVim. LSP client config lives in `programs/nvim/languages/`; language binaries are installed via `modules/home/languages/`. Supports Haskell, TypeScript, Elixir, Nix, D2, YAML, and MDC.
+Full Neovim config via NixVim. LSP client config lives in `programs/nvim/languages/`; language binaries are installed via `modules/home/languages/`. Supports Haskell, TypeScript, Elixir, Lean, Nix, D2, YAML, and MDC.
 
 **Agent harness** - `inputs.kategory`  
 Claude Code and OpenCode flavors, agent instructions, skills and the PR review pipeline come from [Ivy-Apps/kategory](https://github.com/Ivy-Apps/kategory). Change them there, then bump the input here.

@@ -24,6 +24,7 @@
     ./resources.nix
     ./fonts.nix
     ./nix-ld.nix
+    ./lean.nix
     ./claude-policy.nix
     ./ops.nix
   ];

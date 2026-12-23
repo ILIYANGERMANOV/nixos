@@ -23,6 +23,7 @@
     ./languages/yaml.nix
     ./languages/elixir.nix
     ./languages/d2.nix
+    ./languages/lean.nix
   ];
 
   env = {
