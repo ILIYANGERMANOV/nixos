@@ -78,16 +78,34 @@
       '';
     }
     {
-      # lean.nvim sizes the infoview once, when it opens. A phone keyboard then
-      # leaves the code 1 row.
-      event = [ "VimResized" ];
+      # lean.nvim fixes the infoview's height when a tab first opens it, and uses
+      # it again on every toggle and diff view. On a screen that shrank since, a
+      # phone with its keyboard up, that leaves the code 1 row. So its own
+      # `__height` is kept in step with the screen, hidden infoview or not. One
+      # already in step is left alone: the user may have resized it by hand.
+      #
+      # No window may move while the command-line window is open (E11). It is
+      # still open at its CmdwinLeave, hence the schedule.
+      event = [
+        "VimResized"
+        "TabEnter"
+        "CmdwinLeave"
+      ];
       callback.__raw = ''
-        function()
+        vim.schedule_wrap(function()
           local infoview = require("lean.infoview").get_current_infoview()
-          if infoview and infoview.window then
-            infoview:move_to_bottom()
+          if not infoview or vim.fn.getcmdwintype() ~= "" then
+            return
           end
-        end
+          -- Rounded up, as lean.nvim does.
+          local height = math.ceil(require("lean.config")().infoview.height * vim.o.lines)
+          if infoview.__height ~= height then
+            infoview.__height = height
+            if infoview.window then
+              infoview:move_to_bottom()
+            end
+          end
+        end)
       '';
     }
     {

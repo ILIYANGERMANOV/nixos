@@ -46,12 +46,19 @@ vim.lsp.config("leanls", {
       end,
       notify = function(method, params)
         if method == "textDocument/didOpen" then
-          vim.schedule(function()
-            dispatchers.notification("$/lean/fileProgress", {
-              textDocument = { uri = params.textDocument.uri, version = 0 },
-              processing = {},
-            })
-          end)
+          -- The whole file, then nothing left, as Lean does. lean.nvim ignores a
+          -- lone "nothing left", so an infoview drawn before it would stay on
+          -- "Processing file..." for good.
+          local start = { line = 0, character = 0 }
+          local whole = { start = start, ["end"] = { line = 2, character = 0 } }
+          for _, processing in ipairs({ { { range = whole, kind = 1 } }, {} }) do
+            vim.schedule(function()
+              dispatchers.notification("$/lean/fileProgress", {
+                textDocument = { uri = params.textDocument.uri, version = 0 },
+                processing = processing,
+              })
+            end)
+          end
         elseif method == "exit" then
           closing = true
           dispatchers.on_exit(0, 0)

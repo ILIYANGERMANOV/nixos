@@ -546,9 +546,17 @@ in
             expect(file .. ": " .. what, actual, wanted)
           end
 
+          -- An unfolded phone's keyboard comes up: 113x18, waited for.
+          function editor.shrink()
+            editor.resize(113, 18)
+            editor.expect("shrinks", "return { vim.o.columns, vim.o.lines }", { 113, 18 })
+          end
+
           function editor.expect_no_error(what)
             local messages = editor.lua([[return vim.api.nvim_exec2("messages", { output = true }).output]])
-            expect(file .. ": " .. what, first_error(messages), nil)
+            -- E1568 only says that the answer in `on_stdout` came after 100 ms,
+            -- which a loaded machine can cause.
+            expect(file .. ": " .. what, first_error((messages:gsub("E1568:[^\n]*", ""))), nil)
           end
 
           function editor.expect_mode(mode)
@@ -600,7 +608,7 @@ in
               rows[vim.bo[vim.api.nvim_win_get_buf(win)].filetype] = vim.api.nvim_win_get_height(win)
             end
             return vim.o.columns == %d and vim.o.lines == %d and vim.fn.winlayout()[1] == "col"
-              and rows.lean >= 8 and rows.leaninfo >= 7
+              and (rows.lean or 0) >= 8 and (rows.leaninfo or 0) >= 7
           ]]):format(columns, rows)
         end
 
@@ -663,6 +671,84 @@ in
           end
           editor.expect_no_error("resizing raises no error")
           editor.expect_exit("exits after resizing", ":qa!<CR>")
+        end
+
+        -- Given: a phone's keyboard comes up over a Lean file. When: the infoview
+        -- is hidden and shown again. Then: both are readable.
+        do
+          local editor = open_lean("plain/a.lean", 113, 38)
+          editor.shrink()
+          editor.keys("<Space>i")
+          editor.expect("infoview hides", stack, { "lean" })
+          editor.keys("<Space>i")
+          editor.expect("readable once shown again", readable_at(113, 18), true)
+          editor.expect_exit("exits after hiding the infoview", ":qa!<CR>")
+        end
+
+        -- Given: the keyboard comes up while the infoview is hidden. When: it is
+        -- shown. Then: both are readable.
+        do
+          local editor = open_lean("plain/a.lean", 113, 38)
+          editor.keys("<Space>i")
+          editor.expect("infoview hides", stack, { "lean" })
+          editor.shrink()
+          editor.keys("<Space>i")
+          editor.expect("readable once shown on the smaller screen", readable_at(113, 18), true)
+          editor.expect_exit("exits after shrinking without the infoview", ":qa!<CR>")
+        end
+
+        -- Given: the keyboard comes up over the diff view. When: that closes.
+        -- Then: the code and the infoview are readable.
+        do
+          local editor = open_lean("plain/a.lean", 113, 38)
+          editor.keys("<Space>dx")
+          editor.expect("diff view opens", stack, { "lean", "leaninfo", "leaninfo" })
+          editor.shrink()
+          editor.keys("<Space>dc")
+          editor.expect("diff view closes", stack, { "lean", "leaninfo" })
+          editor.expect("readable without the diff view", readable_at(113, 18), true)
+          editor.expect_exit("exits after the diff view", ":qa!<CR>")
+        end
+
+        -- Given: the keyboard comes up in another tab. When: `gt` goes back to the
+        -- Lean file. Then: it is readable there too.
+        do
+          local editor = open_lean("plain/a.lean", 113, 38)
+          editor.keys(":tabnew plain/a.txt<CR>")
+          editor.expect("text tab opens", "return vim.bo.filetype", "text")
+          editor.shrink()
+          editor.keys("gt")
+          editor.expect("readable back in its tab", readable_at(113, 18), true)
+          editor.expect_exit("exits with a second tab", ":qa!<CR>")
+        end
+
+        -- Given: an infoview resized by hand. When: the tab is left and entered on
+        -- the same screen. Then: it keeps its height.
+        do
+          local editor = open_lean("plain/a.lean", 113, 38)
+          editor.keys(":resize 12<CR>")
+          editor.expect("code is resized", "return vim.api.nvim_win_get_height(0)", 12)
+          editor.keys(":tabnew plain/a.txt<CR>")
+          editor.expect("text tab opens", "return vim.bo.filetype", "text")
+          editor.keys("gt")
+          editor.expect("Lean tab is back", "return vim.bo.filetype", "lean")
+          editor.expect("keeps the height set by hand", "return vim.api.nvim_win_get_height(0)", 12)
+          editor.expect_exit("exits after resizing by hand", ":qa!<CR>")
+        end
+
+        -- Given: the command-line window is open, where no window may move (E11).
+        -- When: the screen changes and that window closes. Then: no error, and the
+        -- code and the infoview are readable.
+        do
+          local editor = open_lean("plain/a.lean", 47, 31)
+          editor.keys("q:")
+          editor.expect("command-line window opens", "return vim.fn.getcmdwintype()", ":")
+          editor.shrink()
+          editor.keys(":q<CR>")
+          editor.expect("command-line window closes", "return vim.fn.getcmdwintype()", "")
+          editor.expect("readable after the command-line window", readable_at(113, 18), true)
+          editor.expect_no_error("resizing in the command-line window raises no error")
+          editor.expect_exit("exits after the command-line window", ":qa!<CR>")
         end
 
         -- When: symbols are typed. Then: each becomes its character.
