@@ -1,7 +1,7 @@
 name: Mutation
 
-# Mutation testing of the Python modules and the /qa wallet and kit. Advisory:
-# outside `just check` and never a required check. A pull request runs
+# Mutation testing of the Python modules. Advisory: outside
+# `just check` and never a required check. A pull request runs
 # `just mutation-diff` against its own base branch, so a stacked one diffs
 # against its parent, and a failed run does not fail it. The weekly and manual
 # runs test every mutant, and fail when the run does, as nobody reads them

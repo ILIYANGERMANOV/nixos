@@ -10,17 +10,6 @@ _: {
       fullName = "Iliyan Germanov";
       email = "iliyan@coinlist.co";
     };
-
-    secrets = {
-      # Work-only: macos-main deliberately does not provide this, so the Figma
-      # MCP server is absent there rather than fed a placeholder token.
-      figma-token = { };
-
-      # Work-only: the throwaway Sepolia wallet /qa signs dApp flows with.
-      # Claude sessions get its path as QA_EVM_KEY_FILE; other hosts report
-      # the wallet as unavailable.
-      qa-sepolia-key = { };
-    };
   };
 
   system.stateVersion = 6;

@@ -129,7 +129,7 @@ nix develop .#darwin-install
 
 ### 2.6 Install the SOPS age key
 
-sops-nix decrypts secrets (including the Figma token) during `darwin-bootstrap`. The age private key must be on disk before that runs.
+sops-nix decrypts secrets during `darwin-bootstrap`. The age private key must be on disk before that runs.
 
 Open Bitwarden and copy your age private key, then run:
 

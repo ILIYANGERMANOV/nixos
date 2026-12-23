@@ -1,15 +1,10 @@
-{
-  inputs,
-  pkgs,
-  lib,
-  ...
-}:
+{ inputs, pkgs, ... }:
 
-let
-  agents = inputs.kategory.lib.agents { inherit pkgs lib; };
-in
 {
-  # `state` on PATH in any shell, to explore the kernel DB as agents do. It
-  # takes no secrets, so it is the same store path as the agents' runtime one.
-  home.packages = [ agents.state ];
+  # Kategory's own packages, so its lock picks the agent versions. `state` is on
+  # PATH in any shell, to explore the kernel DB as agents do.
+  home.packages = with inputs.kategory.packages.${pkgs.stdenv.hostPlatform.system}; [
+    claude-kategory
+    state
+  ];
 }

@@ -35,9 +35,6 @@
       url = "github:nix-darwin/nix-darwin/nix-darwin-26.05";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # Intentionally NOT following nixpkgs: llm-agents tracks nixpkgs-unstable
-    # so we always get the latest claude-code release. flake.lock pins the rev.
-    llm-agents.url = "github:numtide/llm-agents.nix";
     # A second nixpkgs, read by adapters/elixir.nix for Expert and
     # adapters/lean.nix for Lean, and by nothing else. 26.05 ships Expert
     # 0.1.5, and 0.2 is the one whose references and call hierarchy work across
@@ -58,14 +55,14 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # Kategory, the agent harness: the agents, Claude Code and OpenCode
-    # configs and their helpers. It shares these four inputs, so following
-    # them keeps one nixpkgs and lets the harness build the same derivations
-    # it builds in its own repo. adapters/kategory.nix binds its internal paths.
+    # configs and their helpers. It shares these three inputs, so following
+    # them keeps one nixpkgs. Its other inputs stay on its own lock, which picks
+    # the Claude Code version kategory tested. adapters/kategory.nix binds its
+    # internal paths.
     kategory = {
       url = "github:Ivy-Apps/kategory";
       inputs = {
         nixpkgs.follows = "nixpkgs";
-        llm-agents.follows = "llm-agents";
         deslop.follows = "deslop";
         home-manager.follows = "home-manager";
       };
@@ -294,15 +291,10 @@
         # runs with the harness env kategory's python.nix sets.
         // (
           let
-            flavors = import ./adapters/agent-flavors.nix { inherit inputs pkgs; };
-            claude = flavors.claude-code {
+            softwareFactory = import ./adapters/software-factory.nix { inherit inputs pkgs; };
+            claude = inputs.kategory.lib.claude-code {
               inherit pkgs;
-              # Synthetic paths, never read, so a wrapper's secret branches are
-              # in the text `shell-embedded` lints.
-              secrets = {
-                figma-token = "/run/secrets/figma-token";
-                qa-sepolia-key = "/run/secrets/qa-sepolia-key";
-              };
+              profiles.factory = [ softwareFactory.profile ];
             };
             yubikey = import ./adapters/yubikey-touch-sound.nix {
               inherit inputs pkgs;
@@ -317,10 +309,6 @@
               # yubikey's private scripts are reached through references, which
               # is why those build for real.
               extraEmbedded = [
-                (import ./adapters/temp-factory.nix {
-                  inherit inputs pkgs;
-                  touchSsh = pkgs.lib.getExe yubikey.ssh;
-                }).cli
                 (import ./adapters/handy.nix { inherit inputs pkgs; }).apply
                 yubikey.ssh
                 yubikey.sshKeygen
@@ -345,13 +333,13 @@
             # and its egress rules through `nft --check`. It evaluates no host.
             # Linux only, like the factory: darwin's procps has no pgrep, which
             # factory-ctl needs.
-            shell-tests = (import ./adapters/software-factory.nix { inherit inputs pkgs; }).shellTests;
+            shell-tests = softwareFactory.shellTests;
           }
           // k.pythonChecks {
             inherit pkgs claude;
             inherit (agents) guards state;
             # Only its hook adapter, which needs no OpenCode package.
-            opencode = flavors.opencode { inherit pkgs; };
+            opencode = inputs.kategory.lib.opencode { inherit pkgs; };
             # Only its fake gh, which needs no Claude Code.
             fakeGh = (inputs.kategory.lib.harness-dry-run { inherit pkgs; }).gh;
             root = ./.;

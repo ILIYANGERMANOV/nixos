@@ -16,9 +16,6 @@ let
     };
   };
   inherit (import "${self}/adapters/kategory.nix" { inherit inputs pkgs; }) shellCheck;
-  claudeCode = (import "${self}/adapters/agent-flavors.nix" { inherit inputs pkgs; }).claude-code {
-    inherit pkgs;
-  };
 in
 pkgs.mkShell {
   packages =
@@ -34,12 +31,10 @@ pkgs.mkShell {
     ]
     ++ pkgs.lib.optionals isLinux [
       sbctl # Secure Boot key creation and enrollment (Linux-only)
-    ]
-    ++ claudeCode.packages;
+    ];
   shellHook = ''
     export EDITOR=nvim
     export SOPS_AGE_KEY_FILE="/var/lib/sops-age/keys.txt"
-    ${claudeCode.shellActivationScript}
 
     ${shellCheck.fragment ./nixos-install-banner.sh}
   '';

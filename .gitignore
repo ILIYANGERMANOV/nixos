@@ -6,4 +6,3 @@ deslop/diagram/
 .direnv/
 __pycache__/
 .hypothesis/
-dist-newstyle/

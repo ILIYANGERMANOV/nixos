@@ -79,7 +79,7 @@ program needs a flake input.
 1. Create `programs/<name>/default.nix` as a plain function returning an attrset of derivations
    or plain Nix values.
 2. Create `modules/home/<name>.nix` as a thin HM wrapper that imports it via `root`.
-   A program used only through an adapter (`programs/agent-profiles`) needs none.
+   A program used only through an adapter needs none.
 3. Register the HM module in `modules/home/default.nix`.
 4. Optionally import `programs/<name>` directly in any `shells/` that need it.
 
@@ -133,12 +133,15 @@ declare them.
 consumed here as `inputs.kategory`. Change it there, then bump the input here.**
 
 Its rules, ADRs, vision and install docs live there too.
-`adapters/kategory.nix` binds every kategory path nixos uses besides its `lib` and `homeModules`.
+`adapters/kategory.nix` binds every kategory path nixos uses besides its `lib`,
+`packages` and `homeModules`.
 
-nixos owns two profiles: `local` (`programs/agent-profiles/local/`) and
-`factory` (`programs/software-factory/profile/`). Change those here.
-`adapters/agent-flavors.nix` passes them to kategory as `profiles`, and is the
-only call site of kategory's `lib.claude-code` and `lib.opencode`.
+Personal machines install kategory's `claude-kategory` and `state` as they are
+(`modules/home/agents.nix`). Kategory's lock picks the Claude Code version.
+
+nixos owns one profile, `factory` (`programs/software-factory/profile/`). Change it here.
+Two places pass it to kategory's `lib.claude-code` as `profiles`:
+`modules/home/factory/claude-factory.nix` and the shell checks in `flake.nix`.
 
 ## Software factory
 

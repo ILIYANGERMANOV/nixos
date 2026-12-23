@@ -38,8 +38,8 @@
         # allow use from another machine - only same-user piggybacking on THIS box
         # during the window. The window is idle time: it restarts whenever a git
         # operation reuses the master. On macOS it is 8h, so one tap covers a
-        # working day of pushes and pulls, including a `temp-factory` run steered
-        # from the phone; that is a deliberate convenience trade on the laptops.
+        # working day of pushes and pulls; that is a deliberate convenience trade
+        # on the laptops.
         # Elsewhere it stays 1m - long enough to bridge the sequential
         # connections of one push, short enough to minimize that window. Commit
         # signing does not use this connection; on macOS it needs no tap at all

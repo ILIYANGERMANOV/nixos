@@ -1,6 +1,6 @@
-# The one table of kategory's internal paths nixos binds. Kategory exports
-# only its four `lib` functions as a flake output; every other helper is
-# reached by path, so a rename in kategory is one edit here.
+# The one table of kategory's internal paths nixos binds. Callers read its
+# flake outputs (`lib`, `packages`, `homeModules`) directly; every other helper
+# is reached by path, so a rename in kategory is one edit here.
 { inputs, pkgs }:
 let
   k = inputs.kategory;
@@ -24,9 +24,6 @@ in
     name = "ghcid.sh";
     path = "${k}/programs/haskell/ghcid.sh";
   };
-  # What `just probe-agents-hooks` diffs the pinned Claude Code against. Needs
-  # no `pkgs`, so the recipe evaluates it without one.
-  hookSnapshot = "${k}/programs/claude-code/hooks/contract/snapshot.json";
   playwright = import "${k}/programs/playwright" { inherit pkgs; };
   techTools = import "${k}/programs/tech-checks/tools.nix" { inherit pkgs; };
   vale = import "${k}/programs/agents/vale" { inherit pkgs; };

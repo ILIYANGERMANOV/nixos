@@ -107,26 +107,11 @@ mutation-diff $base="origin/main": (_kategory "mutation" "diff" base)
 # List every mutant of the mutated Python logic
 mutation: (_kategory "mutation" "full")
 
-# Never part of `check`: it runs the real Claude Code, see kategory's probe.py.
-# Run it after a Claude Code or any agent update; `--live` runs the live probe on
-# haiku with your login (live.py). No `--update`: the snapshot is kategory's, in
-# the read-only store, so a diff to accept is a kategory pull request.
-#
-# Snapshot the hook contract of the pinned Claude Code and diff it with kategory's
-probe-agents-hooks *ARGS:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    snapshot=$(nix eval --impure --raw --expr '(import ./adapters/kategory.nix {
-      inherit ((builtins.getFlake (toString ./.))) inputs;
-      pkgs = throw "hookSnapshot needs no pkgs";
-    }).hookSnapshot')
-    just _kategory probe-agents-hooks "$snapshot" {{ ARGS }}
-
 # Runs kategory's package PKG as this flake's lock pins it. `--impure` on
 # purpose: `getFlake` keeps this flake's `follows`, so kategory builds with
-# this nixpkgs and llm-agents; `--inputs-from .` would drop them. The `''`
-# names the expression itself as the installable: without it `nix run` reads
-# the first of ARGS as an attribute path into the expression.
+# this nixpkgs; `--inputs-from .` would drop them. The `''` names the
+# expression itself as the installable: without it `nix run` reads the first of
+# ARGS as an attribute path into the expression.
 [private]
 _kategory PKG *ARGS:
     nix run --impure --expr '(builtins.getAttr builtins.currentSystem (builtins.getFlake (toString ./.)).inputs.kategory.packages).{{ PKG }}' '' -- {{ ARGS }}
