@@ -24,9 +24,19 @@ Dependabot splits nix inputs into `nixpkgs-core` (guard-gated), `kategory` (the 
 
 **Kategory's own lock picks the Claude Code version, and `nix flake update kategory` is the only bump.** Kategory probes each Claude Code version before it takes it, so nothing is probed here. A Dependabot kategory PR can move Claude Code too. See `docs/adr/0011-kategory-owns-agent-versions.md`.
 
+This lists the last locks, newest first, as commit, rev and Claude Code version. It reads the `llm-agents` node: `llm-agents-opencode` beside it is OpenCode's.
+
+```shell
+git log --format=%h -8 -- flake.lock | while read -r c; do
+  r=$(git show "$c:flake.lock" | jq -r '.nodes["llm-agents"].locked.rev')
+  v=$(gh api "repos/numtide/llm-agents.nix/contents/packages/claude-code/hashes.json?ref=$r" -q .content | base64 -d | jq -r .version)
+  echo "$c $r $v"
+done
+```
+
 To hold back a bad Claude Code:
 
-1. Find the last good `llm-agents` rev with `git log -p flake.lock`.
+1. Find the last good rev in that list.
 2. In `flake.nix`, add one line to `kategory`'s `inputs`: `llm-agents.url = "github:numtide/llm-agents.nix/<rev>";`.
 3. Run `nix flake lock`. Kategory bumps now leave Claude Code alone. A bare `nix flake lock --override-input` does not hold: the next kategory bump silently undoes it.
 

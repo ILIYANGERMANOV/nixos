@@ -18,6 +18,8 @@ A focus makes it a partial bump:
   `kategory` has a group of its own. Skip the action pins unless named.
 - The PR supersedes only the dependabot PRs of those groups. Name each one,
   and say the others stay open.
+- Only a Claude Code hold: follow the rule file's hold steps instead of step 2,
+  then steps 3 and 5.
 
 Read `.claude/rules/dependency-updates.md` first. It holds the facts this
 skill relies on and does not repeat:
@@ -25,7 +27,8 @@ skill relies on and does not repeat:
 - why `nixpkgs` tracks the darwin channel,
 - the cache guards and their denylist,
 - the dependabot groups,
-- how `kategory` moves Claude Code, and how to hold a bad version.
+- how `kategory` moves Claude Code, how to look up its version and how to hold
+  a bad one.
 
 Keep evidence in one notes directory under `/tmp`. Write each finding with its
 source, so the PR body can cite it.
@@ -36,6 +39,7 @@ source, so the PR body can cite it.
   what each one bumps and whether its CI is red.
 - List every flake input and its locked rev (`flake.lock`). Note pins that
   stay on purpose, such as an input held to a tag.
+- Record the Claude Code version, with the rule file's lookup.
 
 ## 2. Bump
 
@@ -60,8 +64,10 @@ source, so the PR body can cite it.
 
 1. Fix our config: read the docs, then change our code to match the new
    behavior. Prove the fix with the same check that failed.
-2. If that fails, keep the old lock of that input. For Claude Code, hold its
-   version as the rule file says.
+   A fault inside kategory is fixed in Ivy-Apps/kategory, never patched here.
+2. If that fails, or the fix waits on kategory, keep the old lock of that input:
+   `nix flake lock --override-input <input> github:<owner>/<repo>/<old-rev>`.
+   For Claude Code, hold its version as the rule file says.
 3. Say in the PR why the version is held back.
 
 Never weaken a check to pass.
