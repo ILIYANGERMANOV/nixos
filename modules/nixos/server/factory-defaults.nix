@@ -1,9 +1,14 @@
-# What every software factory shares: the bot it commits as, the repository
-# it deploys from and the repositories it serves. Set at normal priority, so a
-# host adds a repository with `myConfig.factory.repos.<name> = "..."`, and
-# replaces the list or a scalar with `lib.mkForce`.
+# What every software factory shares: the bot it commits as, the login that
+# approves its pull requests, the repository it deploys from and the
+# repositories it serves. Set at normal priority, so a host adds a repository
+# with `myConfig.factory.repos.<name> = "..."`, and replaces the list or a
+# scalar with `lib.mkForce`.
 { lib, ... }:
 {
+  # Whose GitHub approval `chief merge` asks for: one login. In /etc, so root
+  # owns it and no agent can change it.
+  environment.etc."kategory/approver".text = "ILIYANGERMANOV\n";
+
   myConfig = {
     # The agent account commits as the bot, which has write access to the
     # repositories but cannot merge into their protected main branches.

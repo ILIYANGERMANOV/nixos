@@ -250,7 +250,8 @@
         # And the hardening only a host shows: the deploy token readable by
         # root alone, and NoNewPrivileges on the Remote Control units. And the
         # token-usage listener: its unit exists, and each Remote Control unit
-        # wants it and starts after it.
+        # wants it and starts after it. And what `chief merge` needs: `chief` in
+        # the agent's profile and one login in the approver file.
         # The only checks that evaluate a host, so `just quick-check` pays for
         # them.
         // pkgs.lib.optionalAttrs pkgs.stdenv.isLinux (
@@ -262,6 +263,7 @@
               rcUnits = [
                 "claude-rc@"
                 "claude-rc-admin"
+                "claude-rc-chief"
               ];
               listener = "state-listener.service";
             in
@@ -283,6 +285,12 @@
                 in
                 pkgs.lib.elem listener (Unit.Wants or [ ]) && pkgs.lib.elem listener (Unit.After or [ ])
               ) rcUnits) "${host}: the Remote Control units must want and start after ${listener}";
+              assert pkgs.lib.assertMsg (pkgs.lib.any (
+                package: pkgs.lib.getName package == "chief"
+              ) factory.home.packages) "${host}: chief must be on the agent's PATH";
+              assert pkgs.lib.assertMsg (
+                builtins.match "[[:alnum:]-]+\n" config.environment.etc."kategory/approver".text != null
+              ) "${host}: /etc/kategory/approver must hold one GitHub login";
               pkgs.emptyFile
             )
           ) factories
