@@ -471,12 +471,7 @@ let
       The owner asked you for this as your standing job. Do it without asking again:
 
       ${chiefJob}
-      ## How
-
-      - Start with `/chief`. Edit no repository's files yourself.
-      - Run `chief` alone, never chained or redirected: the allow rule matches
-        the bare command.
-    '';
+      ${builtins.readFile ./chief/guide.md}'';
     settings = pkgs.writeText "chief-settings.json" (
       builtins.toJSON { permissions.allow = [ "Bash(chief *)" ]; }
     );
