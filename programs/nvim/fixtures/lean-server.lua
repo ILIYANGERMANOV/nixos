@@ -2,7 +2,8 @@
 -- place before the first file opens. It answers what lean.nvim asks to show one
 -- goal, the popup of a click on its variable, and a "Try this" suggestion when
 -- the cursor is on line 2. It sends every "go to definition" to
--- $LEAN_DEFINITION.
+-- $LEAN_DEFINITION. While `_G.lean_busy` is set it answers nothing, as Lean does
+-- while it elaborates.
 local nat = { tag = { { info = { p = "2" }, subexprPos = "/" }, { text = "Nat" } } }
 local goal = {
   mvarId = "m1",
@@ -12,37 +13,40 @@ local goal = {
   ctx = { p = "1" },
 }
 
--- `exact?` over the `rfl` of line 2, with every field Lean 4.35 sends.
-local rfl = { start = { line = 1, character = 2 }, ["end"] = { line = 1, character = 5 } }
-local apply_link = {
-  widget = {
-    wi = {
-      id = "Lean.Meta.Hint.textInsertionWidget",
-      javascriptHash = "1",
-      props = {
-        acceptSuggestionProps = { kind = "text", hoverText = "Apply suggestion", linkText = "[apply]" },
-        range = rfl,
-        suggestion = "trivial",
+-- `exact?` over the tactic of line 2, `trivial` for `rfl` and back, with every
+-- field Lean 4.35 sends.
+local function try_this(tactic)
+  local suggestion = tactic == "rfl" and "trivial" or "rfl"
+  local range = { start = { line = 1, character = 2 }, ["end"] = { line = 1, character = 2 + #tactic } }
+  local apply_link = {
+    widget = {
+      wi = {
+        id = "Lean.Meta.Hint.textInsertionWidget",
+        javascriptHash = "1",
+        props = {
+          acceptSuggestionProps = { kind = "text", hoverText = "Apply suggestion", linkText = "[apply]" },
+          range = range,
+          suggestion = suggestion,
+        },
+      },
+      alt = { text = "[apply]" },
+    },
+  }
+  return {
+    range = range,
+    severity = 3,
+    message = {
+      append = {
+        { text = "Try this:\n  " },
+        { tag = { apply_link, { text = "" } } },
+        { text = " " .. suggestion },
       },
     },
-    alt = { text = "[apply]" },
-  },
-}
-local try_this = {
-  range = rfl,
-  severity = 3,
-  message = {
-    append = {
-      { text = "Try this:\n  " },
-      { tag = { apply_link, { text = "" } } },
-      { text = " trivial" },
-    },
-  },
-}
+  }
+end
 
 local rpc = {
   ["Lean.Widget.getInteractiveGoals"] = { goals = { goal } },
-  ["Lean.Widget.getInteractiveDiagnostics"] = { try_this },
   -- `Nat` has no docstring here, which Lean sends as a null.
   ["Lean.Widget.InteractiveDiagnostics.infoToInteractive"] = {
     type = { text = "Type" },
@@ -60,6 +64,10 @@ local function answer(method, params)
     }
   elseif method == "$/lean/rpc/connect" then
     return { sessionId = "1" }
+  elseif params.method == "Lean.Widget.getInteractiveDiagnostics" then
+    local buffer = vim.uri_to_bufnr(params.textDocument.uri)
+    local line = vim.api.nvim_buf_get_lines(buffer, 1, 2, false)[1] or ""
+    return { try_this(vim.trim(line)) }
   elseif method == "$/lean/rpc/call" then
     return rpc[params.method]
   elseif method == "textDocument/definition" then
@@ -76,9 +84,14 @@ vim.lsp.config("leanls", {
       request = function(method, params, callback)
         last_id = last_id + 1
         local id = last_id
-        vim.schedule(function()
-          callback(nil, answer(method, params), id)
-        end)
+        local function reply()
+          if _G.lean_busy then
+            vim.defer_fn(reply, 10)
+          else
+            callback(nil, answer(method, params), id)
+          end
+        end
+        vim.schedule(reply)
         return true, id
       end,
       notify = function(method, params)

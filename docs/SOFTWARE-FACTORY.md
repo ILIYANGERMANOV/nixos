@@ -686,6 +686,7 @@ Good to know:
 - **Tap to apply.** In Neovim, a tap on a completion suggestion inserts it, and
   a tap on `[apply]` beside Lean's "Try this" applies it. A tap on the goals
   ends insert mode. Not tried on a real phone yet.
+- **Always dark.** Neovim on the Lenovo is dark, from a desktop too.
 - **After a deploy,** close Neovim with `:q` and open it again to get the new
   version. The `lean-play` session can stay.
 - **The connection drops:** the session, Neovim and unsaved edits stay. Connect

@@ -496,6 +496,7 @@ in
         done
         echo hello > plain/a.txt
         echo 'value_one value_two value_three' > plain/words.txt
+        printf 'item_%02d\n' {1..40} > plain/long.txt
       '';
 
       body = ''
@@ -558,16 +559,19 @@ in
           end
 
           -- A tap as a terminal sends it, an SGR mouse press and release, waited
-          -- for. `key` is what a mapping made of the release, `typed` is empty
-          -- when keys fed by the press are still running.
-          function editor.tap(row, column)
+          -- for. With `next_column` a second one follows in the same write. `key`
+          -- is what a mapping made of the release, `typed` is empty when keys fed
+          -- by the press are still running.
+          function editor.tap(row, column, next_column)
             editor.lua([[
               _G.released = false
               vim.on_key(function(key, typed)
                 _G.released = _G.released or vim.fn.keytrans(key .. typed):find("<LeftRelease>", 1, true) ~= nil
               end, vim.api.nvim_create_namespace("tap"))
             ]])
-            vim.fn.chansend(job, ("\27[<0;%d;%dM\27[<0;%d;%dm"):format(column, row, column, row))
+            vim.fn.chansend(job, vim.iter({ column, next_column }):map(function(at)
+              return ("\27[<0;%d;%dM\27[<0;%d;%dm"):format(at, row, at, row)
+            end):join(""))
             editor.expect("is tapped", "return _G.released", true)
           end
 
@@ -938,12 +942,13 @@ in
           return editor
         end
 
-        -- The completion menu open over `val`, with no item selected.
-        local function open_menu()
-          local editor = open(touch_nvim, "plain/words.txt", 113, 38)
+        -- The completion menu open over `val`, with no item selected, or over
+        -- `text` in `file`.
+        local function open_menu(file, text)
+          local editor = open(touch_nvim, file or "plain/words.txt", 113, 38)
           editor.keys("o")
           editor.expect_mode("i")
-          editor.keys("val")
+          editor.keys(text or "val")
           -- Its last row, so all of it is drawn and an item is not found in the text.
           editor.find("╰")
           return editor
@@ -958,6 +963,19 @@ in
           editor.expect("inserts " .. item, "return vim.api.nvim_get_current_line()", item)
           editor.expect_mode("i")
           editor.expect_exit("exits after a tap on " .. item, "<Esc>:qa!<CR>")
+        end
+
+        -- When: an item is tapped twice in one go, on one cell and on two. Then: it
+        -- is inserted once, and typing goes on.
+        for _, step in ipairs({ 0, 1 }) do
+          local editor = open_menu()
+          local row, column = editor.find("value_two")
+          editor.tap(row, column, column + step)
+          editor.expect("menu closes", menu_open, false)
+          editor.keys("!")
+          editor.expect("inserts once, " .. step .. " apart", text_lines, { "value_one value_two value_three", "value_two!" })
+          editor.expect_mode("i")
+          editor.expect_exit("exits after a double tap", "<Esc>:qa!<CR>")
         end
 
         -- When: the text is tapped with the menu open. Then: the cursor goes
@@ -984,6 +1002,17 @@ in
           editor.expect_exit("exits after a tap on the border", "<Esc>:qa!<CR>")
         end
 
+        -- Given: more items than the menu has rows. When: its right edge is tapped,
+        -- where cmp would draw a scrollbar. Then: the cursor stays in the file.
+        do
+          local editor = open_menu("plain/long.txt", "item")
+          local row, column = editor.find("╮")
+          editor.tap(row + 1, column)
+          editor.expect("menu stays", menu_open, true)
+          editor.expect("cursor stays in the file", "return vim.api.nvim_get_current_line()", "item")
+          editor.expect_exit("exits after a tap on the right edge", "<Esc>:qa!<CR>")
+        end
+
         -- Given: a selected item. When: the menu's border is tapped. Then: it stays
         -- selected, so Enter applies it instead of adding a line.
         do
@@ -1007,6 +1036,35 @@ in
           editor.expect("applies from mode " .. mode, text_lines, { lean_lines[1], "  trivial" })
           editor.expect_no_error("applying raises no error")
           editor.expect_exit("exits after applying from mode " .. mode, "<Esc>:qa!<CR>")
+        end
+
+        -- When: `[apply]` is tapped twice in one go. Then: it applies once.
+        for _, step in ipairs({ 0, 1 }) do
+          local editor = open_suggestion()
+          local row, column = editor.find("[apply]")
+          editor.tap(row, column + 2, column + 2 + step)
+          editor.find("[apply] rfl")
+          editor.expect("applies once, " .. step .. " apart", text_lines, { lean_lines[1], "  trivial" })
+          editor.expect_no_error("a double tap raises no error")
+          editor.expect_exit("exits after a double tap on the label", "<Esc>:qa!<CR>")
+        end
+
+        -- Given: Lean is still busy with an applied suggestion, so the goals show the
+        -- old one. When: it is tapped again. Then: nothing changes, until Lean
+        -- answers and the new one is tapped.
+        do
+          local editor = open_suggestion()
+          local row, column = editor.find("[apply]")
+          editor.lua("_G.lean_busy = true")
+          editor.tap(row, column + 2)
+          editor.expect("applies", text_lines, { lean_lines[1], "  trivial" })
+          editor.expect("goals wait for Lean", "return require('lean.infoview').get_current_infoview().pin.loading", true)
+          editor.tap(row, column + 3)
+          editor.expect("an old suggestion edits nothing", text_lines, { lean_lines[1], "  trivial" })
+          editor.lua("_G.lean_busy = false")
+          editor.tap(editor.find("[apply] rfl"))
+          editor.expect("the new suggestion applies", text_lines, lean_lines)
+          editor.expect_exit("exits after two suggestions", "<Esc>:qa!<CR>")
         end
 
         -- Given: the cursor on `[apply]`. When: the empty rows under it are
