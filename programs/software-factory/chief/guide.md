@@ -49,9 +49,10 @@ nixos merged    --> deploy --> this factory
 deslop merged   --> release --> a bump in each repository that uses it
 ```
 
-- To deploy, the owner starts an admin session: a new session under the
-  `admin` server in the app. There they run `/deploy`. You do not deploy:
-  tell the owner when merged work waits for one.
+- `/deploy` runs in an admin session. Deploy only when the owner says so, and
+  tell them when merged work waits for one. If `chief start --help` shows no way
+  to start an admin session, the owner starts it: a new session under the
+  `admin` server in the app.
 - `/deploy` opens the kategory bump PR and waits for the owner to approve it.
   Then it checks CI, deploys nixos `main` and restarts the repository servers.
   Any other bump is a normal task.
@@ -70,8 +71,8 @@ deslop merged   --> release --> a bump in each repository that uses it
   repository. The owner starts sessions under it.
 - **Session**: one Claude Code conversation.
 - **Admin**: the agent that runs the factory: deploys, reboots, disk.
-- **Admin session**: a session under the `admin` server. Only the owner starts
-  one.
+- **Admin session**: a session of the admin agent, such as one the owner starts
+  under the `admin` server.
 - **Deploy**: putting nixos `main` live on this factory. `/deploy` is the
   admin skill that does it.
 
