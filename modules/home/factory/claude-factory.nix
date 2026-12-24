@@ -168,6 +168,11 @@ in
         Description = "Claude Code Remote Control for chief, which manages the other agents";
       };
       Service = serverService // {
+        # Claude Code stops an idle session's background shells under critical
+        # memory pressure, and chief waits on one, `chief watch`. Read only from
+        # the environment Claude Code starts with, so a handover's successor
+        # inherits it, and so does an agent `chief start` starts.
+        Environment = serverService.Environment ++ [ "CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1" ];
         ExecStart = lib.getExe remoteControl.chief;
         Restart = "always";
         RestartSec = 10;
