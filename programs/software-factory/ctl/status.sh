@@ -4,11 +4,13 @@
 # status: every server, its sessions and local work, then the last root
 # operation, the deploy token's expiry and any skills a GC took away.
 cmd_status() {
-  local repo state count dirty
-  # is-active exits nonzero for every state but active, and still prints it.
-  state=$(systemctl --user is-active "$admin_unit") || true
-  count=$(sessions_under "$admin_dir" | wc -l)
-  row "admin" "$state" "$count" 0
+  local name repo state count dirty
+  for name in "${home_servers[@]}"; do
+    # is-active exits nonzero for every state but active, and still prints it.
+    state=$(systemctl --user is-active "claude-rc-$name.service") || true
+    count=$(sessions_under "$HOME/$name" | wc -l)
+    row "$name" "$state" "$count" 0
+  done
   for repo in $(cloned_repos); do
     state=$(repo_state "$repo")
     count=$(sessions_under "$repos_dir/$repo" | wc -l)

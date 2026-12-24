@@ -25,6 +25,11 @@ let
     "Bash(git push * main:**)"
     "Bash(git push * *:main)"
   ];
+  # How the two carve-outs end that would otherwise forbid chief's job.
+  chiefCarveOuts = [
+    "the harness put to the user (`state answer`)"
+    "by any route but `harness-dry-run` or `claude-relay`"
+  ];
   policyAssertions = [
     {
       ok = policy.forceLoginMethod == "claudeai";
@@ -64,6 +69,31 @@ let
     {
       ok = lib.all (lib.elem "$defaults") (lib.attrValues policy.autoMode);
       msg = "every autoMode list must keep \"$defaults\", or it drops the built-in rules";
+    }
+    {
+      ok = lib.any (
+        e: lib.hasPrefix "Chief: " e && lib.hasInfix factory.chief.job e
+      ) policy.autoMode.allow;
+      msg = "autoMode.allow must hold the Chief entry with chief's whole job";
+    }
+    {
+      ok = lib.hasInfix factory.chief.job factory.chief.instructions.text;
+      msg = "~/chief/CLAUDE.md must hold chief's whole job";
+    }
+    {
+      ok = !lib.any (lib.hasInfix "chief") policy.permissions.allow;
+      msg = "the managed allow list must hold no chief rule, or every session on the box gets it";
+    }
+    {
+      # An entry that words a carve-out without the exception blocks chief's job.
+      ok = lib.all (
+        carveOut:
+        let
+          pieces = lib.splitString carveOut (lib.concatLines policy.autoMode.allow);
+        in
+        lib.length pieces > 1 && lib.all (lib.hasPrefix ", outside the Chief entry") (lib.tail pieces)
+      ) chiefCarveOuts;
+      msg = "every carve-out that names `state answer` or the real login must end with \", outside the Chief entry\"";
     }
   ];
   failedPolicy = lib.filter (a: !a.ok) policyAssertions;
@@ -211,6 +241,7 @@ pkgs.runCommand "shell-tests"
       pkgs.flock
       remoteControl.repo
       remoteControl.admin
+      remoteControl.chief
       relinkSkills
       skillsLink
       ctl
@@ -230,8 +261,9 @@ pkgs.runCommand "shell-tests"
     ];
     inherit work;
     repoArgs = lib.escapeShellArgs factory.remoteControlArgs.repo;
-    adminArgs = lib.escapeShellArgs factory.remoteControlArgs.admin;
+    homeArgs = lib.escapeShellArgs factory.remoteControlArgs.home;
     adminSettings = factory.admin.settings;
+    chiefSettings = factory.chief.settings;
   }
   ''
     set -euo pipefail

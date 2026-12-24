@@ -16,10 +16,22 @@ load ../test_helper
   factory-ctl status >"$work/out"
 
   grep -Eq '^admin +inactive +0 session' "$work/out" || fail "no admin row"
+  grep -Eq '^chief +inactive +0 session' "$work/out" || fail "no chief row"
   grep -Eq '^origin +on +0 session.*1 worktree' "$work/out" || fail "origin's row is wrong"
   grep -Eq '^parked +off ' "$work/out" || fail "parked's row is wrong"
   grep -q 'Last deploy: success abcdef1' "$work/out" || fail "the last deploy is missing"
   grep -q 'WARNING: the deploy token expires' "$work/out" || fail "no expiry warning"
+}
+
+@test "status: chief's row shows its own server and the sessions in ~/chief" {
+  mkdir -p "$HOME/chief" "$UNITS"
+  touch "$UNITS/claude-rc-chief.service"
+  start_session "$HOME/chief"
+
+  factory-ctl status >"$work/out"
+
+  grep -Eq '^chief +active +1 session' "$work/out" || fail_showing "$work/out" "chief's row is wrong"
+  grep -Eq '^admin +inactive +0 session' "$work/out" || fail_showing "$work/out" "admin's row shows chief's server"
 }
 
 # ─── stats ───────────────────────────────────────────────────────────────────
