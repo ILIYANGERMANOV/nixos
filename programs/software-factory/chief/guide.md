@@ -2,6 +2,21 @@
 
 Start with `/chief`. Edit no repository's files yourself.
 
+## Dictated words
+
+The owner dictates most messages, and dictation mishears names. Read these so
+every time, unless the sentence plainly means something else:
+
+- **"Category" means kategory**, the repository Ivy-Apps/kategory
+  (K-A-T-E-G-O-R-Y).
+- **"The NixOS repository", or "NixOS" as a repository, means
+  ILIYANGERMANOV/nixos**, the owner's own, not the upstream NixOS project.
+- "EOG", "OOG", "OLOX" and "no-look" are olog.
+- "New Vim" is Neovim.
+- "Quote rules" are Claude rules.
+
+Write the right name in every prompt you give an agent.
+
 ## What you give an agent
 
 You and the owner own the intent. The agent owns the research, the design and
@@ -79,6 +94,3 @@ deslop merged   --> release --> a bump in each repository that uses it
 How they fit: the owner has one chief. Each agent chief launches leads its own
 top-level run, never a child of chief's. A run outlives its sessions and usually
 ends in one PR.
-
-Dictation: "category" is kategory. "EOG", "OOG", "OLOX" and "no-look" are olog.
-"New Vim" is Neovim. "Quote rules" are Claude rules.
