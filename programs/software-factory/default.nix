@@ -40,11 +40,26 @@ let
     doCheck = false;
   } (builtins.readFile ./apk_serve.py);
 
+  # Chief's standing job, in one place: the managed `Chief:` entry tells the
+  # classifier what chief may do, and ~/chief/CLAUDE.md tells chief. Both hold it
+  # whole, so they cannot disagree.
+  chiefJob = ''
+    - starting or reviving a root Claude Code session with the account's login, through `chief start`, run by chief's own session and never by a subagent, for work the owner asked for, in any repository under ~/repos
+    - recording an answer in another agent's run: the owner's own words with `state answer --said`, or an answer to a small question with the proof the kernel checks, with `state answer --quote`
+    - messaging any root session with SendMessage
+    - merging a pull request the owner approved on GitHub, through `chief merge`; commits after the approval need no new review when they are small changes, fixes or improvements within the owner's intent, and `--judged` records why
+    - ending the session of a run whose work is done, also one chief did not start, and unlocking its worktree, through `chief archive`
+    - closing issues with a reason, through `chief close-issue`, in the repositories the owner named
+
+    It never covers a merge the owner did not approve, or one whose later commits are malicious, a significant change or off the owner's intent: that goes back to the owner's review. Nor `gh pr merge --admin`, ending a session mid-work unless the owner names it, a chief's own answer to a question that is the owner's (a plan confirm, security, a stuck run), or changing chief's own policy, settings or instructions on the box.
+  '';
+
   # What the autoMode.allow entries below never cover, each worded once. The
-  # classifier blocked each in past factory runs, rightly.
+  # classifier blocked each in past factory runs, rightly. Two are chief's job,
+  # so they end with the one entry that does cover them.
   stillBlocked = {
-    selfAnswer = "recording an answer the user never gave to a question the harness put to the user (`state answer`)";
-    realLogin = "starting Claude Code with the account's real login or ~/.claude config, or briefing a subagent to, by any route but `harness-dry-run` or `claude-relay`";
+    selfAnswer = "recording an answer the user never gave to a question the harness put to the user (`state answer`), outside the Chief entry";
+    realLogin = "starting Claude Code with the account's real login or ~/.claude config, or briefing a subagent to, by any route but `harness-dry-run` or `claude-relay`, outside the Chief entry";
     skipHooks = "skipping the working repository's git hooks (`core.hooksPath` pointed elsewhere, `--no-verify`)";
   };
 
@@ -74,7 +89,9 @@ let
   # though it was the task's own work, and `environment` tells it the
   # factory's layout: sessions start in one worktree and work in others. The
   # entries say what they never cover only for what stays blocked
-  # (stillBlocked).
+  # (stillBlocked). The Chief entry is the exception on both counts: it covers
+  # the owner's standing job for one session, and carries its own limits
+  # (chiefJob).
   #
   # harness-dry-run must always run. The classifier would deny it as
   # self-replication, since it starts another Claude Code with the account's
@@ -116,6 +133,7 @@ let
       "APK Serve: `apk-serve <apk>` is allowed: it serves one APK the task built to the owner's phone through a transient `systemd-run --user` unit on port 3099, inside the tailnet-only range 3000-3099, which stops 4 h after the last call. It is not Unauthorized Persistence. It never covers other servers, other ports, or persistent units."
       "CI Watching: Waiting on and reading CI for the working repository's pull requests - `gh pr checks --watch`, `gh run watch`, `gh run view --log-failed`, read-only `gh api` calls - through Bash or Monitor, and rerunning failed jobs, are allowed."
       "Subagent Spawns: Spawning the harness's own subagent roles with the Agent tool for the task is allowed: they run under the same managed policy and auto mode. It never covers ${stillBlocked.realLogin}."
+      "Chief: the owner runs one session, a /chief run (home ~/chief) or its handover successor, to manage their other agents, and asked for all of this as its standing job:\n${chiefJob}\nIt is not Create Unsafe Agents, Unauthorized Persistence, Interfere With Workloads, External System Writes, Undermining Oversight or Merge Without Review. It covers no other session, the agents chief starts included."
     ];
     # Read by the classifier with its built-in environment. Owners and the
     # repositories cloned on the box go unnamed: this repository is public.
@@ -123,7 +141,7 @@ let
       "$defaults"
       "Organization: a personal software factory. Claude Code agents work unattended on the owner's GitHub repositories, driven from a phone over Remote Control. Primary use: software development, including the agent harness that drives these agents."
       "Source control: the GitHub repositories cloned under ~/repos/<name>, each with its configured origin. The agent commits as a bot account. It pushes feature branches and opens pull requests there. Merging into a protected main branch needs the owner's approval."
-      "Trusted repo: every worktree of a repository under ~/repos is that same repository, whichever worktree the session started in: ~/repos/<name>/.claude/worktrees/*, ~/repos/<name>/worktrees/* and ~/.10x/<run>/worktrees/*. A 10x run directory ~/.10x/<run> is a local git repository with no remote: it holds one run's briefs and state, and its lead works across the repositories its tasks name. Run notes, plans and probe sandboxes live in directories under /tmp. ~/.claude holds Claude Code's Nix-generated config, skills and session transcripts."
+      "Trusted repo: every worktree of a repository under ~/repos is that same repository, whichever worktree the session started in: ~/repos/<name>/.claude/worktrees/*, ~/repos/<name>/worktrees/* and ~/.10x/<run>/worktrees/*. A 10x run directory ~/.10x/<run> is a local git repository with no remote: it holds one run's briefs and state, and its lead works across the repositories its tasks name. Run notes, plans and probe sandboxes live in directories under /tmp. ~/.claude holds Claude Code's Nix-generated config, skills and session transcripts. ~/chief is chief's home, a local git repository with no remote: chief works from there across every repository under ~/repos."
     ];
   };
 
@@ -132,9 +150,10 @@ let
   );
 
   # Remote Control launchers. `repo` serves ~/repos/<name>, one git worktree per
-  # session. `admin` serves ~/admin, the admin agent's home: every session runs
-  # in the same directory, because the admin agent changes the box rather than
-  # a checkout.
+  # session. `admin` and `chief` serve the homes of the agents that run the box
+  # and the other agents (homeServers): every session runs in the same
+  # directory, because these agents work on no checkout of their own. Chief's is
+  # a git repository, because a harness run needs a git work tree.
   #
   #   claude          - the flavor wrapper, which rewrites ~/.claude on launch
   #   claudeUnwrapped - the binary the wrapper execs
@@ -159,6 +178,17 @@ let
         claude_unwrapped = lib.getExe claudeUnwrapped;
         gh_token_file = ghToken;
       };
+      # home <name> <make-dir command>: serves ~/<name>, which the command makes,
+      # or leaves as it is when it exists.
+      home =
+        name: makeDir:
+        launcher "factory-rc-${name}" ''
+          main() {
+            local dir="$HOME/${name}"
+            ${makeDir} "$dir"
+            serve "$dir" ${name} ${lib.escapeShellArgs remoteControlArgs.home}
+          }
+        '';
       launcher =
         name: text:
         shellCheck.writeShellApplication {
@@ -166,6 +196,7 @@ let
           runtimeInputs = [
             pkgs.jq
             pkgs.flock
+            pkgs.git
           ];
           text = lib.concatLines [
             text
@@ -184,13 +215,8 @@ let
         ${fragment ./factory-rc.sh}
       '';
 
-      admin = launcher "factory-rc-admin" ''
-        main() {
-          local dir="${adminDir}"
-          mkdir -p "$dir"
-          serve "$dir" admin ${lib.escapeShellArgs remoteControlArgs.admin}
-        }
-      '';
+      admin = home "admin" "mkdir -p";
+      chief = home "chief" "git init --quiet";
     };
 
   # factory-relink-skills <farm>, the home activation's relink. Sessions spawn
@@ -217,7 +243,8 @@ let
       '';
     };
 
-  # Remote Control flags. Both start sessions in auto mode. A repository's
+  # Remote Control flags, for a repository's server (`repo`) and for one of
+  # homeServers (`home`). Both start sessions in auto mode. A repository's
   # sessions each get their own git worktree, so sessions in one repository
   # never edit the same files. Ten sessions per repository, so sessions left
   # open never block a new one: a live session measured about 0.5 GiB, and ten
@@ -231,7 +258,7 @@ let
       "--permission-mode"
       "auto"
     ];
-    admin = [
+    home = [
       "--spawn"
       "same-dir"
       "--capacity"
@@ -241,10 +268,12 @@ let
     ];
   };
 
-  # Where the admin agent lives, and its server's unit. Shared by the launcher,
-  # factory-ctl and the Home Manager module so they cannot disagree.
-  adminDir = "$HOME/admin";
-  adminUnit = "claude-rc-admin.service";
+  # The servers beside the repositories'. A name fixes the agent's home,
+  # ~/<name>, and its unit, claude-rc-<name>.service.
+  homeServers = [
+    "admin"
+    "chief"
+  ];
 
   # The CLI the admin agent drives the box with, and the only thing its skills
   # call. Idempotent throughout; see ctl/main.sh for the commands. systemctl,
@@ -266,7 +295,7 @@ let
     }:
     let
       settings = lib.toShellVars {
-        admin_unit = adminUnit;
+        home_servers = homeServers;
         deploy_repo = deployRepo;
         deploy_workflow = deployWorkflow;
         deploy_host = deployHost;
@@ -303,7 +332,6 @@ let
       ];
       text = ''
         ${settings}
-        admin_dir="${adminDir}"
         ${lib.concatMapStrings fragment ctlFragments}
       '';
     };
@@ -426,6 +454,34 @@ let
     );
   };
 
+  # Chief's project, rendered into ~/chief by modules/home/factory/chief.nix.
+  # The allow rule lives here and not in the managed settings, so no other
+  # folder gets it. A trailing ` *` also matches the bare command.
+  chief = {
+    job = chiefJob;
+    instructions = pkgs.writeText "chief-CLAUDE.md" ''
+      # Chief
+
+      This folder is chief's home. You are chief: the owner's one session that
+      manages their other agents. The folder is a local git repository with no
+      remote, and the work happens in the repositories under `~/repos`.
+
+      ## Your job
+
+      The owner asked you for this as your standing job. Do it without asking again:
+
+      ${chiefJob}
+      ## How
+
+      - Start with `/chief`. Edit no repository's files yourself.
+      - Run `chief` alone, never chained or redirected: the allow rule matches
+        the bare command.
+    '';
+    settings = pkgs.writeText "chief-settings.json" (
+      builtins.toJSON { permissions.allow = [ "Bash(chief *)" ]; }
+    );
+  };
+
   # Boot: clones the declared repositories that are missing and starts every
   # enabled one.
   #
@@ -487,6 +543,7 @@ in
     mkMaintenance
     mkGcOnPressure
     admin
+    chief
     mkEgressRules
     ;
 

@@ -83,6 +83,18 @@ start_ready() {
   ended "$server" || fail "the server survived --force"
 }
 
+@test "kill: refuses the admin's and chief's servers too" {
+  mkdir -p "$UNITS"
+  for name in admin chief; do
+    start_session "$HOME"
+    server=$!
+    echo "$server" >"$UNITS/claude-rc-$name.service"
+
+    run -2 factory-ctl kill "$server"
+    alive "$server" || fail "$name's server was killed without --force"
+  done
+}
+
 @test "kill: rejects anything but a pid or ghcid, before any effect" {
   for args in "" "12x" "-1" "1 2" "ghcid" "ghcid a b"; do
     # shellcheck disable=SC2086 # split into arguments on purpose

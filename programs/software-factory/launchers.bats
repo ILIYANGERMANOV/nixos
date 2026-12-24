@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # shellcheck disable=SC2154,SC2312 # test_helper and check.nix set the variables, and a masked failure fails the assertion around it
-# factory-rc and factory-rc-admin, built in default.nix: Remote Control's start,
-# across ctl's paths and Claude's own files.
+# factory-rc, factory-rc-admin and factory-rc-chief, built in default.nix: Remote
+# Control's start, across ctl's paths and Claude's own files.
 
 load test_helper
 
@@ -42,8 +42,26 @@ trusted() { [ "$(jq --arg dir "$1" '.projects[$dir].hasTrustDialogAccepted' "$HO
 
   factory-rc-admin
 
-  called "claude remote-control --name admin · factory-test --remote-control-session-name-prefix factory-test $adminArgs GH_TOKEN=ghp_check PWD=$HOME/admin"
+  called "claude remote-control --name admin · factory-test --remote-control-session-name-prefix factory-test $homeArgs GH_TOKEN=ghp_check PWD=$HOME/admin"
   trusted "$HOME/admin" || fail "the admin directory was not trusted"
   jq -e '.permissions.allow | index("Bash(factory-ctl *)")' "$adminSettings" >/dev/null ||
     fail "the admin agent is not allowed to run factory-ctl"
+}
+
+@test "factory-rc-chief: serves ~/chief, one git repository that a restart keeps" {
+  printf 'ghp_check' >"$work/gh-token"
+
+  factory-rc-chief
+  echo kept >"$HOME/chief/notes"
+  git -C "$HOME/chief" add notes
+  git -C "$HOME/chief" commit --quiet -m notes
+  commit=$(git -C "$HOME/chief" rev-parse HEAD)
+  : >"$CALLS"
+  factory-rc-chief
+
+  called "claude remote-control --name chief · factory-test --remote-control-session-name-prefix factory-test $homeArgs GH_TOKEN=ghp_check PWD=$HOME/chief"
+  trusted "$HOME/chief" || fail "chief's directory was not trusted"
+  [ "$(git -C "$HOME/chief" rev-parse --show-toplevel)" = "$HOME/chief" ] || fail "$HOME/chief is not its own git repository"
+  [ "$(git -C "$HOME/chief" rev-parse HEAD)" = "$commit" ] || fail "the restart lost chief's commits"
+  [ "$(cat "$HOME/chief/notes")" = kept ] || fail "the restart lost chief's files"
 }

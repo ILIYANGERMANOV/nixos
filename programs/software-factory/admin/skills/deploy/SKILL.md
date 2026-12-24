@@ -53,9 +53,13 @@ argument-hint: "[rollback]"
    `factory-ctl status` shows as `on`, so each server runs the new skills and
    setup. The deploy itself restarts no server. Skip this step when the person
    said not to restart; restart only the ones they named, if they named any.
-   Never restart the admin agent.
+   Never restart the admin agent's server or chief's. Chief's keeps its old
+   config until a reboot, or until the person runs
+   `just factory-restart-chief <host>` on their Mac, with this box's `hostname`
+   as `<host>`.
 6. Report the deploy, any kategory bump and the restarted servers in one line, naming any session
-   the restarts ended.
+   the restarts ended. On a second line, say that chief's server still runs the
+   old setup, with the command from step 5.
 
 ## Roll back
 

@@ -241,6 +241,13 @@ factory-remove-repo $host $repo: (_factory-host host)
 factory-restart-admin $host: (_factory-host host)
     ssh "factory@$host" systemctl --user restart claude-rc-admin
 
+# A deploy leaves this server on its old configuration. The restart ends the
+# sessions open under it, never the run: `/chief resume` takes that over.
+#
+# [mac] Restart <host>'s chief Remote Control server
+factory-restart-chief $host: (_factory-host host)
+    ssh "factory@$host" systemctl --user restart claude-rc-chief
+
 # Fails, naming the factories, unless $host is one; see factory-host.sh.
 [private]
 _factory-host $host:

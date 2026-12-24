@@ -23,6 +23,8 @@ coverage of the platforms involved; Haskell itself is cached on both.
   sessions, free disk and request root operations, all through `factory-ctl`.
   It changes runtime state only; anything persistent goes through a pull
   request to this repository and a deploy. See "The admin agent" below.
+- **Chief manages the other agents.** A second always-on server
+  (`claude-rc-chief`) serves `~/chief`. See "Chief" below.
 - **SSH is for the one-time setup and recovery**: the `/login`, the bot's key,
   the break-glass deploy.
 - **Built by `lib.mkNixosServer`**, which imports `modules/nixos/server` and none
@@ -105,8 +107,11 @@ and never wait on one:
   layout. Both keep `"$defaults"`.
 - Three things stay blocked: an agent answering its own question to the user,
   a launch with the real login outside `harness-dry-run` and `claude-relay`,
-  and skipping git hooks.
-- `soft_deny` and `hard_deny` keep their defaults.
+  and skipping git hooks. Chief alone is excepted from the first two, within
+  the limits of its `Chief` entry.
+- The managed settings set neither `soft_deny` nor `hard_deny`. Kategory's user
+  settings replace the built-in soft denies with one, Secret Values.
+  `hard_deny` keeps its defaults.
 - The deploy token is readable by root alone. `NoNewPrivileges` on the Remote
   Control units is defence in depth, not a boundary: `systemd-run --user`
   starts processes outside them.
@@ -127,12 +132,19 @@ These are deliberate, and recorded so they are not mistaken for oversights.
   that gets past the classifier can use the Claude login and the bot's GitHub
   access. That is why the bot is a separate account that cannot merge into
   protected branches on its own, and why nothing of value beyond it lives on
-  the server. It merges to `main` only a PR the user approved, through
-  `/10x-engineer`.
-  GitHub requires the approval and refuses a self-approval, but keeps an
-  approval across later pushes, so tying a merge to the approved commit is that
-  skill's rule, not GitHub's. On suspicion: revoke the bot's keys and token,
-  sign the server out of the Claude account, rebuild.
+  the server. On suspicion: revoke the bot's keys and token, sign the server
+  out of the Claude account, rebuild.
+- **What may merge after an approval is the agents' rule, not GitHub's.** The
+  bot merges to `main` only a PR the owner approved. GitHub requires the
+  approval and refuses a self-approval, but keeps an approval across later
+  pushes.
+  - `/10x-engineer` merges at the approved commit.
+  - `chief merge` also merges later commits with no new review, when they are
+    small changes, fixes or improvements within the owner's intent. Chief
+    records why with `--judged`. Malicious commits, a significant change or one
+    off that intent go back to the owner's review.
+  - This guards against mistakes. It is not a wall: every session runs as
+    `factory` with the bot's token, so any of them could call GitHub directly.
 - **The bot can push branches that change CI workflows.** Its SSH key is not
   limited by token scopes. Workflows that run on a pushed branch can therefore
   see whatever secrets a repository exposes to such runs. Keeping secrets out
@@ -237,3 +249,25 @@ and taking no input (`modules/nixos/server/ops.nix`):
   and an hourly check starts `factory-gc` whenever less than 15% of `/` is
   free, above Nix's `min-free` on every size, so it fires before Nix collects
   mid-build.
+
+## Chief
+
+Chief is one session that manages the owner's other agents: a `/chief` run, or
+the successor it hands over to. It starts and ends them, relays answers, merges
+what the owner approved and closes issues. Its server copies the admin agent's
+shape and serves `~/chief`.
+
+- **A standing job, written once.** Managed settings hold a `Chief` auto-mode
+  entry with chief's duties and limits. `~/chief/CLAUDE.md` holds the same text.
+- **The entry has no scope.** Auto-mode entries are prose and hold for every
+  session on the box. The entry says it covers chief alone, and not the agents
+  chief starts. `chief` checks that its caller leads a chief run.
+- **The allow rule has one.** `~/chief/.claude/settings.json` allows
+  `Bash(chief *)`, so only sessions in that folder skip the classifier for it.
+  A `/chief` run elsewhere has the entry but not the rule.
+- **The approver is a root-owned file.** `chief merge` counts only the approval
+  of the login in `/etc/kategory/approver`, which agents cannot edit.
+- **A guard against mistakes, not a wall.** All sessions share one uid, so a
+  hostile one could start a chief run of its own or bypass `chief`.
+- **Not the way into the box.** Unlike the admin server it has no `MemoryMin`.
+  Like it, it always restarts, and a deploy leaves it running.

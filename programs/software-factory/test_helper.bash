@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2034,SC2154,SC2312 # check.nix sets $work, the suites read what this sets, and a masked failure fails the assertion around it
 # What every suite shares: the world a test runs in, and its assertions. check.nix
 # runs the suites with every program and double on PATH and $work, $repoArgs,
-# $adminArgs and $adminSettings set. The programs have $work baked in, so suites
+# $homeArgs and $adminSettings set. The programs have $work baked in, so suites
 # cannot run in parallel; setup rebuilds it, so no test sees another's state.
 #
 # bats runs a test under `set -e`, which ignores a failed `! cmd`, so an assertion

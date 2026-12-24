@@ -1,6 +1,7 @@
-# The Remote Control servers: the admin agent's, always on, and one per enabled
-# repository in ~/repos as instances of the claude-rc@ user unit, plus the boot
-# unit that clones the declared repositories and starts the enabled ones.
+# The Remote Control servers: the admin agent's and chief's, always on, and one
+# per enabled repository in ~/repos as instances of the claude-rc@ user unit,
+# plus the boot unit that clones the declared repositories and starts the
+# enabled ones.
 {
   root,
   inputs,
@@ -102,6 +103,7 @@ in
 {
   imports = [
     ./admin.nix
+    ./chief.nix
     inputs.kategory.homeModules.state-listener
   ];
 
@@ -114,6 +116,7 @@ in
     packages = [
       claude.factory.wrapper
       claude.factory.relay
+      claude.factory.chief
       ctl
       factory.apkServe
       harnessDryRun.cli
@@ -154,6 +157,25 @@ in
         Restart = "always";
         RestartSec = 10;
         MemoryMin = "512M";
+      };
+      Install.WantedBy = [ "default.target" ];
+    };
+
+    # Chief's entry on the phone, outside the enabled set and always restarted
+    # like admin's. No MemoryMin: it is not the way into the box.
+    claude-rc-chief = {
+      Unit = serverUnit // {
+        Description = "Claude Code Remote Control for chief, which manages the other agents";
+      };
+      Service = serverService // {
+        # Claude Code stops an idle session's background shells under critical
+        # memory pressure, and chief waits on one, `chief watch`. Read only from
+        # the environment Claude Code starts with, so a handover's successor
+        # inherits it, and so does an agent `chief start` starts.
+        Environment = serverService.Environment ++ [ "CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1" ];
+        ExecStart = lib.getExe remoteControl.chief;
+        Restart = "always";
+        RestartSec = 10;
       };
       Install.WantedBy = [ "default.target" ];
     };

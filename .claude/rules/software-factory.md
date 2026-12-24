@@ -48,12 +48,19 @@ accepted risks) and `docs/SOFTWARE-FACTORY.md` (runbook).
   Manager config, a lazy partial eval. It also asserts the host hardening: the
   deploy token owned by root, and NoNewPrivileges on the Remote Control units.
   And that kategory's `state-listener` user unit exists and each Remote Control
-  unit has `Wants=` and `After=` on it.
+  unit has `Wants=` and `After=` on it. And what `chief merge` needs: `chief` in
+  the agent's profile, and one login in `/etc/kategory/approver`.
 - **The admin agent runs the box; `factory-ctl` is its only tool.** Add an
   admin capability as a `factory-ctl` command with a scenario in its suite,
   then a skill in `admin/skills/` that calls it. Skills there are
   project-scoped to `~/admin` on purpose - never add them to the shared skill
   catalog, which every agent of the account loads.
+- **Chief manages the owner's other agents; its job is one string.** `chiefJob`
+  in `programs/software-factory/default.nix` feeds both the managed `Chief:`
+  auto-mode entry and `~/chief/CLAUDE.md`: change it there only. An auto-mode
+  entry holds for every session on the box. What only `~/chief` may do is an
+  allow rule in its `.claude/settings.json`, which holds `Bash(chief *)` alone.
+  The `/chief` skill and the `chief` program are kategory's.
 - **Deploys are pulled, never pushed.** `factory-deploy` (`modules/nixos/server/ops.nix`)
   polls this repository's GitHub deployments, verifies the commit is the tip
   of `main`, and switches behind a health gate. Root units it adds must set
