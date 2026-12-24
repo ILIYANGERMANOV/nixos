@@ -6,6 +6,8 @@
   pkgs,
   # The typos program, the module argument programs/nvim/core/typos.nix takes.
   typos,
+  # The modules under programs/nvim to walk, each with what it imports.
+  nvimModules,
 }:
 let
   inherit (pkgs) lib;
@@ -15,7 +17,7 @@ let
   minimumFragments = 47;
   minimumLines = 480;
 
-  fragments = fragmentsOfModule ../nvim;
+  fragments = lib.concatMap fragmentsOfModule nvimModules;
 
   fragmentsOfModule =
     path:

@@ -13,7 +13,7 @@ let
 in
 {
   options.myConfig.factory.lean.enable =
-    lib.mkEnableOption "Lean 4 with Mathlib and the lean-play session";
+    lib.mkEnableOption "Lean 4 with Mathlib, the lean-play session and taps in Neovim";
 
   config = lib.mkIf config.myConfig.factory.lean.enable {
     users.users.${config.myConfig.user.name}.packages = [
@@ -22,6 +22,11 @@ in
       # tmux refuses to start in a terminal it has no terminfo for, and the
       # desktops connect from Ghostty.
       pkgs.ghostty.terminfo
+    ];
+
+    # Taps live behind this gate because lean-play is what a phone opens here.
+    home-manager.users.${config.myConfig.user.name}.programs.nixvim.imports = [
+      "${root}/programs/nvim/touch.nix"
     ];
   };
 }

@@ -13,6 +13,8 @@
 
 Project flakes have **no dependency on this nixos repo** - they are standalone.
 
+**Taps** (`programs/nvim/touch.nix`) are for a phone's terminal: a tap applies a completion item or a Lean "Try this", and a tap on the goals ends insert mode. `default.nix` never imports it, so the desktops' Neovim does not change. Only `modules/nixos/server/lean.nix` does, for the Lenovo factory.
+
 **Context-aware keymaps** (`programs/nvim/core/context-aware-keymaps.nix`) provide a single `<leader>tt` that dispatches to the right test runner at runtime. The registry (`_G.ContextRunners`) is initialized in `extraConfigLuaPre` (runs before all plugin/language Lua) to avoid ordering issues. Each language file registers its runner via `_G.RegisterContextRunner` in `extraConfigLua`.
 
 ## TypeScript: two servers, routed by era
@@ -51,7 +53,8 @@ and doubling every diagnostic and completion.
   that is what `<leader>oi` sends.
 
 `nix flake check` runs `checks.nvim-typescript` (`programs/nvim/check.nix`,
-which returns every Neovim check over one shared editor build). It builds the
+which returns every Neovim check over one shared editor build, plus a second
+one with `touch.nix` for the tap cases of `checks.nvim-lean`). It builds the
 real editor and asserts the routing against fixture roots, and starts no
 server. Two traps if you edit it: `vim.fs.root` returns `nil` for any
 buffer whose `buftype` is not `""`, and a Lua error under `-c luafile` leaves
