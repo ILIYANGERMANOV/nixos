@@ -49,7 +49,8 @@ deslop merged   --> release --> a bump in each repository that uses it
 
 - The owner runs `/deploy` in `admin`. It makes the kategory bump PR itself.
   Any other bump is a normal task.
-- Sessions at work keep the old setup.
+- `/deploy` ends the sessions under the repository servers. The agents you
+  launched keep running, on the old setup.
 
 ## Words
 
