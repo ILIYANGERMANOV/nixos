@@ -129,7 +129,9 @@ and its own SSH key (step 21).
    - turn on:
      - **Restrict deletions**;
      - **Require a pull request before merging**, with 1 required approval;
-     - **Block force pushes**.
+     - **Block force pushes**;
+     - **Require status checks to pass**, naming the repository's CI checks.
+       `chief merge` refuses in a repository that requires none.
 
 ### 5. Claude account settings [browser]
 
@@ -550,8 +552,8 @@ Items 1, 2 and 4 are once per phone; a second factory only needs item 3.
    ([claude-code#87003](https://github.com/anthropics/claude-code/issues/87003)):
    if pushes stop arriving, the fallback is Claude Code hooks posting to
    ntfy.sh (#194).
-3. You should see an `admin` server, and one Remote Control server per
-   repository, named after it, for each factory.
+3. You should see an `admin` server, a `chief` server, and one Remote Control
+   server per repository, named after it, for each factory.
 4. For SSH from the phone (recovery, Part 8): install **Termux** from F-Droid,
    then in Termux:
    ```sh
@@ -576,7 +578,8 @@ sentence to the README and open a PR". You should get:
 
 ## Part 6 - Daily use
 
-Starting work, running the box, adding repositories, status, logs and Lean.
+Starting work, chief, running the box, adding repositories, status, logs and
+Lean.
 
 <details>
 <summary><b>Daily use</b></summary>
@@ -632,6 +635,53 @@ Starting work, running the box, adding repositories, status, logs and Lean.
   <repo>`. It stops the repository's server (it refuses while sessions are
   live) and deletes its clone after you type its name again. Unpushed work in
   it is lost.
+
+### Chief: one session for all your agents
+
+Chief starts your other agents, brings you their questions, passes on your
+answers, merges what you approved and ends what is done.
+
+```
+[phone] Claude app > Code > chief > new session
+  --> /chief <what you want>     the run stays open for weeks
+  --> you answer and approve     chief does the rest
+  --> /chief resume              after a reboot or a restart, in a new session
+```
+
+- **You approve on GitHub.** `chief merge` counts only the approval of the
+  login in `/etc/kategory/approver`. It is set in
+  `modules/nixos/server/factory-defaults.nix`.
+- **Commits after your approval:** chief merges small ones within your intent
+  and records why. A significant change comes back to you.
+- **Start it in the `chief` server.** `/chief` works in another folder too, but
+  only `~/chief` lets the `chief` command run without a review by auto mode.
+- **After a handover** chief is a session of its own in the app, no longer under
+  the `chief` server. A reboot ends it until you run `/chief resume`.
+- **`/status` and `/reboot` do not count every session.** They miss those that
+  run in tmux: chief's agents, and chief itself after a handover. Before a
+  reboot, ask chief who is at work, or list them **[box]** with
+  `pgrep -af 'tmux.* -L (chief|claude-relay)-'`.
+
+**First time on a factory**, in this order:
+
+1. Merge kategory's chief pull request, then bump `kategory` here to its `main`.
+2. **[browser]** In this repository's ruleset (step 4), require the four checks
+   that [Deploy main](#deploy-main) names. Do the same with their own checks in
+   the other repositories chief merges in.
+3. Merge, then deploy (Part 7). The deploy starts the `chief` server.
+4. `/reboot` in the admin server, so no session keeps the old setup.
+5. **[phone]** Try each action once while you watch. Auto mode has rules of its
+   own on Anthropic's side, so only a real try shows that it lets chief work:
+
+   | Ask chief to | It uses |
+   |---|---|
+   | start an agent on something small | `chief start` |
+   | send that agent a message | `SendMessage` |
+   | pass on your answer to its question | `state answer --said` |
+   | answer a small question itself, with proof | `state answer --quote` |
+   | merge its pull request, once you approved it | `chief merge` |
+   | end that finished session | `chief archive` |
+   | close a test issue in a repository you name | `chief close-issue` |
 
 ### Prove things in Lean
 
@@ -771,11 +821,20 @@ What happens:
 4. The result is posted to the deployment (the repository's Environments
    page) and shown by `/status`.
 
-- **Live sessions keep running.** Remote Control servers, the admin's
-  included, are not restarted by a deploy. `/restart-repo` applies a new agent
-  setup to a repository; a reboot applies it everywhere.
+- **Live sessions keep running, on the old setup.** A deploy restarts no
+  Remote Control server. `/deploy` then restarts the repositories' servers, but
+  not these:
+
+  | Still on the old setup | Until |
+  |---|---|
+  | a repository's server, after a deploy from the browser | `/restart-repo <name>` |
+  | the `chief` server | **[mac]** `just factory-restart-chief <host>` |
+  | the `admin` server | **[mac]** `just factory-restart-admin <host>` |
+  | sessions in tmux: chief's agents, chief after a handover | they end |
+
+  A reboot applies the new setup everywhere.
 - **Roll back:** `/deploy rollback` returns to the previous generation. Only
-  two are kept.
+  two are kept. Going back to one from before chief stops the `chief` server.
 - **Nothing deploys on merge.** Only the workflow or `/deploy` does.
 
 ### Break glass [mac]
@@ -835,6 +894,8 @@ or a box is compromised.
 - **Admin server not answering [mac]:** `just factory-restart-admin <host>`.
   It restarts on its own after a crash, so this is for a server that is up but
   wedged.
+- **Chief server not answering [mac]:** `just factory-restart-chief <host>`,
+  then `/chief resume` in a new session: the restart ends the open ones.
 - **Suspected compromise:** do all of these, then reinstall from scratch with a
   new age key, auth key and bot token:
   - [browser, as the bot] delete that factory's SSH key and token;
