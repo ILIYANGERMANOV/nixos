@@ -656,10 +656,9 @@ start with `import Mathlib`.
 4. Done for good: `:q` closes Neovim and stops Lean, then `exit` ends the
    session. An open Mathlib file holds 1 to 2 GB of memory until then.
 
-**On the phone: nothing to set up.** A new phone needs only Tailscale, Termux
-and `openssh` (step 23). Type on its normal keyboard, Samsung's included.
-Termux's own two rows have ESC, CTRL and TAB, and `\` is on the keyboard's
-symbols page.
+**On the phone:** a new phone needs Tailscale, Termux and `openssh` (step 23),
+then the phone setup at the end of this section. Type on its normal keyboard,
+Samsung's included.
 
 **Typing symbols:** in insert mode, type the short form, then a space or Tab.
 
@@ -682,11 +681,13 @@ symbols page.
 For any other symbol, put the cursor on it and press `<Space>\`: Neovim shows
 how to type it.
 
-Not tried on a real phone yet. A symbol or icon that Termux's default font lacks
-may show as a box.
-
 Good to know:
 
+- **Tap to apply.** In Neovim, a tap on a completion suggestion inserts it, and
+  a tap on `[apply]` beside Lean's "Try this" applies it. A tap on the goals
+  ends insert mode. Not tried on a real phone yet.
+- **After a deploy,** close Neovim with `:q` and open it again to get the new
+  version. The `lean-play` session can stay.
 - **The connection drops:** the session, Neovim and unsaved edits stay. Connect
   again and run `lean-play`. It works from another device too, and the screen
   then fits the device you used last.
@@ -700,22 +701,40 @@ Good to know:
 - **Do not run `lake exe cache get`:** its files do not fit this Lean, and
   Mathlib is already there.
 
-**Optional, per phone [phone]:** Lean works without any of this. The first two go
-in `~/.termux/termux.properties`. Run `termux-reload-settings` after a change.
+**Phone setup, once per phone [phone]:** not tried on a real phone yet, so any
+step may need a fix. The first two go in `~/.termux/termux.properties`. Run
+`termux-reload-settings` after a change.
 
-- **One tap per symbol.** Replaces Termux's two rows of keys. The second row
-  types the symbol itself, in insert mode:
+- **Keys: the soft keyboard, symbols and Esc.** Replaces Termux's two rows of
+  keys. The second row types ≫ 𝟙 ⟶ ⥤ ≅ ⟹ ∘ ⟨ ⟩ in insert mode. They are written as
+  codes because the Google Play build of Termux misreads the symbols themselves:
   ```properties
-  extra-keys = [['ESC','BACKSLASH','CTRL','TAB','LEFT','DOWN','UP','RIGHT'],['≫','𝟙','⟶','⥤','≅','⟹','∘','⟨','⟩']]
+  extra-keys = [['ESC','BACKSLASH','CTRL','TAB','LEFT','DOWN','UP','RIGHT','KEYBOARD'],['\u226B','\uD835\uDFD9','\u27F6','\u2964','\u2245','\u27F9','\u2218','\u27E8','\u27E9']]
+  back-key = escape
   ```
+  - `KEYBOARD` opens and closes the soft keyboard. A tap on the text does not
+    open it, because Neovim takes the taps. If the key is missing, swipe in from
+    the left edge and tap **KEYBOARD**.
+  - `back-key = escape` makes Back send Esc instead of closing the keyboard.
+    Leave Termux with Home. It is not expected to work in the Google Play build.
+  - Android can still close the keyboard. No setting keeps it open for good.
 - **If the Samsung keyboard garbles what you type.** Set this, and turn off
   predictive text and auto spell check in the keyboard's settings. They can send
   text in bursts, and a burst right after a symbol can land in the wrong place:
   ```properties
   enforce-char-based-input = true
   ```
-- **If symbols show as boxes.** Save a font with the maths symbols, such as
-  JuliaMono Regular, as `~/.termux/font.ttf`.
+- **Icons.** Termux draws them with its own font, so the phone needs a Nerd
+  Font. Run this in Termux itself, not over SSH:
+  ```sh
+  mkdir -p ~/.termux
+  curl -fsSL https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/JetBrainsMono.tar.xz | tar -xJO JetBrainsMonoNerdFontMono-Regular.ttf > ~/.termux/font.ttf
+  termux-reload-settings
+  ```
+  This font lacks 𝟙 ⥤ ⋙ ⟹ ᵒᵖ, so Android's own fonts must draw them. If they show
+  as boxes, save JuliaMono Regular as `~/.termux/font.ttf` instead. Termux takes
+  one font, so you then lose the icons.
+- **Text size.** Pinch. Termux keeps the size.
 
 </details>
 
