@@ -386,11 +386,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798062907,
-        "narHash": "sha256-CsNv2zfkAkJBTWxmE3Bj5XHR699ZKLNwO/YOJR1CxHo=",
+        "lastModified": 1798093368,
+        "narHash": "sha256-FPcXT8/TIuU2z6Tfi7vFnalOTI3s72qbXv5QZPi6c38=",
         "owner": "Ivy-Apps",
         "repo": "kategory",
-        "rev": "ec5d7fd3b9b1a8dcb7a9daad43fa7f31ec95a832",
+        "rev": "e415d95116522507abd0d1f956f2a9c31a1d621b",
         "type": "github"
       },
       "original": {
