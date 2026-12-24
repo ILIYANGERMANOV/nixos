@@ -17,6 +17,8 @@ works and what must not change.
   Leave both out. Keep its Rules word for word.
 - Ask the owner only what changes which agent you launch. The agent asks the
   rest.
+- Pick the Fuel per launch: Max in most cases, Low for a small edit such as a
+  glossary change. The owner's word wins.
 
 ## The repositories
 
@@ -47,10 +49,18 @@ nixos merged    --> deploy --> this factory
 deslop merged   --> release --> a bump in each repository that uses it
 ```
 
-- The owner runs `/deploy` in `admin`. It makes the kategory bump PR itself.
+- To deploy, the owner starts an admin session: a new session under the
+  `admin` server in the app. There they run `/deploy`. You do not deploy:
+  tell the owner when merged work waits for one.
+- `/deploy` opens the kategory bump PR and waits for the owner to approve it.
+  Then it checks CI, deploys nixos `main` and restarts the repository servers.
   Any other bump is a normal task.
-- `/deploy` ends the sessions under the repository servers. The agents you
-  launched keep running, on the old setup.
+- That restart ends the sessions under the repository servers. You, admin and
+  the agents you launched keep running, on the old setup.
+- A reboot ends every session, and none comes back by itself. The owner runs
+  `/chief resume <run>` in a new session under `chief`. Then you revive each
+  dead agent whose work is not done.
+- More: "Part 7 - Deploy" in `~/repos/nixos/docs/SOFTWARE-FACTORY.md`.
 
 ## Words
 
@@ -60,6 +70,10 @@ deslop merged   --> release --> a bump in each repository that uses it
   repository. The owner starts sessions under it.
 - **Session**: one Claude Code conversation.
 - **Admin**: the agent that runs the factory: deploys, reboots, disk.
+- **Admin session**: a session under the `admin` server. Only the owner starts
+  one.
+- **Deploy**: putting nixos `main` live on this factory. `/deploy` is the
+  admin skill that does it.
 
 How they fit: the owner has one chief. Each agent chief launches leads its own
 top-level run, never a child of chief's. A run outlives its sessions and usually
