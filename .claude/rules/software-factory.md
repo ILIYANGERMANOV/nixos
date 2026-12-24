@@ -48,7 +48,8 @@ accepted risks) and `docs/SOFTWARE-FACTORY.md` (runbook).
   Manager config, a lazy partial eval. It also asserts the host hardening: the
   deploy token owned by root, and NoNewPrivileges on the Remote Control units.
   And that kategory's `state-listener` user unit exists and each Remote Control
-  unit has `Wants=` and `After=` on it.
+  unit has `Wants=` and `After=` on it. And what `chief merge` needs: `chief` in
+  the agent's profile, and one login in `/etc/kategory/approver`.
 - **The admin agent runs the box; `factory-ctl` is its only tool.** Add an
   admin capability as a `factory-ctl` command with a scenario in its suite,
   then a skill in `admin/skills/` that calls it. Skills there are

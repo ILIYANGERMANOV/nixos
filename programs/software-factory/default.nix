@@ -178,6 +178,17 @@ let
         claude_unwrapped = lib.getExe claudeUnwrapped;
         gh_token_file = ghToken;
       };
+      # home <name> <make-dir command>: serves ~/<name>, which the command makes,
+      # or leaves as it is when it exists.
+      home =
+        name: makeDir:
+        launcher "factory-rc-${name}" ''
+          main() {
+            local dir="$HOME/${name}"
+            ${makeDir} "$dir"
+            serve "$dir" ${name} ${lib.escapeShellArgs remoteControlArgs.home}
+          }
+        '';
       launcher =
         name: text:
         shellCheck.writeShellApplication {
@@ -196,17 +207,6 @@ let
             ''main "$@"''
           ];
         };
-      # home <name> <make-dir command>: serves ~/<name>, which the command makes,
-      # or leaves as it is when it exists.
-      home =
-        name: makeDir:
-        launcher "factory-rc-${name}" ''
-          main() {
-            local dir="$HOME/${name}"
-            ${makeDir} "$dir"
-            serve "$dir" ${name} ${lib.escapeShellArgs remoteControlArgs.home}
-          }
-        '';
     in
     {
       repo = launcher "factory-rc" ''

@@ -85,6 +85,10 @@ let
       msg = "the managed allow list must hold no chief rule, or every session on the box gets it";
     }
     {
+      ok = builtins.fromJSON factory.chief.settings.text == { permissions.allow = [ "Bash(chief *)" ]; };
+      msg = "~/chief/.claude/settings.json must allow the chief command and nothing else";
+    }
+    {
       # An entry that words a carve-out without the exception blocks chief's job.
       ok = lib.all (
         carveOut:
@@ -263,7 +267,6 @@ pkgs.runCommand "shell-tests"
     repoArgs = lib.escapeShellArgs factory.remoteControlArgs.repo;
     homeArgs = lib.escapeShellArgs factory.remoteControlArgs.home;
     adminSettings = factory.admin.settings;
-    chiefSettings = factory.chief.settings;
   }
   ''
     set -euo pipefail

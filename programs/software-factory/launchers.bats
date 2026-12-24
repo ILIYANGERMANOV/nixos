@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # shellcheck disable=SC2154,SC2312 # test_helper and check.nix set the variables, and a masked failure fails the assertion around it
-# factory-rc, factory-rc-admin and factory-rc-chief, built in default.nix: Remote Control's start,
-# across ctl's paths and Claude's own files.
+# factory-rc, factory-rc-admin and factory-rc-chief, built in default.nix: Remote
+# Control's start, across ctl's paths and Claude's own files.
 
 load test_helper
 
@@ -64,9 +64,4 @@ trusted() { [ "$(jq --arg dir "$1" '.projects[$dir].hasTrustDialogAccepted' "$HO
   [ "$(git -C "$HOME/chief" rev-parse --show-toplevel)" = "$HOME/chief" ] || fail "$HOME/chief is not its own git repository"
   [ "$(git -C "$HOME/chief" rev-parse HEAD)" = "$commit" ] || fail "the restart lost chief's commits"
   [ "$(cat "$HOME/chief/notes")" = kept ] || fail "the restart lost chief's files"
-}
-
-@test "chief's settings allow the chief command and nothing else" {
-  jq -e '. == {permissions: {allow: ["Bash(chief *)"]}}' "$chiefSettings" >/dev/null ||
-    fail_showing "$chiefSettings" "chief's settings allow something else"
 }

@@ -54,7 +54,8 @@ argument-hint: "[rollback]"
    setup. The deploy itself restarts no server. Skip this step when the person
    said not to restart; restart only the ones they named, if they named any.
    Never restart the admin agent.
-   Nor chief's server: it keeps its old config until the person restarts it with `just factory-restart-chief <host>`, or a reboot.
+   Nor chief's server: it keeps its old config until the person restarts it
+   with `just factory-restart-chief <host>`, or a reboot.
 6. Report the deploy, any kategory bump and the restarted servers in one line, naming any session
    the restarts ended.
 
