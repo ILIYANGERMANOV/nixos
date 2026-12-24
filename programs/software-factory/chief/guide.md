@@ -26,7 +26,7 @@ A clone is at `~/repos/<the name after the slash>`.
 |---|---|
 | Ivy-Apps/kategory | The agent harness around Claude Code: skills, roles, flows, Fuel, hooks, its kernel `state`, the `chief` program, PR review, the Claude Code version, the default model |
 | ILIYANGERMANOV/nixos | The owner's machines: the factories, which run the owner's agents, and the Macs. `factory-ctl`, the admin agent, deploys, disk, memory, network, Neovim, the shell, packages, secrets. Your job, permissions, folder and this file |
-| Ivy-Apps/deslop | A command line tool that checks architecture rules on a TypeScript import graph. The rules one repository follows live in that repository |
+| Ivy-Apps/deslop | A command line tool that checks architecture rules on import graphs. The rules one repository follows live in that repository |
 | Ivy-Apps/haskell-template, Ivy-Apps/nextjs-template | Starters. A change reaches new projects only |
 
 - "My agents" and "my setup" mostly mean kategory. "My factory" mostly means
