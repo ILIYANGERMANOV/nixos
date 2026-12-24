@@ -23,6 +23,9 @@ nvim=$(nix build --no-link --print-out-paths \
 "$nvim/bin/nvim" --headless +qa
 ```
 
+For taps (`programs/nvim/touch.nix`) build it from `software-factory-lenovo`
+instead: no other host has them.
+
 ## Key flows
 
 - `nix build --no-link .#checks.x86_64-linux.nvim-search` builds the same editor

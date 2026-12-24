@@ -1,6 +1,7 @@
 # Build-time tests for the Neovim config, wired into `nix flake check` (and
 # therefore `just check` in CI) as the `checks.nvim-*`. Returns an attrset so
 # they all share the one real editor derivation rather than building it again.
+# Only the tap cases of `checks.nvim-lean` run a second one, with touch.nix.
 #
 # What prompts a check here: a config that Nix is perfectly happy with but
 # that is wrong at runtime. Two shapes of that have bitten this config.
@@ -47,6 +48,9 @@ let
     module = import "${root}/programs/nvim";
     extraSpecialArgs = { inherit root typos; };
   };
+
+  # The editor of a host that takes taps. default.nix never imports touch.nix.
+  touchNvim = nvim.extend ./touch.nix;
 
   # Runs `body` in a real headless Neovim and fails the build on any
   # assertion it recorded.
@@ -491,15 +495,16 @@ in
           printf 'example (n : Nat) : n = n := by\n  rfl\n' > $f
         done
         echo hello > plain/a.txt
+        echo 'value_one value_two value_three' > plain/words.txt
       '';
 
       body = ''
-        -- An editor in a pty of `columns` x `rows`, driven by keys and asked
-        -- over RPC.
-        local function open(file, columns, rows)
+        -- `program`, an editor, in a pty of `columns` x `rows`, driven by keys and
+        -- taps and asked over RPC.
+        local function open(program, file, columns, rows)
           local socket = vim.fn.tempname()
           local job = vim.fn.jobstart(
-            { "nvim", "--listen", socket, "--cmd", "luafile ${./fixtures/lean-server.lua}", file },
+            { program, "--listen", socket, "--cmd", "luafile ${./fixtures/lean-server.lua}", file },
             {
               pty = true,
               width = columns,
@@ -525,6 +530,47 @@ in
 
           function editor.keys(keys)
             vim.fn.chansend(job, vim.keycode(keys))
+          end
+
+          -- Where the screen shows `text`, a row and a column. The lowest place, so
+          -- the infoview and an open menu win over the code above them.
+          function editor.find(text)
+            local place
+            vim.wait(5000, function()
+              place = editor.lua(([[
+                for row = vim.o.lines, 1, -1 do
+                  local cells = {}
+                  for column = 1, vim.o.columns do
+                    cells[column] = vim.fn.screenstring(row, column)
+                  end
+                  local line = table.concat(cells)
+                  local at = line:find(%q, 1, true)
+                  if at then
+                    return { row, vim.fn.strdisplaywidth(line:sub(1, at - 1)) + 1 }
+                  end
+                end
+                return {}
+              ]]):format(text))
+              return #place == 2
+            end, 20)
+            expect(file .. ": shows " .. text, #place, 2)
+            return place[1] or 1, place[2] or 1
+          end
+
+          -- A tap as a terminal sends it, an SGR mouse press and release, waited
+          -- for. `key` is what a mapping made of the release, `typed` is empty
+          -- when keys fed by the press are still running.
+          function editor.tap(row, column)
+            editor.lua([[
+              _G.released = false
+              vim.on_key(function(key, typed)
+                for _, seen in ipairs({ key, typed }) do
+                  _G.released = _G.released or vim.fn.keytrans(seen) == "<LeftRelease>"
+                end
+              end, vim.api.nvim_create_namespace("tap"))
+            ]])
+            vim.fn.chansend(job, ("\27[<0;%d;%dM\27[<0;%d;%dm"):format(column, row, column, row))
+            editor.expect("is tapped", "return _G.released", true)
           end
 
           function editor.resize(new_columns, new_rows)
@@ -639,14 +685,14 @@ in
           return found
         ]]
 
-        local function open_lean(file, columns, rows)
-          local editor = open(file, columns, rows)
+        local function open_lean(file, columns, rows, program)
+          local editor = open(program or "nvim", file, columns, rows)
           editor.expect("shows the goal", goal_shown, true)
           return editor
         end
 
         local function open_text()
-          local editor = open("plain/a.txt", 113, 38)
+          local editor = open("nvim", "plain/a.txt", 113, 38)
           editor.expect("opens", "return vim.bo.filetype", "text")
           return editor
         end
@@ -870,6 +916,129 @@ in
             expect("option beside a Lean file: " .. name, value, before[name])
           end
           editor.expect_exit("exits with a Lean file beside", ":qa!<CR>")
+        end
+
+        -- The rest is about taps, in the editor that takes them.
+        local touch_nvim = "${lib.getExe touchNvim}"
+
+        -- The lines of the top window, the file's.
+        local text_lines = "return vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(vim.fn.win_getid(1)), 0, -1, false)"
+
+        local menu_open = [[
+          return vim.iter(vim.api.nvim_list_wins()):any(function(win)
+            return vim.bo[vim.api.nvim_win_get_buf(win)].filetype == "cmp_menu"
+          end)
+        ]]
+
+        local lean_lines = { "example (n : Nat) : n = n := by", "  rfl" }
+
+        -- Lean's "Try this" on screen, the cursor on the `rfl` it would replace.
+        local function open_suggestion()
+          local editor = open_lean("plain/a.lean", 113, 38, touch_nvim)
+          editor.keys("j")
+          editor.find("[apply] trivial")
+          return editor
+        end
+
+        -- The completion menu open over `val`, with no item selected.
+        local function open_menu()
+          local editor = open(touch_nvim, "plain/words.txt", 113, 38)
+          editor.keys("o")
+          editor.expect_mode("i")
+          editor.keys("val")
+          -- Its last row, so all of it is drawn and an item is not found in the text.
+          editor.find("╰")
+          return editor
+        end
+
+        -- When: a completion item is tapped, with none selected and with one
+        -- below it. Then: it is inserted, and typing goes on.
+        for item, keys in pairs({ value_three = "", value_two = "<Tab><Tab><Tab>" }) do
+          local editor = open_menu()
+          editor.keys(keys)
+          editor.tap(editor.find(item))
+          editor.expect("inserts " .. item, "return vim.api.nvim_get_current_line()", item)
+          editor.expect_mode("i")
+          editor.expect_exit("exits after a tap on " .. item, "<Esc>:qa!<CR>")
+        end
+
+        -- When: the text is tapped with the menu open. Then: the cursor goes
+        -- there, as without touch.nix.
+        do
+          local editor = open_menu()
+          editor.tap(editor.find("one value_two"))
+          editor.expect("cursor moves", "return vim.api.nvim_win_get_cursor(0)", { 1, 6 })
+          editor.expect("no item is inserted", text_lines, { "value_one value_two value_three", "val" })
+          editor.expect_mode("i")
+          editor.expect_exit("exits after a tap in the text", "<Esc>:qa!<CR>")
+        end
+
+        -- When: the menu's border is tapped, above and beside the items. Then:
+        -- nothing is inserted and the menu stays, and so does a selection: Enter
+        -- applies it instead of adding a line.
+        do
+          local editor = open_menu()
+          local row, column = editor.find("╭")
+          for _, cell in ipairs({ { row, column + 2 }, { row + 2, column } }) do
+            editor.tap(cell[1], cell[2])
+            editor.expect("menu stays", menu_open, true)
+            editor.expect("nothing is inserted", "return vim.api.nvim_get_current_line()", "val")
+          end
+          editor.keys("<Tab>")
+          editor.tap(row, column + 2)
+          editor.keys("<CR>")
+          editor.expect("menu closes", menu_open, false)
+          editor.expect("no line is added", "return vim.api.nvim_buf_line_count(0)", 2)
+          editor.expect_exit("exits after a tap on the border", "<Esc>:qa!<CR>")
+        end
+
+        -- When: "Try this" is tapped, from normal and from insert mode. Then: the
+        -- file has the suggestion.
+        for mode, keys in pairs({ n = "", i = "i" }) do
+          local editor = open_suggestion()
+          editor.keys(keys)
+          editor.expect_mode(mode)
+          editor.tap(editor.find("[apply]"))
+          editor.expect("applies from mode " .. mode, text_lines, { lean_lines[1], "  trivial" })
+          editor.expect_no_error("applying raises no error")
+          editor.expect_exit("exits after applying from mode " .. mode, "<Esc>:qa!<CR>")
+        end
+
+        -- Given: the cursor on "Try this". When: the empty rows under it are
+        -- tapped, or the status row. Then: the file does not change.
+        for _, where in ipairs({ "below the text", "on the status row" }) do
+          local editor = open_suggestion()
+          editor.keys("<C-w>jG$")
+          editor.expect("cursor is on the suggestion", "return vim.fn.expand('<cword>')", "trivial")
+          local row, column = editor.find("[apply]")
+          editor.tap(where == "below the text" and row + 2 or 38, column)
+          editor.expect("a tap " .. where .. " edits nothing", text_lines, lean_lines)
+          editor.expect_exit("exits after a tap " .. where, ":qa!<CR>")
+        end
+
+        -- When: a variable in the goals is tapped. Then: the file does not change
+        -- and no window opens.
+        do
+          local editor = open_suggestion()
+          local row, column = editor.find("n : Nat")
+          editor.tap(row, column + #"n : ")
+          editor.expect("infoview is entered", "return vim.bo.filetype", "leaninfo")
+          editor.expect("a tap on a variable edits nothing", text_lines, lean_lines)
+          editor.expect("no window opens", "return #vim.api.nvim_list_wins()", 2)
+          editor.expect_no_error("a tap on a variable raises no error")
+          editor.expect_exit("exits after a tap on a variable", ":qa!<CR>")
+        end
+
+        -- When: the goals are tapped while typing. Then: insert mode ends.
+        do
+          local editor = open_lean("plain/a.lean", 113, 38, touch_nvim)
+          editor.keys("i")
+          editor.expect_mode("i")
+          editor.tap(editor.find("⊢ n = n"))
+          editor.expect("infoview is entered", "return vim.bo.filetype", "leaninfo")
+          editor.expect_mode("n")
+          editor.expect_no_error("leaving insert mode raises no error")
+          editor.expect_exit("exits after a tap on the goals", ":qa!<CR>")
         end
 
         finish()

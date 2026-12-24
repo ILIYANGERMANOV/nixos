@@ -102,7 +102,8 @@
         let
           k = import ./adapters/kategory.nix { inherit inputs pkgs; };
           agents = inputs.kategory.lib.agents { inherit pkgs; };
-          # Every Neovim check shares one build of the real editor.
+          # Every Neovim check shares one build of the real editor. nvim-lean
+          # adds a second one, with touch.nix.
           nvimChecks = import ./programs/nvim/check.nix {
             inherit pkgs inputs;
             root = self;
@@ -144,7 +145,8 @@
           # That a .lean file keeps its infoview below the code at every size,
           # types symbols, indents, quits like any other file and shares one
           # server with the Nix store, driven by keys in a real terminal UI
-          # against a fake server.
+          # against a fake server. And that with touch.nix a tap applies a
+          # completion item or a "Try this", and edits nothing anywhere else.
           nvim-lean = nvimChecks.lean;
 
           # Spell check. Pinned to the locked nixpkgs deliberately: typos' dictionary
@@ -346,7 +348,13 @@
             # test_cache_check.py runs the real denylist.
             extraFiles = [ ./just/cache-check/expensive-builds.deny ];
           }
-          // import ./programs/tech-checks/lua.nix { inherit pkgs typos; }
+          // import ./programs/tech-checks/lua.nix {
+            inherit pkgs typos;
+            nvimModules = [
+              ./programs/nvim
+              ./programs/nvim/touch.nix
+            ];
+          }
         )
       );
 

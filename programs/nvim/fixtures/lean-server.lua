@@ -1,17 +1,53 @@
 -- An in-process stand-in for `lean --server`, loaded with `--cmd` so it is in
 -- place before the first file opens. It answers what lean.nvim asks to show one
--- goal, and sends every "go to definition" to $LEAN_DEFINITION.
+-- goal, the popup of a click on its variable, and a "Try this" suggestion when the cursor is on line 2. It sends every
+-- "go to definition" to $LEAN_DEFINITION.
+local nat = { tag = { { info = { p = "2" }, subexprPos = "/" }, { text = "Nat" } } }
 local goal = {
   mvarId = "m1",
-  hyps = { { names = { "n" }, fvarIds = { "n1" }, type = { text = "Nat" } } },
+  hyps = { { names = { "n" }, fvarIds = { "n1" }, type = nat } },
   type = { text = "n = n" },
   goalPrefix = "⊢ ",
   ctx = { p = "1" },
 }
 
+-- `exact?` over the `rfl` of line 2, with every field Lean 4.35 sends.
+local rfl = { start = { line = 1, character = 2 }, ["end"] = { line = 1, character = 5 } }
+local apply_link = {
+  widget = {
+    wi = {
+      id = "Lean.Meta.Hint.textInsertionWidget",
+      javascriptHash = "1",
+      props = {
+        acceptSuggestionProps = { kind = "text", hoverText = "Apply suggestion", linkText = "[apply]" },
+        range = rfl,
+        suggestion = "trivial",
+      },
+    },
+    alt = { text = "[apply]" },
+  },
+}
+local try_this = {
+  range = rfl,
+  severity = 3,
+  message = {
+    append = {
+      { text = "Try this:\n  " },
+      { tag = { apply_link, { text = "" } } },
+      { text = " trivial" },
+    },
+  },
+}
+
 local rpc = {
   ["Lean.Widget.getInteractiveGoals"] = { goals = { goal } },
-  ["Lean.Widget.getInteractiveDiagnostics"] = {},
+  ["Lean.Widget.getInteractiveDiagnostics"] = { try_this },
+  -- `Nat` has no docstring here, which Lean sends as a null.
+  ["Lean.Widget.InteractiveDiagnostics.infoToInteractive"] = {
+    type = { text = "Type" },
+    exprExplicit = { text = "Nat" },
+    doc = vim.NIL,
+  },
   ["Lean.Widget.getWidgets"] = { widgets = {} },
 }
 
