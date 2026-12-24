@@ -63,8 +63,8 @@ accepted risks) and `docs/SOFTWARE-FACTORY.md` (runbook).
   The `/chief` skill and the `chief` program are kategory's. The rest of
   `~/chief/CLAUDE.md` is `programs/software-factory/chief/guide.md`: its map of
   the repositories, words and how to brief agents. Whoever adds a public
-  repository updates that map. Only what chief does not already load, such as
-  its skill, goes in.
+  repository updates that map. Leave out what chief already loads, such as its
+  skill.
 - **Deploys are pulled, never pushed.** `factory-deploy` (`modules/nixos/server/ops.nix`)
   polls this repository's GitHub deployments, verifies the commit is the tip
   of `main`, and switches behind a health gate. Root units it adds must set
