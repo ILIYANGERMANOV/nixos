@@ -61,7 +61,6 @@ in
       pattern = [ "leaninfo" ];
       callback.__raw = ''
         function(args)
-          local applied_goals
           vim.keymap.set("n", "<LeftRelease>", function()
             local mouse = vim.fn.getmousepos()
             local on_text = mouse.winid == vim.api.nvim_get_current_win()
@@ -71,11 +70,13 @@ in
             end
             local line = vim.fn.getline(mouse.line)
             local label = line:find("[apply]", 1, true)
-            -- A new table each time Lean answers. Until then the goals show the
-            -- old suggestion, whose range no longer fits the file.
-            local goals = require("lean.infoview").get_current_infoview().pin.__data_element
-            if label and mouse.column >= label and mouse.column <= #line and goals ~= applied_goals then
-              applied_goals = goals
+            -- None in a tab the goals were moved to.
+            local infoview = require("lean.infoview").get_current_infoview()
+            -- lean.nvim sets `loading` on every edit and clears it once it draws
+            -- the new goals. Until then they show the old suggestion, whose range
+            -- no longer fits the file.
+            local up_to_date = infoview and not infoview.pin.loading
+            if label and mouse.column >= label and mouse.column <= #line and up_to_date then
               -- Only the label takes lean.nvim's click, so the cursor goes there.
               -- The click is fed before the keys of a second tap, not after them.
               vim.api.nvim_win_set_cursor(0, { mouse.line, label })

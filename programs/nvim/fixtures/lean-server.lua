@@ -2,8 +2,9 @@
 -- place before the first file opens. It answers what lean.nvim asks to show one
 -- goal, the popup of a click on its variable, and a "Try this" suggestion when
 -- the cursor is on line 2. It sends every "go to definition" to
--- $LEAN_DEFINITION. While `_G.lean_busy` is set it answers nothing, as Lean does
--- while it elaborates.
+-- $LEAN_DEFINITION. While `_G.lean_held` is a list, each answer about the
+-- goals, the first thing lean.nvim asks to draw them, waits there as a function
+-- to call, as Lean answers late while it elaborates.
 local nat = { tag = { { info = { p = "2" }, subexprPos = "/" }, { text = "Nat" } } }
 local goal = {
   mvarId = "m1",
@@ -85,13 +86,13 @@ vim.lsp.config("leanls", {
         last_id = last_id + 1
         local id = last_id
         local function reply()
-          if _G.lean_busy then
-            vim.defer_fn(reply, 10)
-          else
-            callback(nil, answer(method, params), id)
-          end
+          callback(nil, answer(method, params), id)
         end
-        vim.schedule(reply)
+        if _G.lean_held and params.method == "Lean.Widget.getInteractiveGoals" then
+          table.insert(_G.lean_held, reply)
+        else
+          vim.schedule(reply)
+        end
         return true, id
       end,
       notify = function(method, params)

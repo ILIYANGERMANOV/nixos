@@ -1049,22 +1049,64 @@ in
           editor.expect_exit("exits after a double tap on the label", "<Esc>:qa!<CR>")
         end
 
-        -- Given: Lean is still busy with an applied suggestion, so the goals show the
-        -- old one. When: it is tapped again. Then: nothing changes, until Lean
+        -- Given: a suggestion is applied. lean.nvim asks Lean for each edit and move
+        -- of the cursor, so it drops the first answer and still shows the old
+        -- suggestion. When: it is tapped again. Then: nothing changes, until Lean
         -- answers and the new one is tapped.
         do
           local editor = open_suggestion()
           local row, column = editor.find("[apply]")
-          editor.lua("_G.lean_busy = true")
+          editor.lua("_G.lean_held = {}")
           editor.tap(row, column + 2)
           editor.expect("applies", text_lines, { lean_lines[1], "  trivial" })
-          editor.expect("goals wait for Lean", "return require('lean.infoview').get_current_infoview().pin.loading", true)
+          editor.expect("Lean is asked again", "return #_G.lean_held > 1", true)
+          editor.lua([[
+            _G.shown = require("lean.infoview").get_current_infoview().pin.__data_element
+            table.remove(_G.lean_held, 1)()
+          ]])
+          editor.expect(
+            "the first answer is in",
+            [[return require("lean.infoview").get_current_infoview().pin.__data_element ~= _G.shown]],
+            true
+          )
           editor.tap(row, column + 3)
           editor.expect("an old suggestion edits nothing", text_lines, { lean_lines[1], "  trivial" })
-          editor.lua("_G.lean_busy = false")
+          editor.lua([[
+            local held = _G.lean_held
+            _G.lean_held = nil
+            for _, reply in ipairs(held) do
+              reply()
+            end
+          ]])
           editor.tap(editor.find("[apply] rfl"))
           editor.expect("the new suggestion applies", text_lines, lean_lines)
           editor.expect_exit("exits after two suggestions", "<Esc>:qa!<CR>")
+        end
+
+        -- Given: a line typed above a suggestion, and no answer from Lean yet.
+        -- When: the suggestion is tapped. Then: the file does not change.
+        do
+          local editor = open_suggestion()
+          editor.lua("_G.lean_held = {}")
+          editor.keys("ggO-- new<Esc>")
+          local lines = { "-- new", lean_lines[1], lean_lines[2] }
+          editor.expect("a line is typed", text_lines, lines)
+          editor.expect_mode("n")
+          editor.tap(editor.find("[apply]"))
+          editor.expect("infoview is entered", "return vim.bo.filetype", "leaninfo")
+          editor.expect("a suggestion from before the edit edits nothing", text_lines, lines)
+          editor.expect_exit("exits after a tap before the answer", ":qa!<CR>")
+        end
+
+        -- Given: the goals moved to a tab of their own, which lean.nvim has no
+        -- infoview for. When: they are tapped. Then: no error.
+        do
+          local editor = open_suggestion()
+          editor.keys("<C-w>j<C-w>T")
+          editor.expect("the goals have a tab", "return vim.fn.tabpagenr()", 2)
+          editor.tap(editor.find("[apply]"))
+          editor.expect_no_error("a tap in a tab without an infoview raises no error")
+          editor.expect_exit("exits with the goals in a tab", ":qa!<CR>")
         end
 
         -- Given: the cursor on `[apply]`. When: the empty rows under it are
