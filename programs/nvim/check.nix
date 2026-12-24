@@ -564,9 +564,7 @@ in
             editor.lua([[
               _G.released = false
               vim.on_key(function(key, typed)
-                for _, seen in ipairs({ key, typed }) do
-                  _G.released = _G.released or vim.fn.keytrans(seen) == "<LeftRelease>"
-                end
+                _G.released = _G.released or vim.fn.keytrans(key .. typed):find("<LeftRelease>", 1, true) ~= nil
               end, vim.api.nvim_create_namespace("tap"))
             ]])
             vim.fn.chansend(job, ("\27[<0;%d;%dM\27[<0;%d;%dm"):format(column, row, column, row))
@@ -922,7 +920,7 @@ in
         local touch_nvim = "${lib.getExe touchNvim}"
 
         -- The lines of the top window, the file's.
-        local text_lines = "return vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(vim.fn.win_getid(1)), 0, -1, false)"
+        local text_lines = [[return vim.fn.getbufline(vim.fn.winbufnr(1), 1, "$")]]
 
         local menu_open = [[
           return vim.iter(vim.api.nvim_list_wins()):any(function(win)
@@ -974,8 +972,7 @@ in
         end
 
         -- When: the menu's border is tapped, above and beside the items. Then:
-        -- nothing is inserted and the menu stays, and so does a selection: Enter
-        -- applies it instead of adding a line.
+        -- nothing is inserted and the menu stays.
         do
           local editor = open_menu()
           local row, column = editor.find("╭")
@@ -984,12 +981,20 @@ in
             editor.expect("menu stays", menu_open, true)
             editor.expect("nothing is inserted", "return vim.api.nvim_get_current_line()", "val")
           end
+          editor.expect_exit("exits after a tap on the border", "<Esc>:qa!<CR>")
+        end
+
+        -- Given: a selected item. When: the menu's border is tapped. Then: it stays
+        -- selected, so Enter applies it instead of adding a line.
+        do
+          local editor = open_menu()
           editor.keys("<Tab>")
+          local row, column = editor.find("╭")
           editor.tap(row, column + 2)
           editor.keys("<CR>")
           editor.expect("menu closes", menu_open, false)
           editor.expect("no line is added", "return vim.api.nvim_buf_line_count(0)", 2)
-          editor.expect_exit("exits after a tap on the border", "<Esc>:qa!<CR>")
+          editor.expect_exit("exits after a tap on the border with a selection", "<Esc>:qa!<CR>")
         end
 
         -- When: "Try this" is tapped, from normal and from insert mode. Then: the
@@ -1004,14 +1009,14 @@ in
           editor.expect_exit("exits after applying from mode " .. mode, "<Esc>:qa!<CR>")
         end
 
-        -- Given: the cursor on "Try this". When: the empty rows under it are
+        -- Given: the cursor on `[apply]`. When: the empty rows under it are
         -- tapped, or the status row. Then: the file does not change.
-        for _, where in ipairs({ "below the text", "on the status row" }) do
+        for where, row in pairs({ ["below the text"] = 36, ["on the status row"] = 38 }) do
           local editor = open_suggestion()
-          editor.keys("<C-w>jG$")
-          editor.expect("cursor is on the suggestion", "return vim.fn.expand('<cword>')", "trivial")
-          local row, column = editor.find("[apply]")
-          editor.tap(where == "below the text" and row + 2 or 38, column)
+          editor.keys("<C-w>jG^l")
+          editor.expect("cursor is on the label", "return vim.fn.expand('<cword>')", "apply")
+          local _, column = editor.find("[apply]")
+          editor.tap(row, column)
           editor.expect("a tap " .. where .. " edits nothing", text_lines, lean_lines)
           editor.expect_exit("exits after a tap " .. where, ":qa!<CR>")
         end

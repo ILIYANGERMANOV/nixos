@@ -1,7 +1,8 @@
 -- An in-process stand-in for `lean --server`, loaded with `--cmd` so it is in
 -- place before the first file opens. It answers what lean.nvim asks to show one
--- goal, the popup of a click on its variable, and a "Try this" suggestion when the cursor is on line 2. It sends every
--- "go to definition" to $LEAN_DEFINITION.
+-- goal, the popup of a click on its variable, and a "Try this" suggestion when
+-- the cursor is on line 2. It sends every "go to definition" to
+-- $LEAN_DEFINITION.
 local nat = { tag = { { info = { p = "2" }, subexprPos = "/" }, { text = "Nat" } } }
 local goal = {
   mvarId = "m1",

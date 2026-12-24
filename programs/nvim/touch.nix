@@ -17,6 +17,8 @@
       if not cmp.get_selected_index() then
         cmp.select_next_item(select)
       end
+      -- No move for a distance of 0: at an end of the list, cmp would wrap
+      -- around to no selection.
       local distance = mouse.line - cmp.get_selected_index()
       select.count = math.abs(distance)
       if distance > 0 then
