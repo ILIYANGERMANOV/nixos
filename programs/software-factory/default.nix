@@ -29,6 +29,10 @@
 let
   inherit (shellCheck) fragment;
 
+  # NixOS's own paths; a parameter only so that the check can move them.
+  systemProfile = "/nix/var/nix/profiles/system";
+  runningSystem = "/run/current-system";
+
   # May this be deleted: the decisions factory-ctl and factory-maintenance act on.
   diskPlan = pkgs.writers.writePython3Bin "factory-disk-plan" {
     # `python-lint` and `python-types` are the Python gate.
@@ -284,12 +288,18 @@ let
   #   deployRepo     - owner/repo of this flake, which deploys are requested on
   #   deployWorkflow - the workflow file that requests them
   #   deployHost     - this factory's hostname, the workflow's `host` choice
+  #   profile        - the system profile
+  #   currentSystem  - the running system
+  #   waitAttempts   - looks at a deploy, 15s apart, before wait-deploy gives up
   mkCtl =
     {
       opsStateDir,
       deployRepo,
       deployWorkflow,
       deployHost,
+      profile ? systemProfile,
+      currentSystem ? runningSystem,
+      waitAttempts ? 240,
       gcrootsAuto ? "/nix/var/nix/gcroots/auto",
       tmpDir ? "/tmp",
     }:
@@ -299,6 +309,9 @@ let
         deploy_repo = deployRepo;
         deploy_workflow = deployWorkflow;
         deploy_host = deployHost;
+        system_profile = profile;
+        current_system = currentSystem;
+        wait_attempts = waitAttempts;
         gcroots_auto = gcrootsAuto;
         ops_state_dir = opsStateDir;
         tmp_dir = tmpDir;
@@ -313,6 +326,8 @@ let
         ./ctl/status.sh
         ./ctl/disk.sh
         ./ctl/ops.sh
+        ./system-ref.sh
+        ./ctl/wait-deploy.sh
         ./ctl/memory.sh
         ./ctl/main.sh
       ];
@@ -356,8 +371,8 @@ let
       environment,
       tokenFile,
       stateDir,
-      profile ? "/nix/var/nix/profiles/system",
-      currentSystem ? "/run/current-system",
+      profile ? systemProfile,
+      currentSystem ? runningSystem,
       healthAttempts ? 18,
     }:
     rootScript "factory-deploy"
@@ -375,6 +390,7 @@ let
       }
       [
         ./ops/state.sh
+        ./system-ref.sh
         ./ops/deploy.sh
       ];
 
@@ -382,7 +398,7 @@ let
   mkMaintenance =
     {
       stateDir,
-      profile ? "/nix/var/nix/profiles/system",
+      profile ? systemProfile,
       gcrootsAuto ? "/nix/var/nix/gcroots/auto",
       tmpDir ? "/tmp",
       homesDir ? "/home",

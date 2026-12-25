@@ -604,8 +604,9 @@ Lean.
   | `/reboot`, `/poweroff`, `/gc` | root operations through fixed units |
 
   The skills drive `factory-ctl`, which works the same in a shell **[box]**
-  (`factory-ctl help`). Anything that would end live sessions or touches
-  worktrees with local work asks first.
+  (`factory-ctl help`). Anything that would end live sessions asks
+  first, and so does stopping a repository or deleting a worktree with local
+  work. A restart keeps local work, so only live sessions hold it back.
 - **Add a repository [phone]:** `/start-repo <name>` in the admin server.
   - Invite the bot to that repository first (step 4). A bare name is looked
     up among the repositories the bot can see, and the agent asks you to

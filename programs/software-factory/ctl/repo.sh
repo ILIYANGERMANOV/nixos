@@ -42,7 +42,9 @@ cmd_stop() {
 }
 
 # restart [--force] <name>: restart an enabled repository's server, which also
-# applies a newly deployed configuration to it.
+# applies a newly deployed configuration to it. Worktrees and their local work
+# survive it, so it refuses only while sessions are live, unless forced. The
+# refusal leaves --force out: ending a session mid-work is the owner's choice.
 cmd_restart() {
   parse_force "$@"
   local name="${args[0]:?usage: factory-ctl restart [--force] <name>}"
@@ -50,8 +52,9 @@ cmd_restart() {
   # shellcheck disable=SC2310 # a predicate
   is_enabled "$name" || die "$name is off; turn it on with: factory-ctl start $name"
   # shellcheck disable=SC2310 # a predicate
-  if [ "$force" -eq 0 ] && ! check_nothing_at_risk "$name"; then
-    refuse "restarting $name ends its sessions"
+  if [ "$force" -eq 0 ] && ! check_no_live_sessions "$name"; then
+    echo "Refused: restarting $name ends its sessions." >&2
+    exit "$exit_refused"
   fi
   repo_unit restart "$name"
   echo "$name: restarted"

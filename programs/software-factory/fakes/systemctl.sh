@@ -39,7 +39,12 @@ case "$1" in
       [ "${SSHD_UP:-1}" = 1 ]
       exit
     fi
-    if [ -e "$UNITS/$2" ]; then echo active; else
+    # A state written to $UNITS.states/<unit> wins, for those beyond the two.
+    if [ -e "$UNITS.states/$2" ]; then
+      state=$(<"$UNITS.states/$2")
+      echo "$state"
+      [ "$state" = active ] || exit 3
+    elif [ -e "$UNITS/$2" ]; then echo active; else
       echo inactive
       exit 3
     fi

@@ -61,6 +61,7 @@ rules:
       - "programs/software-factory/lock.sh"
       - "programs/software-factory/serve.sh"
       - "programs/software-factory/space.sh"
+      - "programs/software-factory/system-ref.sh"
       - "programs/software-factory/ctl/lib.sh"
       - "programs/software-factory/ctl/main.sh"
       - "programs/software-factory/ctl/paths.sh"
@@ -112,8 +113,9 @@ rules:
     description: The Remote Control launchers' fragments are exercised by launchers.bats.
     target: "programs/software-factory/*.sh"
     exclude:
-      # Not spliced into a launcher: space-fragment-has-its-suites covers it.
+      # Not spliced into a launcher: a rule of its own below covers each.
       - "programs/software-factory/space.sh"
+      - "programs/software-factory/system-ref.sh"
     exists:
       - module: "programs/software-factory/launchers.bats"
     fix: Restore launchers.bats, or give the fragment a suite of its own.
@@ -133,6 +135,14 @@ rules:
       - module: "programs/software-factory/ctl/disk.bats"
       - module: "programs/software-factory/ops/maintenance.bats"
     fix: Restore the suite, or add space.bats.
+
+  - id: system-ref-fragment-has-its-suites
+    description: system_ref is exercised by the deploy that builds it and the wait that evaluates it.
+    target: "programs/software-factory/system-ref.sh"
+    exists:
+      - module: "programs/software-factory/ops/deploy.bats"
+      - module: "programs/software-factory/ctl/wait-deploy.bats"
+    fix: Restore the suite, or add system-ref.bats.
 
   - id: ops-state-fragment-has-its-suites
     description: record is exercised by the root operations that call it.

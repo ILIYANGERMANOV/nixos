@@ -15,6 +15,7 @@ main() {
     free-disk) cmd_free_disk "$@" ;;
     root-shells) cmd_root_shells ;;
     deploy) cmd_deploy ;;
+    wait-deploy) cmd_wait_deploy "$@" ;;
     rollback | reboot | poweroff | gc) cmd_root_op "$cmd" ;;
     boot) cmd_boot "$@" ;;
     help | --help | -h) usage ;;
@@ -42,10 +43,11 @@ factory-ctl - run the software factory
   free-disk plan|apply          list or delete what can be reclaimed
   root-shells                   keep main's dev shells and flake inputs from GC
   deploy                        deploy main's tip once CI is green
+  wait-deploy <sha>             wait until this box runs that commit
   rollback | reboot | poweroff | gc
                                 root operations, run by fixed units
 
-Exit codes: 2 = refused, rerun with --force; 3 = not cloned, needs a URL.
+Exit codes: 2 = refused; 3 = not cloned, needs a URL.
 EOF
 }
 

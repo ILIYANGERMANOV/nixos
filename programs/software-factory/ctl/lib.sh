@@ -6,7 +6,7 @@
 state_file="${XDG_STATE_HOME:-$HOME/.local/state}/factory/enabled"
 
 # Exit codes the admin skills branch on.
-readonly exit_refused=2    # would lose work or end sessions; rerun with --force
+readonly exit_refused=2    # refused: would lose work or end sessions
 readonly exit_not_cloned=3 # a bare name with no clone; needs a URL
 
 # repo_unit <verb> <repo>: runs a systemctl verb on the repository's server.
@@ -86,12 +86,9 @@ local_work() { "$disk_plan" local-work "$1"; }
 # Prints what stopping repository $1 would cost and fails if it costs anything:
 # live sessions, or worktrees with local work.
 check_nothing_at_risk() {
-  local repo="$1" count wt work label at_risk=0
-  count=$(sessions_under "$repos_dir/$repo" | wc -l)
-  if [ "$count" -gt 0 ]; then
-    echo "$repo: $count live session(s)"
-    at_risk=1
-  fi
+  local repo="$1" wt work label at_risk=0
+  # shellcheck disable=SC2310 # a predicate
+  check_no_live_sessions "$repo" || at_risk=1
   # shellcheck disable=SC2312 # a failed listing has always read as no worktrees
   while read -r wt; do
     work=$(local_work "$wt" | paste -sd ',' | sed 's/,/, /g')
@@ -102,6 +99,16 @@ check_nothing_at_risk() {
     fi
   done < <(worktrees_of "$repo")
   return "$at_risk"
+}
+
+# Prints how many live sessions repository $1 has and fails if there are any.
+check_no_live_sessions() {
+  local count
+  count=$(sessions_under "$repos_dir/$1" | wc -l)
+  [ "$count" -eq 0 ] || {
+    echo "$1: $count live session(s)"
+    return 1
+  }
 }
 
 worktree_label() {

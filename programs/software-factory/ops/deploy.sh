@@ -33,11 +33,11 @@ main() {
 }
 
 deploy() {
-  local new old
+  local ref new old
   # shellcheck disable=SC2310 # a predicate: refusing is the failure path
   is_main_tip "$sha" || fail "$sha is not the tip of main"
-  new=$(nix build --no-link --print-out-paths \
-    "github:$repo/$sha#nixosConfigurations.$host.config.system.build.toplevel") ||
+  ref=$(system_ref "$repo" "$sha" "$host")
+  new=$(nix build --no-link --print-out-paths "$ref") ||
     fail "Build failed, nothing changed"
   old=$(readlink -f "$current_system")
   [ "$new" != "$old" ] || {
