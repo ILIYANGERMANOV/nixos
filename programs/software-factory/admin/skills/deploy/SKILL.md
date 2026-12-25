@@ -57,8 +57,10 @@ opening, then the person's quoted words:
      stop. Otherwise deploy anyway: only those jobs gate deploys.
    - Passed: run `factory-ctl deploy`. It waits for the GitHub workflow,
      which refuses unless CI passed on main's tip; on failure it prints why
-     and a link.
-4. Run `factory-ctl wait-deploy <sha>` with `run_in_background: true, timeout:
+     and a link. Then report it and stop.
+4. First write one line: `Deploy of <sha> requested.` Until the wait below ends,
+   any later text ends with that line too: chief reads only your newest text.
+   Run `factory-ctl wait-deploy <sha>` with `run_in_background: true, timeout:
    7200000`, and go on when it ends. Its last line is `deploy: <outcome> <url>`.
    Killed, or no such line: run it again.
    - `success`: go to step 5.
@@ -68,12 +70,12 @@ opening, then the person's quoted words:
      the last deploy, and stop.
 5. Restart the repositories `factory-ctl status` shows as `on`, so each server
    runs the new skills and setup. The deploy itself restarts no server.
-   - The person's own `/deploy`, or an order that says all servers by force: run
-     `factory-ctl restart --force <name>` for each. The person said not to
-     restart, or named some: do that instead.
    - "Restart idle servers only", or an opening of chief that does not order
      all: run `factory-ctl restart <name>` for each, never with `--force`. Exit 2
      means live sessions: skip that server and report it. Never ask.
+   - Otherwise, the person's own `/deploy`, or an order that says all servers by
+     force: run `factory-ctl restart --force <name>` for each. The person said
+     not to restart, or named some: do that instead.
    - Never restart the admin agent's server or chief's. Chief's keeps its old
      config until a reboot, or until the person runs
      `just factory-restart-chief <host>` on their Mac, with this box's `hostname`

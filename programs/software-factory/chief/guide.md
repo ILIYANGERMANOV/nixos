@@ -52,35 +52,51 @@ deslop merged   --> release --> a bump in each repository that uses it
 
 ## Deploy
 
-Only on the owner's word. "Deploy after X" waits for X.
+Only on the owner's word. "Deploy after X" waits for X. Read the shas from
+GitHub, never from a clone:
 
-1. kategory moved: launch a normal engineer in nixos for the bump PR. The owner
-   approves it, then `chief merge`. When X is kategory work, check that nixos
-   `main` pins a kategory commit that holds it.
-2. From that merge until the deploy ends, merge nothing else in nixos.
-3. Take `<sha>`, the full sha of nixos `main`. Then open admin. `<seq>` is the
-   owner's line that asked for the deploy:
+```bash
+gh api repos/ILIYANGERMANOV/nixos/commits/main --jq .sha   # <sha>
+gh api repos/ILIYANGERMANOV/nixos/contents/flake.lock --jq .content | base64 -d | jq -r .nodes.kategory.locked.rev   # <pin>
+gh api repos/Ivy-Apps/kategory/commits/main --jq .sha   # kategory's tip
+```
+
+1. `<pin>` is not kategory's tip: launch a normal engineer in nixos for the bump
+   PR. The owner approves it, then `chief merge`. When X is kategory work,
+   `gh api repos/Ivy-Apps/kategory/compare/<X's commit>...<pin> --jq .status`
+   must then say `ahead` or `identical`.
+2. From that merge until the deploy ends, merge nothing else in nixos. No bump:
+   from step 3 on.
+3. Take `<sha>`. Then open admin. `<seq>` is the owner's line that asked for it:
    `chief admin --order <seq> "/deploy Deploy nixos main at <sha>. No bump. Restart idle servers only."`
+   Wait for admin (below) until it says the deploy was requested. It stopped or
+   asks instead: step 6.
 4. Run `factory-ctl wait-deploy <sha>` alone in a Bash call with
    `run_in_background: true, timeout: 7200000`. Killed, or no `deploy:` line:
    run it again.
-5. `deploy: success`: wait for admin (below) until it reports the restarts, then
-   `chief admin --close`. Tell the agents what changed for them. The setup
-   changed: hand over now, once per deploy, after any restart steps below.
+5. `deploy: success`: wait for admin until it reports the restarts, then
+   `chief admin --close`. Tell only the live agents whose work the change
+   affects, with `chief tell`. The setup changed: hand over now, once per deploy,
+   after any restart steps below.
 6. Any other outcome: do not hand over. Read admin's last text.
-   - Admin still works on it: run step 4 again. After a retry, only once admin
-     says the new deploy was requested.
+   - Not reported yet: wait for admin. Run step 4 again only after `timeout`, or
+     once admin says a new deploy was requested.
    - It asks what the owner's words answer: answer with SendMessage, to the
      `address` that `chief sessions alive <id>` prints. Else ask the owner.
-   - Nothing left to answer: `chief admin --close`. A retry opens a new one and
-     may use the same `<seq>`.
-   - `settings-failed`: the system is live, the settings are old. Deploying the
-     same commit repairs nothing. The owner decides.
-   - Never roll back alone: an older `state` cannot read your run. Ask first.
+   - It stopped: `chief admin --close`. Tell the owner the outcome and its cause.
+     Retry only on their word, from step 3. The same `<seq>` may serve.
+   - `settings-failed`: the system is live, the settings are old. The same commit
+     repairs nothing. The owner picks: a fix PR and a deploy of its commit, or a
+     rollback.
+   - Never roll back alone: an older `state` cannot read your run. Say so and ask.
+     On a yes, with admin closed:
+     `chief admin --order <seq of that yes> "/deploy Roll back to the previous system. Restart idle servers only."`
+     Then wait for admin, tell the owner and close it.
 
 **Waiting for admin:** `chief sessions last-text <id>`, with the id `chief admin`
-printed. Nothing wakes you when admin ends. Not done yet: run `sleep 60` in the
-background and look again when it ends. Only here may you do so.
+printed, shows its newest text, also mid-turn. Nothing wakes you when admin ends.
+Not there yet: run `sleep 60` in the background and look again when it ends. Only
+while you wait for admin may you do so.
 
 ## Restart all servers
 
@@ -88,8 +104,10 @@ Only when the owner says "all". It ends every session under a repository server.
 Yours, admin's and those of the agents you launched live on. Your server and
 admin's never restart.
 
-1. `chief sessions live`. Name to the owner each session under a repository
-   server that has no run: it cannot be revived.
+1. `chief sessions live`. A session under a repository server has no run when its
+   id is not in the `session` column of "Every lead run" in the skill's
+   `state.md`. It cannot be revived: name each to the owner and go on, they said
+   "all".
 2. Give admin the order. With a deploy, end the text of step 3 above with
    "Restart all servers, --force is ordered." in place of the idle line. With no
    deploy:
@@ -98,6 +116,7 @@ admin's never restart.
    `state note --topic restart --tier core "servers restarted before $(date -u +%FT%T.000Z)"`
 4. Follow "After a restart or a reboot" in the skill's `agents.md`, with that
    time. Every active agent gets its message: check your subagents, then go on.
+   After a deploy, add what changed for that agent.
 5. No deploy: `chief admin --close`, and no handover.
 
 A reboot ends every session, yours too. The owner runs `/chief resume <run>` in a
@@ -113,9 +132,7 @@ Label the issue `enhancement`. Create the label if the repository has none.
   the PR or the question.
 - **Server**: one Remote Control entry in the owner's app: `chief`, `admin` or a
   repository. The owner starts sessions under it.
-- **Admin**: the agent that runs the factory: deploys, reboots, disk.
-- **Admin session**: a session of the admin agent. The owner starts one under the
-  `admin` server, or you open one with `chief admin`.
-- **Deploy**: putting nixos `main` live on this factory. `/deploy` is the admin
-  skill that does it. More: "Part 7 - Deploy" in
-  `~/repos/nixos/docs/SOFTWARE-FACTORY.md`.
+- **Admin**: the agent that runs the factory: deploys, reboots, disk. The owner
+  starts its session under the `admin` server, or you do with `chief admin`.
+- **Deploy**: putting nixos `main` live on this factory, with admin's `/deploy`.
+  More: "Part 7 - Deploy" in `~/repos/nixos/docs/SOFTWARE-FACTORY.md`.
