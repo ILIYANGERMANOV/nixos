@@ -245,8 +245,8 @@
         # across umbrella apps against the real server, and the navigation
         # keys. aarch64-darwin only.
         // pkgs.lib.optionalAttrs (nvimChecks ? elixir) { nvim-elixir = nvimChecks.elixir; }
-        # `<factory>-activation`: that the factory's home activation runs the
-        # relink: a farm factory-gc may collect is otherwise never moved off.
+        # `<factory>-activation`: that the factory's home activation writes the
+        # shared setup, or a deploy leaves the sessions on the old one.
         # And the hardening only a host shows: the deploy token readable by
         # root alone, and NoNewPrivileges on the Remote Control units. And the
         # token-usage listener: its unit exists, and each Remote Control unit
@@ -268,7 +268,7 @@
               listener = "state-listener.service";
             in
             pkgs.lib.nameValuePair "${host}-activation" (
-              assert pkgs.lib.hasInfix "factory-relink-skills" factory.home.activation.relinkClaudeSkills.data;
+              assert pkgs.lib.hasInfix "factory-apply-setup" factory.home.activation.applyClaudeSetup.data;
               assert pkgs.lib.assertMsg (
                 config.sops.secrets.factory-deploy-token.owner == "root"
               ) "${host}: the deploy token must be root-only";

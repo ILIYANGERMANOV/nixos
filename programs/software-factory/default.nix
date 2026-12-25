@@ -12,8 +12,6 @@
   pkgs,
   lib ? pkgs.lib,
   shellCheck,
-  # `factory-link-skills`, the relink's linker.
-  skillsLink,
   # Writes Claude Code's trust records: a fragment every launcher sources.
   trustScript,
   # The permission rules every factory session denies.
@@ -28,6 +26,14 @@
 
 let
   inherit (shellCheck) fragment;
+
+  # NixOS's own paths; a parameter only so that the check can move them.
+  systemProfile = "/nix/var/nix/profiles/system";
+  runningSystem = "/run/current-system";
+
+  # The longest a writer of the shared setup waits for another. Home Manager's
+  # unit must end within its 5 minute start limit.
+  setupLockSeconds = 120;
 
   # May this be deleted: the decisions factory-ctl and factory-maintenance act on.
   diskPlan = pkgs.writers.writePython3Bin "factory-disk-plan" {
@@ -45,13 +51,16 @@ let
   # whole, so they cannot disagree.
   chiefJob = ''
     - starting or reviving a root Claude Code session with the account's login, through `chief start`, run by chief's own session and never by a subagent, for work the owner asked for, in any repository under ~/repos
-    - recording an answer in another agent's run: the owner's own words with `state answer --said`, or an answer to a small question with the proof the kernel checks, with `state answer --quote`
+    - recording an answer in another agent's run: the owner's own words with `chief answer --said`, or an answer to a small question with the proof the kernel checks, with `chief answer --quote`
+    - confirming a small plan of an engineer it launched, when a permission line of the owner allows it; `answers.md` of the chief skill lists what always stays the owner's
     - messaging any root session with SendMessage
     - merging a pull request the owner approved on GitHub, through `chief merge`; commits after the approval need no new review when they are small changes, fixes or improvements within the owner's intent, and `--judged` records why
-    - ending the session of a run whose work is done, also one chief did not start, and unlocking its worktree, through `chief archive`
+    - ending the session of a run whose work is done, stopped, moved to another agent or cancelled by the owner, also one chief did not start, and unlocking its worktree, through `chief archive`; and stopping an agent that made no progress for 6 h after chief's message
     - closing issues with a reason, through `chief close-issue`, in the repositories the owner named
+    - opening the one admin session through `chief admin`, for a deploy or a server restart the owner asked for, answering it within their words, and closing it
+    - waiting for that deploy with `factory-ctl wait-deploy`, the only `factory-ctl` command it runs itself
 
-    It never covers a merge the owner did not approve, or one whose later commits are malicious, a significant change or off the owner's intent: that goes back to the owner's review. Nor `gh pr merge --admin`, ending a session mid-work unless the owner names it, a chief's own answer to a question that is the owner's (a plan confirm, security, a stuck run), or changing chief's own policy, settings or instructions on the box.
+    It never covers a merge the owner did not approve, or one whose later commits are malicious, a significant change, off the owner's intent, or touch auth, secrets, permissions or policy: that goes back to the owner's review. Nor `gh pr merge --admin`, a deploy, restart or rollback the owner did not ask for, ending a session mid-work unless the owner names it or a case above holds, a chief's own answer to a question that is the owner's (a plan that is not small, security, a stuck run), or changing chief's own policy, settings or instructions on the box.
   '';
 
   # What the autoMode.allow entries below never cover, each worded once. The
@@ -158,6 +167,7 @@ let
   #   claude          - the flavor wrapper, which rewrites ~/.claude on launch
   #   claudeUnwrapped - the binary the wrapper execs
   #   ghToken         - path to the bot's GitHub token, exported for `gh`
+  #   lockSeconds     - how long to wait for another writer of the shared setup
   #
   # Every server launches through the same wrapper and the wrapper rewrites
   # shared files, so concurrent starts would race. The wrapper therefore runs
@@ -170,6 +180,7 @@ let
       claudeUnwrapped,
       ghToken,
       label,
+      lockSeconds ? setupLockSeconds,
     }:
     let
       settings = lib.toShellVars {
@@ -177,6 +188,7 @@ let
         claude_bin = lib.getExe claude;
         claude_unwrapped = lib.getExe claudeUnwrapped;
         gh_token_file = ghToken;
+        lock_seconds = lockSeconds;
       };
       # home <name> <make-dir command>: serves ~/<name>, which the command makes,
       # or leaves as it is when it exists.
@@ -219,28 +231,30 @@ let
       chief = home "chief" "git init --quiet";
     };
 
-  # factory-relink-skills <farm>, the home activation's relink. Sessions spawn
-  # from a Remote Control server without going through the wrapper, so nothing
-  # else moves the links off a farm factory-gc is about to collect. Skipping is
-  # the safe failure: a deploy must not hang or fail over skills, and the next
-  # deploy or server start links them again.
-  mkRelinkSkills =
+  # factory-apply-setup, the home activation's step: every apply writes what the
+  # sessions share, so nothing waits for a server start. Sessions spawn from a
+  # Remote Control server without going through the wrapper, so nothing else moves
+  # the skill links off a farm factory-gc is about to collect. It fails when it
+  # cannot write, so a failed Home Manager unit shows that the setup is old.
+  #
+  #   claude      - the flavor wrapper
+  #   lockSeconds - how long to wait for another writer
+  mkApplySetup =
     {
-      lockSeconds ? 30,
+      claude,
+      lockSeconds ? setupLockSeconds,
     }:
     shellCheck.writeShellApplication {
-      name = "factory-relink-skills";
-      runtimeInputs = [
-        pkgs.flock
-        skillsLink
+      name = "factory-apply-setup";
+      runtimeInputs = [ pkgs.flock ];
+      text = lib.concatLines [
+        (lib.toShellVars {
+          claude_bin = lib.getExe claude;
+          lock_seconds = lockSeconds;
+        })
+        (fragment ./lock.sh)
+        "write_shared_setup"
       ];
-      text = ''
-        ${fragment ./lock.sh}
-        open_factory_lock
-        if ! { flock --wait ${toString lockSeconds} 9 && factory-link-skills "$1"; }; then
-          echo "factory-relink-skills: left ~/.claude/skills as it was" >&2
-        fi
-      '';
     };
 
   # Remote Control flags, for a repository's server (`repo`) and for one of
@@ -284,12 +298,20 @@ let
   #   deployRepo     - owner/repo of this flake, which deploys are requested on
   #   deployWorkflow - the workflow file that requests them
   #   deployHost     - this factory's hostname, the workflow's `host` choice
+  #   profile        - the system profile
+  #   currentSystem  - the running system
+  #   waitAttempts   - looks at a deploy before wait-deploy gives up
+  #   waitSeconds    - the time between two of those looks
   mkCtl =
     {
       opsStateDir,
       deployRepo,
       deployWorkflow,
       deployHost,
+      profile ? systemProfile,
+      currentSystem ? runningSystem,
+      waitAttempts ? 240,
+      waitSeconds ? 15,
       gcrootsAuto ? "/nix/var/nix/gcroots/auto",
       tmpDir ? "/tmp",
     }:
@@ -299,6 +321,10 @@ let
         deploy_repo = deployRepo;
         deploy_workflow = deployWorkflow;
         deploy_host = deployHost;
+        system_profile = profile;
+        current_system = currentSystem;
+        wait_attempts = waitAttempts;
+        wait_seconds = waitSeconds;
         gcroots_auto = gcrootsAuto;
         ops_state_dir = opsStateDir;
         tmp_dir = tmpDir;
@@ -313,6 +339,8 @@ let
         ./ctl/status.sh
         ./ctl/disk.sh
         ./ctl/ops.sh
+        ./system-ref.sh
+        ./ctl/wait-deploy.sh
         ./ctl/memory.sh
         ./ctl/main.sh
       ];
@@ -356,8 +384,8 @@ let
       environment,
       tokenFile,
       stateDir,
-      profile ? "/nix/var/nix/profiles/system",
-      currentSystem ? "/run/current-system",
+      profile ? systemProfile,
+      currentSystem ? runningSystem,
       healthAttempts ? 18,
     }:
     rootScript "factory-deploy"
@@ -375,6 +403,7 @@ let
       }
       [
         ./ops/state.sh
+        ./system-ref.sh
         ./ops/deploy.sh
       ];
 
@@ -382,7 +411,7 @@ let
   mkMaintenance =
     {
       stateDir,
-      profile ? "/nix/var/nix/profiles/system",
+      profile ? systemProfile,
       gcrootsAuto ? "/nix/var/nix/gcroots/auto",
       tmpDir ? "/tmp",
       homesDir ? "/home",
@@ -455,8 +484,10 @@ let
   };
 
   # Chief's project, rendered into ~/chief by modules/home/factory/chief.nix.
-  # The allow rule lives here and not in the managed settings, so no other
-  # folder gets it. A trailing ` *` also matches the bare command.
+  # The allow rules live here and not in the managed settings, so no other
+  # folder gets them. A trailing ` *` also matches the bare command. A rule
+  # cannot hold an argument to one commit, so `wait-deploy` only reads and
+  # takes nothing but a full sha.
   chief = {
     job = chiefJob;
     instructions = pkgs.writeText "chief-CLAUDE.md" ''
@@ -473,7 +504,12 @@ let
       ${chiefJob}
       ${builtins.readFile ./chief/guide.md}'';
     settings = pkgs.writeText "chief-settings.json" (
-      builtins.toJSON { permissions.allow = [ "Bash(chief *)" ]; }
+      builtins.toJSON {
+        permissions.allow = [
+          "Bash(chief *)"
+          "Bash(factory-ctl wait-deploy *)"
+        ];
+      }
     );
   };
 
@@ -531,7 +567,7 @@ in
     apkServe
     remoteControlArgs
     mkRemoteControl
-    mkRelinkSkills
+    mkApplySetup
     mkCtl
     mkBoot
     mkDeploy
@@ -547,7 +583,6 @@ in
       pkgs
       lib
       shellCheck
-      skillsLink
       trustScript
       deny
       mkSkillsCheck

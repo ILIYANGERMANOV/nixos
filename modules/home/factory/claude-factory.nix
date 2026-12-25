@@ -20,6 +20,8 @@ let
     profiles.factory = [ factory.profile ];
     theme = themeConfig;
     secrets = secretsConfig;
+    # Where `chief admin` starts its session: the admin agent's project.
+    adminFolder = "${config.home.homeDirectory}/admin";
   };
   factory = import "${root}/adapters/software-factory.nix" { inherit inputs pkgs; };
   inherit (import "${root}/adapters/kategory.nix" { inherit inputs pkgs; }) playwright;
@@ -35,7 +37,7 @@ let
     inherit (osConfig.myConfig.factory) label;
   };
 
-  relinkSkills = factory.mkRelinkSkills { };
+  applySetup = factory.mkApplySetup { claude = claude.factory.wrapper; };
 
   ctl = factory.mkCtl {
     opsStateDir = "/var/lib/factory-ops";
@@ -125,9 +127,9 @@ in
 
     file = claude.factory.agentFiles;
 
-    # After home.packages, whose generation keeps this farm alive.
-    activation.relinkClaudeSkills = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      run ${lib.getExe relinkSkills} ${claude.factory.wrapper.skillFarm}
+    # A failure ends the activation, so it comes after the user units load.
+    activation.applyClaudeSetup = lib.hm.dag.entryAfter [ "reloadSystemd" ] ''
+      run ${lib.getExe applySetup}
     '';
   };
 
@@ -170,8 +172,9 @@ in
       Service = serverService // {
         # Claude Code stops an idle session's background shells under critical
         # memory pressure, and chief waits on one, `chief watch`. Read only from
-        # the environment Claude Code starts with, so a handover's successor
-        # inherits it, and so does an agent `chief start` starts.
+        # the environment Claude Code starts with, so only this server's own
+        # sessions have it: kategory's relay clears it for a handover's successor
+        # and for an agent `chief start` starts.
         Environment = serverService.Environment ++ [ "CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1" ];
         ExecStart = lib.getExe remoteControl.chief;
         Restart = "always";

@@ -11,7 +11,6 @@
 {
   pkgs,
   lib ? pkgs.lib,
-  skillsLink,
   mkSkillsCheck,
   ...
 }@args:
@@ -81,12 +80,18 @@ let
       msg = "~/chief/CLAUDE.md must hold chief's whole job";
     }
     {
-      ok = !lib.any (lib.hasInfix "chief") policy.permissions.allow;
-      msg = "the managed allow list must hold no chief rule, or every session on the box gets it";
+      ok = !lib.any (r: lib.hasInfix "chief" r || lib.hasInfix "factory-ctl" r) policy.permissions.allow;
+      msg = "the managed allow list must hold no chief or factory-ctl rule, or every session on the box gets it";
     }
     {
-      ok = builtins.fromJSON factory.chief.settings.text == { permissions.allow = [ "Bash(chief *)" ]; };
-      msg = "~/chief/.claude/settings.json must allow the chief command and nothing else";
+      ok =
+        builtins.fromJSON factory.chief.settings.text == {
+          permissions.allow = [
+            "Bash(chief *)"
+            "Bash(factory-ctl wait-deploy *)"
+          ];
+        };
+      msg = "~/chief/.claude/settings.json must allow chief and factory-ctl wait-deploy, and nothing else";
     }
     {
       # An entry that words a carve-out without the exception blocks chief's job.
@@ -106,14 +111,14 @@ let
   gcrootsAuto = "${work}/gcroots/auto";
   tmpDir = "${work}/tmp";
 
-  # Records every call as one line: the program name, then its arguments.
-  recorder =
-    name:
-    pkgs.writeShellScriptBin name ''
-      echo "${name} $*" >>"$CALLS"
-    '';
-
-  fakeClaude = recorder "claude-factory";
+  # The flavor wrapper. LOCKED says whether its caller holds the factory's lock,
+  # and it fails when ${work}/claude-fails exists.
+  fakeClaude = pkgs.writeShellScriptBin "claude-factory" ''
+    locked=yes
+    ! ${lib.getExe pkgs.flock} --nonblock "$HOME/.claude/.factory.lock" true || locked=no
+    echo "claude-factory $* LOCKED=$locked" >>"$CALLS"
+    [ ! -e "$work/claude-fails" ]
+  '';
   fakeClaudeUnwrapped = pkgs.writeShellScriptBin "claude" ''
     echo "claude $* GH_TOKEN=$GH_TOKEN PWD=$PWD" >>"$CALLS"
   '';
@@ -123,15 +128,24 @@ let
     claudeUnwrapped = fakeClaudeUnwrapped;
     ghToken = "${work}/gh-token";
     label = "factory-test";
+    lockSeconds = 1;
   };
 
-  relinkSkills = factory.mkRelinkSkills { lockSeconds = 1; };
+  applySetup = factory.mkApplySetup {
+    claude = fakeClaude;
+    # Long enough that a busy machine still frees the lock within the wait.
+    lockSeconds = 5;
+  };
 
   ctl = factory.mkCtl {
     opsStateDir = "${work}/ops";
     deployRepo = "owner/nixos";
     deployWorkflow = "deploy-factory.yml";
     deployHost = "software-factory-lenovo";
+    profile = "${work}/profiles/system";
+    currentSystem = "${work}/current-system";
+    waitAttempts = 4;
+    waitSeconds = 0;
     inherit gcrootsAuto tmpDir;
   };
 
@@ -177,9 +191,12 @@ let
     exec ${pkgs.systemd}/bin/systemd-escape "$@"
   '';
 
-  # GitHub's CLI, for `resolve` and `deploy`. Repositories come from
+  # GitHub's CLI, for `resolve`, `deploy` and `wait-deploy`. Repositories come from
   # $GH/user-repos.json; a dispatched workflow run gets id 42, and it fails
-  # when $GH/run-fails exists.
+  # when $GH/run-fails exists. Deployments come from the files fakeCurl reads,
+  # and asking for them fails when $GH/github-down exists. Each time they are
+  # asked for, the next line of $GH/steps runs, so a test can change the world
+  # between two looks.
   fakeGh = pkgs.writeShellScriptBin "gh" (builtins.readFile ./fakes/gh.sh);
 
   # GitHub's REST API for the deploy script. GETs are answered from files in
@@ -246,8 +263,7 @@ pkgs.runCommand "shell-tests"
       remoteControl.repo
       remoteControl.admin
       remoteControl.chief
-      relinkSkills
-      skillsLink
+      applySetup
       ctl
       boot
       deploy

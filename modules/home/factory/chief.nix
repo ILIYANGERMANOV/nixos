@@ -1,6 +1,6 @@
-# ~/chief, chief's working directory: its instructions and its one allow rule
-# as a Claude Code project. The rule is project-scoped, so no other folder of
-# the account gets it.
+# ~/chief, chief's working directory: its instructions and its allow rules
+# as a Claude Code project. The rules are project-scoped, so no other folder of
+# the account gets them.
 {
   root,
   inputs,

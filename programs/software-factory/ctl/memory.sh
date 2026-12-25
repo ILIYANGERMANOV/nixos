@@ -86,7 +86,7 @@ kill_pid() {
   esac
   servers=$(rc_server_pids)
   if [ "$force" -eq 0 ] && grep -qxF "$pid" <<<"$servers"; then
-    refuse "process $pid is a Remote Control server; killing it ends all its sessions"
+    refuse "process $pid is a Remote Control server; killing it ends all its sessions" "$force_hint"
   fi
 
   kill -TERM "$pid"

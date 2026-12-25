@@ -121,12 +121,53 @@ stop_refuses_until_forced() {
   stop_refuses_until_forced
 }
 
+@test "stop: the refusal lists sessions, then local work, and names --force" {
+  clone_repo origin
+  wt=$(add_worktree origin work)
+  touch "$wt/new-file"
+  git -C "$wt" commit --quiet --allow-empty -m local
+  start_session "$wt"
+  factory-ctl start origin
+
+  run -2 --separate-stderr factory-ctl stop origin
+
+  [ "$output" = "origin: 1 live session(s)
+origin: .claude/worktrees/work: 1 uncommitted file(s), 1 unpushed commit(s)" ] || fail "unexpected listing: $output"
+  [ "$stderr" = "Refused: stopping origin ends its sessions. Rerun with --force to go ahead." ] || fail "unexpected refusal: $stderr"
+}
+
 @test "restart: restarts an enabled repository" {
   clone_repo origin
   factory-ctl start origin
 
   factory-ctl restart origin
 
+  called "systemctl --user restart claude-rc@origin.service"
+}
+
+@test "restart: local work does not hold it back" {
+  clone_repo origin
+  wt=$(add_worktree origin work)
+  touch "$wt/new-file"
+  git -C "$wt" commit --quiet --allow-empty -m local
+  factory-ctl start origin
+
+  factory-ctl restart origin
+
+  called "systemctl --user restart claude-rc@origin.service"
+}
+
+@test "restart: exits 2 on a live session without naming --force; --force restarts" {
+  clone_repo origin
+  start_session "$HOME/repos/origin"
+  factory-ctl start origin
+
+  run -2 factory-ctl restart origin
+  [ "$output" = "origin: 1 live session(s)
+Refused: restarting origin ends its sessions." ] || fail "unexpected refusal: $output"
+  not_called "restart claude-rc@origin.service"
+
+  factory-ctl restart --force origin
   called "systemctl --user restart claude-rc@origin.service"
 }
 

@@ -141,8 +141,9 @@ These are deliberate, and recorded so they are not mistaken for oversights.
   - `/10x-engineer` merges at the approved commit.
   - `chief merge` also merges later commits with no new review, when they are
     small changes, fixes or improvements within the owner's intent. Chief
-    records why with `--judged`. Malicious commits, a significant change or one
-    off that intent go back to the owner's review.
+    records why with `--judged`. Malicious commits, a significant change, one
+    off that intent, or one that touches auth, secrets, permissions or policy go
+    back to the owner's review.
   - This guards against mistakes. It is not a wall: every session runs as
     `factory` with the bot's token, so any of them could call GitHub directly.
 - **The bot can push branches that change CI workflows.** Its SSH key is not
@@ -176,9 +177,10 @@ These are deliberate, and recorded so they are not mistaken for oversights.
   host so a rebuilt server clones them itself; that only bootstraps them, and
   after the first clone the enabled set in
   `~/.local/state/factory/enabled` decides what boot starts.
-- The flavor wrapper rewrites shared files under `~/.claude` at launch. The
-  launcher runs it once under a lock and starts each server from the unwrapped
-  binary, so concurrent starts cannot race.
+- The flavor wrapper rewrites shared files under `~/.claude` at launch. Every
+  deploy's Home Manager activation and every server start run it once under one
+  lock, so they cannot race, and each server starts from the unwrapped binary.
+  A failed write fails the activation, after the user units are loaded.
 - Workspace trust is written into `~/.claude.json` by the launcher, because a
   server without a terminal cannot ask for it.
 - `cache-check-x86_64-linux` runs the cache guard against this host.
@@ -197,8 +199,9 @@ others, serving `~/admin` instead of a repository.
   `~/.claude/skills` for every agent of the account, so skills placed there
   would reach the repository agents too.
 - **One tested CLI.** Every skill calls `factory-ctl`, which is idempotent,
-  refuses with exit code 2 whatever would end live sessions or touch worktrees
-  with local work, and is exercised by `checks.shell-tests`. The skills
+  refuses with exit code 2 whatever would end live sessions, or stop a
+  repository with local work, and is exercised by `checks.shell-tests`. A
+  restart keeps local work, so only live sessions refuse it. The skills
   add judgement - which repository, whether to force - and phone-sized output.
 - **Always on.** `claude-rc-admin` is outside the enabled set, restarts
   always, and keeps its memory with `MemoryMin`. A deploy does not restart it
@@ -253,8 +256,9 @@ and taking no input (`modules/nixos/server/ops.nix`):
 ## Chief
 
 Chief is one session that manages the owner's other agents: a `/chief` run, or
-the successor it hands over to. It starts and ends them, relays answers, merges
-what the owner approved and closes issues. Its server copies the admin agent's
+the successor it hands over to. It starts and ends them, relays answers, confirms
+small plans when the owner allows it, merges what the owner approved, closes
+issues, and deploys on the owner's word. Its server copies the admin agent's
 shape and serves `~/chief`.
 
 - **A standing job, written once.** Managed settings hold a `Chief` auto-mode
@@ -262,9 +266,16 @@ shape and serves `~/chief`.
 - **The entry has no scope.** Auto-mode entries are prose and hold for every
   session on the box. The entry says it covers chief alone, and not the agents
   chief starts. `chief` checks that its caller leads a chief run.
-- **The allow rule has one.** `~/chief/.claude/settings.json` allows
-  `Bash(chief *)`, so only sessions in that folder skip the classifier for it.
-  A `/chief` run elsewhere has the entry but not the rule.
+- **The allow rules have one.** `~/chief/.claude/settings.json` allows
+  `Bash(chief *)` and `Bash(factory-ctl wait-deploy *)`, so only sessions in
+  that folder skip the classifier for them. A `/chief` run elsewhere has the
+  entry but not the rules.
+- **Deploys go through the admin agent.** Chief opens an admin session with
+  `chief admin`, which quotes the owner's words, and that session runs
+  `/deploy`. Chief itself runs only `factory-ctl wait-deploy`, which reads. It
+  hands over once the box runs the commit. Repository servers with live sessions
+  are skipped, unless the owner ordered all. That is an order to the admin
+  agent, not a block.
 - **The approver is a root-owned file.** `chief merge` counts only the approval
   of the login in `/etc/kategory/approver`, which agents cannot edit.
 - **A guard against mistakes, not a wall.** All sessions share one uid, so a
