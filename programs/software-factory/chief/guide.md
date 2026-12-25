@@ -96,7 +96,8 @@ gh api repos/Ivy-Apps/kategory/commits/main --jq .sha   # kategory's tip
 **Waiting for admin:** `chief sessions last-text <id>`, with the id `chief admin`
 printed, shows its newest text, also mid-turn. Nothing wakes you when admin ends.
 Not there yet: run `sleep 60` in the background and look again when it ends. Only
-while you wait for admin may you do so.
+while you wait for admin may you do so. `chief sessions alive <id>` exits 1 twice:
+admin is gone, so it stopped.
 
 ## Restart all servers
 
