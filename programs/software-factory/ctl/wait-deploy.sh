@@ -20,7 +20,9 @@ cmd_wait_deploy() {
   url="https://github.com/$deploy_repo/commit/$sha"
 
   ref=$(system_ref "$deploy_repo" "$sha" "$deploy_host")
-  system=$(nix eval --read-only --raw "$ref.outPath") || finish_wait error "$url"
+  # The box accepts every flake's nixConfig, which can make Nix run a program.
+  # This commit may be one nobody reviewed, and a wait only reads: so not here.
+  system=$(nix eval --read-only --no-accept-flake-config --raw "$ref.outPath") || finish_wait error "$url"
   outcome=$(await_deploy "$sha" "$system")
   finish_wait "$outcome" "$url"
 }
@@ -47,7 +49,7 @@ await_deploy() {
       echo "$outcome"
       return 0
     }
-    [ "$attempt" -eq "$wait_attempts" ] || sleep 15
+    [ "$attempt" -eq "$wait_attempts" ] || sleep "$wait_seconds"
   done
   echo timeout
 }

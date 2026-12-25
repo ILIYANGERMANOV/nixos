@@ -37,6 +37,13 @@ on_github() {
     '[{id: 7, $sha, environment: $host}]' >"$GH/deployments.json"
   jq -n --arg state "$1" '[{$state}]' >"$GH/statuses.json"
 }
+# after_each_look <step>...: the box takes one step after each look at it. The
+# fake GitHub runs them, the last thing a look reads, with the functions above:
+# from a file, since factory-ctl would replace an exported `running` by its own.
+after_each_look() {
+  declare -f running profile_set settings_unit recorded >"$GH/step-functions"
+  printf '%s\n' "$@" >"$GH/steps"
+}
 
 # ends <exit code> <last line>: what a wait for the commit comes to.
 ends() {
@@ -50,7 +57,7 @@ ends() {
 
   ends 0 "deploy: success $url"
 
-  called "nix eval --read-only --raw github:owner/nixos/$sha#nixosConfigurations.software-factory-lenovo.config.system.build.toplevel.outPath"
+  called "nix eval --read-only --no-accept-flake-config --raw github:owner/nixos/$sha#nixosConfigurations.software-factory-lenovo.config.system.build.toplevel.outPath"
 }
 
 @test "wait-deploy: a matching box is a success with no record of this deploy" {
@@ -61,6 +68,15 @@ ends() {
   ends 0 "deploy: success $url"
 
   recorded deploy failure "$other_sha"
+  ends 0 "deploy: success $url"
+}
+
+@test "wait-deploy: waits through a deploy, then success on the last look" {
+  after_each_look \
+    "recorded deploy in_progress $sha; running new; settings_unit activating" \
+    "settings_unit active; profile_set new" \
+    "recorded deploy success $sha"
+
   ends 0 "deploy: success $url"
 }
 

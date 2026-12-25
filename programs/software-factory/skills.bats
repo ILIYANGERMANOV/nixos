@@ -11,6 +11,16 @@ status_reports() {
   grep -qxF "$1" "$work/out" || fail_showing "$work/out" "status does not report: $1"
 }
 
+# Returns once process $1 waits for a lock: its flock child sleeps.
+waits_for_lock() {
+  local _
+  for _ in $(seq 100); do
+    ! pgrep --parent "$1" --runstates S --exact flock >/dev/null || return 0
+    sleep 0.1
+  done
+  return 1
+}
+
 @test "factory-apply-setup: writes through the wrapper, under the lock" {
   mkdir -p "$HOME/.claude"
 
@@ -44,6 +54,21 @@ status_reports() {
   [[ "$output" == *"the factory lock stayed held"* ]] || fail "the failure does not name the lock: $output"
   not_called "claude-factory"
   factory-apply-setup
+  called "claude-factory --version LOCKED=yes"
+}
+
+@test "factory-apply-setup: waits for another writer, then writes" {
+  mkdir -p "$HOME/.claude"
+  exec 8>"$HOME/.claude/.factory.lock"
+  flock 8
+  in_background factory-apply-setup
+  waits_for_lock "$!" || fail "nothing waits for the lock"
+  not_called "claude-factory"
+
+  # Unlocked, not closed: the waiting process inherited fd 8.
+  flock --unlock 8
+  wait "$!"
+
   called "claude-factory --version LOCKED=yes"
 }
 

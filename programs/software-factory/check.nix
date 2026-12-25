@@ -133,7 +133,8 @@ let
 
   applySetup = factory.mkApplySetup {
     claude = fakeClaude;
-    lockSeconds = 1;
+    # Long enough that a busy machine still frees the lock within the wait.
+    lockSeconds = 5;
   };
 
   ctl = factory.mkCtl {
@@ -143,7 +144,8 @@ let
     deployHost = "software-factory-lenovo";
     profile = "${work}/profiles/system";
     currentSystem = "${work}/current-system";
-    waitAttempts = 1;
+    waitAttempts = 4;
+    waitSeconds = 0;
     inherit gcrootsAuto tmpDir;
   };
 
@@ -192,7 +194,9 @@ let
   # GitHub's CLI, for `resolve`, `deploy` and `wait-deploy`. Repositories come from
   # $GH/user-repos.json; a dispatched workflow run gets id 42, and it fails
   # when $GH/run-fails exists. Deployments come from the files fakeCurl reads,
-  # and asking for them fails when $GH/github-down exists.
+  # and asking for them fails when $GH/github-down exists. Each time they are
+  # asked for, the next line of $GH/steps runs, so a test can change the world
+  # between two looks.
   fakeGh = pkgs.writeShellScriptBin "gh" (builtins.readFile ./fakes/gh.sh);
 
   # GitHub's REST API for the deploy script. GETs are answered from files in
