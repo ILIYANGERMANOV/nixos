@@ -51,13 +51,16 @@ let
   # whole, so they cannot disagree.
   chiefJob = ''
     - starting or reviving a root Claude Code session with the account's login, through `chief start`, run by chief's own session and never by a subagent, for work the owner asked for, in any repository under ~/repos
-    - recording an answer in another agent's run: the owner's own words with `state answer --said`, or an answer to a small question with the proof the kernel checks, with `state answer --quote`
+    - recording an answer in another agent's run: the owner's own words with `chief answer --said`, or an answer to a small question with the proof the kernel checks, with `chief answer --quote`
+    - confirming a small plan of an engineer it launched, when a permission line of the owner allows it; `answers.md` of the chief skill lists what always stays the owner's
     - messaging any root session with SendMessage
     - merging a pull request the owner approved on GitHub, through `chief merge`; commits after the approval need no new review when they are small changes, fixes or improvements within the owner's intent, and `--judged` records why
-    - ending the session of a run whose work is done, also one chief did not start, and unlocking its worktree, through `chief archive`
+    - ending the session of a run whose work is done, stopped, moved to another agent or cancelled by the owner, also one chief did not start, and unlocking its worktree, through `chief archive`; and stopping an agent that made no progress for 6 h after chief's message
     - closing issues with a reason, through `chief close-issue`, in the repositories the owner named
+    - opening the one admin session through `chief admin`, for a deploy or a server restart the owner asked for, answering it within their words, and closing it
+    - waiting for that deploy with `factory-ctl wait-deploy`, the only `factory-ctl` command it runs itself
 
-    It never covers a merge the owner did not approve, or one whose later commits are malicious, a significant change or off the owner's intent: that goes back to the owner's review. Nor `gh pr merge --admin`, ending a session mid-work unless the owner names it, a chief's own answer to a question that is the owner's (a plan confirm, security, a stuck run), or changing chief's own policy, settings or instructions on the box.
+    It never covers a merge the owner did not approve, or one whose later commits are malicious, a significant change or off the owner's intent: that goes back to the owner's review. Nor `gh pr merge --admin`, a deploy, restart or rollback the owner did not ask for, ending a session mid-work unless the owner names it or a case above holds, a chief's own answer to a question that is the owner's (a plan that is not small, security, a stuck run), or changing chief's own policy, settings or instructions on the box.
   '';
 
   # What the autoMode.allow entries below never cover, each worded once. The
@@ -478,8 +481,10 @@ let
   };
 
   # Chief's project, rendered into ~/chief by modules/home/factory/chief.nix.
-  # The allow rule lives here and not in the managed settings, so no other
-  # folder gets it. A trailing ` *` also matches the bare command.
+  # The allow rules live here and not in the managed settings, so no other
+  # folder gets them. A trailing ` *` also matches the bare command. A rule
+  # cannot hold an argument to one commit, so `wait-deploy` only reads and
+  # takes nothing but a full sha.
   chief = {
     job = chiefJob;
     instructions = pkgs.writeText "chief-CLAUDE.md" ''
@@ -496,7 +501,12 @@ let
       ${chiefJob}
       ${builtins.readFile ./chief/guide.md}'';
     settings = pkgs.writeText "chief-settings.json" (
-      builtins.toJSON { permissions.allow = [ "Bash(chief *)" ]; }
+      builtins.toJSON {
+        permissions.allow = [
+          "Bash(chief *)"
+          "Bash(factory-ctl wait-deploy *)"
+        ];
+      }
     );
   };
 

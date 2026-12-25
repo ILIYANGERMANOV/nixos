@@ -80,12 +80,18 @@ let
       msg = "~/chief/CLAUDE.md must hold chief's whole job";
     }
     {
-      ok = !lib.any (lib.hasInfix "chief") policy.permissions.allow;
-      msg = "the managed allow list must hold no chief rule, or every session on the box gets it";
+      ok = !lib.any (r: lib.hasInfix "chief" r || lib.hasInfix "factory-ctl" r) policy.permissions.allow;
+      msg = "the managed allow list must hold no chief or factory-ctl rule, or every session on the box gets it";
     }
     {
-      ok = builtins.fromJSON factory.chief.settings.text == { permissions.allow = [ "Bash(chief *)" ]; };
-      msg = "~/chief/.claude/settings.json must allow the chief command and nothing else";
+      ok =
+        builtins.fromJSON factory.chief.settings.text == {
+          permissions.allow = [
+            "Bash(chief *)"
+            "Bash(factory-ctl wait-deploy *)"
+          ];
+        };
+      msg = "~/chief/.claude/settings.json must allow chief and factory-ctl wait-deploy, and nothing else";
     }
     {
       # An entry that words a carve-out without the exception blocks chief's job.

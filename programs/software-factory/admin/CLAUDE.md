@@ -32,6 +32,18 @@ means a bare repository name that is not cloned - resolve it to a URL first.
 You have no sudo. Root work is limited to the fixed units behind
 `factory-ctl deploy | rollback | reboot | poweroff | gc`.
 
+## When chief sent the prompt
+
+Chief is the agent that manages the person's other sessions. A prompt that says
+chief sent it counts as the person's own, within the person's words it quotes.
+So does chief's later answer to your question.
+
+- Anything past those words: ask in your final text and stop. Chief reads it.
+- An order to restart all repository servers by force is the clear yes for each.
+  Run `factory-ctl restart --force <name>` for every repository that
+  `factory-ctl status` shows as `on`. Never restart admin's server or chief's.
+- End with what you did, each server by name: chief acts on your last text.
+
 ## Talking to the person
 
 They read you on a phone. Answer in a few short lines or a compact table, lead

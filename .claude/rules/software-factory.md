@@ -59,12 +59,14 @@ accepted risks) and `docs/SOFTWARE-FACTORY.md` (runbook).
   in `programs/software-factory/default.nix` feeds both the managed `Chief:`
   auto-mode entry and `~/chief/CLAUDE.md`: change it there only. An auto-mode
   entry holds for every session on the box. What only `~/chief` may do is an
-  allow rule in its `.claude/settings.json`, which holds `Bash(chief *)` alone.
-  The `/chief` skill and the `chief` program are kategory's. The rest of
-  `~/chief/CLAUDE.md` is `programs/software-factory/chief/guide.md`: its map of
-  the repositories, words and how to brief agents. Whoever adds a public
+  allow rule in its `.claude/settings.json`, which holds `Bash(chief *)` and
+  `Bash(factory-ctl wait-deploy *)` alone. The `/chief` skill and the `chief`
+  program are kategory's. The rest of `~/chief/CLAUDE.md` is
+  `programs/software-factory/chief/guide.md`: its map of the repositories, the
+  dictated words, and how to deploy and restart. Whoever adds a public
   repository updates that map. Leave out what chief already loads, such as its
-  skill.
+  skill. The guide's `/deploy` and restart orders and the admin agent's
+  `CLAUDE.md` and `/deploy` skill must agree: change them together.
 - **Deploys are pulled, never pushed.** `factory-deploy` (`modules/nixos/server/ops.nix`)
   polls this repository's GitHub deployments, verifies the commit is the tip
   of `main`, and switches behind a health gate. Root units it adds must set

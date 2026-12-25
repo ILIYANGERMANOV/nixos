@@ -131,7 +131,8 @@ and its own SSH key (step 21).
      - **Require a pull request before merging**, with 1 required approval;
      - **Block force pushes**;
      - **Require status checks to pass**, naming the repository's CI checks.
-       `chief merge` refuses in a repository that requires none.
+       `chief merge` follows GitHub's merge state: a red check that is not
+       required does not stop it.
 
 ### 5. Claude account settings [browser]
 
@@ -600,7 +601,7 @@ Lean.
   | `/status` | servers, sessions, local work, last deploy |
   | `/stats` | RAM, disk, CPU, agents' memory, temperatures, fan, battery: each normal, warning or critical, then a health verdict |
   | `/free-disk` | plan, confirm, then prune pushed worktrees, caches and garbage |
-  | `/deploy [rollback]` | Part 7 |
+  | `/deploy [rollback]` | Part 7. Also takes limits: no bump, no restart, restart idle servers only |
   | `/reboot`, `/poweroff`, `/gc` | root operations through fixed units |
 
   The skills drive `factory-ctl`, which works the same in a shell **[box]**
@@ -640,24 +641,32 @@ Lean.
 ### Chief: one session for all your agents
 
 Chief starts your other agents, brings you their questions, passes on your
-answers, merges what you approved and ends what is done.
+answers, merges what you approved, ends what is done and deploys when you say so.
 
 ```
 [phone] Claude app > Code > chief > new session
   --> /chief <what you want>     the run stays open for weeks
   --> you answer and approve     chief does the rest
-  --> /chief resume              after a reboot or a restart, in a new session
+  --> /chief resume <run>        after a reboot or a restart, in a new session
 ```
 
 - **You approve on GitHub.** `chief merge` counts only the approval of the
   login in `/etc/kategory/approver`. It is set in
   `modules/nixos/server/factory-defaults.nix`.
 - **Commits after your approval:** chief merges small ones within your intent
-  and records why. A significant change comes back to you.
+  and records why. A significant change comes back to you, and so does one that
+  touches auth, secrets, permissions or policy.
+- **Say "deploy", or "deploy after X".** Chief brings the kategory bump PR for
+  your approval if one is needed, then runs `/deploy` through an admin session.
+  It restarts only servers with no live session, unless you say "restart all
+  servers". Once the box runs the commit, chief hands over to a new session on
+  the new setup.
+- **Small plans:** chief confirms them only after you tell it that it may.
 - **Start it in the `chief` server.** `/chief` works in another folder too, but
-  only `~/chief` lets the `chief` command run without a review by auto mode.
+  only `~/chief` lets `chief` and `factory-ctl wait-deploy` run without a review
+  by auto mode.
 - **After a handover** chief is a session of its own in the app, no longer under
-  the `chief` server. A reboot ends it until you run `/chief resume`.
+  the `chief` server. A reboot ends it until you run `/chief resume <run>`.
 - **`/status` and `/reboot` do not count every session.** They miss those that
   run in tmux: chief's agents, and chief itself after a handover. Before a
   reboot, ask chief who is at work, or list them **[box]** with
@@ -665,21 +674,20 @@ answers, merges what you approved and ends what is done.
 
 **First time on a factory**, in this order:
 
-1. Merge kategory's chief pull request, then bump `kategory` here to its `main`.
-2. **[browser]** In this repository's ruleset (step 4), require the four checks
+1. **[browser]** In this repository's ruleset (step 4), require the four checks
    that [Deploy main](#deploy-main) names. Do the same with their own checks in
    the other repositories chief merges in.
-3. Merge, then deploy (Part 7). The deploy starts the `chief` server.
-4. `/reboot` in the admin server, so no session keeps the old setup.
-5. **[phone]** Try each action once while you watch. Auto mode has rules of its
+2. Deploy (Part 7). The deploy starts the `chief` server.
+3. **[phone]** Try each action once while you watch. Auto mode has rules of its
    own on Anthropic's side, so only a real try shows that it lets chief work:
 
    | Ask chief to | It uses |
    |---|---|
    | start an agent on something small | `chief start` |
    | send that agent a message | `SendMessage` |
-   | pass on your answer to its question | `state answer --said` |
-   | answer a small question itself, with proof | `state answer --quote` |
+   | pass on your answer to its question | `chief answer --said` |
+   | answer a small question itself, or confirm a small plan, with proof | `chief answer --quote` |
+   | deploy | `chief admin`, `factory-ctl wait-deploy` |
    | merge its pull request, once you approved it | `chief merge` |
    | end that finished session | `chief archive` |
    | close a test issue in a repository you name | `chief close-issue` |
@@ -803,6 +811,7 @@ factory or all of them.
 ### Deploy main
 
 - **[phone]** `/deploy` in a factory's admin server deploys that factory, or
+- **[phone]** tell chief to deploy its factory, or
 - **[browser]** Actions > **Deploy software factories** > Run workflow, on
   `main`. Pick **host**: `all` (the default) deploys every factory; a host name
   deploys that one only.
@@ -823,19 +832,22 @@ What happens:
    page) and shown by `/status`.
 
 - **Live sessions keep running, on the old setup.** A deploy restarts no
-  Remote Control server. `/deploy` then restarts the repositories' servers, but
-  not these:
+  Remote Control server. `/deploy` then restarts the repositories' servers,
+  which ends their sessions. Sent by chief, it restarts only the servers with no
+  live session, unless you ordered all. These stay behind:
 
   | Still on the old setup | Until |
   |---|---|
-  | a repository's server, after a deploy from the browser | `/restart-repo <name>` |
+  | a repository's server, after a deploy from the browser or one chief skipped | `/restart-repo <name>` |
   | the `chief` server | **[mac]** `just factory-restart-chief <host>` |
   | the `admin` server | **[mac]** `just factory-restart-admin <host>` |
-  | sessions in tmux: chief's agents, chief after a handover | they end |
+  | sessions in tmux: chief's agents | they end |
+  | chief itself | it hands over, by itself after a deploy it ran |
 
   A reboot applies the new setup everywhere.
 - **Roll back:** `/deploy rollback` returns to the previous generation. Only
   two are kept. Going back to one from before chief stops the `chief` server.
+  While chief is at work, ask it first: an older `state` may not read its run.
 - **Nothing deploys on merge.** Only the workflow or `/deploy` does.
 
 ### Break glass [mac]
