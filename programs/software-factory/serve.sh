@@ -7,9 +7,7 @@ serve() {
   local dir="$1" name="$2"
   shift 2
 
-  open_factory_lock
-  flock 9
-  "$claude_bin" --version >/dev/null
+  write_shared_setup
   # Remote Control refuses an untrusted directory when nobody is at a
   # terminal to confirm it, and waits forever on its first-run question.
   trust "$dir"

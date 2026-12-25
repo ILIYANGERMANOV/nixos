@@ -176,9 +176,10 @@ These are deliberate, and recorded so they are not mistaken for oversights.
   host so a rebuilt server clones them itself; that only bootstraps them, and
   after the first clone the enabled set in
   `~/.local/state/factory/enabled` decides what boot starts.
-- The flavor wrapper rewrites shared files under `~/.claude` at launch. The
-  launcher runs it once under a lock and starts each server from the unwrapped
-  binary, so concurrent starts cannot race.
+- The flavor wrapper rewrites shared files under `~/.claude` at launch. Every
+  deploy's Home Manager activation and every server start run it once under one
+  lock, so they cannot race, and each server starts from the unwrapped binary.
+  A failed write fails the activation, after the user units are loaded.
 - Workspace trust is written into `~/.claude.json` by the launcher, because a
   server without a terminal cannot ask for it.
 - `cache-check-x86_64-linux` runs the cache guard against this host.

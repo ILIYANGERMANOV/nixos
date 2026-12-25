@@ -11,7 +11,6 @@
 {
   pkgs,
   lib ? pkgs.lib,
-  skillsLink,
   mkSkillsCheck,
   ...
 }@args:
@@ -106,14 +105,14 @@ let
   gcrootsAuto = "${work}/gcroots/auto";
   tmpDir = "${work}/tmp";
 
-  # Records every call as one line: the program name, then its arguments.
-  recorder =
-    name:
-    pkgs.writeShellScriptBin name ''
-      echo "${name} $*" >>"$CALLS"
-    '';
-
-  fakeClaude = recorder "claude-factory";
+  # The flavor wrapper. LOCKED says whether its caller holds the factory's lock,
+  # and it fails when ${work}/claude-fails exists.
+  fakeClaude = pkgs.writeShellScriptBin "claude-factory" ''
+    locked=yes
+    ! ${lib.getExe pkgs.flock} --nonblock "$HOME/.claude/.factory.lock" true || locked=no
+    echo "claude-factory $* LOCKED=$locked" >>"$CALLS"
+    [ ! -e "$work/claude-fails" ]
+  '';
   fakeClaudeUnwrapped = pkgs.writeShellScriptBin "claude" ''
     echo "claude $* GH_TOKEN=$GH_TOKEN PWD=$PWD" >>"$CALLS"
   '';
@@ -123,9 +122,13 @@ let
     claudeUnwrapped = fakeClaudeUnwrapped;
     ghToken = "${work}/gh-token";
     label = "factory-test";
+    lockSeconds = 1;
   };
 
-  relinkSkills = factory.mkRelinkSkills { lockSeconds = 1; };
+  applySetup = factory.mkApplySetup {
+    claude = fakeClaude;
+    lockSeconds = 1;
+  };
 
   ctl = factory.mkCtl {
     opsStateDir = "${work}/ops";
@@ -250,8 +253,7 @@ pkgs.runCommand "shell-tests"
       remoteControl.repo
       remoteControl.admin
       remoteControl.chief
-      relinkSkills
-      skillsLink
+      applySetup
       ctl
       boot
       deploy

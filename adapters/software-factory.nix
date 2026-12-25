@@ -7,7 +7,6 @@ import ../programs/software-factory/default.nix {
   inherit pkgs;
   inherit (k)
     shellCheck
-    skillsLink
     trustScript
     deny
     ;

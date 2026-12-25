@@ -12,8 +12,6 @@
   pkgs,
   lib ? pkgs.lib,
   shellCheck,
-  # `factory-link-skills`, the relink's linker.
-  skillsLink,
   # Writes Claude Code's trust records: a fragment every launcher sources.
   trustScript,
   # The permission rules every factory session denies.
@@ -32,6 +30,10 @@ let
   # NixOS's own paths; a parameter only so that the check can move them.
   systemProfile = "/nix/var/nix/profiles/system";
   runningSystem = "/run/current-system";
+
+  # The longest a writer of the shared setup waits for another. Home Manager's
+  # unit must end within its 5 minute start limit.
+  setupLockSeconds = 120;
 
   # May this be deleted: the decisions factory-ctl and factory-maintenance act on.
   diskPlan = pkgs.writers.writePython3Bin "factory-disk-plan" {
@@ -162,6 +164,7 @@ let
   #   claude          - the flavor wrapper, which rewrites ~/.claude on launch
   #   claudeUnwrapped - the binary the wrapper execs
   #   ghToken         - path to the bot's GitHub token, exported for `gh`
+  #   lockSeconds     - how long to wait for another writer of the shared setup
   #
   # Every server launches through the same wrapper and the wrapper rewrites
   # shared files, so concurrent starts would race. The wrapper therefore runs
@@ -174,6 +177,7 @@ let
       claudeUnwrapped,
       ghToken,
       label,
+      lockSeconds ? setupLockSeconds,
     }:
     let
       settings = lib.toShellVars {
@@ -181,6 +185,7 @@ let
         claude_bin = lib.getExe claude;
         claude_unwrapped = lib.getExe claudeUnwrapped;
         gh_token_file = ghToken;
+        lock_seconds = lockSeconds;
       };
       # home <name> <make-dir command>: serves ~/<name>, which the command makes,
       # or leaves as it is when it exists.
@@ -223,28 +228,30 @@ let
       chief = home "chief" "git init --quiet";
     };
 
-  # factory-relink-skills <farm>, the home activation's relink. Sessions spawn
-  # from a Remote Control server without going through the wrapper, so nothing
-  # else moves the links off a farm factory-gc is about to collect. Skipping is
-  # the safe failure: a deploy must not hang or fail over skills, and the next
-  # deploy or server start links them again.
-  mkRelinkSkills =
+  # factory-apply-setup, the home activation's step: every apply writes what the
+  # sessions share, so nothing waits for a server start. Sessions spawn from a
+  # Remote Control server without going through the wrapper, so nothing else moves
+  # the skill links off a farm factory-gc is about to collect. It fails when it
+  # cannot write, so a failed Home Manager unit shows that the setup is old.
+  #
+  #   claude      - the flavor wrapper
+  #   lockSeconds - how long to wait for another writer
+  mkApplySetup =
     {
-      lockSeconds ? 30,
+      claude,
+      lockSeconds ? setupLockSeconds,
     }:
     shellCheck.writeShellApplication {
-      name = "factory-relink-skills";
-      runtimeInputs = [
-        pkgs.flock
-        skillsLink
+      name = "factory-apply-setup";
+      runtimeInputs = [ pkgs.flock ];
+      text = lib.concatLines [
+        (lib.toShellVars {
+          claude_bin = lib.getExe claude;
+          lock_seconds = lockSeconds;
+        })
+        (fragment ./lock.sh)
+        "write_shared_setup"
       ];
-      text = ''
-        ${fragment ./lock.sh}
-        open_factory_lock
-        if ! { flock --wait ${toString lockSeconds} 9 && factory-link-skills "$1"; }; then
-          echo "factory-relink-skills: left ~/.claude/skills as it was" >&2
-        fi
-      '';
     };
 
   # Remote Control flags, for a repository's server (`repo`) and for one of
@@ -547,7 +554,7 @@ in
     apkServe
     remoteControlArgs
     mkRemoteControl
-    mkRelinkSkills
+    mkApplySetup
     mkCtl
     mkBoot
     mkDeploy
@@ -563,7 +570,6 @@ in
       pkgs
       lib
       shellCheck
-      skillsLink
       trustScript
       deny
       mkSkillsCheck

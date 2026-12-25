@@ -44,8 +44,8 @@ accepted risks) and `docs/SOFTWARE-FACTORY.md` (runbook).
   `ctl/disk.sh`), plus a named suite for what crosses scripts (`skills.bats`) and
   one helper for the doubles and setup (`test_helper.bash`). A scenario goes
   through `factory-ctl` or an ops script's entry point, never inside a script.
-  `checks.<factory>-activation` reads the relink hook off each factory's Home
-  Manager config, a lazy partial eval. It also asserts the host hardening: the
+  `checks.<factory>-activation` reads the step that writes the sessions' shared
+  setup off each factory's Home Manager config, a lazy partial eval. It also asserts the host hardening: the
   deploy token owned by root, and NoNewPrivileges on the Remote Control units.
   And that kategory's `state-listener` user unit exists and each Remote Control
   unit has `Wants=` and `After=` on it. And what `chief merge` needs: `chief` in
