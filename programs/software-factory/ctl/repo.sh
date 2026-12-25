@@ -34,7 +34,7 @@ cmd_stop() {
   check_repo_name "$name"
   # shellcheck disable=SC2310 # both are predicates
   if [ "$force" -eq 0 ] && is_cloned "$name" && ! check_nothing_at_risk "$name"; then
-    refuse "stopping $name ends its sessions"
+    refuse "stopping $name ends its sessions" "$force_hint"
   fi
   disable_repo "$name"
   repo_unit stop "$name"
@@ -53,8 +53,7 @@ cmd_restart() {
   is_enabled "$name" || die "$name is off; turn it on with: factory-ctl start $name"
   # shellcheck disable=SC2310 # a predicate
   if [ "$force" -eq 0 ] && ! check_no_live_sessions "$name"; then
-    echo "Refused: restarting $name ends its sessions." >&2
-    exit "$exit_refused"
+    refuse "restarting $name ends its sessions"
   fi
   repo_unit restart "$name"
   echo "$name: restarted"

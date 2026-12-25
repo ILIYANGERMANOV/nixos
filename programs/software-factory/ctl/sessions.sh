@@ -32,7 +32,7 @@ cmd_terminate() {
     fi
   done <<<"$live"
   if [ "$force" -eq 0 ] && [ "$at_risk" -eq 1 ]; then
-    refuse "these sessions have local work"
+    refuse "these sessions have local work" "$force_hint"
   fi
 
   # shellcheck disable=SC2046,SC2312 # one pid per word, and cut cannot fail here

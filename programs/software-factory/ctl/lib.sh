@@ -9,6 +9,8 @@ state_file="${XDG_STATE_HOME:-$HOME/.local/state}/factory/enabled"
 readonly exit_refused=2    # refused: would lose work or end sessions
 readonly exit_not_cloned=3 # a bare name with no clone; needs a URL
 
+readonly force_hint="Rerun with --force to go ahead."
+
 # repo_unit <verb> <repo>: runs a systemctl verb on the repository's server.
 repo_unit() { systemctl --user "$1" "claude-rc@$2.service"; }
 
@@ -132,7 +134,9 @@ parse_force() {
   done
 }
 
+# refuse <reason> [hint]: exits as refused, with $force_hint when the caller
+# offers to go ahead.
 refuse() {
-  echo "Refused: $1. Rerun with --force to go ahead." >&2
+  echo "Refused: $1.${2:+ $2}" >&2
   exit "$exit_refused"
 }
