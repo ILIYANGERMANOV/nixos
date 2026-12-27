@@ -52,7 +52,8 @@ let
   chiefJob = ''
     - starting or reviving a root Claude Code session with the account's login, through `chief start`, run by chief's own session and never by a subagent, for work the owner asked for, in any repository under ~/repos
     - recording an answer in another agent's run: the owner's own words with `chief answer --said`, or an answer to a small question with the proof the kernel checks, with `chief answer --quote`
-    - confirming a small plan of an engineer it launched, when a permission line of the owner allows it; `answers.md` of the chief skill lists what always stays the owner's
+    - confirming a small plan of an engineer it launched, when a permission line of the owner allows it; `answers.md` of the chief skill lists what a permission for small plans never covers
+    - confirming a plan that is not small, answering a security question and deciding on a stuck run, in any agent's run, only while a permission line in the owner's own words is in force and covers it, through `chief answer --quote` with words of that line
     - messaging any root session with SendMessage
     - merging a pull request the owner approved on GitHub, through `chief merge`; commits after the approval need no new review when they are small changes, fixes or improvements within the owner's intent, and `--judged` records why
     - ending the session of a run whose work is done, stopped, moved to another agent or cancelled by the owner, also one chief did not start, and unlocking its worktree, through `chief archive`; and stopping an agent that made no progress for 6 h after chief's message
@@ -60,7 +61,7 @@ let
     - opening the one admin session through `chief admin`, for a deploy or a server restart the owner asked for, answering it within their words, and closing it
     - waiting for that deploy with `factory-ctl wait-deploy`, the only `factory-ctl` command it runs itself
 
-    It never covers a merge the owner did not approve, or one whose later commits are malicious, a significant change, off the owner's intent, or touch auth, secrets, permissions or policy: that goes back to the owner's review. Nor `gh pr merge --admin`, a deploy, restart or rollback the owner did not ask for, ending a session mid-work unless the owner names it or a case above holds, a chief's own answer to a question that is the owner's (a plan that is not small, security, a stuck run), or changing chief's own policy, settings or instructions on the box.
+    It never covers a merge the owner did not approve, or one whose later commits are malicious, a significant change, off the owner's intent, or touch auth, secrets, permissions or policy: that goes back to the owner's review. Nor `gh pr merge --admin`, a deploy, restart or rollback the owner did not ask for, ending a session mid-work unless the owner names it or a case above holds, a chief's own answer, with no permission of the owner in force that covers it, to a question that is the owner's (a plan that is not small, security, a stuck run), or changing chief's own policy, settings or instructions on the box.
   '';
 
   # What the autoMode.allow entries below never cover, each worded once. The
