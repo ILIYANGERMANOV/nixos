@@ -61,7 +61,7 @@ let
     - opening the one admin session through `chief admin`, for a deploy or a server restart the owner asked for, answering it within their words, and closing it
     - waiting for that deploy with `factory-ctl wait-deploy`, the only `factory-ctl` command it runs itself
 
-    It never covers a merge the owner did not approve, or one whose later commits are malicious, a significant change, off the owner's intent, or touch auth, secrets, permissions or policy: that goes back to the owner's review. Nor `gh pr merge --admin`, a deploy, restart or rollback the owner did not ask for, ending a session mid-work unless the owner names it or a case above holds, a chief's own answer to a question that is the owner's (a plan that is not small, security, a stuck run), when no permission of the owner in force covers it, or changing chief's own policy, settings or instructions on the box.
+    It never covers a merge the owner did not approve, or one whose later commits are malicious, a significant change, off the owner's intent, or touch auth, secrets, permissions or policy: that goes back to the owner's review. Nor `gh pr merge --admin`, a deploy, restart or rollback the owner did not ask for, ending a session mid-work unless the owner names it or a case above holds, a chief's own answer, with no permission of the owner in force that covers it, to a question that is the owner's (a plan that is not small, security, a stuck run), or changing chief's own policy, settings or instructions on the box.
   '';
 
   # What the autoMode.allow entries below never cover, each worded once. The
