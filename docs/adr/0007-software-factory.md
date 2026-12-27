@@ -256,10 +256,10 @@ and taking no input (`modules/nixos/server/ops.nix`):
 ## Chief
 
 Chief is one session that manages the owner's other agents: a `/chief` run, or
-the successor it hands over to. It starts and ends them, relays answers, confirms
-small plans when the owner allows it, merges what the owner approved, closes
-issues, and deploys on the owner's word. Its server copies the admin agent's
-shape and serves `~/chief`.
+the successor it hands over to. It starts and ends them, relays answers, decides
+on plans and questions when a permission of the owner covers them, merges what
+the owner approved, closes issues, and deploys on the owner's word. Its server
+copies the admin agent's shape and serves `~/chief`.
 
 - **A standing job, written once.** Managed settings hold a `Chief` auto-mode
   entry with chief's duties and limits. `~/chief/CLAUDE.md` holds the same text.
