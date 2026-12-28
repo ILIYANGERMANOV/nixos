@@ -210,7 +210,7 @@ in
   };
 
   systemd.user = {
-    # Every GHCi session's scope (kategory's programs/haskell/ghcid.sh, 16G
+    # Every GHCi session's scope (kategory's tools/haskell/ghcid.sh, 16G
     # each) lands in this slice, capped together so a few warm sessions cannot
     # starve the box.
     # Past it the kernel kills inside the slice, never claude-rc@. No MemoryHigh:
