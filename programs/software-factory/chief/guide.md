@@ -52,7 +52,8 @@ deslop merged   --> release --> a bump in each repository that uses it
 
 ## Deploy
 
-Only on the owner's word. "Deploy after X" waits for X. Read the shas from
+Only on the owner's word, or for a roadmap item while autonomous mode is on
+("Roadmap deploy" below). "Deploy after X" waits for X. Read the shas from
 GitHub, never from a clone:
 
 ```bash
@@ -98,6 +99,22 @@ printed, shows its newest text, also mid-turn. Nothing wakes you when admin ends
 Not there yet: run `sleep 60` in the background and look again when it ends. Only
 while you wait for admin may you do so. `chief sessions alive <id>` exits 1 twice:
 admin is gone, so it stopped.
+
+### Roadmap deploy
+
+Only while autonomous mode is on, and only for a deploy that is on the roadmap.
+Follow the steps above, with these differences:
+
+- **Order:** `<seq>` is the mode's line, the owner's words that turned it on.
+- **Step 1:** skip it. The item's merged PR is the bump.
+- **Step 2:** merge nothing else in nixos from that merge until the deploy ends.
+- **Step 3:** end the admin text with the item:
+  `chief admin --order <seq> "/deploy Deploy nixos main at <sha>. No bump. Restart idle servers only. Roadmap deploy of <item>."`
+- **Step 6:** where it asks the owner or waits for their word, park the item
+  instead, as the skill's autonomous guide says. Close admin, tell the owner and
+  go on with the other items.
+- **Still the owner's:** a rollback, and the pick after `settings-failed`. The
+  mode's line never orders them.
 
 ## Restart all servers
 
