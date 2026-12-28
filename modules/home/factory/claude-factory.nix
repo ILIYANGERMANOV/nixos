@@ -112,7 +112,7 @@ in
   services.state-listener.enable = true;
 
   # The flavor wrapper puts the profile's runtime (listed in kategory's
-  # programs/agents/profiles/base/profile.nix) on PATH, but Remote Control
+  # frontend/profiles/base/profile.nix) on PATH, but Remote Control
   # sessions run the unwrapped binary, so the factory installs it in the profile.
   home = {
     packages = [

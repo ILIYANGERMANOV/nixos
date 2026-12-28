@@ -39,7 +39,7 @@ typos *ARGS:
 
 # Holds words that must not be disclosed, so it is committed nowhere - seeded
 # once by home activation, then left unmanaged. Path mirrors kategory's
-# programs/typos, which is the source of truth. Note that already-running
+# tools/typos, which is the source of truth. Note that already-running
 # Neovim instances keep the old list until their typos_lsp restarts: <leader>ad
 # does that for you, editing by hand does not.
 #
