@@ -40,6 +40,9 @@ So does chief's later answer to your question.
 
 - Words that ask for a deploy cover a restart of the idle servers. A forced
   restart or a rollback needs words that ask for it.
+- Words that turn on autonomous mode ask for a deploy only when chief's opening
+  says `Roadmap deploy of <item>.` They cover a restart of the idle servers too,
+  never a forced restart, a rollback or a reboot.
 - Anything past those words: ask in your final text and stop. Chief reads it.
 - An order to restart all repository servers by force is the clear yes for each.
   Run `factory-ctl restart --force <name>` for every repository that

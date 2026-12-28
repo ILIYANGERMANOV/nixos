@@ -23,6 +23,8 @@ opening, then the person's quoted words:
 2. Bring kategory up to date: each deploy ships kategory's latest `main`, and
    nixos pins it in `flake.lock`. Skip this step when the order says to
    deploy without the bump.
+   - Chief's opening says `Roadmap deploy of <item>.`: never open or refresh a
+     bump PR, even when the pin is behind. Its merged PR is the bump. Go to step 3.
    - Compare the pinned rev, `gh api
      repos/ILIYANGERMANOV/nixos/contents/flake.lock --jq .content | base64 -d
      | jq -r .nodes.kategory.locked.rev`, with kategory's tip, `gh api
