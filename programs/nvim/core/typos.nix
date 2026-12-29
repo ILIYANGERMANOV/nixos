@@ -17,7 +17,7 @@
     extraOptions.init_options = {
       # Layered on top of whatever `.typos.toml` the workspace provides - the
       # editor equivalent of the CLI's `--config`. See kategory's
-      # programs/typos.
+      # tools/typos.
       config = typos.globalConfigPath;
 
       # Neovim renders diagnostics as an underline plus a sign and nothing else
@@ -38,7 +38,7 @@
 
   extraConfigLua = ''
     -- Add the typo under the cursor to an allowlist. Two destinations, because
-    -- this nixos repo is public: see programs/typos for why.
+    -- this nixos repo is public: see kategory's tools/typos for why.
     local TYPOS_GLOBAL_ALLOWLIST = vim.fn.expand("${typos.globalConfigPath}")
 
     local function typos_client()

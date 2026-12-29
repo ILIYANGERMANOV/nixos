@@ -112,7 +112,7 @@ in
   services.state-listener.enable = true;
 
   # The flavor wrapper puts the profile's runtime (listed in kategory's
-  # programs/agents/profiles/base/profile.nix) on PATH, but Remote Control
+  # frontend/profiles/base/profile.nix) on PATH, but Remote Control
   # sessions run the unwrapped binary, so the factory installs it in the profile.
   home = {
     packages = [
@@ -210,7 +210,7 @@ in
   };
 
   systemd.user = {
-    # Every GHCi session's scope (kategory's programs/haskell/ghcid.sh, 16G
+    # Every GHCi session's scope (kategory's tools/haskell/ghcid.sh, 16G
     # each) lands in this slice, capped together so a few warm sessions cannot
     # starve the box.
     # Past it the kernel kills inside the slice, never claude-rc@. No MemoryHigh:
