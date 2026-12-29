@@ -306,13 +306,14 @@
               inherit pkgs;
               profiles.factory = [ softwareFactory.profile ];
             };
+            harnessDryRun = inputs.kategory.lib.harness-dry-run { inherit pkgs; };
             yubikey = import ./adapters/yubikey-touch-sound.nix {
               inherit inputs pkgs;
               inherit (pkgs) lib;
               noTouchSigning = true;
             };
             shell = k.shellChecks {
-              inherit pkgs claude;
+              inherit pkgs claude harnessDryRun;
               inherit (agents) state;
               # A path literal, not `self`: fileset refuses a store path string.
               root = ./.;
@@ -351,7 +352,7 @@
             # Only its hook adapter, which needs no OpenCode package.
             opencode = inputs.kategory.lib.opencode { inherit pkgs; };
             # Only its fake gh, which needs no Claude Code.
-            fakeGh = (inputs.kategory.lib.harness-dry-run { inherit pkgs; }).gh;
+            fakeGh = harnessDryRun.gh;
             root = ./.;
             # test_cache_check.py runs the real denylist.
             extraFiles = [ ./just/cache-check/expensive-builds.deny ];
