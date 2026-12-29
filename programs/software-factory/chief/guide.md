@@ -120,7 +120,9 @@ Follow the steps above, with these differences:
 
 Only when the owner says "all". It ends every session under a repository server.
 Yours, admin's and those of the agents you launched live on. Your server and
-admin's never restart.
+admin's never restart. This order never means `factory-ctl restart-all`: only the
+owner's own words for an account switch or for `restart-all` cover ending every
+session.
 
 1. `chief sessions live`. A session under a repository server has no run when its
    id is not in the `session` column of "Every lead run" in the skill's

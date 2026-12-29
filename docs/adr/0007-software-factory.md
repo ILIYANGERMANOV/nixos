@@ -68,7 +68,8 @@ On the box:
     endpoint. The units also unset those variables.
   - Sessions start in auto mode, where a classifier reviews actions, and bypass
     mode cannot be entered.
-  - Deny rules cover pushing to `main` and reading the credentials.
+  - Deny rules cover pushing to `main` and reading the credentials, the stored
+    Claude logins included.
   - An `autoMode.allow` exception lets the classifier pass any force push,
     `--force-with-lease`, `--force`, `-f` or a `+<refspec>`, to a feature
     branch, which rebasing a pull request needs. The classifier still judges
@@ -120,7 +121,7 @@ and never wait on one:
 
 The Max subscription is the only way the server can reach Claude. The managed
 settings refuse API-key and gateway authentication outright. The subscription's
-optional extra usage is turned off in the claude.ai account, so reaching the
+optional extra usage is turned off in each claude.ai account, so reaching the
 plan limit stops the agents instead of billing more. Remote Control cannot run
 on a `setup-token` credential, so the server holds a full login.
 
@@ -132,8 +133,10 @@ These are deliberate, and recorded so they are not mistaken for oversights.
   that gets past the classifier can use the Claude login and the bot's GitHub
   access. That is why the bot is a separate account that cannot merge into
   protected branches on its own, and why nothing of value beyond it lives on
-  the server. On suspicion: revoke the bot's keys and token, sign the server
-  out of the Claude account, rebuild.
+  the server. This covers every stored Claude login, not only the active one:
+  any `factory` process can read or revoke one, or start a switch. On
+  suspicion: revoke the bot's keys and token, revoke the server's login in each
+  Claude account, rebuild.
 - **What may merge after an approval is the agents' rule, not GitHub's.** The
   bot merges to `main` only a PR the owner approved. GitHub requires the
   approval and refuses a self-approval, but keeps an approval across later
@@ -205,6 +208,9 @@ others, serving `~/admin` instead of a repository.
   repository with local work, and is exercised by `checks.shell-tests`. A
   restart keeps local work, so only live sessions refuse it. The skills
   add judgement - which repository, whether to force - and phone-sized output.
+  `account switch`, `account new` and `restart-all` are the exceptions: they end
+  live sessions without refusing, because the person times them. See
+  "Claude accounts" below.
 - **Always on.** `claude-rc-admin` is outside the enabled set, restarts
   always, and keeps its memory with `MemoryMin`. A deploy does not restart it
   or any repository server (`X-SwitchMethod = keep-old`), so the session that
@@ -214,6 +220,24 @@ others, serving `~/admin` instead of a repository.
   negligible CPU and network. A live session costs about 250 MB. Turning
   repositories off is for keeping the phone's list short and agents quiet, not
   for saving memory.
+
+### Claude accounts
+
+One Claude account is active, and several can be stored. All servers use the
+active one.
+
+- **One login, one place.** `factory-ctl account switch` stops every Claude
+  process, moves the active login into an owner-only folder, moves the target's
+  out of it, and starts the servers again. A login is moved, never copied: its
+  refresh token works once. `account new` only puts the active login away, so
+  that the person can log in to another account.
+- **Every session ends.** A running session could renew the old login over the
+  new one. The work runs in a unit of its own, since it stops the server that
+  asked for it, and that unit starts the servers even when the swap fails.
+- **Only the person starts one**, never an agent and never a usage limit.
+- **Rejected: one config directory and server set per account.** It needs no
+  switch, but the flavor wrapper, the rules and the lock are fixed to
+  `~/.claude`, so it would change much of the factory.
 
 ### Root operations
 
