@@ -203,11 +203,12 @@ others, serving `~/admin` instead of a repository.
   come from `programs/software-factory/admin`. The flavor wrapper relinks
   `~/.claude/skills` for every agent of the account, so skills placed there
   would reach the repository agents too.
-- **One tested CLI.** Every skill calls `factory-ctl`, which is idempotent,
-  refuses with exit code 2 whatever would end live sessions, or stop a
-  repository with local work, and is exercised by `checks.shell-tests`. A
-  restart keeps local work, so only live sessions refuse it. The skills
-  add judgement - which repository, whether to force - and phone-sized output.
+- **One tested CLI.** Every skill calls `factory-ctl`, which is idempotent
+  (except a bare `account switch`: repeated, it switches back), refuses with
+  exit code 2 whatever would end live sessions, or stop a repository with local
+  work, and is exercised by `checks.shell-tests`. A restart keeps local work, so
+  only live sessions refuse it. The skills add judgement - which repository,
+  whether to force - and phone-sized output.
   `account switch`, `account new` and `restart-all` are the exceptions: they end
   live sessions without refusing, because the person times them. See
   "Claude accounts" below.

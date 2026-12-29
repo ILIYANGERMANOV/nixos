@@ -75,7 +75,9 @@ new_account() {
     "") echo "No account is active, so there is no login to store." ;;
     *) echo "Storing the login of ${active#*$'\t'}." ;;
   esac
-  echo "Then log in over SSH: claude-factory auth login"
+  # A login made before the job stored the old one would replace it.
+  echo "Log in only once 'factory-ctl account list' says that no account is active."
+  echo "Then, over SSH: claude-factory auth login"
   start_swap none
 }
 

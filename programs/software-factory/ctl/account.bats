@@ -95,9 +95,9 @@ stored bob@example.com secret-bob"
 bob_active_ann_stored="active bob@example.com secret-bob
 stored ann@example.com secret-ann"
 
+# A refused systemd-run call names a restart too, so only systemctl's own count.
 nothing_stopped() {
-  not_called "--user stop"
-  not_called "--user restart"
+  ! grep -q '^systemctl' "$CALLS" || fail_showing "$CALLS" "a server was stopped or restarted"
 }
 
 # A process with this name that runs <on TERM> when told to end. It ends by
@@ -389,10 +389,23 @@ refuses_identity() {
 
   run -0 factory-ctl account new
 
-  [[ $output == "Storing the login of ann@example.com (ann Ltd)."* ]] || fail "unexpected output: $output"
   expect_logins "stored ann@example.com secret-ann"
   [ "$(jq -c . "$config")" = '{"projects":{"/repo":{"hasTrustDialogAccepted":true}},"theme":"dark"}' ] ||
     fail_showing "$config" "it still names the account, or lost another key"
+}
+
+# A login made before the job stored the old one would replace it.
+@test "account new: says to log in only once no account is active" {
+  given_active ann
+
+  run -0 factory-ctl account new
+
+  [ "$output" = "Storing the login of ann@example.com (ann Ltd).
+Log in only once 'factory-ctl account list' says that no account is active.
+Then, over SSH: claude-factory auth login
+Every session on this box ends now, then all servers restart.
+To check: factory-ctl account list
+Its log:  journalctl --user -u factory-account-switch" ] || fail "unexpected output: $output"
 }
 
 @test "account new: a switch by email goes back without a login" {
@@ -496,6 +509,20 @@ stored ann@example.com secret-ann-renewed"
 
   called "systemctl --user restart claude-rc-admin.service claude-rc-chief.service"
   expect_logins "$ann_active_bob_stored"
+}
+
+@test "account switch: activates no login when it cannot name the next account" {
+  given_active ann
+  given_stored bob
+  # Runs after the switch read bob's account, and before it names it.
+  start_claude "echo '{' >'$(folder bob)/oauth-account.json'; exit"
+
+  factory-ctl account switch
+
+  # Bob's login no longer says whose it is.
+  expect_logins "stored ann@example.com secret-ann
+stored  secret-bob"
+  called "systemctl --user restart claude-rc-admin.service claude-rc-chief.service"
 }
 
 # ─── A swap that stopped halfway ─────────────────────────────────────────────

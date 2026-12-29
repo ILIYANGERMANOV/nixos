@@ -715,13 +715,16 @@ session on the box, those in tmux too. Pick the moment.
 - **Add an account [box]:**
   1. `factory-ctl account new` stores the current login and ends every session.
      Skip it, and the new login replaces the current one.
-  2. `claude-factory auth login`, signed in to the new account in the browser.
+  2. Wait until `factory-ctl account list` says that no account is active. A
+     login before that can overwrite the current one.
+  3. `claude-factory auth login`, signed in to the new account in the browser.
      The servers find the login by themselves within a minute.
-  3. **[browser]** In the new account, check step 5: extra usage is off. A Team
+  4. **[browser]** In the new account, check step 5: extra usage is off. A Team
      or Enterprise plan can block Remote Control or bring its own Claude policy,
      so check that Remote Control is allowed.
 - **Expired login [box]:** a login lasts about 30 days. Switch to that account
-  first, then run `claude-factory auth login` with the same account.
+  first. Once `factory-ctl account list` shows it active, run
+  `claude-factory auth login` with the same account.
 - **Logged in again while servers ran [box]:** they keep the old login. Run
   `factory-ctl restart-all`. It restarts admin, chief and every enabled
   repository, and ends their sessions. Those in tmux keep running.

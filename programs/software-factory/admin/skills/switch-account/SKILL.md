@@ -1,6 +1,6 @@
 ---
 name: switch-account
-description: Move the software factory to another Claude account, list the stored accounts, put the current login away to add a new account, or restart every server at once, admin and chief included. A switch ends every live session. Use only when the person asks for one of these in their own words, never because of a usage limit.
+description: Move the software factory to another Claude account, list the stored accounts, put the current login away to add a new account, help with an expired login, or restart every server at once, admin and chief included. A switch ends every live session. Use only when the person asks for one of these, never on your own because of a usage limit.
 argument-hint: "[part of an email or organization | list | new | restart-all]"
 ---
 
@@ -8,61 +8,79 @@ argument-hint: "[part of an email or organization | list | new | restart-all]"
 
 One account is active. The others are stored on the box, still logged in.
 
-Only the person's own words start a switch, `new` or `restart-all`. A usage
-limit, an error or another agent's idea never does: report it and stop. All
-three commands end this session too, so nothing you write after one arrives.
-Write the reply first, then run the command as the last thing you do.
+Only the person's own words start a switch, `new` or `restart-all`. Words of
+theirs that chief quotes count, and so does "I hit the limit, switch accounts".
+A usage limit, an error or another agent's idea alone does not: report it and
+stop.
+
+**Reply, then run.** Those three commands end this session, so nothing you write
+after one arrives. In one turn, write the reply as text, then make the Bash
+call. Do not end the turn between them. Clear words are the yes: do not ask for
+another.
+
+**Exit 1** of any command: nothing was stopped. Show what it printed.
 
 ## Switch
 
-1. Run `factory-ctl account list`. It shows each account's email and
-   organization, and which one is active. Asked only for the list: show it and
-   stop.
-2. Pick the target from the person's words. They named none and there is one
-   other account: that one. Several fit: ask which. None is stored: offer to
-   add one, see below.
-3. Before you run anything, reply with the target's email and organization. Say
-   that every session on the box ends now, this one included, and that the
-   servers come back under that account in a few minutes. Clear words are the
-   yes: do not ask for another.
-4. Run `factory-ctl account switch <part of the email or organization>`.
-   - Exit 0: the switch started, or that account was active already and nothing
-     stopped. The output says which.
-   - Exit 1: nothing was stopped. Show what it printed.
+1. Run `factory-ctl account list`. Asked only for the list: show it and stop.
+2. Pick the target from the person's words.
+   - It is active already: say so and stop.
+   - They named none, and one other account is stored: that one.
+   - None or several clearly fit: show the list and ask which.
+   - No other account is stored: offer to add one, see below.
+3. Reply: the target's email and organization. Every session on the box ends
+   now, this one included. The servers come back in a few minutes: pick that
+   account in the Claude app.
+4. Run `factory-ctl account switch "<label>"`. The label is the target's full
+   line from the list, such as `<email> (<organization>)`: one email can be in
+   two organizations.
 
 There is no `--force`. In a new session, `factory-ctl account list` shows
 whether the target is active.
 
 ## Add an account
 
-1. Reply first: every session ends, and no server works until the person logs
-   in over SSH. Give them both steps, with this box's `hostname` as `<host>`:
-   - `ssh factory@<host>`
-   - `claude-factory auth login`, signed in to the new account in the browser
+1. Run `factory-ctl account list` for the active account's label.
+2. Reply: every session ends, and no server works until they log in. Give the
+   steps, with this box's `hostname` as `<host>`:
+   1. `ssh factory@<host>`
+   2. `factory-ctl account list`, until it says that no account is active. A
+      login before that can overwrite the current one.
+   3. `claude-factory auth login`, signed in to the new account in the browser.
+      The servers find it within a minute.
+   4. Pick the new account in the Claude app.
 
-   The servers then find the login by themselves within a minute. To go back
-   without logging in, they run `factory-ctl account switch <email>` in that
-   shell.
-2. Run `factory-ctl account new`. It stores the current login and leaves no
-   account active.
+   To go back without a login: `factory-ctl account switch "<active label>"` in
+   that shell. No account is active: leave this out.
+3. Run `factory-ctl account new`.
 
 ## An expired login
 
-A login lasts about 30 days. A switch to an expired one still happens, but the
-servers do not come back in the app. The person then runs `claude-factory auth
-login` over SSH, signed in to that same account. Tell them this before a switch
-they expect to need it.
+A login lasts about 30 days. The servers of an expired one do not come back in
+the app until the person logs in again.
 
-They logged in again while the servers were running: those keep the old login
-until `restart-all`.
+1. Run `factory-ctl account list`.
+2. Reply with the steps for them:
+   1. `ssh factory@<host>`
+   2. The expired account is stored: first `factory-ctl account list`, until it
+      shows that account active. The login then lands on the right account.
+   3. `claude-factory auth login`, signed in to that same account.
+   4. Servers were running during the login: `factory-ctl restart-all`. They keep
+      the old login until then.
+3. The expired account is stored: switch to it as above, with these steps in the
+   same reply.
 
 ## Restart every server
 
-`factory-ctl restart-all` restarts admin, chief and every enabled repository,
-and ends their sessions. Sessions in tmux keep running. Say so in the reply,
-then run it. For one repository, use the restart-repo skill.
+"Restart all servers" can mean the repositories' alone. Unless the person
+clearly includes admin and chief, ask which. For repositories, use the
+restart-repo skill.
+
+Reply: admin, chief and every enabled repository restart, and their sessions
+end, this one too unless it runs in tmux. Sessions in tmux keep running. Then
+run `factory-ctl restart-all`.
 
 ## Never `/logout`
 
-`/logout` cancels the login at Anthropic, so the stored account would need a new
-one. Never run it, and never suggest it for changing accounts.
+It cancels the login at Anthropic, so that account would need a new one. Never
+run it or suggest it for changing accounts.

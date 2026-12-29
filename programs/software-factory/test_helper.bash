@@ -31,8 +31,8 @@ fresh_world() {
 
 # ─── Assertions ──────────────────────────────────────────────────────────────
 
-called() { grep -qxF "$1" "$CALLS" || fail_showing "$CALLS" "expected call: $1"; }
-not_called() { ! grep -qF "$1" "$CALLS" || fail_showing "$CALLS" "unexpected call: $1"; }
+called() { grep -qxF -- "$1" "$CALLS" || fail_showing "$CALLS" "expected call: $1"; }
+not_called() { ! grep -qF -- "$1" "$CALLS" || fail_showing "$CALLS" "unexpected call: $1"; }
 active() { [ -e "$UNITS/claude-rc@$1.service" ]; }
 enabled() { grep -qxF "$1" "$HOME/.local/state/factory/enabled" 2>/dev/null; }
 # What a run printed to $work/out says how much space it freed.
