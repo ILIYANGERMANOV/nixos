@@ -144,6 +144,8 @@ These are deliberate, and recorded so they are not mistaken for oversights.
     records why with `--judged`. Malicious commits, a significant change, one
     off that intent, or one that touches auth, secrets, permissions or policy go
     back to the owner's review.
+  - While autonomous mode is on, a roadmap PR follows a wider rule: see
+    [Chief](#chief).
   - This guards against mistakes. It is not a wall: every session runs as
     `factory` with the bot's token, so any of them could call GitHub directly.
 - **The bot can push branches that change CI workflows.** Its SSH key is not
@@ -276,6 +278,19 @@ copies the admin agent's shape and serves `~/chief`.
   hands over once the box runs the commit. Repository servers with live sessions
   are skipped, unless the owner ordered all. That is an order to the admin
   agent, not a block.
+- **Autonomous mode widens merges and deploys, for the roadmap only.** It is on
+  from the owner's own words, logged by chief, until the owner ends it.
+  - Chief may then merge an approved roadmap PR of any size, its own policy
+    included, once checks are green, the engineer's review is done and the PR
+    mostly fits its issue. It may also run a deploy that is on the roadmap.
+  - The reason: the owner approved the designed issue, not the code. The PR is
+    an empty draft at approval, so all its code is newer.
+  - It never covers an unapproved merge, malicious commits, root for an agent,
+    weaker protection of secrets or `main`, a rollback, a reboot or a forced
+    restart.
+  - Chief checks that the mode is on. Auto mode cannot: it does not see chief's
+    log.
+  - The cost: code the owner never saw can reach `main` and the factory.
 - **The approver is a root-owned file.** `chief merge` counts only the approval
   of the login in `/etc/kategory/approver`, which agents cannot edit.
 - **A guard against mistakes, not a wall.** All sessions share one uid, so a

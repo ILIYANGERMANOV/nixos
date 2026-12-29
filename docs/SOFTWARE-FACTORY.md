@@ -662,6 +662,12 @@ answers, merges what you approved, ends what is done and deploys when you say so
   servers". Once the box runs the commit, chief hands over to a new session on
   the new setup.
 - **Small plans:** chief confirms them only after you tell it that it may.
+- **Autonomous mode:** tell chief to go on in autonomous mode, and the three
+  points above change for your roadmap until you end the mode. Chief answers the
+  agents' questions and plans itself. It merges a roadmap PR you approved,
+  whatever its size, when it mostly fits its issue. It runs the deploys on the
+  roadmap with no bump PR and no more words from you. A deploy that fails is
+  parked for you. A rollback, a reboot or a forced restart still needs your word.
 - **Start it in the `chief` server.** `/chief` works in another folder too, but
   only `~/chief` lets `chief` and `factory-ctl wait-deploy` run without a review
   by auto mode.
