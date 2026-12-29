@@ -3,6 +3,10 @@
 # local work. Sourced into one script after paths.sh, so these are plain
 # functions over $HOME.
 
+# systemctl --user and systemd-run --user find the user's systemd through it, and
+# plain SSH can leave it unset.
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$EUID}"
+
 state_file="${XDG_STATE_HOME:-$HOME/.local/state}/factory/enabled"
 
 # Exit codes the admin skills branch on.
@@ -13,6 +17,17 @@ readonly force_hint="Rerun with --force to go ahead."
 
 # repo_unit <verb> <repo>: runs a systemctl verb on the repository's server.
 repo_unit() { systemctl --user "$1" "claude-rc@$2.service"; }
+
+# Every Remote Control server, for systemctl: the repositories'
+# (claude-rc@<repo>) and the home servers (claude-rc-<name>).
+readonly server_units_glob='claude-rc[@-]*.service'
+
+# The units of the servers that should run, one per line: the home servers, then
+# the enabled repositories.
+server_units() {
+  printf 'claude-rc-%s.service\n' "${home_servers[@]}"
+  enabled_repos | sed 's/.*/claude-rc@&.service/'
+}
 
 cloned_repos() {
   local dir

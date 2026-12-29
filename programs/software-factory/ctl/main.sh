@@ -6,6 +6,7 @@ main() {
     start) cmd_start "$@" ;;
     stop) cmd_stop "$@" ;;
     restart) cmd_restart "$@" ;;
+    restart-all) cmd_restart_all ;;
     resolve) cmd_resolve "$@" ;;
     terminate) cmd_terminate "$@" ;;
     status) cmd_status ;;
@@ -33,6 +34,8 @@ factory-ctl - run the software factory
   start <name|git-url> [name]   clone if needed, start, and start at boot
   stop [--force] <name>         stop, and do not start at boot
   restart [--force] <name>      restart a running server
+  restart-all                   restart every server, admin and chief included;
+                                ends all their sessions without asking
   resolve <name>                SSH URLs of the bot's repositories named <name>
   terminate [--force] [name]    end live sessions; servers keep running
   status                        servers, sessions, local work, last deploy

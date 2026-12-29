@@ -103,9 +103,7 @@ kill_pid() {
   echo "Killed $pid (KILL, it ignored TERM)."
 }
 
-# The repositories' servers (claude-rc@<repo>) and the home servers
-# (claude-rc-<name>).
-rc_server_pids() { systemctl --user show -p MainPID --value 'claude-rc[@-]*.service'; }
+rc_server_pids() { systemctl --user show -p MainPID --value "$server_units_glob"; }
 
 # A zombie has ended: it holds no memory, only its parent's wait.
 # The state follows the last ")": the name before it may hold spaces.

@@ -183,6 +183,10 @@ let
   # `list-units` with the files matching its patterns.
   fakeSystemctl = pkgs.writeShellScriptBin "systemctl" (builtins.readFile ./fakes/systemctl.sh);
 
+  # Runs its job as a unit of the systemd above: in a clean environment, with
+  # its output in ${work}/journal, then its ExecStopPost= even when it failed.
+  fakeSystemdRun = pkgs.writeShellScriptBin "systemd-run" (builtins.readFile ./fakes/systemd-run.sh);
+
   # Prints a fixed table, as `systemd-cgtop -b` does.
   fakeCgtop = pkgs.writeShellScriptBin "systemd-cgtop" (builtins.readFile ./fakes/systemd-cgtop.sh);
 
@@ -270,6 +274,7 @@ pkgs.runCommand "shell-tests"
       maintenance
       gcOnPressure
       fakeSystemctl
+      fakeSystemdRun
       fakeCgtop
       systemdEscape
       fakeGh
