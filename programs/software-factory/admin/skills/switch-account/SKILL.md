@@ -31,9 +31,9 @@ another.
 3. Reply: the target's email and organization. Every session on the box ends
    now, this one included. The servers come back in a few minutes: pick that
    account in the Claude app.
-4. Run `factory-ctl account switch "<label>"`. The label is the target's full
-   line from the list, such as `<email> (<organization>)`: one email can be in
-   two organizations.
+4. Run `factory-ctl account switch "<label>"`. A label is an account's full line
+   in the list, without the ` - active`: `<email> (<organization>)`. One email
+   can be in two organizations.
 
 There is no `--force`. In a new session, `factory-ctl account list` shows
 whether the target is active.
