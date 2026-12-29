@@ -213,12 +213,11 @@ edit_claude_json() {
 # The caller may be a session of one of them, so the restart runs as a unit of
 # its own, and what it does is said before it starts.
 cmd_restart_all() {
-  local command words units
+  local command words
   command=$(restart_servers_command)
   read -ra words <<<"$command"
-  units=$(server_units)
   echo "Restarting every server. All their sessions end now:"
-  echo "$units"
+  server_units
   systemd-run --user --collect "${words[@]}"
 }
 

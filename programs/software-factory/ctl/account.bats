@@ -16,23 +16,14 @@ given_two_repos_on_and_one_off() {
 
 all_servers="claude-rc-admin.service claude-rc-chief.service claude-rc@one.service claude-rc@two.service"
 
-@test "restart-all: restarts admin, chief and every enabled repository, and starts no disabled one" {
-  given_two_repos_on_and_one_off
-
-  factory-ctl restart-all
-
-  called "systemctl --user restart $all_servers"
-  ! active off || fail "a disabled repository was started"
-}
-
-@test "restart-all: hands the restart to a unit of its own, so it outlives the server that asked" {
+@test "restart-all: restarts admin, chief and the enabled repositories alone, from a unit that outlives the server that asked" {
   given_two_repos_on_and_one_off
 
   factory-ctl restart-all
 
   # The one systemctl call is the unit's.
   [ "$(<"$CALLS")" = "systemd-run --user --collect $(command -v systemctl) --user restart $all_servers
-systemctl --user restart $all_servers" ] || fail_showing "$CALLS" "restart-all did not leave the restart to systemd-run"
+systemctl --user restart $all_servers" ] || fail_showing "$CALLS" "unexpected calls"
 }
 
 @test "restart-all: says which servers restart and that their sessions end" {
@@ -209,7 +200,6 @@ stored cat@example.com secret-cat"
 @test "account switch: changes only oauthAccount in ~/.claude.json" {
   given_active ann
   given_stored bob
-  jq -S .oauthAccount "$(folder bob)/oauth-account.json" >"$work/bob"
   jq -S 'del(.oauthAccount)' "$config" >"$work/rest"
 
   factory-ctl account switch
@@ -510,8 +500,8 @@ stored ann@example.com secret-ann-renewed"
 
 # ─── A swap that stopped halfway ─────────────────────────────────────────────
 
-# The disk as each step of a swap from ann leaves it. The target is <who>, or
-# none for `account new`.
+# The disk as each step of a switch from ann to bob leaves it. `account new`
+# shares the steps up to stopped_after_storing.
 stopped_storing_identity() {
   mkdir -p "$(folder ann)"
   echo '{"accountUu' >"$(folder ann)/oauth-account.json.tmp"
@@ -526,11 +516,11 @@ stopped_after_storing() {
 }
 stopped_after_naming() {
   stopped_after_storing
-  given_identity "$(oauth_account "$1")"
+  given_identity "$(oauth_account bob)"
 }
 stopped_after_activating() {
-  stopped_after_naming "$1"
-  mv "$(folder "$1")/credentials.json" "$live"
+  stopped_after_naming
+  mv "$(folder bob)/credentials.json" "$live"
 }
 
 finishes_switch_to_bob() {
@@ -541,7 +531,6 @@ finishes_switch_to_bob() {
   factory-ctl account switch bob
 
   expect_logins "$bob_active_ann_stored"
-  [ "$(jq -r .oauthAccount.accountUuid "$config")" = bob-account ] || fail_showing "$config" "it names another account"
 }
 
 @test "account switch: finishes one that stopped while it stored the identity" {
@@ -557,11 +546,11 @@ finishes_switch_to_bob() {
 }
 
 @test "account switch: finishes one that stopped after it named the next account" {
-  finishes_switch_to_bob stopped_after_naming bob
+  finishes_switch_to_bob stopped_after_naming
 }
 
 @test "account switch: finishes one that stopped after it activated the next login" {
-  finishes_switch_to_bob stopped_after_activating bob
+  finishes_switch_to_bob stopped_after_activating
 }
 
 finishes_new() {

@@ -27,8 +27,7 @@ command -v "${1:-}" >/dev/null || refuse "Failed to find executable ${1:-}"
 # goes to $work/journal.
 in_unit() {
   env -i --chdir="$HOME" HOME="$HOME" PATH="$PATH" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
-    CALLS="$CALLS" UNITS="$UNITS" GH="$GH" work="$work" \
-    "$@" </dev/null >>"$work/journal" 2>&1
+    CALLS="$CALLS" UNITS="$UNITS" "$@" </dev/null >>"$work/journal" 2>&1
 }
 
 mkdir -p "$UNITS"
