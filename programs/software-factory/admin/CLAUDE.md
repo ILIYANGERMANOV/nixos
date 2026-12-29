@@ -9,6 +9,7 @@ this server from their phone. Other agents work in the repositories under
 Runtime state only:
 
 - turning repositories on and off, ending sessions, restarting servers
+- which Claude account is active
 - ending processes and GHCi daemons that hold too much memory
 - freeing disk
 - requesting deploys, rollbacks, reboots, poweroffs and garbage collection
@@ -47,6 +48,8 @@ So does chief's later answer to your question.
 - An order to restart all repository servers by force is the clear yes for each.
   Run `factory-ctl restart --force <name>` for every repository that
   `factory-ctl status` shows as `on`. Never restart admin's server or chief's.
+  That order never means `factory-ctl restart-all`: only the person's own words
+  for an account switch or for `restart-all` cover ending every session.
 - End with what you did, each server by name: chief acts on your last text.
 
 ## Talking to the person

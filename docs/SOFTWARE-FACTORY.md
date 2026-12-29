@@ -579,8 +579,8 @@ sentence to the README and open a PR". You should get:
 
 ## Part 6 - Daily use
 
-Starting work, chief, running the box, adding repositories, status, logs and
-Lean.
+Starting work, chief, Claude accounts, running the box, adding repositories,
+status, logs and Lean.
 
 <details>
 <summary><b>Daily use</b></summary>
@@ -602,12 +602,15 @@ Lean.
   | `/stats` | RAM, disk, CPU, agents' memory, temperatures, fan, battery: each normal, warning or critical, then a health verdict |
   | `/free-disk` | plan, confirm, then prune pushed worktrees, caches and garbage |
   | `/deploy [rollback]` | Part 7. Also takes limits: no bump, no restart, restart idle servers only |
+  | `/switch-account [name]` | move to another Claude account; every session ends. See [Several Claude accounts](#several-claude-accounts) |
   | `/reboot`, `/poweroff`, `/gc` | root operations through fixed units |
 
   The skills drive `factory-ctl`, which works the same in a shell **[box]**
   (`factory-ctl help`). Anything that would end live sessions asks
   first, and so does stopping a repository or deleting a worktree with local
   work. A restart keeps local work, so only live sessions hold it back.
+  The exceptions are `factory-ctl account switch`, `account new` and
+  `restart-all`: they end sessions without asking, because you time them.
 - **Add a repository [phone]:** `/start-repo <name>` in the admin server.
   - Invite the bot to that repository first (step 4). A bare name is looked
     up among the repositories the bot can see, and the agent asks you to
@@ -697,6 +700,51 @@ answers, merges what you approved, ends what is done and deploys when you say so
    | merge its pull request, once you approved it | `chief merge` |
    | end that finished session | `chief archive` |
    | close a test issue in a repository you name | `chief close-issue` |
+
+### Several Claude accounts
+
+A factory can hold the logins of several Claude accounts. One is active, and all
+servers use it. A switch needs no login and no reboot, but it ends **every**
+session on the box, those in tmux too. Pick the moment.
+
+- **Switch [phone]:** tell admin "switch accounts", or name one: "switch to
+  `<part of the email or organization>`". Then pick that account in the Claude
+  app. The servers are back in a few minutes.
+- **Switch [box]:** `factory-ctl account list`, then `factory-ctl account switch
+  [part of an email or organization]`. With one other account it needs no name.
+- **Add an account [box]:**
+  1. `factory-ctl account new` stores the current login and ends every session.
+     Skip it, and the new login replaces the current one.
+  2. `claude-factory auth login`, signed in to the new account in the browser.
+     The servers find the login by themselves within a minute.
+  3. **[browser]** In the new account, check step 5: extra usage is off. A Team
+     or Enterprise plan can block Remote Control or bring its own Claude policy,
+     so check that Remote Control is allowed.
+- **Expired login [box]:** a login lasts about 30 days. Switch to that account
+  first, then run `claude-factory auth login` with the same account.
+- **Logged in again while servers ran [box]:** they keep the old login. Run
+  `factory-ctl restart-all`. It restarts admin, chief and every enabled
+  repository, and ends their sessions. Those in tmux keep running.
+- **As the Linux user `admin` [box]:** `sudo -iu factory factory-ctl
+  restart-all`.
+- **Never `/logout`.** It cancels the login at Anthropic, so you would have to
+  log in again.
+- **A switch went wrong [box]:** run `factory-ctl account list`. The target is
+  not active: run the same switch again, it finishes what is left. The target is
+  active but the servers do not come back: log in as for an expired login. Still
+  nothing: `factory-ctl reboot`.
+
+**The first real switch** is also the first live test. Keep an SSH shell open,
+and check in this order:
+
+1. `factory-ctl account list` shows both accounts, the right one active.
+2. **[phone]** Switch. The admin, chief and repository servers come back in the
+   app under the other account.
+3. **[phone]** A new admin session answers, and `/switch-account list` shows the
+   other account active.
+4. **[phone]** Switch back. See whether the old sessions reconnect: nobody knows
+   yet.
+5. Neither switch asked for a login, so both logins are still valid.
 
 ### Prove things in Lean
 
@@ -918,8 +966,9 @@ or a box is compromised.
 - **Suspected compromise:** do all of these, then reinstall from scratch with a
   new age key, auth key and bot token:
   - [browser, as the bot] delete that factory's SSH key and token;
-  - [browser] claude.ai > Settings > Account: remove the factory from Trusted
-    devices and sign out of all sessions;
+  - [browser] claude.ai > Settings > Account, in **each** Claude account the
+    factory stores: remove the factory from Trusted devices and sign out of all
+    sessions;
   - [browser] login.tailscale.com > Machines: remove `<host>`.
 
   For a new age key, first replace the host's key line in `.sops.yaml` with
