@@ -1,13 +1,13 @@
 # shellcheck shell=bash disable=SC2154 # set by another fragment: the assembled script is checked whole
 # Applies the flavor, trusts the directory and replaces this process
-# with a Remote Control server for it. Every factory shares one Claude account,
+# with a Remote Control server for it. Factories can share one Claude account,
 # so the box's label in the server name, and in place of the hostname at the
 # start of each session's name, tells the phone which factory it is on.
 serve() {
   local dir="$1" name="$2"
   shift 2
 
-  write_shared_setup
+  write_shared_setup "$claude_bin"
   # Remote Control refuses an untrusted directory when nobody is at a
   # terminal to confirm it, and waits forever on its first-run question.
   trust "$dir"

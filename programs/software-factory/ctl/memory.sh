@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2154,SC2312 # other fragments and the preamble's pipefail: the assembled script is checked whole
 # What holds the memory, and ending it: a process of the factory user, or the
 # GHCi daemons, which run in their own scopes in ghci.slice named
-# ghcid-<systemd-escape --path of the package dir>.scope (programs/haskell).
+# ghcid-<systemd-escape --path of the package dir>.scope (kategory's tools/haskell).
 # checks.ghci-scope-names (flake.nix) pins these names to ghcid.sh and the
 # factory module.
 
@@ -103,9 +103,7 @@ kill_pid() {
   echo "Killed $pid (KILL, it ignored TERM)."
 }
 
-# The repositories' servers (claude-rc@<repo>) and the home servers
-# (claude-rc-<name>).
-rc_server_pids() { systemctl --user show -p MainPID --value 'claude-rc[@-]*.service'; }
+rc_server_pids() { systemctl --user show -p MainPID --value "$server_units_glob"; }
 
 # A zombie has ended: it holds no memory, only its parent's wait.
 # The state follows the last ")": the name before it may hold spaces.

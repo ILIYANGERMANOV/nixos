@@ -209,8 +209,9 @@ factory-gh-key $host: (_factory-host host)
     echo "Signing key (GitHub > Settings > SSH and GPG keys)."
 
 # Claude Code's first-run login, interactive, as the agent account. Once you
-# /exit, every repository's Remote Control server restarts with the login and
-# the running ones are listed.
+# /exit, the enabled repositories' Remote Control servers that are not running
+# start with the login, and the running ones are listed. It restarts none that
+# run: after logging in again, `factory-ctl restart-all` on the box does.
 #
 # [mac] Log in to Claude on <host>, then start its repositories' servers
 factory-claude-login $host: (_factory-host host)

@@ -44,4 +44,4 @@ A new script needs its test, or `just architecture` fails: `<name>.py` needs
 exempt a script, name the suite that covers it in a rule there, or add it to a
 commented exclude group, never the baseline. A `.bats` outside
 `programs/software-factory` needs no wiring: `shell-script-tests` finds it, and
-kategory's `programs/shell-check/test_helper.bash` holds what those suites share.
+kategory's `tools/shell-check/test_helper.bash` holds what those suites share.

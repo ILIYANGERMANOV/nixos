@@ -1,7 +1,7 @@
 # Committed spell-check allowlist for this repo - the only layer CI sees.
 #
 # Words that must not be disclosed go in the private global allowlist instead
-# (~/.config/typos/typos.toml); see kategory's programs/typos. Everything here
+# (~/.config/typos/typos.toml); see kategory's tools/typos. Everything here
 # is safe to publish, which is why it lives in git where `nix flake check` can
 # reach it.
 
