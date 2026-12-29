@@ -57,6 +57,10 @@ let
       msg = "the deny rules must keep every push to main";
     }
     {
+      ok = lib.elem "Read(~/.local/state/factory/accounts/**)" policy.permissions.deny;
+      msg = "a deny rule must cover the stored Claude logins";
+    }
+    {
       # Claude Code reads a trailing `:*` as the legacy prefix form, where an
       # earlier `*` is literal, so such a rule never matches.
       ok =
@@ -146,6 +150,9 @@ let
     currentSystem = "${work}/current-system";
     waitAttempts = 4;
     waitSeconds = 0;
+    lockSeconds = 1;
+    # The name account.bats gives its sessions. No real process has it.
+    claudeProcess = ".fake-claude";
     inherit gcrootsAuto tmpDir;
   };
 

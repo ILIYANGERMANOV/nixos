@@ -35,6 +35,11 @@ let
   # unit must end within its 5 minute start limit.
   setupLockSeconds = 120;
 
+  # Where factory-ctl keeps the logins of the Claude accounts that are not
+  # active, below the agent's home. A Read deny rule covers it, as one covers the
+  # active login.
+  accountsDir = ".local/state/factory/accounts";
+
   # May this be deleted: the decisions factory-ctl and factory-maintenance act on.
   diskPlan = pkgs.writers.writePython3Bin "factory-disk-plan" {
     # `python-lint` and `python-types` are the Python gate.
@@ -133,7 +138,7 @@ let
         # A trailing ` *` also matches the bare command.
         "Bash(apk-serve *)"
       ];
-      inherit deny;
+      deny = deny ++ [ "Read(~/${accountsDir}/**)" ];
     };
     autoMode.allow = [
       "$defaults"
@@ -311,6 +316,10 @@ let
   #   currentSystem  - the running system
   #   waitAttempts   - looks at a deploy before wait-deploy gives up
   #   waitSeconds    - the time between two of those looks
+  #   lockSeconds    - how long a switch of accounts waits for a writer of the
+  #                    shared setup
+  #   claudeProcess  - the name of a Claude process, which a switch ends. The
+  #                    kernel keeps 15 characters of a name
   mkCtl =
     {
       opsStateDir,
@@ -321,6 +330,8 @@ let
       currentSystem ? runningSystem,
       waitAttempts ? 240,
       waitSeconds ? 15,
+      lockSeconds ? setupLockSeconds,
+      claudeProcess ? ".claude-wrapped",
       gcrootsAuto ? "/nix/var/nix/gcroots/auto",
       tmpDir ? "/tmp",
     }:
@@ -334,6 +345,9 @@ let
         current_system = currentSystem;
         wait_attempts = waitAttempts;
         wait_seconds = waitSeconds;
+        lock_seconds = lockSeconds;
+        claude_process = claudeProcess;
+        accounts_dir = accountsDir;
         gcroots_auto = gcrootsAuto;
         ops_state_dir = opsStateDir;
         tmp_dir = tmpDir;
@@ -343,6 +357,8 @@ let
         ./ctl/paths.sh
         ./ctl/lib.sh
         ./ctl/repo.sh
+        ./lock.sh
+        trustScript
         ./ctl/account.sh
         ./ctl/sessions.sh
         ./space.sh

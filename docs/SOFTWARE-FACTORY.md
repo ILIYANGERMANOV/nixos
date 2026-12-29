@@ -730,9 +730,9 @@ session on the box, those in tmux too. Pick the moment.
 - **Never `/logout`.** It cancels the login at Anthropic, so you would have to
   log in again.
 - **A switch went wrong [box]:** run `factory-ctl account list`. The target is
-  not active: run the same switch again, it finishes what is left. The target is
-  active but the servers do not come back: log in as for an expired login. Still
-  nothing: `factory-ctl reboot`.
+  not active: run the same switch again and name the target, it finishes what is
+  left. The target is active but the servers do not come back: log in as for an
+  expired login. Still nothing: `factory-ctl reboot`.
 
 **The first real switch** is also the first live test. Keep an SSH shell open,
 and check in this order:
