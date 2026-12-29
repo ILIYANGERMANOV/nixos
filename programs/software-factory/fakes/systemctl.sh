@@ -1,6 +1,13 @@
 # shellcheck shell=bash
 echo "systemctl $*" >>"$CALLS"
-[ "$1" != --user ] || shift
+if [ "$1" = --user ]; then
+  # The user's manager is found through this directory alone.
+  [ "${XDG_RUNTIME_DIR:-}" = "/run/user/$EUID" ] || {
+    echo "Failed to connect to bus: No medium found" >&2
+    exit 1
+  }
+  shift
+fi
 [ "$1" != --no-block ] || shift
 mkdir -p "$UNITS"
 
@@ -19,10 +26,17 @@ matching() {
 }
 
 case "$1" in
-  start | restart) touch "$UNITS/$2" ;;
-  stop)
+  start | restart)
     shift
-    for unit in "$@"; do rm -f "$UNITS/$unit"; done
+    for unit in "$@"; do touch "$UNITS/$unit"; done
+    ;;
+  stop)
+    # stop <pattern>...: no active unit matching a pattern is fine.
+    shift
+    for pattern in "$@"; do
+      matching "$pattern"
+      for unit in "${matches[@]}"; do rm -f "$UNITS/$unit"; done
+    done
     ;;
   list-units)
     # list-units --plain --no-legend <pattern>...: the active units, one row each.

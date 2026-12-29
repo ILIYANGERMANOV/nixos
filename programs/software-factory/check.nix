@@ -57,6 +57,10 @@ let
       msg = "the deny rules must keep every push to main";
     }
     {
+      ok = lib.elem "Read(~/.local/state/factory/accounts/**)" policy.permissions.deny;
+      msg = "a deny rule must cover the stored Claude logins";
+    }
+    {
       # Claude Code reads a trailing `:*` as the legacy prefix form, where an
       # earlier `*` is literal, so such a rule never matches.
       ok =
@@ -146,6 +150,9 @@ let
     currentSystem = "${work}/current-system";
     waitAttempts = 4;
     waitSeconds = 0;
+    lockSeconds = 1;
+    # The name account.bats gives its sessions. No real process has it.
+    claudeProcess = ".fake-claude";
     inherit gcrootsAuto tmpDir;
   };
 
@@ -182,6 +189,10 @@ let
   # `show -p MainPID --value` from what the matching unit files hold, and
   # `list-units` with the files matching its patterns.
   fakeSystemctl = pkgs.writeShellScriptBin "systemctl" (builtins.readFile ./fakes/systemctl.sh);
+
+  # Runs its job as a unit of the systemd above: in a clean environment, with
+  # its output in ${work}/journal, then its ExecStopPost= even when it failed.
+  fakeSystemdRun = pkgs.writeShellScriptBin "systemd-run" (builtins.readFile ./fakes/systemd-run.sh);
 
   # Prints a fixed table, as `systemd-cgtop -b` does.
   fakeCgtop = pkgs.writeShellScriptBin "systemd-cgtop" (builtins.readFile ./fakes/systemd-cgtop.sh);
@@ -270,6 +281,7 @@ pkgs.runCommand "shell-tests"
       maintenance
       gcOnPressure
       fakeSystemctl
+      fakeSystemdRun
       fakeCgtop
       systemdEscape
       fakeGh

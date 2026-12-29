@@ -9,6 +9,7 @@ this server from their phone. Other agents work in the repositories under
 Runtime state only:
 
 - turning repositories on and off, ending sessions, restarting servers
+- which Claude account is active
 - ending processes and GHCi daemons that hold too much memory
 - freeing disk
 - requesting deploys, rollbacks, reboots, poweroffs and garbage collection
@@ -22,8 +23,9 @@ box drift from the repository.
 ## How
 
 Use `factory-ctl` for everything it covers; `factory-ctl help` lists it. It is
-idempotent and tested, so prefer it over raw `git`, `systemctl` or `rm`. Fall
-back to raw commands only for a case it does not cover, and say that you did.
+idempotent, except that a repeated bare `account switch` switches back. It is
+tested too, so prefer it over raw `git`, `systemctl` or `rm`. Fall back to raw
+commands only for a case it does not cover, and say that you did.
 
 Exit codes: `2` means refused because work or sessions are at risk - show the
 person what `factory-ctl` printed and ask before rerunning with `--force`. `3`
@@ -47,6 +49,8 @@ So does chief's later answer to your question.
 - An order to restart all repository servers by force is the clear yes for each.
   Run `factory-ctl restart --force <name>` for every repository that
   `factory-ctl status` shows as `on`. Never restart admin's server or chief's.
+  That order never means `factory-ctl restart-all`: only the person's own words
+  for an account switch or for `restart-all` cover ending every session.
 - End with what you did, each server by name: chief acts on your last text.
 
 ## Talking to the person
