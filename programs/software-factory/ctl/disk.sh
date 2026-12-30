@@ -8,7 +8,7 @@
 # Kept: the Hackage index and cabal store and Nix's evaluation cache, so the
 # next build in a repository stays fast, and /qa's login state and scripts,
 # so the next QA run needs no login and no rewrite. /10x-engineer's worktrees
-# stay too: a task waiting for review is clean, pushed and sessionless, and the
+# stay too: a task waiting for review is clean, pushed and has no agent, and the
 # run removes them itself. Each repository's main dev shell is rooted by
 # root-shells; any other shell is store garbage once nobody is in it, and comes
 # back from the binary caches.
@@ -102,7 +102,7 @@ apply_disk() {
     repo="${wt#"$repos_dir"/}"
     repo="${repo%%/*}"
     # shellcheck disable=SC2310 # a predicate
-    session_free "$wt" || {
+    agent_free "$wt" || {
       echo "kept ${wt#"$repos_dir"/}"
       continue
     }
@@ -120,7 +120,7 @@ apply_disk() {
   # shellcheck disable=SC2312 # a failed listing lists nothing
   while IFS= read -r -d '' path; do
     # shellcheck disable=SC2310 # a predicate
-    session_free "$path" || {
+    agent_free "$path" || {
       echo "kept ${path#"$HOME"/}"
       continue
     }
@@ -147,7 +147,7 @@ apply_disk() {
 
 # The plan was read a while ago: an agent may have started in $1 since. Exits
 # nonzero when one has, when it cannot tell, or when the check itself fails.
-session_free() { "$disk_plan" recheck-session "$1" "$claude_process" >/dev/null; }
+agent_free() { "$disk_plan" recheck-agents "$1" "$claude_process" >/dev/null; }
 
 free_bytes() { df -B1 --output=avail / | tail -n 1; }
 

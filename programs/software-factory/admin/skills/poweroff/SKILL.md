@@ -8,9 +8,7 @@ description: Power off the software factory server. Every live agent ends and no
 1. Run `factory-ctl status` and tell the person two numbers:
    - `Live agents: N`: all of them end, this session included.
    - `terminate would not end M:`: these M do not come back on their own,
-     even once the box is on again. They are the agents in tmux, and the sessions
-     of admin and chief. No such line: 0.
-   - `unknown`: say that the number of agents is unknown, never 0.
+     even once the box is on again.
 2. Warn them the box stays off until someone powers it on:
    - Lenovo: press the power button, or unplug and replug AC.
    - Hetzner: power it on from the Hetzner Cloud console.

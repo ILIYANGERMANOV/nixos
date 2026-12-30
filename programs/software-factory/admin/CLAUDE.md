@@ -30,6 +30,18 @@ commands only for a case it does not cover, and say that you did.
 Exit codes: `2` means refused because work or agents are at risk - show the
 person what `factory-ctl` printed and ask before rerunning with `--force`. `3`
 means a bare repository name that is not cloned - resolve it to a URL first.
+`could not list the live agents` means that nothing changed - say so, and do not
+offer `--force`.
+
+What `factory-ctl status` says of the live agents:
+
+- `Live agents: N`: every agent on the box, this session and those in tmux too.
+- `terminate would not end M:`: these M are the agents in tmux, and the sessions
+  of admin and chief. No such line: 0.
+- `unknown`: the agents could not be listed. Say so, never 0.
+
+`stop`, `restart` and `terminate` never end an agent in tmux, not even with
+`--force`. To end one, the person asks chief or closes the agent.
 
 You have no sudo. Root work is limited to the fixed units behind
 `factory-ctl deploy | rollback | reboot | poweroff | gc`.

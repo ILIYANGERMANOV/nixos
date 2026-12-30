@@ -114,7 +114,7 @@ let
   work = "/tmp/factory-check";
   gcrootsAuto = "${work}/gcroots/auto";
   tmpDir = "${work}/tmp";
-  # The name test_helper.bash gives its agents. No real process has it.
+  # No real process has this name, so no suite reaches a real agent.
   claudeProcess = ".fake-claude";
   settingsUnit = "home-manager-factory.service";
 
@@ -297,6 +297,7 @@ pkgs.runCommand "shell-tests"
       fakeTailscale
     ];
     inherit work;
+    claude_process = claudeProcess;
     settings_unit = settingsUnit;
     repoArgs = lib.escapeShellArgs factory.remoteControlArgs.repo;
     homeArgs = lib.escapeShellArgs factory.remoteControlArgs.home;

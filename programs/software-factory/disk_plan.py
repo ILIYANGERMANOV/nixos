@@ -173,11 +173,13 @@ def main(arguments: list[str]) -> int:
         case ["worktrees", repos_dir, process_name]:
             report(
                 read_worktree_decisions(
-                    Path(repos_dir), lambda: read_sessions(process_name)
+                    Path(repos_dir), lambda: read_agent_folders(process_name)
                 )
             )
-        case ["recheck-session", path, process_name]:
-            decision = decide_session_free(PurePath(path), read_sessions(process_name))
+        case ["recheck-agents", path, process_name]:
+            decision = decide_agent_free(
+                PurePath(path), read_agent_folders(process_name)
+            )
             report((decision,))
             return 0 if isinstance(decision, Remove) else 1
         case ["local-work", directory]:
@@ -205,7 +207,7 @@ def main(arguments: list[str]) -> int:
             )
         case _:
             print(
-                "usage: factory-disk-plan live-agents|worktrees|recheck-session|local-work|caches|qa-runs|stale-roots|own-stale-roots ...",
+                "usage: factory-disk-plan live-agents|worktrees|recheck-agents|local-work|caches|qa-runs|stale-roots|own-stale-roots ...",
                 file=sys.stderr,
             )
             return 2
@@ -241,23 +243,22 @@ def report_agents(agents: Fact[tuple[Agent, ...]]) -> int:
             return 0
 
 
-# The working directories of the live agents.
-type Sessions = Fact[frozenset[PurePath]]
+type AgentFolders = Fact[frozenset[PurePath]]
 
 
 def read_worktree_decisions(
-    repos_dir: Path, read_live_sessions: Callable[[], Sessions]
+    repos_dir: Path, read_folders: Callable[[], AgentFolders]
 ) -> Iterator[Decision]:
     return _decide_entries(
         repos_dir,
-        lambda repository: _read_repository_decisions(repository, read_live_sessions),
+        lambda repository: _read_repository_decisions(repository, read_folders),
     )
 
 
 def _read_repository_decisions(
-    repository: Path, read_live_sessions: Callable[[], Sessions]
+    repository: Path, read_folders: Callable[[], AgentFolders]
 ) -> Iterator[Decision]:
-    """Sessions are read per worktree, last: one that starts mid-scan still counts."""
+    """The agents are read per worktree, last: one that starts mid-scan still counts."""
     if not (repository / ".git").is_dir():
         return
     match read_worktrees(repository):
@@ -268,7 +269,7 @@ def _read_repository_decisions(
                 work = read_local_work(Path(worktree.path))
                 yield decide_worktree(
                     Worktree(worktree.path, repository, worktree.locked, work),
-                    read_live_sessions(),
+                    read_folders(),
                 )
 
 
@@ -283,7 +284,7 @@ def _decide_entries(
                 yield from decide_entry(entry)
 
 
-def read_sessions(process_name: str) -> Sessions:
+def read_agent_folders(process_name: str) -> AgentFolders:
     return _and_then(
         read_live_agents(process_name),
         lambda agents: frozenset(agent.cwd for agent in agents),
@@ -470,17 +471,17 @@ def _and_then[T, U](fact: Fact[T], step: Callable[[T], Fact[U]]) -> Fact[U]:
             return step(known)
 
 
-def decide_worktree(worktree: Worktree, sessions: Sessions) -> Decision:
+def decide_worktree(worktree: Worktree, agent_folders: AgentFolders) -> Decision:
     """A secondary worktree whose deletion loses nothing goes.
 
     Only one inside its repository: a /qa run's or a /10x-engineer run's sits
     elsewhere, is clean and pushed while it waits, and its run removes it.
     """
-    return decide(worktree.path, _worktree_keep_reasons(worktree, sessions))
+    return decide(worktree.path, _worktree_keep_reasons(worktree, agent_folders))
 
 
 def _worktree_keep_reasons(
-    worktree: Worktree, sessions: Sessions
+    worktree: Worktree, agent_folders: AgentFolders
 ) -> Iterator[KeepReason]:
     if worktree.path == worktree.repository:
         yield Policy.MAIN_CHECKOUT
@@ -488,19 +489,21 @@ def _worktree_keep_reasons(
         yield Policy.OUTSIDE_REPOSITORY
     if worktree.locked:
         yield Policy.LOCKED
-    yield from _session_keep_reasons(worktree.path, sessions)
+    yield from _agent_keep_reasons(worktree.path, agent_folders)
     for count in (worktree.local_work.uncommitted, worktree.local_work.unpushed):
         yield from _keep_if(count, lambda known: known > 0, Policy.LOCAL_WORK)
 
 
-def decide_session_free(path: PurePath, sessions: Sessions) -> Decision:
+def decide_agent_free(path: PurePath, agent_folders: AgentFolders) -> Decision:
     """The last check before removal: a plan is old by the time it is applied."""
-    return decide(path, _session_keep_reasons(path, sessions))
+    return decide(path, _agent_keep_reasons(path, agent_folders))
 
 
-def _session_keep_reasons(path: PurePath, sessions: Sessions) -> Iterator[KeepReason]:
+def _agent_keep_reasons(
+    path: PurePath, agent_folders: AgentFolders
+) -> Iterator[KeepReason]:
     yield from _keep_if(
-        sessions,
+        agent_folders,
         lambda cwds: any(cwd.is_relative_to(path) for cwd in cwds),
         Policy.LIVE_AGENT,
     )

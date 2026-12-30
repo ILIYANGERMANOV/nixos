@@ -1,8 +1,8 @@
 # shellcheck shell=bash disable=SC2034,SC2154,SC2312 # check.nix sets $work, the suites read what this sets, and a masked failure fails the assertion around it
 # What every suite shares: the world a test runs in, and its assertions. check.nix
-# runs the suites with every program and double on PATH and $work, $repoArgs,
-# $homeArgs and $adminSettings set. The programs have $work baked in, so suites
-# cannot run in parallel; setup rebuilds it, so no test sees another's state.
+# runs the suites with every program and double on PATH and sets the variables
+# they read, such as $work. The programs have $work baked in, so suites cannot run
+# in parallel; setup rebuilds it, so no test sees another's state.
 #
 # bats runs a test under `set -e`, which ignores a failed `! cmd`, so an assertion
 # that something is false reads `! cmd || fail "..."`.
@@ -64,9 +64,9 @@ add_worktree() {
 
 # ─── Processes ───────────────────────────────────────────────────────────────
 
-# Background processes, stopped and reaped when the test ends, even a failed
-# one or one that ignores TERM, so none outlives its world. A process holding bats's fd 3 would hang the
-# run until it exits.
+# Background processes, killed and reaped when the test ends, even a failed one,
+# so none outlives its world. A process holding bats's fd 3 would hang the run
+# until it exits.
 background=()
 in_background() {
   "$@" >/dev/null 2>&1 3>&- &
@@ -80,15 +80,15 @@ stop_background() {
 }
 # A live Remote Control session working in $1, and an agent outside Remote
 # Control, as in tmux.
-start_session() { start_process .fake-claude "$1" exit --sdk-url; }
-start_agent() { start_process .fake-claude "$1" exit; }
+start_session() { start_process "$claude_process" "$1" exit --sdk-url; }
+start_agent() { start_process "$claude_process" "$1" exit; }
 # A live agent whose working directory cannot be read, by its own user either: the
 # kernel hides that of a program its user may run but not read.
 start_unreadable_agent() {
   mkdir -p "$work/unreadable"
-  cp "$BASH" "$work/unreadable/.fake-claude"
-  chmod 0111 "$work/unreadable/.fake-claude"
-  start_program "$work/unreadable/.fake-claude" "$HOME" exit
+  cp "$BASH" "$work/unreadable/$claude_process"
+  chmod 0111 "$work/unreadable/$claude_process"
+  start_program "$work/unreadable/$claude_process" "$HOME" exit
 }
 # start_process <name> <folder> <on TERM> [argument...]: a process with this name
 # and these arguments, working in the folder. It runs <on TERM> when told to end.

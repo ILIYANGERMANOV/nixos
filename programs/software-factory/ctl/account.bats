@@ -100,7 +100,7 @@ nothing_stopped() {
   ! grep -q '^systemctl' "$CALLS" || fail_showing "$CALLS" "a server was stopped or restarted"
 }
 
-start_claude() { start_process .fake-claude "$HOME" "${1-exit}"; }
+start_claude() { start_process "$claude_process" "$HOME" "${1-exit}"; }
 
 @test "account list: shows every account and marks the active one, without a token" {
   given_active ann
@@ -415,8 +415,8 @@ systemctl --user restart $all_servers" ] || fail_showing "$CALLS" "unexpected st
   given_stored bob
   start_claude
   session=$!
-  # A regex .fake-claude would match it.
-  start_process xfake-claude "$HOME" exit
+  # Read as a regex, the client's name would match it.
+  start_process "x${claude_process#.}" "$HOME" exit
   other=$!
 
   factory-ctl account switch

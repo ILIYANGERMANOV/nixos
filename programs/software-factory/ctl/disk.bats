@@ -139,15 +139,15 @@ load ../test_helper
   [ -e "$qa/auth/user.json" ] && [ -e "$qa/scripts/lib.cjs" ] || fail "QA login state or scripts were removed"
 }
 
-@test "free-disk: keeps a worktree whose session started after the plan decided on it" {
+@test "free-disk: keeps a worktree whose agent started after the plan decided on it" {
   clone_repo a-first
   clone_repo z-last
   late=$(add_worktree a-first late)
-  session_starts_during_scan_of z-last "$late"
+  agent_starts_during_scan_of z-last "$late"
 
   factory-ctl free-disk apply >"$work/out"
 
-  [ -d "$late" ] || fail "a worktree with a live session was removed"
+  [ -d "$late" ] || fail "a worktree with a live agent was removed"
   grep -q "kept a-first/.claude/worktrees/late" "$work/out" || fail_showing "$work/out" "the kept worktree is not reported"
   reports_freed_gb
 }
@@ -161,7 +161,7 @@ load ../test_helper
 
   factory-ctl free-disk apply >"$work/out"
 
-  [ -d "$run/worktree" ] || fail "a /qa run with a live session was removed"
+  [ -d "$run/worktree" ] || fail "a /qa run with a live agent was removed"
   grep -q "kept .cache/qa/owner/origin/runs/12-busy" "$work/out" || fail_showing "$work/out" "the kept run is not reported"
 }
 
@@ -183,8 +183,8 @@ load ../test_helper
 @test "free-disk: removes a worktree that only a process other than Claude works in" {
   clone_repo origin
   wt=$(add_worktree origin task)
-  # A regex .fake-claude would match it.
-  start_process xfake-claude "$wt" exit --sdk-url
+  # Read as a regex, the client's name would match it.
+  start_process "x${claude_process#.}" "$wt" exit --sdk-url
 
   factory-ctl free-disk apply
 
@@ -205,12 +205,12 @@ load ../test_helper
   [ -d "$run" ] || fail "a /qa run was removed"
 }
 
-# A session moves into $2 while the plan reads repository $1, which sorts after
+# An agent moves into $2 while the plan reads repository $1, which sorts after
 # the repository of $2: the plan has already decided on $2. Git runs a fsmonitor
-# program from `git status`, and the program returns once the session is there.
-session_starts_during_scan_of() {
-  local arrived="$work/session-arrived"
-  start_process .fake-claude "$HOME" "cd '$2'; : >'$arrived'" --sdk-url
+# program from `git status`, and the program returns once the agent is there.
+agent_starts_during_scan_of() {
+  local arrived="$work/agent-arrived"
+  start_process "$claude_process" "$HOME" "cd '$2'; : >'$arrived'" --sdk-url
   cat >"$work/fsmonitor" <<EOF
 #!$BASH
 kill -TERM $!

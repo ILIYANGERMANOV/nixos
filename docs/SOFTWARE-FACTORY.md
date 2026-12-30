@@ -607,10 +607,9 @@ status, logs and Lean.
 
   The skills drive `factory-ctl`, which works the same in a shell **[box]**
   (`factory-ctl help`). Anything that would end live sessions asks
-  first, and so does stopping a repository or deleting a worktree with local
-  work. Stopping a repository also asks while any agent works in it, in tmux
-  too. A restart keeps local work, so only its server's live sessions hold it
-  back.
+  first. So does deleting a worktree with local work, and stopping a repository
+  with local work or any agent in it, in tmux too. A restart keeps local work, so
+  only its server's live sessions hold it back.
   The exceptions are `factory-ctl account switch`, `account new` and
   `restart-all`: they end sessions without asking, because you time them.
 - **Add a repository [phone]:** `/start-repo <name>` in the admin server.

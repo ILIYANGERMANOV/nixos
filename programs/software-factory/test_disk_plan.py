@@ -30,10 +30,10 @@ from disk_plan import (
     Unknown,
     Worktree,
     classify_process,
+    decide_agent_free,
     decide_cache,
     decide_own_stale_root,
     decide_qa_run,
-    decide_session_free,
     decide_stale_root,
     decide_worktree,
     local_work_phrases,
@@ -59,7 +59,7 @@ FUTURE_NOW = 1e12  # Past the mtime of anything a test makes on disk.
 REPOSITORY = PurePath("/home/agent/repos/shop")
 WORKTREE = REPOSITORY / ".claude/worktrees/task"
 CLEAN = LocalWork(uncommitted=0, unpushed=0)
-NO_SESSIONS: frozenset[PurePath] = frozenset()
+NO_AGENTS: frozenset[PurePath] = frozenset()
 TMP = PurePath("/scratch")
 LINK_PATH = TMP / "build/result"
 ENTRY = PurePath("/nix/var/nix/gcroots/auto/abc")
@@ -122,12 +122,12 @@ def gc_root(
     return GcRoot(ENTRY, link)
 
 
-def test_a_clean_pushed_sessionless_worktree_goes() -> None:
-    assert decide_worktree(worktree(), NO_SESSIONS) == Remove(WORKTREE)
+def test_a_clean_pushed_worktree_without_an_agent_goes() -> None:
+    assert decide_worktree(worktree(), NO_AGENTS) == Remove(WORKTREE)
 
 
 def test_the_main_checkout_stays() -> None:
-    decision = decide_worktree(worktree(REPOSITORY), NO_SESSIONS)
+    decision = decide_worktree(worktree(REPOSITORY), NO_AGENTS)
 
     assert decision == Keep(REPOSITORY, Policy.MAIN_CHECKOUT)
 
@@ -135,7 +135,7 @@ def test_the_main_checkout_stays() -> None:
 def test_a_run_s_worktree_outside_the_repository_stays() -> None:
     path = PurePath("/home/agent/.10x/run/worktrees/task")
 
-    assert decide_worktree(worktree(path), NO_SESSIONS) == Keep(
+    assert decide_worktree(worktree(path), NO_AGENTS) == Keep(
         path, Policy.OUTSIDE_REPOSITORY
     )
 
@@ -143,35 +143,37 @@ def test_a_run_s_worktree_outside_the_repository_stays() -> None:
 def test_a_sibling_directory_with_the_same_prefix_is_outside_the_repository() -> None:
     path = PurePath("/home/agent/repos/shop-old/worktree")
 
-    assert decide_worktree(worktree(path), NO_SESSIONS) == Keep(
+    assert decide_worktree(worktree(path), NO_AGENTS) == Keep(
         path, Policy.OUTSIDE_REPOSITORY
     )
 
 
 def test_a_locked_worktree_stays() -> None:
-    assert decide_worktree(worktree(locked=True), NO_SESSIONS) == Keep(
+    assert decide_worktree(worktree(locked=True), NO_AGENTS) == Keep(
         WORKTREE, Policy.LOCKED
     )
 
 
-def test_a_session_in_a_subdirectory_keeps_the_worktree() -> None:
-    sessions = frozenset({WORKTREE / "src/deep"})
+def test_an_agent_in_a_subdirectory_keeps_the_worktree() -> None:
+    agent_folders = frozenset({WORKTREE / "src/deep"})
 
-    assert decide_worktree(worktree(), sessions) == Keep(WORKTREE, Policy.LIVE_AGENT)
-
-
-def test_a_session_in_a_prefix_sharing_directory_keeps_nothing() -> None:
-    sessions = frozenset({WORKTREE.with_name("task-2")})
-
-    assert decide_worktree(worktree(), sessions) == Remove(WORKTREE)
+    assert decide_worktree(worktree(), agent_folders) == Keep(
+        WORKTREE, Policy.LIVE_AGENT
+    )
 
 
-def test_an_unknown_session_list_keeps_the_worktree() -> None:
+def test_an_agent_in_a_prefix_sharing_directory_keeps_nothing() -> None:
+    agent_folders = frozenset({WORKTREE.with_name("task-2")})
+
+    assert decide_worktree(worktree(), agent_folders) == Remove(WORKTREE)
+
+
+def test_an_unknown_agent_list_keeps_the_worktree() -> None:
     assert decide_worktree(worktree(), UNKNOWN) == Keep(WORKTREE, UNKNOWN)
 
 
 @given(relative_paths, facts_about_counts, facts_about_counts)
-def test_a_live_session_s_root_is_never_removed(
+def test_a_live_agent_s_root_is_never_removed(
     below: PurePath, uncommitted: int | Unknown, unpushed: int | Unknown
 ) -> None:
     work = LocalWork(uncommitted, unpushed)
@@ -181,31 +183,33 @@ def test_a_live_session_s_root_is_never_removed(
     assert isinstance(decision, Keep)
 
 
-def test_a_path_with_no_session_passes_the_last_check() -> None:
-    assert decide_session_free(WORKTREE, NO_SESSIONS) == Remove(WORKTREE)
+def test_a_path_with_no_agent_passes_the_last_check() -> None:
+    assert decide_agent_free(WORKTREE, NO_AGENTS) == Remove(WORKTREE)
 
 
-def test_a_session_elsewhere_passes_the_last_check() -> None:
-    sessions = frozenset({WORKTREE.with_name("task-2")})
+def test_an_agent_elsewhere_passes_the_last_check() -> None:
+    agent_folders = frozenset({WORKTREE.with_name("task-2")})
 
-    assert decide_session_free(WORKTREE, sessions) == Remove(WORKTREE)
+    assert decide_agent_free(WORKTREE, agent_folders) == Remove(WORKTREE)
 
 
 def test_a_last_check_that_cannot_tell_keeps_the_path() -> None:
-    assert decide_session_free(WORKTREE, UNKNOWN) == Keep(WORKTREE, UNKNOWN)
+    assert decide_agent_free(WORKTREE, UNKNOWN) == Keep(WORKTREE, UNKNOWN)
 
 
 @given(relative_paths)
-def test_a_session_at_or_below_a_path_always_fails_the_last_check(
+def test_an_agent_at_or_below_a_path_always_fails_the_last_check(
     below: PurePath,
 ) -> None:
-    sessions = frozenset({WORKTREE / below})
+    agent_folders = frozenset({WORKTREE / below})
 
-    assert decide_session_free(WORKTREE, sessions) == Keep(WORKTREE, Policy.LIVE_AGENT)
+    assert decide_agent_free(WORKTREE, agent_folders) == Keep(
+        WORKTREE, Policy.LIVE_AGENT
+    )
 
 
 def test_a_recheck_that_fails_exits_nonzero() -> None:
-    assert main(["recheck-session", str(WORKTREE), "["]) != 0
+    assert main(["recheck-agents", str(WORKTREE), "["]) != 0
 
 
 @given(relative_paths, at_risk_work)
@@ -213,7 +217,7 @@ def test_unread_or_nonzero_local_work_is_never_removed(
     below: PurePath, work: tuple[int | Unknown, int | Unknown]
 ) -> None:
     decision = decide_worktree(
-        worktree(REPOSITORY / below, LocalWork(*work)), NO_SESSIONS
+        worktree(REPOSITORY / below, LocalWork(*work)), NO_AGENTS
     )
 
     assert isinstance(decision, Keep)
@@ -223,7 +227,7 @@ def test_unread_or_nonzero_local_work_is_never_removed(
 def test_a_worktree_is_removed_exactly_when_inside_its_repository(
     below: PurePath,
 ) -> None:
-    decision = decide_worktree(worktree(REPOSITORY / below), NO_SESSIONS)
+    decision = decide_worktree(worktree(REPOSITORY / below), NO_AGENTS)
 
     assert isinstance(decision, Remove) == (below != PurePath())
 
@@ -561,10 +565,10 @@ def test_a_session_from_the_phone_is_a_remote_control_session() -> None:
     assert classify_process(session) == AgentKind.REMOTE_CONTROL
 
 
-def test_a_session_in_tmux_is_another_agent() -> None:
-    session = cmdline("claude", "--remote-control", "name", "fix --sdk-url handling")
+def test_an_agent_in_tmux_is_no_remote_control_session() -> None:
+    agent = cmdline("claude", "--remote-control", "name", "fix --sdk-url handling")
 
-    assert classify_process(session) == AgentKind.OTHER
+    assert classify_process(agent) == AgentKind.OTHER
 
 
 def test_a_process_without_a_command_line_is_an_agent() -> None:
@@ -750,14 +754,14 @@ def repository_with_worktree(repos_dir: Path) -> Path:
     return worktree
 
 
-def no_sessions() -> frozenset[PurePath]:
+def no_agents() -> frozenset[PurePath]:
     return frozenset()
 
 
 def test_a_clean_pushed_worktree_on_disk_goes(tmp_path: Path) -> None:
     worktree = repository_with_worktree(tmp_path)
 
-    assert Remove(worktree) in read_worktree_decisions(tmp_path, no_sessions)
+    assert Remove(worktree) in read_worktree_decisions(tmp_path, no_agents)
 
 
 def test_a_worktree_without_its_git_file_has_unknown_local_work(tmp_path: Path) -> None:
@@ -774,13 +778,13 @@ def test_a_worktree_without_its_git_file_stays(tmp_path: Path) -> None:
     worktree = repository_with_worktree(tmp_path)
     (worktree / ".git").unlink()
 
-    decisions = list(read_worktree_decisions(tmp_path, no_sessions))
+    decisions = list(read_worktree_decisions(tmp_path, no_agents))
 
     assert Remove(worktree) not in decisions
     assert any(d.path == worktree and isinstance(d, Keep) for d in decisions)
 
 
-def test_a_session_that_starts_mid_scan_keeps_the_worktree_it_reaches(
+def test_an_agent_that_starts_mid_scan_keeps_the_worktree_it_reaches(
     tmp_path: Path,
 ) -> None:
     worktree = repository_with_worktree(tmp_path)
@@ -802,7 +806,7 @@ def not_a_directory(tmp_path: Path) -> Path:
 def test_an_unreadable_repositories_directory_is_kept(tmp_path: Path) -> None:
     path = not_a_directory(tmp_path)
 
-    decisions = list(read_worktree_decisions(path, no_sessions))
+    decisions = list(read_worktree_decisions(path, no_agents))
 
     assert decisions == [Keep(path, Unknown(f"the listing of {path}"))]
 
