@@ -7,8 +7,7 @@ description: Reboot the software factory server. Every live agent ends and none 
 
 1. Run `factory-ctl status` and tell the person two numbers:
    - `Live agents: N`: all of them end, this session included.
-   - `terminate would not end M:`: these M are the agents in tmux, and the
-     sessions of admin and chief.
+   - `terminate would not end M:`: the reboot ends these M too.
    - `unknown`: say that both numbers are unknown, and every agent still ends.
 2. Say that no agent comes back on its own, only the servers do, and that
    `/chief resume <run>` picks up a chief run. Ask for a clear yes.

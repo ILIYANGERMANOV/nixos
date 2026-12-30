@@ -186,16 +186,22 @@ load ../test_helper
   [ ! -e "$wt" ] || fail "the worktree was kept"
 }
 
-@test "free-disk: keeps every worktree and /qa run while an agent's folder cannot be read" {
+@test "free-disk: removes nothing while an agent's folder cannot be read" {
   clone_repo origin
   wt=$(add_worktree origin task)
-  run=$(add_old_qa_run 12-old)
+  qa_run=$(add_old_qa_run 12-old)
+  mkdir -p "$HOME/.cache/npm"
+  add_roots
   start_unreadable_agent
 
-  factory-ctl free-disk apply
+  run -1 --separate-stderr factory-ctl free-disk apply
 
+  says_agents_unreadable
   [ -d "$wt" ] || fail "a worktree was removed"
-  [ -d "$run" ] || fail "a /qa run was removed"
+  [ -d "$qa_run" ] || fail "a /qa run was removed"
+  [ -d "$HOME/.cache/npm" ] || fail "a cache was removed"
+  [ -L "$old_tmp_root" ] && [ -L "$old_cache_root" ] || fail "a stale GC root was removed"
+  not_called "nix-store --gc"
 }
 
 # A /qa run of repository origin named $1, with a clean worktree, that nobody
