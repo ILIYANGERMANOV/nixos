@@ -11,7 +11,8 @@ argument-hint: "[repo name]"
    which, ask.
 2. Run `factory-ctl terminate [name]`.
    - Exit 0: done, or there were none. `No live sessions.` does not mean that no
-     agent works: `factory-ctl status` lists those it would not end.
+     agent works: run `factory-ctl status`, and name in the reply the folders of
+     those it would not end.
    - Exit 2, refused: some sessions sit in worktrees with uncommitted or
      unpushed work, so an agent is probably mid-task. Show the list and ask.
      Only on a clear yes, run `factory-ctl terminate --force [name]`. The

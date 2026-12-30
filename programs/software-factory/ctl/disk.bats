@@ -110,12 +110,12 @@ load ../test_helper
 @test "free-disk: deletes /qa runs untouched for a day, never login state or scripts" {
   clone_repo origin
   qa="$HOME/.cache/qa/owner/origin"
-  mkdir -p "$qa/runs/12-old" "$qa/runs/13-live" "$qa/auth" "$qa/scripts"
-  echo video >"$qa/runs/12-old/happy-path.mp4"
-  # A QA worktree with a change, so worktree remove leaves it to the run.
-  git -C "$HOME/repos/origin" worktree add --quiet --detach "$qa/runs/12-old/worktree" 2>/dev/null
-  touch "$qa/runs/12-old/worktree/new-file"
-  find "$qa/runs/12-old" -exec touch -d '2 days ago' {} +
+  old=$(add_old_qa_run 12-old)
+  mkdir -p "$qa/runs/13-live" "$qa/auth" "$qa/scripts"
+  echo video >"$old/happy-path.mp4"
+  # A change, so worktree remove leaves the QA worktree to the run.
+  touch "$old/worktree/new-file"
+  age_two_days "$old"
   echo video >"$qa/runs/13-live/happy-path.mp4"
   # A live run's clean worktree, which a pushed-and-clean check alone would take.
   git -C "$HOME/repos/origin" worktree add --quiet --detach "$qa/runs/13-live/worktree"
@@ -131,7 +131,7 @@ load ../test_helper
   factory-ctl free-disk apply >"$work/out"
 
   reports_freed_gb
-  [ ! -e "$qa/runs/12-old" ] || fail "a finished QA run was kept"
+  [ ! -e "$old" ] || fail "a finished QA run was kept"
   git -C "$HOME/repos/origin" worktree list >"$work/worktrees"
   ! grep -q 12-old "$work/worktrees" || fail "a deleted run's worktree is still registered"
   [ -e "$qa/runs/13-live/happy-path.mp4" ] || fail "a live QA run was removed"
@@ -154,9 +154,7 @@ load ../test_helper
 
 @test "free-disk: keeps a quiet /qa run a live agent works in" {
   clone_repo origin
-  run="$HOME/.cache/qa/owner/origin/runs/12-busy"
-  git -C "$HOME/repos/origin" worktree add --quiet --detach "$run/worktree" 2>/dev/null
-  find "$run" -exec touch -d '2 days ago' {} +
+  run=$(add_old_qa_run 12-busy)
   start_session "$run/worktree"
 
   factory-ctl free-disk apply >"$work/out"
@@ -169,9 +167,7 @@ load ../test_helper
   clone_repo origin
   busy=$(add_worktree origin busy)
   start_agent "$busy"
-  run="$HOME/.cache/qa/owner/origin/runs/12-busy"
-  mkdir -p "$run"
-  touch -d '2 days ago' "$run"
+  run=$(add_old_qa_run 12-busy)
   start_agent "$run"
 
   factory-ctl free-disk apply >"$work/out"
@@ -183,8 +179,7 @@ load ../test_helper
 @test "free-disk: removes a worktree that only a process other than Claude works in" {
   clone_repo origin
   wt=$(add_worktree origin task)
-  # Read as a regex, the client's name would match it.
-  start_process "x${claude_process#.}" "$wt" exit --sdk-url
+  start_lookalike "$wt" --sdk-url
 
   factory-ctl free-disk apply
 
@@ -194,9 +189,7 @@ load ../test_helper
 @test "free-disk: keeps every worktree and /qa run while an agent's folder cannot be read" {
   clone_repo origin
   wt=$(add_worktree origin task)
-  run="$HOME/.cache/qa/owner/origin/runs/12-old"
-  mkdir -p "$run"
-  touch -d '2 days ago' "$run"
+  run=$(add_old_qa_run 12-old)
   start_unreadable_agent
 
   factory-ctl free-disk apply
@@ -204,6 +197,16 @@ load ../test_helper
   [ -d "$wt" ] || fail "a worktree was removed"
   [ -d "$run" ] || fail "a /qa run was removed"
 }
+
+# A /qa run of repository origin named $1, with a clean worktree, that nobody
+# wrote to for two days.
+add_old_qa_run() {
+  local run="$HOME/.cache/qa/owner/origin/runs/$1"
+  git -C "$HOME/repos/origin" worktree add --quiet --detach "$run/worktree" 2>/dev/null
+  age_two_days "$run"
+  echo "$run"
+}
+age_two_days() { find "$1" -exec touch -d '2 days ago' {} +; }
 
 # An agent moves into $2 while the plan reads repository $1, which sorts after
 # the repository of $2: the plan has already decided on $2. Git runs a fsmonitor

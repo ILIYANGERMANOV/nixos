@@ -21,3 +21,5 @@ argument-hint: <repo name>
 4. Stopping an already stopped repository is a no-op.
 
 Reply in one line, for example: `deslop is off and will stay off after reboots.`
+After `--force` with M not ended, add a second line:
+`M agents in tmux still run: do not delete the clone.`

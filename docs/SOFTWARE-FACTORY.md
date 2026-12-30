@@ -682,8 +682,8 @@ answers, merges what you approved, ends what is done and deploys when you say so
 - **`/status` counts every live agent**, those in tmux too: chief's agents, and
   chief itself after a handover. It lists the folder of each agent that
   `/terminate-sessions` would not end.
-- **A reboot ends them all.** The servers come back on their own, the agents in
-  tmux do not. `/reboot` and `/poweroff` say how many before they ask you.
+- **A reboot ends them all.** Only the servers come back on their own, no agent
+  does. `/reboot` and `/poweroff` say how many before they ask you.
 
 **First time on a factory**, in this order:
 

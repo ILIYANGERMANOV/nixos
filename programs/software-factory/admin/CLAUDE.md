@@ -37,8 +37,8 @@ What `factory-ctl status` says of the live agents:
 
 - `Live agents: N`: every agent on the box, this session and those in tmux too.
 - `terminate would not end M:`: these M are the agents in tmux, and the sessions
-  of admin and chief. No such line: 0.
-- `unknown`: the agents could not be listed. Say so, never 0.
+  of admin and chief. No such line under a number: 0.
+- `unknown`: the agents could not be listed. Say so, never 0. M is unknown too.
 
 `stop`, `restart` and `terminate` never end an agent in tmux, not even with
 `--force`. To end one, the person asks chief or closes the agent.

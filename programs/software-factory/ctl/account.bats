@@ -415,8 +415,7 @@ systemctl --user restart $all_servers" ] || fail_showing "$CALLS" "unexpected st
   given_stored bob
   start_claude
   session=$!
-  # Read as a regex, the client's name would match it.
-  start_process "x${claude_process#.}" "$HOME" exit
+  start_lookalike "$HOME"
   other=$!
 
   factory-ctl account switch
