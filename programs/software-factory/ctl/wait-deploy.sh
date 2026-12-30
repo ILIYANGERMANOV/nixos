@@ -37,13 +37,15 @@ finish_wait() {
 await_deploy() {
   local sha="$1" system="$2" attempt running profile recorded settings github outcome
   for attempt in $(seq "$wait_attempts"); do
-    # The links are read first: a deploy sets them before it records its result,
-    # so a match never meets a result from before the switch.
+    # GitHub is read first: a deploy records its state here before it reports it
+    # there, so once GitHub shows a status, the record is no older deploy's.
+    # Then the links: a deploy sets them before it records its result, so a match
+    # never meets a result from before the switch.
+    github=$(github_deploy_state "$sha")
     running=$(readlink -f "$current_system")
     profile=$(readlink -f "$system_profile")
     recorded=$(recorded_deploy "$sha")
     settings=$(settings_unit_state)
-    github=$(github_deploy_state "$sha")
     outcome=$(deploy_outcome "$system" "$running" "$profile" "$recorded" "$settings" "$github")
     [ "$outcome" = wait ] || {
       echo "$outcome"
@@ -59,16 +61,21 @@ await_deploy() {
 #
 # Both links must match: the running system changes before Home Manager runs, the
 # profile after it, so with the running system alone the unit's `active` could be
-# the old one's. What this box shows wins over GitHub, whose last report can be lost.
+# the old one's. What this box shows wins over GitHub, whose last report can be
+# lost. Only a failure waits while the deployment is pending: it can be an earlier
+# deploy's of the same commit. A success does not, since a deployment that a newer
+# one overtook stays pending for good.
 deploy_outcome() {
   local wanted="$1" running="$2" profile="$3" recorded="$4" settings="$5" github="$6"
   if [ "$running" = "$wanted" ] && [ "$profile" = "$wanted" ]; then
-    case "$recorded:$settings" in
-      failure:*) echo failure ;;
+    case "$recorded:$settings:$github" in
       # The boot entry is written after the profile.
       in_progress:*) echo wait ;;
-      *:active) echo success ;;
-      *:failed) echo settings-failed ;;
+      failure:*:pending | *:failed:pending) echo wait ;;
+      # Before the recorded failure, which failed settings cause too.
+      *:failed:*) echo settings-failed ;;
+      failure:*) echo failure ;;
+      *:active:*) echo success ;;
       *) echo wait ;;
     esac
   else
@@ -94,11 +101,12 @@ settings_unit_state() {
   systemctl is-active "home-manager-$user.service" || true
 }
 
-# The state GitHub shows for the newest deployment of commit $1 to this host.
-# Nothing before the pickup, and nothing usable while GitHub does not answer.
+# The state GitHub shows for the newest deployment of commit $1 to this host,
+# `pending` before the pickup. Nothing when there is no deployment, as after one
+# from a Mac, and nothing usable while GitHub does not answer.
 github_deploy_state() {
   local id
   id=$(gh api "repos/$deploy_repo/deployments?sha=$1&environment=$deploy_host&per_page=1" --jq '.[0].id // empty') || return 0
   [ -n "$id" ] || return 0
-  gh api "repos/$deploy_repo/deployments/$id/statuses?per_page=1" --jq '.[0].state // empty' || true
+  gh api "repos/$deploy_repo/deployments/$id/statuses?per_page=1" --jq '.[0].state // "pending"' || true
 }
