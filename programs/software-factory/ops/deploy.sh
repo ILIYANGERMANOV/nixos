@@ -10,6 +10,11 @@
 #
 # The new system is activated with `test` first, so a reboot still boots the
 # old one. Only once the health gate passes does it become the boot default.
+# Last, the agents' settings must have applied. Failed ones fail the deploy, but
+# the new system stays: it passed the gate, and going back repairs no settings.
+#
+# A repeat of the running commit skips only the activation, so it completes a
+# deploy that was cut off and retries settings that failed.
 main() {
   mkdir -p "$state_dir"
   exec 9>"$state_dir/deploy.lock"
@@ -33,31 +38,39 @@ main() {
 }
 
 deploy() {
-  local ref new old
+  local ref new old running
   # shellcheck disable=SC2310 # a predicate: refusing is the failure path
   is_main_tip "$sha" || fail "$sha is not the tip of main"
   ref=$(system_ref "$repo" "$sha" "$host")
   new=$(nix build --no-link --print-out-paths "$ref") ||
     fail "Build failed, nothing changed"
   old=$(readlink -f "$current_system")
-  [ "$new" != "$old" ] || {
-    report success "Already running $sha"
-    return 0
+  if [ "$new" != "$old" ]; then
+    # Any failed unit of the box makes this exit non-zero, so the link decides: an
+    # activation always moves it, and a refusal never does.
+    "$new/bin/switch-to-configuration" test || true
+    running=$(readlink -f "$current_system")
+    [ "$running" = "$new" ] ||
+      fail "NixOS refused to switch to $sha: the old system still runs; see journalctl -u factory-deploy"
+  fi
+  # shellcheck disable=SC2310 # the gate: a failure is handled here
+  healthy || {
+    [ "$new" != "$old" ] || fail "Health check failed"
+    # A failed unit makes this exit non-zero too.
+    "$old/bin/switch-to-configuration" test || true
+    fail "Health check failed after switching; rolled back"
   }
 
-  # A failed activation can still leave the box reachable; the gate decides.
-  "$new/bin/switch-to-configuration" test || true
-  # shellcheck disable=SC2310 # the gate: a failure here rolls back
-  if healthy; then
-    nix-env -p "$profile" --set "$new"
-    "$new/bin/switch-to-configuration" boot
-    report success "Deployed $sha"
-  else
-    "$old/bin/switch-to-configuration" test
-    fail "Health check failed after switching; rolled back"
-  fi
+  nix-env -p "$profile" --set "$new"
+  "$new/bin/switch-to-configuration" boot
+  # Does nothing when the settings applied, waits while they are being applied and
+  # tries again when they failed.
+  systemctl start "$settings_unit" ||
+    fail "Deployed $sha, but $settings_unit failed: agents keep old settings"
+  report success "Deployed $sha"
 }
 
+# GitHub takes at most 140 characters.
 fail() {
   report failure "$1"
   exit 1

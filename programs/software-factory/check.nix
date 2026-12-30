@@ -170,6 +170,7 @@ let
     profile = "${work}/profiles/system";
     currentSystem = "${work}/current-system";
     healthAttempts = 2;
+    settingsUnit = "home-manager-factory.service";
   };
 
   maintenance = factory.mkMaintenance {
@@ -185,6 +186,7 @@ let
   gcOnPressure = factory.mkGcOnPressure { gcBelowFreePercent = 10; };
 
   # An in-memory systemd: a unit is active while a file named after it exists.
+  # One whose state in $UNITS.states is `failed` fails each start.
   # Answers `is-active --quiet` for the deploy's health gate from $SSHD_UP, and
   # `show -p MainPID --value` from what the matching unit files hold, and
   # `list-units` with the files matching its patterns.

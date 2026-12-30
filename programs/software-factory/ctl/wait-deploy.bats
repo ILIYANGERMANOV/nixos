@@ -22,10 +22,7 @@ given_box_matches() {
   profile_set new
 }
 # settings_unit <state>: the state of Home Manager's unit.
-settings_unit() {
-  mkdir -p "$UNITS.states"
-  echo "$1" >"$UNITS.states/home-manager-$(id -un).service"
-}
+settings_unit() { unit_state "home-manager-$(id -un).service" "$1"; }
 # recorded <op> <state> [sha]: the last root operation on this box.
 recorded() {
   mkdir -p "$work/ops"
@@ -45,10 +42,10 @@ on_github() {
 # at_each_look <step>...: the world takes one step in each look. The fake GitHub
 # runs it once it has found the deployment, before the look reads that one's
 # status and then the box. `:` lets a look see the world as the test left it.
-# The steps use the functions above, from a file: factory-ctl would replace an
+# The steps use the functions it names, from a file: factory-ctl would replace an
 # exported `running` by its own.
 at_each_look() {
-  declare -f running profile_set settings_unit recorded requested on_github >"$GH/step-functions"
+  declare -f running profile_set unit_state settings_unit recorded requested on_github >"$GH/step-functions"
   printf '%s\n' "$@" >"$GH/steps"
 }
 
