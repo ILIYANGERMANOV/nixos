@@ -114,6 +114,9 @@ let
   work = "/tmp/factory-check";
   gcrootsAuto = "${work}/gcroots/auto";
   tmpDir = "${work}/tmp";
+  # No real process has this name, so no suite reaches a real agent.
+  claudeProcess = ".fake-claude";
+  settingsUnit = "home-manager-factory.service";
 
   # The flavor wrapper. LOCKED says whether its caller holds the factory's lock,
   # and it fails when ${work}/claude-fails exists.
@@ -142,6 +145,8 @@ let
   };
 
   ctl = factory.mkCtl {
+    claudeUnwrapped = pkgs.writeShellScriptBin claudeProcess "";
+    inherit claudeProcess settingsUnit;
     opsStateDir = "${work}/ops";
     deployRepo = "owner/nixos";
     deployWorkflow = "deploy-factory.yml";
@@ -151,8 +156,6 @@ let
     waitAttempts = 4;
     waitSeconds = 0;
     lockSeconds = 1;
-    # The name account.bats gives its sessions. No real process has it.
-    claudeProcess = ".fake-claude";
     inherit gcrootsAuto tmpDir;
   };
 
@@ -170,6 +173,7 @@ let
     profile = "${work}/profiles/system";
     currentSystem = "${work}/current-system";
     healthAttempts = 2;
+    inherit settingsUnit;
   };
 
   maintenance = factory.mkMaintenance {
@@ -185,6 +189,7 @@ let
   gcOnPressure = factory.mkGcOnPressure { gcBelowFreePercent = 10; };
 
   # An in-memory systemd: a unit is active while a file named after it exists.
+  # One whose state in $UNITS.states is `failed` fails each start.
   # Answers `is-active --quiet` for the deploy's health gate from $SSHD_UP, and
   # `show -p MainPID --value` from what the matching unit files hold, and
   # `list-units` with the files matching its patterns.
@@ -205,9 +210,9 @@ let
   # GitHub's CLI, for `resolve`, `deploy` and `wait-deploy`. Repositories come from
   # $GH/user-repos.json; a dispatched workflow run gets id 42, and it fails
   # when $GH/run-fails exists. Deployments come from the files fakeCurl reads,
-  # and asking for them fails when $GH/github-down exists. Each time they are
-  # asked for, the next line of $GH/steps runs, so a test can change the world
-  # between two looks.
+  # and asking for them or their statuses fails when $GH/github-down exists. Each
+  # time deployments are asked for, the next line of $GH/steps runs, so a test can
+  # change the world between two looks.
   fakeGh = pkgs.writeShellScriptBin "gh" (builtins.readFile ./fakes/gh.sh);
 
   # GitHub's REST API for the deploy script. GETs are answered from files in
@@ -292,6 +297,8 @@ pkgs.runCommand "shell-tests"
       fakeTailscale
     ];
     inherit work;
+    claude_process = claudeProcess;
+    settings_unit = settingsUnit;
     repoArgs = lib.escapeShellArgs factory.remoteControlArgs.repo;
     homeArgs = lib.escapeShellArgs factory.remoteControlArgs.home;
     adminSettings = factory.admin.settings;

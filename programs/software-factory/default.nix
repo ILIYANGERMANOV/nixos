@@ -308,6 +308,11 @@ let
   # nix-store come from PATH, like the launchers' systemctl: the unit and login
   # environments provide them, and the check substitutes doubles.
   #
+  #   claudeUnwrapped - the client the sessions run
+  #   claudeProcess  - the name of its process: how live agents are found, and
+  #                    what a switch of accounts ends. No default, so that a
+  #                    check cannot reach a real agent
+  #   settingsUnit   - the systemd unit that applies the agents' settings
   #   opsStateDir    - where the root units record their results
   #   deployRepo     - owner/repo of this flake, which deploys are requested on
   #   deployWorkflow - the workflow file that requests them
@@ -318,10 +323,11 @@ let
   #   waitSeconds    - the time between two of those looks
   #   lockSeconds    - how long a switch of accounts waits for a writer of the
   #                    shared setup
-  #   claudeProcess  - the name of a Claude process, which a switch ends. The
-  #                    kernel keeps 15 characters of a name
   mkCtl =
     {
+      claudeUnwrapped,
+      claudeProcess,
+      settingsUnit,
       opsStateDir,
       deployRepo,
       deployWorkflow,
@@ -331,7 +337,6 @@ let
       waitAttempts ? 240,
       waitSeconds ? 15,
       lockSeconds ? setupLockSeconds,
-      claudeProcess ? ".claude-wrapped",
       gcrootsAuto ? "/nix/var/nix/gcroots/auto",
       tmpDir ? "/tmp",
     }:
@@ -347,6 +352,7 @@ let
         wait_seconds = waitSeconds;
         lock_seconds = lockSeconds;
         claude_process = claudeProcess;
+        settings_unit = settingsUnit;
         accounts_dir = accountsDir;
         gcroots_auto = gcrootsAuto;
         ops_state_dir = opsStateDir;
@@ -373,6 +379,8 @@ let
     in
     shellCheck.writeShellApplication {
       name = "factory-ctl";
+      # Only for the build to depend on it.
+      derivationArgs.processNameCheck = processNameCheck claudeUnwrapped claudeProcess;
       runtimeInputs = with pkgs; [
         coreutils
         findutils
@@ -390,9 +398,19 @@ let
       '';
     };
 
+  # Fails the build when no process of the client can have this name: factory-ctl
+  # would then find no agent at all. The kernel keeps 15 characters of a name.
+  processNameCheck =
+    client: process:
+    pkgs.runCommand "claude-process-name-check" { inherit client process; } ''
+      [ -x "$client/bin/$process" ] || { echo "$client/bin has no program $process" >&2; exit 1; }
+      [ "''${#process}" -le 15 ] || { echo "$process is longer than 15 characters" >&2; exit 1; }
+      touch "$out"
+    '';
+
   # The root side of deploys: polls this host's GitHub deployments, builds the
-  # pending one if its commit is the tip of main, and switches behind a health
-  # gate.
+  # pending one if its commit is the tip of main, switches behind a health gate,
+  # and checks that the agents' settings applied.
   # curl, nix, nix-env, tailscale and systemctl come from the unit's PATH.
   #
   #   repo          - owner/repo of this flake
@@ -403,6 +421,7 @@ let
   #   profile       - the system profile
   #   currentSystem - the running system
   #   healthAttempts - health checks, 5s apart, before rolling back
+  #   settingsUnit  - the systemd unit that applies the agents' settings
   mkDeploy =
     {
       repo,
@@ -410,6 +429,7 @@ let
       environment,
       tokenFile,
       stateDir,
+      settingsUnit,
       profile ? systemProfile,
       currentSystem ? runningSystem,
       healthAttempts ? 18,
@@ -426,6 +446,7 @@ let
         state_dir = stateDir;
         current_system = currentSystem;
         health_attempts = healthAttempts;
+        settings_unit = settingsUnit;
       }
       [
         ./ops/state.sh

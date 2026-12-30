@@ -60,3 +60,61 @@ load ../test_helper
   ended "$session" || fail "--force did not end the session"
   [ -e "$wt/new-file" ] || fail "terminate deleted work"
 }
+
+@test "terminate: a name spares a repository whose name only starts with it" {
+  clone_repo origin
+  clone_repo origin-2
+  start_session "$HOME/repos/origin"
+  named=$!
+  start_session "$HOME/repos/origin-2"
+  other=$!
+
+  factory-ctl terminate origin
+
+  ended "$named" || fail "the session of origin survived"
+  alive "$other" || fail "the session of origin-2 was ended"
+}
+
+@test "terminate: a folder whose name spells an agent ends no other process" {
+  clone_repo origin
+  start_process bystander "$HOME" exit
+  bystander=$!
+  folder="$HOME/repos/origin/task"$'\n'"$bystander"$'\tremote-control\t'"$HOME/repos/origin"
+  mkdir -p "$folder"
+  start_session "$folder"
+  session=$!
+
+  factory-ctl terminate origin
+
+  ended "$session" || fail "the session survived"
+  alive "$bystander" || fail "the process the folder names was ended"
+}
+
+@test "terminate: ends neither an agent in tmux nor a process that only mentions --sdk-url" {
+  clone_repo origin
+  wt=$(add_worktree origin clean)
+  start_agent "$wt"
+  tmux_agent=$!
+  start_process mentions-flag "$wt" exit --sdk-url
+  mention=$!
+
+  factory-ctl terminate --force >"$work/out"
+
+  [ "$(<"$work/out")" = "No live sessions." ] || fail_showing "$work/out" "terminate found a session"
+  alive "$tmux_agent" || fail "the agent in tmux was ended"
+  alive "$mention" || fail "a process that is no agent was ended"
+}
+
+@test "terminate: exits 1 and ends nothing on an unreadable agent list, forced or not" {
+  clone_repo origin
+  start_session "$HOME/repos/origin"
+  session=$!
+  start_unreadable_agent
+
+  run -1 --separate-stderr factory-ctl terminate
+  says_agents_unreadable
+  run -1 --separate-stderr factory-ctl terminate --force origin
+  says_agents_unreadable
+
+  alive "$session" || fail "a session was ended"
+}

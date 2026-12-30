@@ -12,10 +12,14 @@ argument-hint: <repo name>
    way. If asked to stop "admin", say so.
 3. Run `factory-ctl stop <name>`.
    - Exit 0: done.
-   - Exit 2, refused: it printed the live sessions and the worktrees with
-     uncommitted or unpushed work. Show that briefly and ask whether to stop
+   - Exit 2, refused: it printed the number of live agents and the worktrees
+     with uncommitted or unpushed work. Show that briefly and ask whether to stop
      anyway. Only on a clear yes, run `factory-ctl stop --force <name>`.
-     Worktrees stay on disk either way; live sessions end.
+     Worktrees stay on disk either way; the server's sessions end.
+   - `M not ended by stop`: these agents run in tmux. Say so, and how to end
+     them. Until then the clone is not safe to delete, even after `--force`.
 4. Stopping an already stopped repository is a no-op.
 
 Reply in one line, for example: `deslop is off and will stay off after reboots.`
+After `--force` with M not ended, add a second line:
+`M agents in tmux still run: do not delete the clone.`

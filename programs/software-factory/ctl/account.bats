@@ -100,28 +100,7 @@ nothing_stopped() {
   ! grep -q '^systemctl' "$CALLS" || fail_showing "$CALLS" "a server was stopped or restarted"
 }
 
-# A process with this name that runs <on TERM> when told to end. It ends by
-# itself after 30 s, so one that ignores TERM cannot hang a failed test.
-start_process() {
-  local name="$1" on_term="$2" _
-  ln -sfn "$BASH" "$work/$name"
-  rm -f "$work/ready"
-  in_background "$work/$name" -c '
-    trap "$1" TERM
-    touch "$work/ready"
-    for _ in $(seq 300); do sleep 0.1; done
-  ' "$name" "$on_term"
-  appears "$work/ready" || fail "$name never started"
-}
-start_claude() { start_process .fake-claude "${1-exit}"; }
-appears() {
-  local _
-  for _ in $(seq 100); do
-    [ ! -e "$1" ] || return 0
-    sleep 0.1
-  done
-  return 1
-}
+start_claude() { start_process "$claude_process" "$HOME" "${1-exit}"; }
 
 @test "account list: shows every account and marks the active one, without a token" {
   given_active ann
@@ -436,8 +415,7 @@ systemctl --user restart $all_servers" ] || fail_showing "$CALLS" "unexpected st
   given_stored bob
   start_claude
   session=$!
-  # A regex .fake-claude would match it.
-  start_process xfake-claude exit
+  start_lookalike "$HOME"
   other=$!
 
   factory-ctl account switch

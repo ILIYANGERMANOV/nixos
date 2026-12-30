@@ -1,5 +1,5 @@
 # shellcheck shell=bash disable=SC2034,SC2154,SC2312 # other fragments and the preamble's pipefail: the assembled script is checked whole
-# The rest of factory-ctl's shared state: the enabled set, live sessions and
+# The rest of factory-ctl's shared state: the enabled set, live agents and
 # local work. Sourced into one script after paths.sh, so these are plain
 # functions over $HOME.
 
@@ -62,23 +62,32 @@ disable_repo() {
   mv "$state_file.tmp" "$state_file"
 }
 
-# A session is a `claude --print --sdk-url` process; its working directory is
-# the repository or one of its worktrees.
-session_pattern='--sdk-url'
+# The live agents, one "pid<TAB>kind<TAB>cwd" line each, of kind remote-control
+# (a session of a server) or other. Fails when it cannot tell. A command reads
+# them once, with `|| die` or its own answer to a failure, and filters the text:
+# inside a condition a failed read would count as no agents.
+live_agents() { "$disk_plan" live-agents "$claude_process"; }
+readonly agents_unreadable="could not list the live agents"
 
-# Live sessions as "pid<TAB>cwd".
-sessions() {
-  local pid cwd
-  for pid in $(pgrep -u "$EUID" -f -- "$session_pattern"); do
-    cwd=$(readlink "/proc/$pid/cwd" 2>/dev/null) || continue
-    printf '%s\t%s\n' "$pid" "$cwd"
-  done
-  return 0
+# agents_under <live> <dir>: those working in the directory or below it.
+agents_under() {
+  awk -F '\t' -v dir="$2" '$3 == dir || index($3, dir "/") == 1' <<<"$1"
 }
 
-# Sessions whose working directory is $1 or below it.
-sessions_under() {
-  sessions | awk -F '\t' -v dir="$1" '$2 == dir || index($2, dir "/") == 1'
+# server_sessions <live> <repo>...: the sessions of these repositories' servers,
+# the only agents that terminate ends.
+server_sessions() {
+  local live="$1" repo
+  shift
+  for repo in "$@"; do
+    agents_under "$live" "$repos_dir/$repo" | awk -F '\t' '$2 == "remote-control"'
+  done
+}
+
+# other_agents <live> <repo>...: every agent that server_sessions leaves out.
+other_agents() {
+  # shellcheck disable=SC2310,SC2312 # both only filter text, and grep fails on no match
+  printf '%s' "$1" | grep -vxF -f <(server_sessions "$@") || true
 }
 
 worktrees_of() {
@@ -100,12 +109,12 @@ checkout_of() {
 # What would be lost if the worktree were deleted, one phrase per line.
 local_work() { "$disk_plan" local-work "$1"; }
 
-# Prints what stopping repository $1 would cost and fails if it costs anything:
-# live sessions, or worktrees with local work.
+# check_nothing_at_risk <live> <repo>: prints what stopping the repository would
+# cost and fails if it costs anything: live agents, or worktrees with local work.
 check_nothing_at_risk() {
-  local repo="$1" wt work label at_risk=0
+  local live="$1" repo="$2" wt work label at_risk=0
   # shellcheck disable=SC2310 # a predicate
-  check_no_live_sessions "$repo" || at_risk=1
+  check_no_live_agents "$live" "$repo" || at_risk=1
   # shellcheck disable=SC2312 # a failed listing has always read as no worktrees
   while read -r wt; do
     work=$(local_work "$wt" | paste -sd ',' | sed 's/,/, /g')
@@ -118,14 +127,17 @@ check_nothing_at_risk() {
   return "$at_risk"
 }
 
-# Prints how many live sessions repository $1 has and fails if there are any.
-check_no_live_sessions() {
-  local count
-  count=$(sessions_under "$repos_dir/$1" | wc -l)
-  [ "$count" -eq 0 ] || {
-    echo "$1: $count live session(s)"
-    return 1
-  }
+# check_no_live_agents <live> <repo>: prints how many agents work in the
+# repository, and how many of them outlive its server. Fails if there are any.
+check_no_live_agents() {
+  local repo="$2" agents count others
+  agents=$(agents_under "$1" "$repos_dir/$repo")
+  [ -n "$agents" ] || return 0
+  count=$(wc -l <<<"$agents")
+  echo "$repo: $count live agent(s)"
+  others=$(other_agents "$agents" "$repo" | wc -l)
+  [ "$others" -eq 0 ] || echo "$repo: $others not ended by stop: ask chief, or close the agent"
+  return 1
 }
 
 worktree_label() {

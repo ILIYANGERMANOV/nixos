@@ -14,16 +14,23 @@ changes and reading the result. Start from a checkout of the PR on Linux.
 | `.github/` | `nix build --no-link .#checks.x86_64-linux.zizmor` | the build exits 0 |
 | `modules/`, `hosts/` | the host evaluation in the `CLAUDE.md` Checks ladder | it prints a store path |
 
-The real editor, as the factory host builds it:
+The real editor, as the factory host builds it. The package alone reads the
+installed `~/.config/nvim`, so pass it the PR's config and an empty home. Run
+the block in one shell:
 
 ```sh
-nvim=$(nix build --no-link --print-out-paths \
-  .#nixosConfigurations.software-factory.config.home-manager.users.factory.programs.nixvim.build.package)
-"$nvim/bin/nvim" --version
-"$nvim/bin/nvim" --headless +qa
+build=.#nixosConfigurations.software-factory.config.home-manager.users.factory.programs.nixvim.build
+out() { nix build --no-link --print-out-paths "$build.$1"; }
+nvim=$(out package) init=$(out initFile) files=$(out extraFiles) home=$(mktemp -d)
+pr_nvim() { HOME=$home "$nvim/bin/nvim" -u "$init" --cmd "set rtp^=$files" "$@"; }
+pr_nvim --version
+pr_nvim --headless +qa
 ```
 
-For taps (`programs/nvim/touch.nix`) build it from `software-factory-lenovo`
+Read stderr: a broken config still exits 0. A clean start prints one line,
+`vim.lsp.with() is deprecated`.
+
+For taps (`programs/nvim/touch.nix`) name `software-factory-lenovo` in `build`
 instead: no other host has them.
 
 ## Key flows

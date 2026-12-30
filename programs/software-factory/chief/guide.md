@@ -88,9 +88,9 @@ gh api repos/Ivy-Apps/kategory/commits/main --jq .sha   # kategory's tip
      `address` that `chief sessions alive <id>` prints. Else ask the owner.
    - It stopped: `chief admin --close`. Tell the owner the outcome and its cause.
      Retry only on their word, from step 3. The same `<seq>` may serve.
-   - `settings-failed`: the system is live, the settings are old. The same commit
-     repairs nothing. The owner picks: a fix PR and a deploy of its commit, or a
-     rollback.
+   - `settings-failed`: the system is live, the settings are old. A new deploy of
+     the same commit tries the settings again. The owner picks: that deploy, a
+     fix PR and a deploy of its commit, or a rollback.
    - Never roll back alone: an older `state` cannot read your run. Say so and ask.
      On a yes, with admin closed:
      `chief admin --order <seq of that yes> "/deploy Roll back to the previous system. Restart idle servers only."`

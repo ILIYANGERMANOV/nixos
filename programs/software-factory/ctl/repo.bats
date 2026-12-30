@@ -121,7 +121,7 @@ stop_refuses_until_forced() {
   stop_refuses_until_forced
 }
 
-@test "stop: the refusal lists sessions, then local work, and names --force" {
+@test "stop: the refusal lists agents, then local work, and names --force" {
   clone_repo origin
   wt=$(add_worktree origin work)
   touch "$wt/new-file"
@@ -131,9 +131,34 @@ stop_refuses_until_forced() {
 
   run -2 --separate-stderr factory-ctl stop origin
 
-  [ "$output" = "origin: 1 live session(s)
+  [ "$output" = "origin: 1 live agent(s)
 origin: .claude/worktrees/work: 1 uncommitted file(s), 1 unpushed commit(s)" ] || fail "unexpected listing: $output"
-  [ "$stderr" = "Refused: stopping origin ends its sessions. Rerun with --force to go ahead." ] || fail "unexpected refusal: $stderr"
+  [ "$stderr" = "Refused: stopping origin ends its Remote Control sessions. Rerun with --force to go ahead." ] || fail "unexpected refusal: $stderr"
+}
+
+@test "stop: exits 2 on an agent in tmux, which it says it does not end; --force stops" {
+  clone_repo origin
+  wt=$(add_worktree origin work)
+  start_session "$wt"
+  start_agent "$wt"
+  tmux_agent=$!
+
+  stop_refuses_until_forced
+
+  [ "${lines[0]}" = "origin: 2 live agent(s)" ] || fail "unexpected count: $output"
+  [ "${lines[1]}" = "origin: 1 not ended by stop: ask chief, or close the agent" ] || fail "unexpected remedy: $output"
+  alive "$tmux_agent" || fail "the agent in tmux was ended"
+}
+
+@test "stop: exits 1 and changes nothing on an unreadable agent list" {
+  clone_repo origin
+  factory-ctl start origin
+  start_unreadable_agent
+
+  run -1 --separate-stderr factory-ctl stop origin
+
+  says_agents_unreadable
+  { active origin && enabled origin; } || fail "stop changed state"
 }
 
 @test "restart: restarts an enabled repository" {
@@ -169,6 +194,27 @@ Refused: restarting origin ends its sessions." ] || fail "unexpected refusal: $o
 
   factory-ctl restart --force origin
   called "systemctl --user restart claude-rc@origin.service"
+}
+
+@test "restart: an agent in tmux does not hold it back" {
+  clone_repo origin
+  start_agent "$HOME/repos/origin"
+  factory-ctl start origin
+
+  factory-ctl restart origin
+
+  called "systemctl --user restart claude-rc@origin.service"
+}
+
+@test "restart: exits 1 and restarts nothing on an unreadable agent list" {
+  clone_repo origin
+  factory-ctl start origin
+  start_unreadable_agent
+
+  run -1 --separate-stderr factory-ctl restart origin
+
+  says_agents_unreadable
+  not_called "restart claude-rc@origin.service"
 }
 
 @test "restart: refuses a repository that is off" {

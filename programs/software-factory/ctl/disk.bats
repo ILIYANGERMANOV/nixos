@@ -110,12 +110,12 @@ load ../test_helper
 @test "free-disk: deletes /qa runs untouched for a day, never login state or scripts" {
   clone_repo origin
   qa="$HOME/.cache/qa/owner/origin"
-  mkdir -p "$qa/runs/12-old" "$qa/runs/13-live" "$qa/auth" "$qa/scripts"
-  echo video >"$qa/runs/12-old/happy-path.mp4"
-  # A QA worktree with a change, so worktree remove leaves it to the run.
-  git -C "$HOME/repos/origin" worktree add --quiet --detach "$qa/runs/12-old/worktree" 2>/dev/null
-  touch "$qa/runs/12-old/worktree/new-file"
-  find "$qa/runs/12-old" -exec touch -d '2 days ago' {} +
+  old=$(add_old_qa_run 12-old)
+  mkdir -p "$qa/runs/13-live" "$qa/auth" "$qa/scripts"
+  echo video >"$old/happy-path.mp4"
+  # A change, so worktree remove leaves the QA worktree to the run.
+  touch "$old/worktree/new-file"
+  age_two_days "$old"
   echo video >"$qa/runs/13-live/happy-path.mp4"
   # A live run's clean worktree, which a pushed-and-clean check alone would take.
   git -C "$HOME/repos/origin" worktree add --quiet --detach "$qa/runs/13-live/worktree"
@@ -131,7 +131,7 @@ load ../test_helper
   factory-ctl free-disk apply >"$work/out"
 
   reports_freed_gb
-  [ ! -e "$qa/runs/12-old" ] || fail "a finished QA run was kept"
+  [ ! -e "$old" ] || fail "a finished QA run was kept"
   git -C "$HOME/repos/origin" worktree list >"$work/worktrees"
   ! grep -q 12-old "$work/worktrees" || fail "a deleted run's worktree is still registered"
   [ -e "$qa/runs/13-live/happy-path.mp4" ] || fail "a live QA run was removed"
@@ -139,42 +139,90 @@ load ../test_helper
   [ -e "$qa/auth/user.json" ] && [ -e "$qa/scripts/lib.cjs" ] || fail "QA login state or scripts were removed"
 }
 
-@test "free-disk: keeps a worktree whose session started after the plan decided on it" {
+@test "free-disk: keeps a worktree whose agent started after the plan decided on it" {
   clone_repo a-first
   clone_repo z-last
   late=$(add_worktree a-first late)
-  session_starts_during_scan_of z-last "$late"
+  agent_starts_during_scan_of z-last "$late"
 
   factory-ctl free-disk apply >"$work/out"
 
-  [ -d "$late" ] || fail "a worktree with a live session was removed"
+  [ -d "$late" ] || fail "a worktree with a live agent was removed"
   grep -q "kept a-first/.claude/worktrees/late" "$work/out" || fail_showing "$work/out" "the kept worktree is not reported"
   reports_freed_gb
 }
 
-@test "free-disk: keeps a quiet /qa run a live session works in" {
+@test "free-disk: keeps a quiet /qa run a live agent works in" {
   clone_repo origin
-  run="$HOME/.cache/qa/owner/origin/runs/12-busy"
-  git -C "$HOME/repos/origin" worktree add --quiet --detach "$run/worktree" 2>/dev/null
-  find "$run" -exec touch -d '2 days ago' {} +
+  run=$(add_old_qa_run 12-busy)
   start_session "$run/worktree"
 
   factory-ctl free-disk apply >"$work/out"
 
-  [ -d "$run/worktree" ] || fail "a /qa run with a live session was removed"
+  [ -d "$run/worktree" ] || fail "a /qa run with a live agent was removed"
   grep -q "kept .cache/qa/owner/origin/runs/12-busy" "$work/out" || fail_showing "$work/out" "the kept run is not reported"
 }
 
-# A session moves into $2 while the plan reads repository $1, which sorts after
+@test "free-disk: keeps the worktree and the /qa run an agent in tmux works in" {
+  clone_repo origin
+  busy=$(add_worktree origin busy)
+  start_agent "$busy"
+  run=$(add_old_qa_run 12-busy)
+  start_agent "$run"
+
+  factory-ctl free-disk apply >"$work/out"
+
+  [ -d "$busy" ] || fail "a worktree with a live agent was removed"
+  [ -d "$run" ] || fail "a /qa run with a live agent was removed"
+}
+
+@test "free-disk: removes a worktree that only a process other than Claude works in" {
+  clone_repo origin
+  wt=$(add_worktree origin task)
+  start_lookalike "$wt" --sdk-url
+
+  factory-ctl free-disk apply
+
+  [ ! -e "$wt" ] || fail "the worktree was kept"
+}
+
+@test "free-disk: removes nothing while an agent's folder cannot be read" {
+  clone_repo origin
+  wt=$(add_worktree origin task)
+  qa_run=$(add_old_qa_run 12-old)
+  mkdir -p "$HOME/.cache/npm"
+  add_roots
+  start_unreadable_agent
+
+  run -1 --separate-stderr factory-ctl free-disk apply
+
+  says_agents_unreadable
+  [ -d "$wt" ] || fail "a worktree was removed"
+  [ -d "$qa_run" ] || fail "a /qa run was removed"
+  [ -d "$HOME/.cache/npm" ] || fail "a cache was removed"
+  [ -L "$old_tmp_root" ] && [ -L "$old_cache_root" ] || fail "a stale GC root was removed"
+  not_called "nix-store --gc"
+}
+
+# A /qa run of repository origin named $1, with a clean worktree, that nobody
+# wrote to for two days.
+add_old_qa_run() {
+  local run="$HOME/.cache/qa/owner/origin/runs/$1"
+  git -C "$HOME/repos/origin" worktree add --quiet --detach "$run/worktree" 2>/dev/null
+  age_two_days "$run"
+  echo "$run"
+}
+age_two_days() { find "$1" -exec touch -d '2 days ago' {} +; }
+
+# An agent moves into $2 while the plan reads repository $1, which sorts after
 # the repository of $2: the plan has already decided on $2. Git runs a fsmonitor
-# program from `git status`, and the program returns once the session is there.
-session_starts_during_scan_of() {
-  local arrive="$work/session-arrive" arrived="$work/session-arrived"
-  # shellcheck disable=SC2016 # expands in the session
-  in_background bash -c 'until [ -e "$2" ]; do sleep 0.01; done; cd "$3" && touch "$4" && sleep 300; true' session --sdk-url "$arrive" "$2" "$arrived"
+# program from `git status`, and the program returns once the agent is there.
+agent_starts_during_scan_of() {
+  local arrived="$work/agent-arrived"
+  start_process "$claude_process" "$HOME" "cd '$2'; : >'$arrived'" --sdk-url
   cat >"$work/fsmonitor" <<EOF
 #!$BASH
-touch "$arrive"
+kill -TERM $!
 until [ -e "$arrived" ]; do sleep 0.01; done
 exit 1
 EOF

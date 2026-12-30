@@ -38,7 +38,8 @@ accepted risks) and `docs/SOFTWARE-FACTORY.md` (runbook).
   be deleted is decided in `disk_plan.py`, pure functions over read facts
   where unknown means keep, tested by `test_disk_plan.py`; the bash around it
   only removes what it prints, and
-  rechecks for a live session just before removing a worktree or a /qa run.
+  rechecks for a live agent just before removing a worktree or a /qa run.
+  It also lists the live agents (`live-agents`), since those decisions read them.
   `checks.shell-tests` (`check.nix`)
   tests them with bats, one suite beside each script (`ctl/disk.bats` for
   `ctl/disk.sh`), plus a named suite for what crosses scripts (`skills.bats`) and
