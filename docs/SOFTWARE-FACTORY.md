@@ -882,10 +882,15 @@ What happens:
    factory.
 2. Within a minute each factory sees its own deployment, checks the commit is
    still the tip of `main`, and builds it - on the box, with all of its cores.
-3. It activates the new system and checks it can still be reached: Tailscale
-   up, sshd running, GitHub answering. If not, it switches straight back.
-   Only a healthy system becomes the boot default.
-4. The result is posted to the deployment (the repository's Environments
+3. It activates the new system. NixOS can refuse that, which is rare: the deploy
+   then fails and changes nothing.
+4. It checks the box can still be reached: Tailscale up, sshd running, GitHub
+   answering. If not, it switches straight back. Only a healthy system becomes
+   the boot default.
+5. It checks that Home Manager applied the agents' settings, and tries once more
+   if not. Still not: the deploy fails and names the unit, but the new system
+   stays.
+6. The result is posted to the deployment (the repository's Environments
    page) and shown by `/status`.
 
 - **Live sessions keep running, on the old setup.** A deploy restarts no
@@ -902,6 +907,9 @@ What happens:
   | chief itself | it hands over, by itself after a deploy it ran |
 
   A reboot applies the new setup everywhere.
+- **The settings failed:** the box runs the new system with the agents' old
+  settings. Deploy the same commit again to retry them, which works while it is
+  still the tip of `main`, merge a fix and deploy that, or roll back.
 - **Roll back:** `/deploy rollback` returns to the previous generation. Only
   two are kept. Going back to one from before chief stops the `chief` server.
   While chief is at work, ask it first: an older `state` may not read its run.

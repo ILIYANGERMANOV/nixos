@@ -67,7 +67,9 @@ opening, then the person's quoted words:
    Killed, or no such line: run it again.
    - `success`: go to step 5.
    - `settings-failed`: the system is live, but the agents' settings are old.
-     Restart nothing, report it and stop.
+     Restart nothing. Report it with what `factory-ctl status` says of the last
+     deploy, and stop. A new deploy of the same commit tries the settings again.
+     The person picks: that, a fix PR or a rollback.
    - Anything else: report the outcome with what `factory-ctl status` says of
      the last deploy, and stop.
 5. Restart the repositories `factory-ctl status` shows as `on`, so each server
