@@ -60,7 +60,7 @@ root_shell() {
 
 plan_disk() {
   local wt path store_path dead garbage
-  echo "Worktrees (clean, pushed, no session):"
+  echo "Worktrees (clean, pushed, no agent):"
   # shellcheck disable=SC2312 # a failed listing lists nothing
   while IFS= read -r -d '' wt; do
     plan_row "$wt" "${wt#"$repos_dir"/}"
