@@ -391,8 +391,8 @@ let
     };
 
   # The root side of deploys: polls this host's GitHub deployments, builds the
-  # pending one if its commit is the tip of main, and switches behind a health
-  # gate.
+  # pending one if its commit is the tip of main, switches behind a health gate,
+  # and checks that the agents' settings applied.
   # curl, nix, nix-env, tailscale and systemctl come from the unit's PATH.
   #
   #   repo          - owner/repo of this flake
@@ -403,6 +403,7 @@ let
   #   profile       - the system profile
   #   currentSystem - the running system
   #   healthAttempts - health checks, 5s apart, before rolling back
+  #   settingsUnit  - the systemd unit that applies the agents' settings
   mkDeploy =
     {
       repo,
@@ -410,6 +411,7 @@ let
       environment,
       tokenFile,
       stateDir,
+      settingsUnit,
       profile ? systemProfile,
       currentSystem ? runningSystem,
       healthAttempts ? 18,
@@ -426,6 +428,7 @@ let
         state_dir = stateDir;
         current_system = currentSystem;
         health_attempts = healthAttempts;
+        settings_unit = settingsUnit;
       }
       [
         ./ops/state.sh

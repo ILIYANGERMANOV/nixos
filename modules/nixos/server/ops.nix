@@ -22,6 +22,8 @@ let
     inherit stateDir;
     host = config.networking.hostName;
     tokenFile = config.sops.secrets.factory-deploy-token.path;
+    # Read from the unit itself, so a unit that does not exist fails the build.
+    settingsUnit = config.systemd.services."home-manager-${config.myConfig.user.name}".name;
   };
   maintenance = factory.mkMaintenance { inherit stateDir; };
 

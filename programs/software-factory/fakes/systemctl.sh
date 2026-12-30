@@ -28,7 +28,13 @@ matching() {
 case "$1" in
   start | restart)
     shift
-    for unit in "$@"; do touch "$UNITS/$unit"; done
+    for unit in "$@"; do
+      [ ! -e "$UNITS.states/$unit" ] || [ "$(<"$UNITS.states/$unit")" != failed ] || {
+        echo "Job for $unit failed because the control process exited with error code." >&2
+        exit 1
+      }
+      touch "$UNITS/$unit"
+    done
     ;;
   stop)
     # stop <pattern>...: no active unit matching a pattern is fine.

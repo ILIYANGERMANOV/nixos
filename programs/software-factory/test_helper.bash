@@ -132,6 +132,15 @@ ended() {
 # A process that was killed stays a zombie until reaped, so check its state.
 alive() { [ -e "/proc/$1" ] && [ "$(cut -d " " -f 3 "/proc/$1/stat")" != Z ]; }
 
+# ─── Units ───────────────────────────────────────────────────────────────────
+
+# unit_state <unit> <state>: what systemd says of a unit. A `failed` one fails
+# again each time it is started.
+unit_state() {
+  mkdir -p "$UNITS.states"
+  echo "$2" >"$UNITS.states/$1"
+}
+
 # ─── GC roots ────────────────────────────────────────────────────────────────
 
 # Result links of builds, registered as indirect GC roots the way Nix does.
@@ -180,22 +189,40 @@ kept_what_must_stay() {
 
 # ─── The root scripts' world ─────────────────────────────────────────────────
 
-# Two systems whose activation is recorded, the running one being old, and a
-# pending deployment of the tip of main.
+# Two systems whose activation is recorded, the running one and the boot default
+# being old, and a pending deployment of the tip of main.
+main_tip=abcdef0123456789abcdef0123456789abcdef01
 given_two_systems() {
   make_system old
   make_system new
   mkdir -p "$work/profiles"
   ln -sfn "$work/systems/old" "$work/current-system"
   ln -sfn "$work/systems/old" "$work/profiles/system"
+  ln -sfn "$work/systems/old" "$work/boot-entry"
   printf 'github_pat_secret' >"$work/deploy-token"
-  echo '[{"id": 7, "sha": "abc123"}]' >"$GH/deployments.json"
+  echo "[{\"id\": 7, \"sha\": \"$main_tip\"}]" >"$GH/deployments.json"
   echo '[]' >"$GH/statuses.json"
-  echo '{"sha": "abc123"}' >"$GH/main.json"
+  echo "{\"sha\": \"$main_tip\"}" >"$GH/main.json"
 }
+# As in NixOS, `test` activates, `boot` writes the boot entry and `switch` does both.
 make_system() {
-  mkdir -p "$work/systems/$1/bin"
-  # shellcheck disable=SC2016 # expands in the generated script
-  printf '#!/bin/sh\necho "%s $*" >>"$CALLS"\n' "$1" >"$work/systems/$1/bin/switch-to-configuration"
-  chmod +x "$work/systems/$1/bin/switch-to-configuration"
+  local system="$work/systems/$1"
+  mkdir -p "$system/bin"
+  echo 0 >"$system/activation-exits"
+  cat >"$system/bin/switch-to-configuration" <<EOF
+#!/bin/sh
+echo "$1 \$*" >>"$CALLS"
+exits=0
+if [ "\$1" != boot ]; then
+  read -r exits <"$system/activation-exits"
+  [ "\$exits" -ne 1 ] || exit 1
+  ln -sfn "$system" "$work/current-system"
+fi
+[ "\$1" = test ] || ln -sfn "$system" "$work/boot-entry"
+exit "\$exits"
+EOF
+  chmod +x "$system/bin/switch-to-configuration"
 }
+# activation_exits <system> <code>: 1 is a refusal, which changes nothing, though
+# `boot` still works. 4 is an activated system with a failed unit.
+activation_exits() { echo "$2" >"$work/systems/$1/activation-exits"; }
