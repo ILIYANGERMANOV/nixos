@@ -188,6 +188,26 @@ went_back_to_the_old_system() {
   went_back_to_the_old_system
 }
 
+@test "factory-deploy: an activation that is cut off and fails the health gate goes back to the old system" {
+  activation_exits new 137
+  sshd_is_down
+
+  run -1 factory-deploy
+
+  went_back_to_the_old_system
+}
+
+@test "factory-deploy: a rollback that is cut off does not say that it rolled back" {
+  sshd_is_down
+  activation_exits old 137
+
+  run -1 factory-deploy
+
+  runs old
+  boots old
+  reports failure "Health check failed and the rollback stopped half way; see journalctl -u factory-deploy"
+}
+
 @test "factory-deploy: a rollback in which a unit fails still says that it rolled back" {
   sshd_is_down
   activation_exits old 4

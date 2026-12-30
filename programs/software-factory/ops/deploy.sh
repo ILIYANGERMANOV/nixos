@@ -40,7 +40,7 @@ main() {
 }
 
 deploy() {
-  local ref new old activation=0
+  local ref new old activation=completed rollback
   # shellcheck disable=SC2310 # a predicate: refusing is the failure path
   is_main_tip "$sha" || fail "$sha is not the tip of main"
   ref=$(system_ref "$repo" "$sha" "$host")
@@ -51,27 +51,23 @@ deploy() {
   old=$(readlink -f "$profile")
   # shellcheck disable=SC2310 # a predicate
   if [ "$old" != "$new" ] || ! runs "$new"; then
-    "$new/bin/switch-to-configuration" test || activation=$?
-    # shellcheck disable=SC2310 # a predicate
-    runs "$new" ||
-      fail "NixOS refused to switch to $sha: the old system still runs; see journalctl -u factory-deploy"
-    # switch-to-configuration-ng's exit codes for an activation that ran to its end:
-    # 2 is a failed activation snippet, 4 a failed unit, which can be any of the box.
-    case "$activation" in
-      0 | 2 | 4) ;;
-      *) fail "The switch to $sha stopped half way: deploy this commit again to repeat it" ;;
-    esac
+    activation=$(activate "$new")
   fi
+  [ "$activation" != refused ] ||
+    fail "NixOS refused to switch to $sha: the old system still runs; see journalctl -u factory-deploy"
+  # Half way too: what did change may have cut off access.
   # shellcheck disable=SC2310 # the gate: a failure is handled here
   healthy || {
     [ "$new" != "$old" ] || fail "Health check failed"
-    # A failed unit makes this exit non-zero too, so the link decides.
-    "$old/bin/switch-to-configuration" test || true
-    # shellcheck disable=SC2310 # a predicate
-    runs "$old" ||
-      fail "Health check failed and so did the rollback: $sha still runs; see journalctl -u factory-deploy"
-    fail "Health check failed after switching; rolled back"
+    rollback=$(activate "$old")
+    case "$rollback" in
+      completed) fail "Health check failed after switching; rolled back" ;;
+      half-way) fail "Health check failed and the rollback stopped half way; see journalctl -u factory-deploy" ;;
+      *) fail "Health check failed and so did the rollback: $sha still runs; see journalctl -u factory-deploy" ;;
+    esac
   }
+  [ "$activation" = completed ] ||
+    fail "The switch to $sha stopped half way: deploy this commit again to repeat it"
 
   nix-env -p "$profile" --set "$new"
   "$new/bin/switch-to-configuration" boot
@@ -91,6 +87,22 @@ is_main_tip() {
   local tip
   tip=$(api GET "/repos/$repo/commits/main" | jq -r .sha)
   [ "$tip" = "$1" ]
+}
+
+# activate <system>: runs it until the next boot and prints how that went:
+# `refused` (another system still runs), `half-way` or `completed`.
+activate() {
+  local code=0
+  "$1/bin/switch-to-configuration" test >&2 || code=$?
+  # shellcheck disable=SC2310 # a predicate
+  runs "$1" || code=refused
+  # switch-to-configuration-ng's exit codes for an activation that ran to its end:
+  # 2 is a failed activation snippet, 4 a failed unit, which can be any of the box.
+  case "$code" in
+    refused) echo refused ;;
+    0 | 2 | 4) echo completed ;;
+    *) echo half-way ;;
+  esac
 }
 
 runs() {

@@ -256,12 +256,13 @@ and taking no input (`modules/nixos/server/ops.nix`):
   a reboot still boots the old system, and makes the new one the boot default
   only after a health gate (Tailscale running, sshd active, GitHub reachable).
   Otherwise it switches back. A switch that NixOS refuses fails the deploy and
-  changes nothing: making that system the boot default would skip the gate.
-  Last, it starts the agent account's Home Manager unit, which does nothing when
-  the settings applied and retries them when they failed. Failed again, the
-  deploy reports failure but keeps the new system: it passed the gate, and a new
-  deploy of the same commit retries the settings. Pulling rather than pushing
-  keeps every credential to the server out of GitHub.
+  changes nothing: making that system the boot default would skip the gate. One
+  that stops half way goes through the gate too, and fails the deploy even when
+  healthy. Last, it starts the agent account's Home Manager unit, which does
+  nothing when the settings applied and retries them when they failed. Failed
+  again, the deploy reports failure but keeps the new system: it passed the gate,
+  and a new deploy of the same commit retries the settings. Pulling rather than
+  pushing keeps every credential to the server out of GitHub.
 - `factory-rollback`, `factory-reboot`, `factory-poweroff` and `factory-gc`
   may be started by `factory` through one polkit rule. GC keeps the current and previous
   generation of every profile, which is all a rollback reaches. It trims a

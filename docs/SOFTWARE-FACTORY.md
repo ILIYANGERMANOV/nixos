@@ -890,7 +890,8 @@ What happens:
    then fails and changes nothing.
 4. It checks the box can still be reached: Tailscale up, sshd running, GitHub
    answering. If not, it switches straight back. Only a healthy system becomes
-   the boot default.
+   the boot default. A switch that stopped half way is checked too. Healthy, it
+   stays but the deploy fails: deploy the same commit again.
 5. It checks that Home Manager applied the agents' settings, and tries once more
    if not. Still not: the deploy fails and names the unit, but the new system
    stays.
