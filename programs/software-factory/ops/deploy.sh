@@ -10,6 +10,13 @@
 #
 # The new system is activated with `test` first, so a reboot still boots the
 # old one. Only once the health gate passes does it become the boot default.
+# Last, the agents' settings must have applied. Failed ones fail the deploy, but
+# the new system stays: it passed the gate, and going back repairs no settings.
+#
+# A repeat of the same commit completes a deploy that was cut off and retries
+# settings that failed. It skips only the activation, and only once the new system
+# is the system profile too: the running system alone does not prove a finished
+# activation, since the link moves before the units restart.
 main() {
   mkdir -p "$state_dir"
   exec 9>"$state_dir/deploy.lock"
@@ -33,31 +40,45 @@ main() {
 }
 
 deploy() {
-  local ref new old
+  local ref new old activation=completed rollback
   # shellcheck disable=SC2310 # a predicate: refusing is the failure path
   is_main_tip "$sha" || fail "$sha is not the tip of main"
   ref=$(system_ref "$repo" "$sha" "$host")
   new=$(nix build --no-link --print-out-paths "$ref") ||
     fail "Build failed, nothing changed"
-  old=$(readlink -f "$current_system")
-  [ "$new" != "$old" ] || {
-    report success "Already running $sha"
-    return 0
-  }
-
-  # A failed activation can still leave the box reachable; the gate decides.
-  "$new/bin/switch-to-configuration" test || true
-  # shellcheck disable=SC2310 # the gate: a failure here rolls back
-  if healthy; then
-    nix-env -p "$profile" --set "$new"
-    "$new/bin/switch-to-configuration" boot
-    report success "Deployed $sha"
-  else
-    "$old/bin/switch-to-configuration" test
-    fail "Health check failed after switching; rolled back"
+  # The profile is the last system that passed the gate. The running one can be a
+  # new system whose activation was cut off.
+  old=$(readlink -f "$profile")
+  # shellcheck disable=SC2310 # a predicate
+  if [ "$old" != "$new" ] || ! runs "$new"; then
+    activation=$(activate "$new")
   fi
+  [ "$activation" != refused ] ||
+    fail "NixOS refused to switch to $sha: the old system still runs; see journalctl -u factory-deploy"
+  # Half way too: what did change may have cut off access.
+  # shellcheck disable=SC2310 # the gate: a failure is handled here
+  healthy || {
+    [ "$new" != "$old" ] || fail "Health check failed"
+    rollback=$(activate "$old")
+    case "$rollback" in
+      completed) fail "Health check failed after switching; rolled back" ;;
+      half-way) fail "Health check failed and the rollback stopped half way; see journalctl -u factory-deploy" ;;
+      *) fail "Health check failed and so did the rollback: $sha still runs; see journalctl -u factory-deploy" ;;
+    esac
+  }
+  [ "$activation" = completed ] ||
+    fail "The switch to $sha stopped half way: deploy this commit again to repeat it"
+
+  nix-env -p "$profile" --set "$new"
+  "$new/bin/switch-to-configuration" boot
+  # Does nothing when the settings applied, waits while they are being applied and
+  # tries again when they failed.
+  systemctl start "$settings_unit" ||
+    fail "Deployed $sha, but $settings_unit failed: agents keep old settings"
+  report success "Deployed $sha"
 }
 
+# GitHub takes at most 140 characters.
 fail() {
   report failure "$1"
   exit 1
@@ -66,6 +87,28 @@ is_main_tip() {
   local tip
   tip=$(api GET "/repos/$repo/commits/main" | jq -r .sha)
   [ "$tip" = "$1" ]
+}
+
+# activate <system>: runs it until the next boot and prints how that went:
+# `refused` (another system still runs), `half-way` or `completed`.
+activate() {
+  local code=0
+  "$1/bin/switch-to-configuration" test >&2 || code=$?
+  # shellcheck disable=SC2310 # a predicate
+  runs "$1" || code=refused
+  # switch-to-configuration-ng's exit codes for an activation that ran to its end:
+  # 2 is a failed activation snippet, 4 a failed unit, which can be any of the box.
+  case "$code" in
+    refused) echo refused ;;
+    0 | 2 | 4) echo completed ;;
+    *) echo half-way ;;
+  esac
+}
+
+runs() {
+  local running
+  running=$(readlink -f "$current_system")
+  [ "$running" = "$1" ]
 }
 
 # Reachable again the way it was reached before: tailscale up, sshd running,

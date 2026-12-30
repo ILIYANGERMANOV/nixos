@@ -40,6 +40,11 @@ let
   applySetup = factory.mkApplySetup { claude = claude.factory.wrapper; };
 
   ctl = factory.mkCtl {
+    claudeUnwrapped = claude.factory.unwrapped;
+    # nixpkgs' wrapper runs the real program under this name.
+    claudeProcess = ".claude-wrapped";
+    # Read from the unit itself, so a unit that does not exist fails the build.
+    settingsUnit = osConfig.systemd.services."home-manager-${config.home.username}".name;
     opsStateDir = "/var/lib/factory-ops";
     deployRepo = osConfig.myConfig.factory.deploy.repo;
     deployWorkflow = "deploy-factory.yml";

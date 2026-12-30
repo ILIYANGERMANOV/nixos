@@ -597,8 +597,8 @@ status, logs and Lean.
   | `/start-repo <name or URL>` | clone if needed, start, and start at boot |
   | `/stop-repo <name>` | stop, and stay stopped across reboots |
   | `/restart-repo <name>` | restart a wedged server, or apply a deploy to it |
-  | `/terminate-sessions [name]` | end live sessions; servers keep running |
-  | `/status` | servers, sessions, local work, last deploy |
+  | `/terminate-sessions [name]` | end live Remote Control sessions; servers and agents in tmux keep running |
+  | `/status` | servers, every live agent, local work, last deploy |
   | `/stats` | RAM, disk, CPU, agents' memory, temperatures, fan, battery: each normal, warning or critical, then a health verdict |
   | `/free-disk` | plan, confirm, then prune pushed worktrees, caches and garbage |
   | `/deploy [rollback]` | Part 7. Also takes limits: no bump, no restart, restart idle servers only |
@@ -607,8 +607,9 @@ status, logs and Lean.
 
   The skills drive `factory-ctl`, which works the same in a shell **[box]**
   (`factory-ctl help`). Anything that would end live sessions asks
-  first, and so does stopping a repository or deleting a worktree with local
-  work. A restart keeps local work, so only live sessions hold it back.
+  first. So does deleting a worktree with local work, and stopping a repository
+  with local work or any agent in it, in tmux too. A restart keeps local work, so
+  only its server's live sessions hold it back.
   The exceptions are `factory-ctl account switch`, `account new` and
   `restart-all`: they end sessions without asking, because you time them.
 - **Add a repository [phone]:** `/start-repo <name>` in the admin server.
@@ -629,7 +630,7 @@ status, logs and Lean.
   `http://<host>:3099/<repo>-<branch>-<sha>.apk`. One APK is served at a time,
   until 4 h after the last call.
 - **Status [mac]:** `just factory-status <host>` prints RAM and disk used and
-  each repository's server with its open sessions. `just factory-status <host>
+  what `/status` shows. `just factory-status <host>
   detailed` adds recent branches, the last hour's errors and the processes
   using the most memory. Needs Tailscale up, nothing else.
 - **Logs [box]:**
@@ -637,9 +638,11 @@ status, logs and Lean.
   - `journalctl -u factory-deploy -e` for deploys (`factory` can read the
     system journal).
 - **Remove a repository for good [mac]:** `just factory-remove-repo <host>
-  <repo>`. It stops the repository's server (it refuses while sessions are
-  live) and deletes its clone after you type its name again. Unpushed work in
-  it is lost.
+  <repo>`. It stops the repository's server (it refuses while any agent
+  works in it, or a worktree holds local work) and deletes its clone after you
+  type its name again. Refused for an agent in tmux: ask chief to end it, or
+  close it yourself. `factory-ctl stop --force` leaves such an agent running, so
+  do not delete the clone after it.
 
 ### Chief: one session for all your agents
 
@@ -676,10 +679,11 @@ answers, merges what you approved, ends what is done and deploys when you say so
   by auto mode.
 - **After a handover** chief is a session of its own in the app, no longer under
   the `chief` server. A reboot ends it until you run `/chief resume <run>`.
-- **`/status` and `/reboot` do not count every session.** They miss those that
-  run in tmux: chief's agents, and chief itself after a handover. Before a
-  reboot, ask chief who is at work, or list them **[box]** with
-  `pgrep -af 'tmux.* -L (chief|claude-relay)-'`.
+- **`/status` counts every live agent**, those in tmux too: chief's agents, and
+  chief itself after a handover. It lists the folder of each agent that
+  `/terminate-sessions` would not end.
+- **A reboot ends them all.** Only the servers come back on their own, no agent
+  does. `/reboot` and `/poweroff` say how many before they ask you.
 
 **First time on a factory**, in this order:
 
@@ -882,10 +886,16 @@ What happens:
    factory.
 2. Within a minute each factory sees its own deployment, checks the commit is
    still the tip of `main`, and builds it - on the box, with all of its cores.
-3. It activates the new system and checks it can still be reached: Tailscale
-   up, sshd running, GitHub answering. If not, it switches straight back.
-   Only a healthy system becomes the boot default.
-4. The result is posted to the deployment (the repository's Environments
+3. It activates the new system. NixOS can refuse that, which is rare: the deploy
+   then fails and changes nothing.
+4. It checks the box can still be reached: Tailscale up, sshd running, GitHub
+   answering. If not, it switches straight back. Only a healthy system becomes
+   the boot default. A switch that stopped half way is checked too. Healthy, it
+   stays but the deploy fails: deploy the same commit again.
+5. It checks that Home Manager applied the agents' settings, and tries once more
+   if not. Still not: the deploy fails and names the unit, but the new system
+   stays.
+6. The result is posted to the deployment (the repository's Environments
    page) and shown by `/status`.
 
 - **Live sessions keep running, on the old setup.** A deploy restarts no
@@ -902,6 +912,9 @@ What happens:
   | chief itself | it hands over, by itself after a deploy it ran |
 
   A reboot applies the new setup everywhere.
+- **The settings failed:** the box runs the new system with the agents' old
+  settings. Deploy the same commit again to retry them, which works while it is
+  still the tip of `main`, merge a fix and deploy that, or roll back.
 - **Roll back:** `/deploy rollback` returns to the previous generation. Only
   two are kept. Going back to one from before chief stops the `chief` server.
   While chief is at work, ask it first: an older `state` may not read its run.

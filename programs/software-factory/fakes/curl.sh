@@ -33,6 +33,8 @@ case "$method $url" in
   "GET "*/commits/main) cat "$GH/main.json" ;;
   "POST "*/statuses)
     [ ! -e "$GH/post-fails" ] || exit 22
+    # GitHub refuses a longer description.
+    jq -e '.description | length <= 140' "$body" >/dev/null || exit 22
     {
       cat "$body"
       echo

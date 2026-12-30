@@ -21,27 +21,31 @@ given_box_matches() {
   running new
   profile_set new
 }
-# settings_unit <state>: the state of Home Manager's unit.
-settings_unit() {
-  mkdir -p "$UNITS.states"
-  echo "$1" >"$UNITS.states/home-manager-$(id -un).service"
-}
+# settings_unit <state>: the state of the unit that applies the agents' settings.
+settings_unit() { unit_state "$settings_unit" "$1"; }
 # recorded <op> <state> [sha]: the last root operation on this box.
 recorded() {
   mkdir -p "$work/ops"
   jq -n --arg op "$1" --arg state "$2" --arg sha "${3:-$sha}" '{$op, $state, $sha}' >"$work/ops/last.json"
 }
+# requested [host]: the commit's deployment, not picked up yet, so with no status.
+requested() {
+  jq -n --arg sha "$sha" --arg host "${1:-software-factory-lenovo}" \
+    '[{id: 7, $sha, environment: $host}]' >"$GH/deployments.json"
+  echo '[]' >"$GH/statuses.json"
+}
 # on_github <state> [host]: the commit's deployment and its newest status.
 on_github() {
-  jq -n --arg sha "$sha" --arg host "${2:-software-factory-lenovo}" \
-    '[{id: 7, $sha, environment: $host}]' >"$GH/deployments.json"
+  requested "${@:2}"
   jq -n --arg state "$1" '[{$state}]' >"$GH/statuses.json"
 }
-# after_each_look <step>...: the box takes one step after each look at it. The
-# fake GitHub runs them, the last thing a look reads, with the functions above:
-# from a file, since factory-ctl would replace an exported `running` by its own.
-after_each_look() {
-  declare -f running profile_set settings_unit recorded >"$GH/step-functions"
+# at_each_look <step>...: the world takes one step in each look. The fake GitHub
+# runs it once it has found the deployment, before the look reads that one's
+# status and then the box. `:` lets a look see the world as the test left it.
+# The steps use the functions it names, from a file: factory-ctl would replace an
+# exported `running` by its own.
+at_each_look() {
+  declare -f running profile_set unit_state settings_unit recorded requested on_github >"$GH/step-functions"
   printf '%s\n' "$@" >"$GH/steps"
 }
 
@@ -72,7 +76,8 @@ ends() {
 }
 
 @test "wait-deploy: waits through a deploy, then success on the last look" {
-  after_each_look \
+  at_each_look \
+    ":" \
     "recorded deploy in_progress $sha; running new; settings_unit activating" \
     "settings_unit active; profile_set new" \
     "recorded deploy success $sha"
@@ -111,6 +116,49 @@ ends() {
   settings_unit failed
 
   ends 1 "deploy: settings-failed $url"
+}
+
+@test "wait-deploy: settings-failed, not failure, when the deploy failed on its settings" {
+  given_box_matches
+  settings_unit failed
+  recorded deploy failure
+  on_github failure
+
+  ends 1 "deploy: settings-failed $url"
+}
+
+@test "wait-deploy: a repeat deploy that is not picked up yet does not end on the last one's failure" {
+  given_box_matches
+  requested
+
+  recorded deploy failure
+  ends 1 "deploy: timeout $url"
+
+  recorded gc success
+  settings_unit failed
+  ends 1 "deploy: timeout $url"
+}
+
+@test "wait-deploy: a repeat deploy picked up in the middle of a look does not end on the last one's failure" {
+  given_box_matches
+  settings_unit failed
+  recorded deploy failure
+  requested
+  at_each_look \
+    "recorded deploy in_progress; on_github in_progress" \
+    "settings_unit active; recorded deploy success; on_github success"
+
+  ends 0 "deploy: success $url"
+}
+
+@test "wait-deploy: success on a matching box whose deployment a newer one overtook" {
+  given_box_matches
+  requested
+  jq --arg sha "$other_sha" '[{id: 8, $sha, environment: .[0].environment}] + .' \
+    "$GH/deployments.json" >"$work/overtaken.json"
+  mv "$work/overtaken.json" "$GH/deployments.json"
+
+  ends 0 "deploy: success $url"
 }
 
 @test "wait-deploy: a failed Home Manager from before the deploy does not count" {
@@ -154,7 +202,7 @@ ends() {
   ends 1 "deploy: timeout $url"
 }
 
-@test "wait-deploy: GitHub never changes the outcome of a matching box" {
+@test "wait-deploy: no status on GitHub changes the success of a matching box" {
   given_box_matches
 
   for state in failure error inactive in_progress; do
@@ -166,9 +214,38 @@ ends() {
 @test "wait-deploy: a GitHub that does not answer ends nothing" {
   touch "$GH/github-down"
   ends 1 "deploy: timeout $url"
+}
 
+@test "wait-deploy: success on a matching box while GitHub does not answer" {
   given_box_matches
+  touch "$GH/github-down"
+
   ends 0 "deploy: success $url"
+}
+
+@test "wait-deploy: a recorded failure ends nothing while GitHub does not answer" {
+  given_box_matches
+  recorded deploy failure
+  touch "$GH/github-down"
+
+  ends 1 "deploy: timeout $url"
+}
+
+@test "wait-deploy: failed settings end nothing while GitHub does not answer" {
+  given_box_matches
+  settings_unit failed
+  touch "$GH/github-down"
+
+  ends 1 "deploy: timeout $url"
+}
+
+@test "wait-deploy: a recorded failure ends nothing when GitHub stops answering before the deployment's status" {
+  given_box_matches
+  recorded deploy failure
+  requested
+  at_each_look "touch '$GH/github-down'"
+
+  ends 1 "deploy: timeout $url"
 }
 
 @test "wait-deploy: error when the commit's system does not evaluate" {

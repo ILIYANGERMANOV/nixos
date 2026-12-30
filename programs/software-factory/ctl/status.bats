@@ -15,23 +15,92 @@ load ../test_helper
 
   factory-ctl status >"$work/out"
 
-  grep -Eq '^admin +inactive +0 session' "$work/out" || fail "no admin row"
-  grep -Eq '^chief +inactive +0 session' "$work/out" || fail "no chief row"
-  grep -Eq '^origin +on +0 session.*1 worktree' "$work/out" || fail "origin's row is wrong"
+  grep -Eq '^admin +inactive +0 agent' "$work/out" || fail "no admin row"
+  grep -Eq '^chief +inactive +0 agent' "$work/out" || fail "no chief row"
+  grep -Eq '^origin +on +0 agent.*1 worktree' "$work/out" || fail "origin's row is wrong"
   grep -Eq '^parked +off ' "$work/out" || fail "parked's row is wrong"
   grep -q 'Last deploy: success abcdef1' "$work/out" || fail "the last deploy is missing"
   grep -q 'WARNING: the deploy token expires' "$work/out" || fail "no expiry warning"
 }
 
-@test "status: chief's row shows its own server and the sessions in ~/chief" {
+@test "status: chief's row shows its own server and the agents in ~/chief" {
   mkdir -p "$HOME/chief" "$UNITS"
   touch "$UNITS/claude-rc-chief.service"
   start_session "$HOME/chief"
 
   factory-ctl status >"$work/out"
 
-  grep -Eq '^chief +active +1 session' "$work/out" || fail_showing "$work/out" "chief's row is wrong"
-  grep -Eq '^admin +inactive +0 session' "$work/out" || fail_showing "$work/out" "admin's row shows chief's server"
+  grep -Eq '^chief +active +1 agent' "$work/out" || fail_showing "$work/out" "chief's row is wrong"
+  grep -Eq '^admin +inactive +0 agent' "$work/out" || fail_showing "$work/out" "admin's row shows chief's server"
+}
+
+# The paragraph of status on every live agent, as the last run printed it.
+live_agents_paragraph() { sed -n '/^Live agents/,/^$/p' "$work/out"; }
+
+@test "status: an agent in tmux, which a reboot ends, is a live agent without any Remote Control session" {
+  mkdir -p "$HOME/admin"
+  start_agent "$HOME/admin"
+
+  factory-ctl status >"$work/out"
+
+  grep -Eq '^admin +inactive +1 agent' "$work/out" || fail_showing "$work/out" "admin's row is wrong"
+  [ "$(live_agents_paragraph)" = "Live agents: 1
+terminate would not end 1:
+  admin" ] || fail_showing "$work/out" "the live agent is not reported"
+}
+
+@test "status: lists by folder every agent that terminate would not end, in a server's row or not" {
+  clone_repo origin
+  wt=$(add_worktree origin task)
+  mkdir -p "$HOME/chief" "$work/elsewhere"
+  start_session "$wt"
+  start_agent "$wt"
+  start_session "$HOME/chief"
+  start_agent "$work/elsewhere"
+
+  factory-ctl status >"$work/out"
+
+  grep -Eq '^origin +off +2 agent' "$work/out" || fail_showing "$work/out" "origin's row is wrong"
+  [ "$(live_agents_paragraph)" = "Live agents: 4
+terminate would not end 3:
+  $work/elsewhere
+  chief
+  repos/origin/.claude/worktrees/task" ] || fail_showing "$work/out" "the live agents are wrong"
+}
+
+@test "status: lists nothing when terminate would end every agent" {
+  clone_repo origin
+  start_session "$HOME/repos/origin"
+
+  factory-ctl status >"$work/out"
+
+  [ "$(live_agents_paragraph)" = "Live agents: 1" ] || fail_showing "$work/out" "the live agents are wrong"
+}
+
+@test "status: a process that only mentions --sdk-url is no agent" {
+  clone_repo origin
+  start_process mentions-flag "$HOME/repos/origin" exit --sdk-url
+
+  factory-ctl status >"$work/out"
+
+  grep -Eq '^origin +off +0 agent' "$work/out" || fail_showing "$work/out" "origin's row is wrong"
+  [ "$(live_agents_paragraph)" = "Live agents: 0" ] || fail_showing "$work/out" "the process was counted"
+}
+
+@test "status: exits 1 on an unreadable agent list, says unknown and still prints the rest" {
+  clone_repo origin
+  wt=$(add_worktree origin dirty)
+  touch "$wt/new-file"
+  start_unreadable_agent
+
+  run -1 --separate-stderr factory-ctl status
+
+  echo "$output" >"$work/out"
+  grep -Eq '^chief +inactive +unknown agent' "$work/out" || fail_showing "$work/out" "chief's row is wrong"
+  grep -Eq '^origin +off +unknown agent.*1 worktree' "$work/out" || fail_showing "$work/out" "origin's row is wrong"
+  [ "$(live_agents_paragraph)" = "Live agents: unknown" ] || fail_showing "$work/out" "the count is not unknown"
+  grep -q '^No deploy' "$work/out" || fail_showing "$work/out" "the last operation is missing"
+  grep -q '^Skills: ' "$work/out" || fail_showing "$work/out" "the skills are missing"
 }
 
 # ─── stats ───────────────────────────────────────────────────────────────────

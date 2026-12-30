@@ -1,17 +1,26 @@
 """The decisions behind free-disk and factory-gc. Unknown never deletes."""
 
+import os
+import shutil
 import subprocess
+import sys
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path, PurePath
 
+import pytest
 from disk_plan import (
+    CLIENT_TOOLS,
     DAY_SECONDS,
     Absent,
+    AgentKind,
     GcRoot,
     Keep,
     Kind,
     ListedWorktree,
     LocalWork,
+    NotAnAgent,
     Policy,
     Probe,
     QaRun,
@@ -20,10 +29,11 @@ from disk_plan import (
     Stat,
     Unknown,
     Worktree,
+    classify_process,
+    decide_agent_free,
     decide_cache,
     decide_own_stale_root,
     decide_qa_run,
-    decide_session_free,
     decide_stale_root,
     decide_worktree,
     local_work_phrases,
@@ -49,7 +59,7 @@ FUTURE_NOW = 1e12  # Past the mtime of anything a test makes on disk.
 REPOSITORY = PurePath("/home/agent/repos/shop")
 WORKTREE = REPOSITORY / ".claude/worktrees/task"
 CLEAN = LocalWork(uncommitted=0, unpushed=0)
-NO_SESSIONS: frozenset[PurePath] = frozenset()
+NO_AGENTS: frozenset[PurePath] = frozenset()
 TMP = PurePath("/scratch")
 LINK_PATH = TMP / "build/result"
 ENTRY = PurePath("/nix/var/nix/gcroots/auto/abc")
@@ -112,12 +122,12 @@ def gc_root(
     return GcRoot(ENTRY, link)
 
 
-def test_a_clean_pushed_sessionless_worktree_goes() -> None:
-    assert decide_worktree(worktree(), NO_SESSIONS) == Remove(WORKTREE)
+def test_a_clean_pushed_worktree_without_an_agent_goes() -> None:
+    assert decide_worktree(worktree(), NO_AGENTS) == Remove(WORKTREE)
 
 
 def test_the_main_checkout_stays() -> None:
-    decision = decide_worktree(worktree(REPOSITORY), NO_SESSIONS)
+    decision = decide_worktree(worktree(REPOSITORY), NO_AGENTS)
 
     assert decision == Keep(REPOSITORY, Policy.MAIN_CHECKOUT)
 
@@ -125,7 +135,7 @@ def test_the_main_checkout_stays() -> None:
 def test_a_run_s_worktree_outside_the_repository_stays() -> None:
     path = PurePath("/home/agent/.10x/run/worktrees/task")
 
-    assert decide_worktree(worktree(path), NO_SESSIONS) == Keep(
+    assert decide_worktree(worktree(path), NO_AGENTS) == Keep(
         path, Policy.OUTSIDE_REPOSITORY
     )
 
@@ -133,35 +143,37 @@ def test_a_run_s_worktree_outside_the_repository_stays() -> None:
 def test_a_sibling_directory_with_the_same_prefix_is_outside_the_repository() -> None:
     path = PurePath("/home/agent/repos/shop-old/worktree")
 
-    assert decide_worktree(worktree(path), NO_SESSIONS) == Keep(
+    assert decide_worktree(worktree(path), NO_AGENTS) == Keep(
         path, Policy.OUTSIDE_REPOSITORY
     )
 
 
 def test_a_locked_worktree_stays() -> None:
-    assert decide_worktree(worktree(locked=True), NO_SESSIONS) == Keep(
+    assert decide_worktree(worktree(locked=True), NO_AGENTS) == Keep(
         WORKTREE, Policy.LOCKED
     )
 
 
-def test_a_session_in_a_subdirectory_keeps_the_worktree() -> None:
-    sessions = frozenset({WORKTREE / "src/deep"})
+def test_an_agent_in_a_subdirectory_keeps_the_worktree() -> None:
+    agent_folders = frozenset({WORKTREE / "src/deep"})
 
-    assert decide_worktree(worktree(), sessions) == Keep(WORKTREE, Policy.LIVE_SESSION)
-
-
-def test_a_session_in_a_prefix_sharing_directory_keeps_nothing() -> None:
-    sessions = frozenset({WORKTREE.with_name("task-2")})
-
-    assert decide_worktree(worktree(), sessions) == Remove(WORKTREE)
+    assert decide_worktree(worktree(), agent_folders) == Keep(
+        WORKTREE, Policy.LIVE_AGENT
+    )
 
 
-def test_an_unknown_session_list_keeps_the_worktree() -> None:
+def test_an_agent_in_a_prefix_sharing_directory_keeps_nothing() -> None:
+    agent_folders = frozenset({WORKTREE.with_name("task-2")})
+
+    assert decide_worktree(worktree(), agent_folders) == Remove(WORKTREE)
+
+
+def test_an_unknown_agent_list_keeps_the_worktree() -> None:
     assert decide_worktree(worktree(), UNKNOWN) == Keep(WORKTREE, UNKNOWN)
 
 
 @given(relative_paths, facts_about_counts, facts_about_counts)
-def test_a_live_session_s_root_is_never_removed(
+def test_a_live_agent_s_root_is_never_removed(
     below: PurePath, uncommitted: int | Unknown, unpushed: int | Unknown
 ) -> None:
     work = LocalWork(uncommitted, unpushed)
@@ -171,33 +183,33 @@ def test_a_live_session_s_root_is_never_removed(
     assert isinstance(decision, Keep)
 
 
-def test_a_path_with_no_session_passes_the_last_check() -> None:
-    assert decide_session_free(WORKTREE, NO_SESSIONS) == Remove(WORKTREE)
+def test_a_path_with_no_agent_passes_the_last_check() -> None:
+    assert decide_agent_free(WORKTREE, NO_AGENTS) == Remove(WORKTREE)
 
 
-def test_a_session_elsewhere_passes_the_last_check() -> None:
-    sessions = frozenset({WORKTREE.with_name("task-2")})
+def test_an_agent_elsewhere_passes_the_last_check() -> None:
+    agent_folders = frozenset({WORKTREE.with_name("task-2")})
 
-    assert decide_session_free(WORKTREE, sessions) == Remove(WORKTREE)
+    assert decide_agent_free(WORKTREE, agent_folders) == Remove(WORKTREE)
 
 
 def test_a_last_check_that_cannot_tell_keeps_the_path() -> None:
-    assert decide_session_free(WORKTREE, UNKNOWN) == Keep(WORKTREE, UNKNOWN)
+    assert decide_agent_free(WORKTREE, UNKNOWN) == Keep(WORKTREE, UNKNOWN)
 
 
 @given(relative_paths)
-def test_a_session_at_or_below_a_path_always_fails_the_last_check(
+def test_an_agent_at_or_below_a_path_always_fails_the_last_check(
     below: PurePath,
 ) -> None:
-    sessions = frozenset({WORKTREE / below})
+    agent_folders = frozenset({WORKTREE / below})
 
-    assert decide_session_free(WORKTREE, sessions) == Keep(
-        WORKTREE, Policy.LIVE_SESSION
+    assert decide_agent_free(WORKTREE, agent_folders) == Keep(
+        WORKTREE, Policy.LIVE_AGENT
     )
 
 
 def test_a_recheck_that_fails_exits_nonzero() -> None:
-    assert main(["recheck-session", str(WORKTREE), "["]) != 0
+    assert main(["recheck-agents", str(WORKTREE), "["]) != 0
 
 
 @given(relative_paths, at_risk_work)
@@ -205,7 +217,7 @@ def test_unread_or_nonzero_local_work_is_never_removed(
     below: PurePath, work: tuple[int | Unknown, int | Unknown]
 ) -> None:
     decision = decide_worktree(
-        worktree(REPOSITORY / below, LocalWork(*work)), NO_SESSIONS
+        worktree(REPOSITORY / below, LocalWork(*work)), NO_AGENTS
     )
 
     assert isinstance(decision, Keep)
@@ -215,7 +227,7 @@ def test_unread_or_nonzero_local_work_is_never_removed(
 def test_a_worktree_is_removed_exactly_when_inside_its_repository(
     below: PurePath,
 ) -> None:
-    decision = decide_worktree(worktree(REPOSITORY / below), NO_SESSIONS)
+    decision = decide_worktree(worktree(REPOSITORY / below), NO_AGENTS)
 
     assert isinstance(decision, Remove) == (below != PurePath())
 
@@ -527,23 +539,210 @@ def test_one_unreadable_record_makes_the_whole_listing_unknown(
     assert isinstance(parse_worktrees(listing), Unknown)
 
 
-def test_pgrep_s_listing_excludes_this_process() -> None:
-    assert parse_pids("12\n34\n", own_pid=34) == frozenset({12})
-
-
 def test_no_processes_is_a_known_empty_set() -> None:
-    assert parse_pids("", own_pid=1) == frozenset()
+    assert parse_pids("") == frozenset()
 
 
 def test_a_listing_of_something_else_is_unknown() -> None:
-    assert isinstance(parse_pids("12\nerror\n", own_pid=1), Unknown)
+    assert isinstance(parse_pids("12\nerror\n"), Unknown)
 
 
-@given(st.sets(st.integers(min_value=1, max_value=4_000_000)), st.integers(min_value=1))
-def test_every_listed_pid_reads_back_but_our_own(pids: set[int], own_pid: int) -> None:
+@given(st.sets(st.integers(min_value=1, max_value=4_000_000)))
+def test_every_listed_pid_reads_back(pids: set[int]) -> None:
     listing = "".join(f"{pid}\n" for pid in pids)
 
-    assert parse_pids(listing, own_pid) == frozenset(pids - {own_pid})
+    assert parse_pids(listing) == frozenset(pids)
+
+
+def cmdline(*argv: str) -> str:
+    """The command line as /proc shows it."""
+    return "".join(f"{argument}\0" for argument in argv)
+
+
+def test_a_session_from_the_phone_is_a_remote_control_session() -> None:
+    session = cmdline("claude", "--print", "--sdk-url", "https://example.com")
+
+    assert classify_process(session) == AgentKind.REMOTE_CONTROL
+
+
+def test_an_agent_in_tmux_is_no_remote_control_session() -> None:
+    agent = cmdline("claude", "--remote-control", "name", "fix --sdk-url handling")
+
+    assert classify_process(agent) == AgentKind.OTHER
+
+
+def test_a_process_without_a_command_line_is_an_agent() -> None:
+    assert classify_process("") == AgentKind.OTHER
+
+
+arguments = st.one_of(
+    st.text(st.characters(exclude_characters="\0")),
+    st.sampled_from(["--sdk-url", "remote-control", "--print", *CLIENT_TOOLS]),
+)
+argument_lists = st.lists(arguments, max_size=4)
+programs = st.sampled_from(["claude", "/nix/store/x/bin/.claude-wrapped", "", "grep"])
+servers = st.tuples(programs, argument_lists).map(
+    lambda argv: [argv[0], "remote-control", *argv[1]]
+)
+client_tools = st.tuples(
+    st.sampled_from(["", "/usr/bin/"]),
+    st.sampled_from(sorted(CLIENT_TOOLS)),
+    argument_lists,
+).map(lambda argv: [argv[0] + argv[1], *argv[2]])
+# Neither a server nor a client tool, though its arguments may name both.
+unknown_argvs = st.tuples(
+    programs, argument_lists.filter(lambda rest: rest[:1] != ["remote-control"])
+).map(lambda argv: [argv[0], *argv[1]])
+
+
+@given(st.one_of(servers, client_tools))
+def test_a_server_or_a_built_in_tool_is_never_an_agent(argv: list[str]) -> None:
+    assert classify_process(cmdline(*argv)) == NotAnAgent()
+
+
+@given(unknown_argvs)
+def test_an_unknown_argv_is_always_an_agent(argv: list[str]) -> None:
+    assert isinstance(classify_process(cmdline(*argv)), AgentKind)
+
+
+@given(unknown_argvs, argument_lists)
+def test_an_exact_sdk_url_element_makes_a_remote_control_session(
+    before: list[str], after: list[str]
+) -> None:
+    argv = [*before, "--sdk-url", *after]
+
+    assert classify_process(cmdline(*argv)) == AgentKind.REMOTE_CONTROL
+
+
+@given(
+    unknown_argvs.filter(lambda argv: "--sdk-url" not in argv),
+    st.tuples(names, names),
+)
+def test_text_around_sdk_url_never_makes_a_remote_control_session(
+    argv: list[str], around: tuple[str, str]
+) -> None:
+    mention = "--sdk-url".join(around)
+
+    assert classify_process(cmdline(*argv, mention)) == AgentKind.OTHER
+
+
+type GivenPgrep = Callable[[str, int], None]
+
+
+@pytest.fixture
+def given_pgrep(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GivenPgrep:
+    """A pgrep that prints this listing and exits so. The bats suites run the real one."""
+
+    def install(listing: str, status: int) -> None:
+        pgrep = tmp_path / "bin/pgrep"
+        pgrep.parent.mkdir()
+        _ = pgrep.write_text(f"#!/bin/sh\necho '{listing}'\nexit {status}\n")
+        pgrep.chmod(0o755)
+        monkeypatch.setenv("PATH", str(pgrep.parent))
+
+    return install
+
+
+@contextmanager
+def running(program: str, *arguments: str, cwd: Path) -> Generator[int]:
+    """The pid of a process with this command line, which works in cwd until the end."""
+    with subprocess.Popen(
+        [program, "-c", "read _", *arguments],
+        executable=shutil.which("bash"),
+        stdin=subprocess.PIPE,
+        cwd=cwd,
+    ) as process:
+        yield process.pid
+
+
+reads_proc = pytest.mark.skipif(sys.platform != "linux", reason="it reads /proc")
+
+
+@reads_proc
+def test_each_live_agent_is_a_line_with_its_pid_kind_and_directory(
+    tmp_path: Path, given_pgrep: GivenPgrep, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with (
+        running("claude", "--sdk-url", cwd=tmp_path) as phone,
+        running("claude", "--sdk-url is a flag", cwd=Path("/")) as tmux,
+        running("rg", "--sdk-url", cwd=tmp_path) as search,
+    ):
+        given_pgrep(f"{phone}\n{tmux}\n{search}", 0)
+
+        status = main(["live-agents", "claude"])
+
+    lines = capsys.readouterr().out.splitlines()
+    assert status == 0
+    assert sorted(lines) == sorted(
+        [f"{phone}\tremote-control\t{tmp_path}", f"{tmux}\tother\t/"]
+    )
+
+
+@reads_proc
+def test_a_newline_in_a_directory_adds_no_line_for_another_agent(
+    tmp_path: Path, given_pgrep: GivenPgrep, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = tmp_path / "task\n1\tremote-control\t"
+    folder.mkdir()
+    with running("claude", cwd=folder) as pid:
+        given_pgrep(str(pid), 0)
+
+        status = main(["live-agents", "claude"])
+
+    row = f"{pid}\tother\t{tmp_path}/task 1\tremote-control\t\n"
+    assert (status, capsys.readouterr().out) == (0, row)
+
+
+@reads_proc
+def test_an_agent_holds_a_worktree_whose_path_has_a_newline(
+    tmp_path: Path, given_pgrep: GivenPgrep, capsys: pytest.CaptureFixture[str]
+) -> None:
+    worktree = tmp_path / "new\nline"
+    worktree.mkdir()
+    with running("claude", cwd=worktree) as pid:
+        given_pgrep(str(pid), 0)
+
+        status = main(["recheck-agents", str(worktree), "claude"])
+
+    assert (status, capsys.readouterr().out) == (1, "")
+
+
+@reads_proc
+def test_a_process_that_ended_is_no_live_agent(
+    given_pgrep: GivenPgrep, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with subprocess.Popen(["true"]) as ended:
+        pass
+    with subprocess.Popen(["true"]) as zombie:
+        # Waits for its end, and leaves it unreaped.
+        _ = os.waitid(os.P_PID, zombie.pid, os.WEXITED | os.WNOWAIT)
+        given_pgrep(f"{ended.pid}\n{zombie.pid}", 0)
+
+        status = main(["live-agents", "claude"])
+
+    assert (status, *capsys.readouterr()) == (0, "", "")
+
+
+def test_no_process_with_the_name_is_no_live_agent(
+    given_pgrep: GivenPgrep, capsys: pytest.CaptureFixture[str]
+) -> None:
+    given_pgrep("", 1)
+
+    status = main(["live-agents", "claude"])
+
+    assert (status, *capsys.readouterr()) == (0, "", "")
+
+
+def test_a_list_of_agents_that_cannot_be_read_fails_and_says_so(
+    given_pgrep: GivenPgrep, capsys: pytest.CaptureFixture[str]
+) -> None:
+    given_pgrep("", 2)
+
+    status = main(["live-agents", "claude"])
+
+    printed = capsys.readouterr()
+    assert (status, printed.out) == (1, "")
+    assert printed.err.startswith("factory-disk-plan: could not read ")
 
 
 def test_a_count_reads_as_its_number() -> None:
@@ -584,14 +783,14 @@ def repository_with_worktree(repos_dir: Path) -> Path:
     return worktree
 
 
-def no_sessions() -> frozenset[PurePath]:
+def no_agents() -> frozenset[PurePath]:
     return frozenset()
 
 
 def test_a_clean_pushed_worktree_on_disk_goes(tmp_path: Path) -> None:
     worktree = repository_with_worktree(tmp_path)
 
-    assert Remove(worktree) in read_worktree_decisions(tmp_path, no_sessions)
+    assert Remove(worktree) in read_worktree_decisions(tmp_path, no_agents)
 
 
 def test_a_worktree_without_its_git_file_has_unknown_local_work(tmp_path: Path) -> None:
@@ -608,13 +807,13 @@ def test_a_worktree_without_its_git_file_stays(tmp_path: Path) -> None:
     worktree = repository_with_worktree(tmp_path)
     (worktree / ".git").unlink()
 
-    decisions = list(read_worktree_decisions(tmp_path, no_sessions))
+    decisions = list(read_worktree_decisions(tmp_path, no_agents))
 
     assert Remove(worktree) not in decisions
     assert any(d.path == worktree and isinstance(d, Keep) for d in decisions)
 
 
-def test_a_session_that_starts_mid_scan_keeps_the_worktree_it_reaches(
+def test_an_agent_that_starts_mid_scan_keeps_the_worktree_it_reaches(
     tmp_path: Path,
 ) -> None:
     worktree = repository_with_worktree(tmp_path)
@@ -624,7 +823,7 @@ def test_a_session_that_starts_mid_scan_keeps_the_worktree_it_reaches(
 
     live.add(worktree)
 
-    assert list(decisions) == [Keep(worktree, Policy.LIVE_SESSION)]
+    assert list(decisions) == [Keep(worktree, Policy.LIVE_AGENT)]
 
 
 def not_a_directory(tmp_path: Path) -> Path:
@@ -636,7 +835,7 @@ def not_a_directory(tmp_path: Path) -> Path:
 def test_an_unreadable_repositories_directory_is_kept(tmp_path: Path) -> None:
     path = not_a_directory(tmp_path)
 
-    decisions = list(read_worktree_decisions(path, no_sessions))
+    decisions = list(read_worktree_decisions(path, no_agents))
 
     assert decisions == [Keep(path, Unknown(f"the listing of {path}"))]
 

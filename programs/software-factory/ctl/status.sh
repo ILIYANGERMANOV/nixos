@@ -1,31 +1,69 @@
 # shellcheck shell=bash disable=SC2154,SC2312 # other fragments and the preamble's pipefail: the assembled script is checked whole
 # Read-only reports, sized for a phone screen.
 
-# status: every server, its sessions and local work, then the last root
-# operation, the deploy token's expiry and any skills a GC took away.
+# status: every server, the agents in its folder and local work, then every live
+# agent, the last root operation, the deploy token's expiry and any skills a GC
+# took away. When the agents cannot be listed it says unknown, prints the rest
+# and fails.
 cmd_status() {
-  local name repo state count dirty
+  local live repos name repo state count dirty
+  # shellcheck disable=SC2310 # the failure is reported below
+  live=$(live_agents) || live=unknown
+  # shellcheck disable=SC2312 # cloned_repos cannot fail
+  mapfile -t repos < <(cloned_repos)
   for name in "${home_servers[@]}"; do
     # is-active exits nonzero for every state but active, and still prints it.
     state=$(systemctl --user is-active "claude-rc-$name.service") || true
-    count=$(sessions_under "$HOME/$name" | wc -l)
+    count=$(agent_count "$live" "$HOME/$name")
     row "$name" "$state" "$count" 0
   done
-  for repo in $(cloned_repos); do
+  for repo in "${repos[@]}"; do
     state=$(repo_state "$repo")
-    count=$(sessions_under "$repos_dir/$repo" | wc -l)
+    count=$(agent_count "$live" "$repos_dir/$repo")
     dirty=$(dirty_worktrees "$repo")
     row "$repo" "$state" "$count" "$dirty"
   done
   echo
+  all_agents "$live" "${repos[@]}"
+  echo
   last_op
   dangling_skills
+  [ "$live" != unknown ]
+}
+
+# agent_count <live|unknown> <dir>
+agent_count() {
+  case "$1" in
+    unknown) echo unknown ;;
+    *) agents_under "$1" "$2" | wc -l ;;
+  esac
+}
+
+# all_agents <live|unknown> <repo>...: how many agents are live, then the folder
+# of each that terminate would not end.
+all_agents() {
+  local count others cwd
+  case "$1" in
+    unknown)
+      echo "Live agents: unknown"
+      return 0
+      ;;
+    *) count=$(grep -c . <<<"$1") || true ;; # it fails on a count of 0
+  esac
+  echo "Live agents: $count"
+  others=$(other_agents "$@")
+  [ -n "$others" ] || return 0
+  count=$(wc -l <<<"$others")
+  echo "terminate would not end $count:"
+  while IFS=$'\t' read -r _ _ cwd; do
+    echo "  ${cwd#"$HOME"/}"
+  done <<<"$others" | sort
 }
 
 row() {
-  local name="$1" state="$2" sessions="$3" dirty="$4" extra=""
+  local name="$1" state="$2" agents="$3" dirty="$4" extra=""
   [ "$dirty" -eq 0 ] || extra="  $dirty worktree(s) with local work"
-  printf '%-18s %-8s %s session(s)%s\n' "$name" "$state" "$sessions" "$extra"
+  printf '%-18s %-8s %s agent(s)%s\n' "$name" "$state" "$agents" "$extra"
 }
 
 # "on" and "off" when the server matches the enabled set; otherwise systemd's

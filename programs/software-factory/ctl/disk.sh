@@ -1,14 +1,14 @@
 # shellcheck shell=bash disable=SC2154,SC2312 # other fragments and the preamble's pipefail: the assembled script is checked whole
 # Freeing disk without losing work or making the repositories slow again.
 #
-# Reclaimed: worktrees with no local work and no live session (everything in
+# Reclaimed: worktrees with no local work and no live agent (everything in
 # them is on GitHub), throwaway caches, /qa run directories untouched for a
 # day (their proof is on the PR), result links of builds left in /tmp or
 # ~/.cache for two days, and Nix store paths nothing refers to.
 # Kept: the Hackage index and cabal store and Nix's evaluation cache, so the
 # next build in a repository stays fast, and /qa's login state and scripts,
 # so the next QA run needs no login and no rewrite. /10x-engineer's worktrees
-# stay too: a task waiting for review is clean, pushed and sessionless, and the
+# stay too: a task waiting for review is clean, pushed and has no agent, and the
 # run removes them itself. Each repository's main dev shell is rooted by
 # root-shells; any other shell is store garbage once nobody is in it, and comes
 # back from the binary caches.
@@ -60,7 +60,7 @@ root_shell() {
 
 plan_disk() {
   local wt path store_path dead garbage
-  echo "Worktrees (clean, pushed, no session):"
+  echo "Worktrees (clean, pushed, no agent):"
   # shellcheck disable=SC2312 # a failed listing lists nothing
   while IFS= read -r -d '' wt; do
     plan_row "$wt" "${wt#"$repos_dir"/}"
@@ -96,13 +96,16 @@ plan_row() {
 
 apply_disk() {
   local wt path repo before after freed free
+  # A live agent may be using any of it, so an unreadable list removes nothing.
+  # shellcheck disable=SC2310 # a failure ends the command
+  live_agents >/dev/null || die "$agents_unreadable"
   before=$(free_bytes)
   # shellcheck disable=SC2312 # a failed listing lists nothing
   while IFS= read -r -d '' wt; do
     repo="${wt#"$repos_dir"/}"
     repo="${repo%%/*}"
     # shellcheck disable=SC2310 # a predicate
-    session_free "$wt" || {
+    agent_free "$wt" || {
       echo "kept ${wt#"$repos_dir"/}"
       continue
     }
@@ -120,7 +123,7 @@ apply_disk() {
   # shellcheck disable=SC2312 # a failed listing lists nothing
   while IFS= read -r -d '' path; do
     # shellcheck disable=SC2310 # a predicate
-    session_free "$path" || {
+    agent_free "$path" || {
       echo "kept ${path#"$HOME"/}"
       continue
     }
@@ -145,15 +148,15 @@ apply_disk() {
   echo "Free now: $free"
 }
 
-# The plan was read a while ago: a session may have started in $1 since. Exits
+# The plan was read a while ago: an agent may have started in $1 since. Exits
 # nonzero when one has, when it cannot tell, or when the check itself fails.
-session_free() { "$disk_plan" recheck-session "$1" "$session_pattern" >/dev/null; }
+agent_free() { "$disk_plan" recheck-agents "$1" "$claude_process" >/dev/null; }
 
 free_bytes() { df -B1 --output=avail / | tail -n 1; }
 
 # The paths each kind of space may go, NUL-terminated: disk_plan.py decides, and
 # a listing that fails lists nothing.
-prunable_worktrees() { "$disk_plan" worktrees "$repos_dir" "$session_pattern"; }
+prunable_worktrees() { "$disk_plan" worktrees "$repos_dir" "$claude_process"; }
 caches() { "$disk_plan" caches "$HOME" "$qa_dir"; }
 qa_runs() { "$disk_plan" qa-runs "$qa_dir"; }
 own_stale_roots() { "$disk_plan" own-stale-roots "$gcroots_auto" "$tmp_dir" "$HOME/.cache"; }

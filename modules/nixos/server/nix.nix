@@ -30,6 +30,11 @@
       # command would warn about it and the warning only costs them context.
       warn-dirty = false;
 
+      # modules/nix.nix links equal files as each path is added. ext4 caps the
+      # links to one file, and past the cap every new copy prints a warning
+      # into an agent's output. nix.optimise below links them instead.
+      auto-optimise-store = lib.mkForce false;
+
       # Caches the agent account may use when a flake asks for them. Unlike
       # extra-substituters they are queried only by builds whose flake names
       # them, so every other build is spared the lookups. The keys must be
@@ -48,6 +53,10 @@
     # Garbage is collected by factory-gc (ops.nix), which keeps exactly the two
     # generations a rollback can reach instead of an age cut-off.
     gc.automatic = false;
+
+    # A nightly job links equal files: its warnings go to the journal, where
+    # no agent reads them.
+    optimise.automatic = true;
   };
 
   # The boot menu offers the same two generations.

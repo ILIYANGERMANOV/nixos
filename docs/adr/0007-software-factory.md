@@ -205,9 +205,11 @@ others, serving `~/admin` instead of a repository.
   would reach the repository agents too.
 - **One tested CLI.** Every skill calls `factory-ctl`, which is idempotent
   (except a bare `account switch`: repeated, it switches back), refuses with
-  exit code 2 whatever would end live sessions, or stop a repository with local
-  work, and is exercised by `checks.shell-tests`. A restart keeps local work, so
-  only live sessions refuse it. The skills add judgement - which repository,
+  exit code 2 whatever would end live sessions, and is exercised by
+  `checks.shell-tests`. It also refuses to stop a repository with local work or
+  with any agent at work in it, even one in tmux that the stop would not end: the
+  clone may be deleted next. A restart keeps local work, so only the live sessions
+  of that server refuse it. The skills add judgement - which repository,
   whether to force - and phone-sized output.
   `account switch`, `account new` and `restart-all` are the exceptions: they end
   live sessions without refusing, because the person times them. See
@@ -253,8 +255,14 @@ and taking no input (`modules/nixos/server/ops.nix`):
   `main` before building. It activates with `switch-to-configuration test`, so
   a reboot still boots the old system, and makes the new one the boot default
   only after a health gate (Tailscale running, sshd active, GitHub reachable).
-  Otherwise it switches back. Pulling rather than pushing keeps every
-  credential to the server out of GitHub.
+  Otherwise it switches back. A switch that NixOS refuses fails the deploy and
+  changes nothing: making that system the boot default would skip the gate. One
+  that stops half way goes through the gate too, and fails the deploy even when
+  healthy. Last, it starts the agent account's Home Manager unit, which does
+  nothing when the settings applied and retries them when they failed. Failed
+  again, the deploy reports failure but keeps the new system: it passed the gate,
+  and a new deploy of the same commit retries the settings. Pulling rather than
+  pushing keeps every credential to the server out of GitHub.
 - `factory-rollback`, `factory-reboot`, `factory-poweroff` and `factory-gc`
   may be started by `factory` through one polkit rule. GC keeps the current and previous
   generation of every profile, which is all a rollback reaches. It trims a
