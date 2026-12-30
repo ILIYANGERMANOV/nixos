@@ -14,7 +14,15 @@ settings_fail() {
 }
 settings_applied() { [ -e "$UNITS/$settings_unit" ] || fail "the settings were not applied"; }
 sshd_is_down() { export SSHD_UP=0; }
-given_the_new_system_runs() { ln -sfn "$work/systems/new" "$work/current-system"; }
+new_system_runs() { ln -sfn "$work/systems/new" "$work/current-system"; }
+new_system_is_the_profile() { ln -sfn "$work/systems/new" "$work/profiles/system"; }
+# Every step before the boot entry is done.
+given_the_new_system_passed_the_gate() {
+  new_system_runs
+  new_system_is_the_profile
+}
+# The activation moves the link before it restarts the units.
+given_an_activation_that_was_cut_off() { new_system_runs; }
 
 runs() { [ "$(readlink "$work/current-system")" = "$work/systems/$1" ] || fail "$1 does not run"; }
 boots() {
@@ -137,6 +145,26 @@ settings_failed_on_the_new_system() {
   reports failure "NixOS refused to switch to $main_tip: the old system still runs; see journalctl -u factory-deploy"
 }
 
+@test "factory-deploy: an activation snippet that fails does not fail the deploy" {
+  activation_exits new 2
+
+  factory-deploy
+
+  runs new
+  boots new
+  reports success "Deployed $main_tip"
+}
+
+@test "factory-deploy: an activation that is cut off fails the deploy and leaves the boot default" {
+  activation_exits new 137
+
+  run -1 factory-deploy
+
+  runs new
+  boots old
+  reports failure "The switch to $main_tip stopped half way: deploy this commit again to repeat it"
+}
+
 went_back_to_the_old_system() {
   called "new test"
   runs old
@@ -169,8 +197,49 @@ went_back_to_the_old_system() {
   went_back_to_the_old_system
 }
 
-@test "factory-deploy: the running system is not switched again" {
-  given_the_new_system_runs
+@test "factory-deploy: a failed rollback does not say that it rolled back" {
+  sshd_is_down
+  activation_exits old 1
+
+  run -1 factory-deploy
+
+  runs new
+  boots old
+  reports failure "Health check failed and so did the rollback: $main_tip still runs; see journalctl -u factory-deploy"
+}
+
+@test "factory-deploy: a repeat runs an activation that was cut off again" {
+  given_an_activation_that_was_cut_off
+
+  factory-deploy
+
+  called "new test"
+  boots new
+  reports success "Deployed $main_tip"
+}
+
+@test "factory-deploy: a repeat of a cut-off activation that fails the health gate goes back to the old system" {
+  given_an_activation_that_was_cut_off
+  sshd_is_down
+
+  run -1 factory-deploy
+
+  went_back_to_the_old_system
+}
+
+@test "factory-deploy: a system that is the profile but does not run is activated, with no system to go back to" {
+  new_system_is_the_profile
+  sshd_is_down
+
+  run -1 factory-deploy
+
+  called "new test"
+  runs new
+  reports failure "Health check failed"
+}
+
+@test "factory-deploy: a system that passed the gate is not switched again" {
+  given_the_new_system_passed_the_gate
 
   factory-deploy
 
@@ -180,7 +249,7 @@ went_back_to_the_old_system() {
 }
 
 @test "factory-deploy: a repeat makes the running system the boot default when it is not" {
-  given_the_new_system_runs
+  given_the_new_system_passed_the_gate
 
   factory-deploy
 
@@ -188,7 +257,7 @@ went_back_to_the_old_system() {
 }
 
 @test "factory-deploy: a repeat applies the settings that an earlier deploy did not" {
-  given_the_new_system_runs
+  given_the_new_system_passed_the_gate
 
   factory-deploy
 
@@ -196,7 +265,7 @@ went_back_to_the_old_system() {
 }
 
 @test "factory-deploy: a repeat whose settings fail again reports it" {
-  given_the_new_system_runs
+  given_the_new_system_passed_the_gate
   settings_fail
 
   run -1 factory-deploy
@@ -205,14 +274,14 @@ went_back_to_the_old_system() {
 }
 
 @test "factory-deploy: a repeat that fails the health gate has no system to go back to" {
-  given_the_new_system_runs
+  given_the_new_system_passed_the_gate
   sshd_is_down
 
   run -1 factory-deploy
 
   runs new
-  boots old
   not_called " test"
+  not_called "new boot"
   reports failure "Health check failed"
 }
 

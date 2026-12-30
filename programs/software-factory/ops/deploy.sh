@@ -13,8 +13,10 @@
 # Last, the agents' settings must have applied. Failed ones fail the deploy, but
 # the new system stays: it passed the gate, and going back repairs no settings.
 #
-# A repeat of the running commit skips only the activation, so it completes a
-# deploy that was cut off and retries settings that failed.
+# A repeat of the same commit completes a deploy that was cut off and retries
+# settings that failed. It skips only the activation, and only once the new system
+# is the system profile too: the running system alone does not prove a finished
+# activation, since the link moves before the units restart.
 main() {
   mkdir -p "$state_dir"
   exec 9>"$state_dir/deploy.lock"
@@ -38,26 +40,36 @@ main() {
 }
 
 deploy() {
-  local ref new old running
+  local ref new old activation=0
   # shellcheck disable=SC2310 # a predicate: refusing is the failure path
   is_main_tip "$sha" || fail "$sha is not the tip of main"
   ref=$(system_ref "$repo" "$sha" "$host")
   new=$(nix build --no-link --print-out-paths "$ref") ||
     fail "Build failed, nothing changed"
-  old=$(readlink -f "$current_system")
-  if [ "$new" != "$old" ]; then
-    # Any failed unit of the box makes this exit non-zero, so the link decides: an
-    # activation always moves it, and a refusal never does.
-    "$new/bin/switch-to-configuration" test || true
-    running=$(readlink -f "$current_system")
-    [ "$running" = "$new" ] ||
+  # The profile is the last system that passed the gate. The running one can be a
+  # new system whose activation was cut off.
+  old=$(readlink -f "$profile")
+  # shellcheck disable=SC2310 # a predicate
+  if [ "$old" != "$new" ] || ! runs "$new"; then
+    "$new/bin/switch-to-configuration" test || activation=$?
+    # shellcheck disable=SC2310 # a predicate
+    runs "$new" ||
       fail "NixOS refused to switch to $sha: the old system still runs; see journalctl -u factory-deploy"
+    # switch-to-configuration-ng's exit codes for an activation that ran to its end:
+    # 2 is a failed activation snippet, 4 a failed unit, which can be any of the box.
+    case "$activation" in
+      0 | 2 | 4) ;;
+      *) fail "The switch to $sha stopped half way: deploy this commit again to repeat it" ;;
+    esac
   fi
   # shellcheck disable=SC2310 # the gate: a failure is handled here
   healthy || {
     [ "$new" != "$old" ] || fail "Health check failed"
-    # A failed unit makes this exit non-zero too.
+    # A failed unit makes this exit non-zero too, so the link decides.
     "$old/bin/switch-to-configuration" test || true
+    # shellcheck disable=SC2310 # a predicate
+    runs "$old" ||
+      fail "Health check failed and so did the rollback: $sha still runs; see journalctl -u factory-deploy"
     fail "Health check failed after switching; rolled back"
   }
 
@@ -79,6 +91,12 @@ is_main_tip() {
   local tip
   tip=$(api GET "/repos/$repo/commits/main" | jq -r .sha)
   [ "$tip" = "$1" ]
+}
+
+runs() {
+  local running
+  running=$(readlink -f "$current_system")
+  [ "$running" = "$1" ]
 }
 
 # Reachable again the way it was reached before: tailscale up, sshd running,
