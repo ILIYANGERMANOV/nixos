@@ -679,6 +679,35 @@ def test_each_live_agent_is_a_line_with_its_pid_kind_and_directory(
 
 
 @reads_proc
+def test_a_newline_in_a_directory_adds_no_line_for_another_agent(
+    tmp_path: Path, given_pgrep: GivenPgrep, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = tmp_path / "task\n1\tremote-control\t"
+    folder.mkdir()
+    with running("claude", cwd=folder) as pid:
+        given_pgrep(str(pid), 0)
+
+        status = main(["live-agents", "claude"])
+
+    row = f"{pid}\tother\t{tmp_path}/task 1\tremote-control\t\n"
+    assert (status, capsys.readouterr().out) == (0, row)
+
+
+@reads_proc
+def test_an_agent_holds_a_worktree_whose_path_has_a_newline(
+    tmp_path: Path, given_pgrep: GivenPgrep, capsys: pytest.CaptureFixture[str]
+) -> None:
+    worktree = tmp_path / "new\nline"
+    worktree.mkdir()
+    with running("claude", cwd=worktree) as pid:
+        given_pgrep(str(pid), 0)
+
+        status = main(["recheck-agents", str(worktree), "claude"])
+
+    assert (status, capsys.readouterr().out) == (1, "")
+
+
+@reads_proc
 def test_a_process_that_ended_is_no_live_agent(
     given_pgrep: GivenPgrep, capsys: pytest.CaptureFixture[str]
 ) -> None:

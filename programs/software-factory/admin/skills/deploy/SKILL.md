@@ -70,7 +70,8 @@ opening, then the person's quoted words:
    - `success`: go to step 5.
    - `settings-failed`: the system is live, but the agents' settings are old.
      Restart nothing. Report it with what `factory-ctl status` says of the last
-     deploy, and stop. A new deploy of the same commit tries the settings again.
+     deploy, and stop. A new deploy of the same commit tries the settings again:
+     skip step 2 for it. It works only while that sha is still main's tip.
      The person picks: that, a fix PR or a rollback.
    - Anything else: report the outcome with what `factory-ctl status` says of
      the last deploy, and stop.

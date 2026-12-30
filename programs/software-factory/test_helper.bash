@@ -40,6 +40,10 @@ enabled() { grep -qxF "$1" "$HOME/.local/state/factory/enabled" 2>/dev/null; }
 reports_freed_gb() {
   grep -Eq '^Freed -?[0-9]+\.[0-9] GB$' "$work/out" || fail_showing "$work/out" "the space freed in GB is not reported"
 }
+# The words the admin's CLAUDE.md acts on, in the $stderr of a run.
+says_agents_unreadable() {
+  [[ "$stderr" == *"could not list the live agents"* ]] || fail "the failure does not say why: $stderr"
+}
 # Fails with the file that explains why.
 fail_showing() {
   cat "$1" >&2
@@ -90,6 +94,9 @@ start_unreadable_agent() {
   chmod 0111 "$work/unreadable/$claude_process"
   start_program "$work/unreadable/$claude_process" "$HOME" exit
 }
+# start_lookalike <folder> [argument...]: a process that is not Claude, though the
+# client's name, read as a regex, would match its name.
+start_lookalike() { start_process "x${claude_process#.}" "$1" exit "${@:2}"; }
 # start_process <name> <folder> <on TERM> [argument...]: a process with this name
 # and these arguments, working in the folder. It runs <on TERM> when told to end.
 start_process() {

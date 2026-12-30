@@ -155,8 +155,9 @@ origin: .claude/worktrees/work: 1 uncommitted file(s), 1 unpushed commit(s)" ] |
   factory-ctl start origin
   start_unreadable_agent
 
-  run -1 factory-ctl stop origin
+  run -1 --separate-stderr factory-ctl stop origin
 
+  says_agents_unreadable
   { active origin && enabled origin; } || fail "stop changed state"
 }
 
@@ -210,8 +211,9 @@ Refused: restarting origin ends its sessions." ] || fail "unexpected refusal: $o
   factory-ctl start origin
   start_unreadable_agent
 
-  run -1 factory-ctl restart origin
+  run -1 --separate-stderr factory-ctl restart origin
 
+  says_agents_unreadable
   not_called "restart claude-rc@origin.service"
 }
 

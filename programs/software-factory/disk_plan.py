@@ -231,14 +231,15 @@ def report(decisions: Iterable[Decision]) -> None:
 
 def report_agents(agents: Fact[tuple[Agent, ...]]) -> int:
     """Prints `pid<TAB>kind<TAB>cwd` per agent, or nothing when one is unknown. A
-    newline in a cwd is not escaped: its rest reads as a line of its own."""
+    newline in a cwd prints as a space, so that no folder can spell another agent."""
     match agents:
         case Unknown(fact):
             print(f"factory-disk-plan: could not read {fact}", file=sys.stderr)
             return 1
         case known:
             for agent in known:
-                row = f"{agent.pid}\t{agent.kind}\t{agent.cwd}\n"
+                cwd = str(agent.cwd).replace("\n", " ")
+                row = f"{agent.pid}\t{agent.kind}\t{cwd}\n"
                 _ = sys.stdout.buffer.write(os.fsencode(row))
             return 0
 
