@@ -642,10 +642,10 @@ def given_pgrep(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GivenPgrep:
 
 
 @contextmanager
-def running(*arguments: str, cwd: Path) -> Generator[int]:
-    """The pid of a process with these arguments, which works in cwd until the end."""
+def running(program: str, *arguments: str, cwd: Path) -> Generator[int]:
+    """The pid of a process with this command line, which works in cwd until the end."""
     with subprocess.Popen(
-        ["claude", "-c", "read _", *arguments],
+        [program, "-c", "read _", *arguments],
         executable=shutil.which("bash"),
         stdin=subprocess.PIPE,
         cwd=cwd,
@@ -661,10 +661,11 @@ def test_each_live_agent_is_a_line_with_its_pid_kind_and_directory(
     tmp_path: Path, given_pgrep: GivenPgrep, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with (
-        running("--sdk-url", cwd=tmp_path) as phone,
-        running("--sdk-url is a flag", cwd=Path("/")) as tmux,
+        running("claude", "--sdk-url", cwd=tmp_path) as phone,
+        running("claude", "--sdk-url is a flag", cwd=Path("/")) as tmux,
+        running("rg", "--sdk-url", cwd=tmp_path) as search,
     ):
-        given_pgrep(f"{phone}\n{tmux}", 0)
+        given_pgrep(f"{phone}\n{tmux}\n{search}", 0)
 
         status = main(["live-agents", "claude"])
 
