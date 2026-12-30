@@ -60,3 +60,30 @@ load ../test_helper
   ended "$session" || fail "--force did not end the session"
   [ -e "$wt/new-file" ] || fail "terminate deleted work"
 }
+
+@test "terminate: ends neither an agent in tmux nor a process that only mentions --sdk-url" {
+  clone_repo origin
+  wt=$(add_worktree origin clean)
+  start_agent "$wt"
+  tmux_agent=$!
+  start_process mentions-flag "$wt" exit --sdk-url
+  mention=$!
+
+  factory-ctl terminate --force >"$work/out"
+
+  [ "$(<"$work/out")" = "No live sessions." ] || fail_showing "$work/out" "terminate found a session"
+  alive "$tmux_agent" || fail "the agent in tmux was ended"
+  alive "$mention" || fail "a process that is no agent was ended"
+}
+
+@test "terminate: exits 1 and ends nothing on an unreadable agent list, forced or not" {
+  clone_repo origin
+  start_session "$HOME/repos/origin"
+  session=$!
+  start_unreadable_agent
+
+  run -1 factory-ctl terminate
+  run -1 factory-ctl terminate --force origin
+
+  alive "$session" || fail "a session was ended"
+}

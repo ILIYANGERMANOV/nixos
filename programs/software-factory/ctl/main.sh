@@ -45,8 +45,8 @@ factory-ctl - run the software factory
   account new                   put the current login away, to log in to another
                                 account; ends all sessions without asking
   resolve <name>                SSH URLs of the bot's repositories named <name>
-  terminate [--force] [name]    end live sessions; servers keep running
-  status                        servers, sessions, local work, last deploy
+  terminate [--force] [name]    end Remote Control sessions; servers keep running
+  status                        servers, live agents, local work, last deploy
   stats                         RAM, disk, CPU, temps, fan, battery; health
   mem                           the biggest cgroups and processes by memory
   kill [--force] <pid>          end a process of this user, TERM then KILL
