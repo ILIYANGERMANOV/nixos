@@ -27,7 +27,7 @@ idempotent, except that a repeated bare `account switch` switches back. It is
 tested too, so prefer it over raw `git`, `systemctl` or `rm`. Fall back to raw
 commands only for a case it does not cover, and say that you did.
 
-Exit codes: `2` means refused because work or sessions are at risk - show the
+Exit codes: `2` means refused because work or agents are at risk - show the
 person what `factory-ctl` printed and ask before rerunning with `--force`. `3`
 means a bare repository name that is not cloned - resolve it to a URL first.
 

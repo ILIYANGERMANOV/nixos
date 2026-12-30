@@ -95,11 +95,7 @@ recorded_deploy() {
 }
 
 # is-active also exits non-zero for every state but active.
-settings_unit_state() {
-  local user
-  user=$(id -un)
-  systemctl is-active "home-manager-$user.service" || true
-}
+settings_unit_state() { systemctl is-active "$settings_unit" || true; }
 
 # The state GitHub shows for the newest deployment of commit $1 to this host,
 # `pending` before the pickup. Nothing when there is no deployment, as after one

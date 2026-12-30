@@ -152,7 +152,7 @@ load ../test_helper
   reports_freed_gb
 }
 
-@test "free-disk: keeps a quiet /qa run a live session works in" {
+@test "free-disk: keeps a quiet /qa run a live agent works in" {
   clone_repo origin
   run="$HOME/.cache/qa/owner/origin/runs/12-busy"
   git -C "$HOME/repos/origin" worktree add --quiet --detach "$run/worktree" 2>/dev/null

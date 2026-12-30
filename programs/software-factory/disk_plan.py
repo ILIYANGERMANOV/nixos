@@ -49,7 +49,7 @@ class Policy(StrEnum):
         "a worktree outside its repository belongs to a run, which removes it"
     )
     LOCKED = "the worktree is locked"
-    LIVE_SESSION = "a live session works in it"
+    LIVE_AGENT = "a live agent works in it"
     LOCAL_WORK = "it holds work that is on no remote"
     KEEPS_BUILDS_FAST = "it keeps the next build fast"
     HIDDEN = "a hidden entry"
@@ -502,7 +502,7 @@ def _session_keep_reasons(path: PurePath, sessions: Sessions) -> Iterator[KeepRe
     yield from _keep_if(
         sessions,
         lambda cwds: any(cwd.is_relative_to(path) for cwd in cwds),
-        Policy.LIVE_SESSION,
+        Policy.LIVE_AGENT,
     )
 
 

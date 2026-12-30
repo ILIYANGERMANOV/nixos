@@ -8,8 +8,6 @@ setup() {
   given_two_systems
 }
 
-# The unit check.nix names as the one that applies the agents' settings.
-settings_unit=home-manager-factory.service
 settings_fail() {
   unit_state "$settings_unit" failed
   activation_exits new 4

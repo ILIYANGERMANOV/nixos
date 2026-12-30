@@ -205,9 +205,11 @@ others, serving `~/admin` instead of a repository.
   would reach the repository agents too.
 - **One tested CLI.** Every skill calls `factory-ctl`, which is idempotent
   (except a bare `account switch`: repeated, it switches back), refuses with
-  exit code 2 whatever would end live sessions, or stop a repository with local
-  work, and is exercised by `checks.shell-tests`. A restart keeps local work, so
-  only live sessions refuse it. The skills add judgement - which repository,
+  exit code 2 whatever would end live sessions, and is exercised by
+  `checks.shell-tests`. It also refuses to stop a repository with local work or
+  with any agent at work in it, even one in tmux that the stop would not end: the
+  clone may be deleted next. A restart keeps local work, so only the live sessions
+  of that server refuse it. The skills add judgement - which repository,
   whether to force - and phone-sized output.
   `account switch`, `account new` and `restart-all` are the exceptions: they end
   live sessions without refusing, because the person times them. See

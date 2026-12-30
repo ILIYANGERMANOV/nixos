@@ -185,10 +185,10 @@ factory-break-glass $host: (_factory-host host) macos-main-tailscale-up (_cache-
 
 # Read-only. Runs as the agent account over Tailscale SSH, so it needs no
 # YubiKey touch and cannot read the system journal; everything it shows is
-# visible to that account. The script travels on stdin, so nothing on the
-# server has to be deployed for it to change.
+# visible to that account. The script travels on stdin, so only its server
+# section, `factory-ctl status`, needs a deploy to change.
 #
-# [mac] Show <host>'s RAM, disk and Remote Control sessions (`detailed` adds branches, errors, top processes)
+# [mac] Show <host>'s RAM, disk, servers and live agents (`detailed` adds branches, errors, top processes)
 factory-status $host $mode="concise":
     @bash "{{ justfile_directory() }}/just/scripts/factory-status.sh" "$host" "$mode"
 
@@ -219,8 +219,8 @@ factory-claude-login $host: (_factory-host host)
     ssh "factory@$host" "systemctl --user restart factory-repos && systemctl --user list-units 'claude-rc@*'"
 
 # Stops the repository's server for good (factory-ctl stop, which refuses while
-# sessions are live) and deletes its clone with every worktree in it, after you
-# type its name again. Unpushed work in it is lost.
+# any agent works in it, or a worktree holds local work) and deletes its clone
+# with every worktree in it, after you type its name again.
 #
 # [mac] Stop <repo> on <host> and delete its clone
 factory-remove-repo $host $repo: (_factory-host host)

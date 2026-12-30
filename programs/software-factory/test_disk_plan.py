@@ -157,7 +157,7 @@ def test_a_locked_worktree_stays() -> None:
 def test_a_session_in_a_subdirectory_keeps_the_worktree() -> None:
     sessions = frozenset({WORKTREE / "src/deep"})
 
-    assert decide_worktree(worktree(), sessions) == Keep(WORKTREE, Policy.LIVE_SESSION)
+    assert decide_worktree(worktree(), sessions) == Keep(WORKTREE, Policy.LIVE_AGENT)
 
 
 def test_a_session_in_a_prefix_sharing_directory_keeps_nothing() -> None:
@@ -201,9 +201,7 @@ def test_a_session_at_or_below_a_path_always_fails_the_last_check(
 ) -> None:
     sessions = frozenset({WORKTREE / below})
 
-    assert decide_session_free(WORKTREE, sessions) == Keep(
-        WORKTREE, Policy.LIVE_SESSION
-    )
+    assert decide_session_free(WORKTREE, sessions) == Keep(WORKTREE, Policy.LIVE_AGENT)
 
 
 def test_a_recheck_that_fails_exits_nonzero() -> None:
@@ -792,7 +790,7 @@ def test_a_session_that_starts_mid_scan_keeps_the_worktree_it_reaches(
 
     live.add(worktree)
 
-    assert list(decisions) == [Keep(worktree, Policy.LIVE_SESSION)]
+    assert list(decisions) == [Keep(worktree, Policy.LIVE_AGENT)]
 
 
 def not_a_directory(tmp_path: Path) -> Path:
