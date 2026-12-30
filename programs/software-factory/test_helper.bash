@@ -21,6 +21,7 @@ fresh_world() {
   rm -rf "${work:?}"
   mkdir -p "$HOME" "$GH"
   : >"$CALLS"
+  mkfifo "$work/silence"
   git config --global init.defaultBranch main
   git config --global advice.detachedHead false
   git init --quiet --bare "$work/origin.git"
@@ -64,7 +65,7 @@ add_worktree() {
 # ─── Processes ───────────────────────────────────────────────────────────────
 
 # Background processes, stopped and reaped when the test ends, even a failed
-# one, so none outlives its world. A process holding bats's fd 3 would hang the
+# one or one that ignores TERM, so none outlives its world. A process holding bats's fd 3 would hang the
 # run until it exits.
 background=()
 in_background() {
@@ -73,23 +74,48 @@ in_background() {
 }
 stop_background() {
   [ "${#background[@]}" -eq 0 ] || {
-    kill "${background[@]}" 2>/dev/null || true
+    kill -KILL "${background[@]}" 2>/dev/null || true
     wait "${background[@]}" 2>/dev/null || true
   }
 }
-# A live session: a process with --sdk-url in its command line, working in $1.
-# Returns once factory-ctl can see it, with $! still its pid: until the fork
-# execs, it has bats's command line and working directory.
-start_session() {
-  in_background run_session "$1"
-  visible_session "$!" "$1" || fail "the session in $1 never started"
+# A live Remote Control session working in $1, and an agent outside Remote
+# Control, as in tmux.
+start_session() { start_process .fake-claude "$1" exit --sdk-url; }
+start_agent() { start_process .fake-claude "$1" exit; }
+# A live agent whose working directory cannot be read, by its own user either: the
+# kernel hides that of a program its user may run but not read.
+start_unreadable_agent() {
+  mkdir -p "$work/unreadable"
+  cp "$BASH" "$work/unreadable/.fake-claude"
+  chmod 0111 "$work/unreadable/.fake-claude"
+  start_program "$work/unreadable/.fake-claude" "$HOME" exit
 }
-run_session() { cd "$1" && exec bash -c 'sleep 300; true' session --sdk-url; }
-visible_session() {
+# start_process <name> <folder> <on TERM> [argument...]: a process with this name
+# and these arguments, working in the folder. It runs <on TERM> when told to end.
+start_process() {
+  ln -sfn "$BASH" "$work/$1"
+  start_program "$work/$1" "${@:2}"
+}
+# Returns once the program runs, with $! still its pid: until the fork execs, it
+# has bats's name and command line. It ends by itself after 300 s. It waits on a
+# pipe nobody writes to, since a child would count as a second process of its name
+# until it execs.
+start_program() {
+  local program="$1" folder="$2" on_term="$3"
+  rm -f "$work/ready"
+  # shellcheck disable=SC2016 # expands in the process
+  in_background run_in "$folder" "$program" -c '
+    trap "$1" TERM
+    : >"$work/ready"
+    read -rt 300 <>"$work/silence"
+  ' "$program" "$on_term" "${@:4}"
+  appears "$work/ready" || fail "$program never started"
+}
+run_in() { cd "$1" && exec "${@:2}"; }
+appears() {
   local _
   for _ in $(seq 100); do
-    grep -qa -- --sdk-url "/proc/$1/cmdline" 2>/dev/null &&
-      [ "/proc/$1/cwd" -ef "$2" ] && return 0
+    [ ! -e "$1" ] || return 0
     sleep 0.1
   done
   return 1

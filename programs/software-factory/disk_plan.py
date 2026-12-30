@@ -2,7 +2,8 @@
 
 Reads facts, decides with pure functions from those facts to a `Decision`, prints
 the paths to remove, NUL-terminated. The bash around it does the removing. A fact
-that cannot be read is `Unknown`, and an `Unknown` always means Keep. Stdlib only.
+that cannot be read is `Unknown`, and an `Unknown` always means Keep. It also lists
+the live agents (`live-agents`), since those decisions read them. Stdlib only.
 """
 
 import os
@@ -20,6 +21,10 @@ from typing import NoReturn
 DAY_SECONDS = 86_400.0
 QA_RUN_QUIET_SECONDS = DAY_SECONDS
 ROOT_STALE_SECONDS = 2 * DAY_SECONDS
+
+# The search tools built into the client: grep, find and rg in an agent's shell
+# exec the client itself under one of these names.
+CLIENT_TOOLS = frozenset({"rg", "ugrep", "bfs"})
 
 # `nix develop --profile` makes <name>-N-link: its mtime is when the profile was
 # made, not when it was last used, so age says nothing about it.
@@ -143,19 +148,36 @@ class GcRoot:
     link: Fact[ResultLink]
 
 
+class AgentKind(StrEnum):
+    REMOTE_CONTROL = "remote-control"
+    OTHER = "other"
+
+
+@dataclass(frozen=True)
+class NotAnAgent:
+    """A process of the client that does no agent's work: a server or a search tool."""
+
+
+@dataclass(frozen=True)
+class Agent:
+    pid: int
+    kind: AgentKind
+    cwd: PurePath
+
+
 def main(arguments: list[str]) -> int:
     now = time.time()
     match arguments:
-        case ["worktrees", repos_dir, session_pattern]:
+        case ["live-agents", process_name]:
+            return report_agents(read_live_agents(process_name))
+        case ["worktrees", repos_dir, process_name]:
             report(
                 read_worktree_decisions(
-                    Path(repos_dir), lambda: read_sessions(session_pattern)
+                    Path(repos_dir), lambda: read_sessions(process_name)
                 )
             )
-        case ["recheck-session", path, session_pattern]:
-            decision = decide_session_free(
-                PurePath(path), read_sessions(session_pattern)
-            )
+        case ["recheck-session", path, process_name]:
+            decision = decide_session_free(PurePath(path), read_sessions(process_name))
             report((decision,))
             return 0 if isinstance(decision, Remove) else 1
         case ["local-work", directory]:
@@ -183,7 +205,7 @@ def main(arguments: list[str]) -> int:
             )
         case _:
             print(
-                "usage: factory-disk-plan worktrees|recheck-session|local-work|caches|qa-runs|stale-roots|own-stale-roots ...",
+                "usage: factory-disk-plan live-agents|worktrees|recheck-session|local-work|caches|qa-runs|stale-roots|own-stale-roots ...",
                 file=sys.stderr,
             )
             return 2
@@ -205,6 +227,21 @@ def report(decisions: Iterable[Decision]) -> None:
                 pass
 
 
+def report_agents(agents: Fact[tuple[Agent, ...]]) -> int:
+    """Prints `pid<TAB>kind<TAB>cwd` per agent, or nothing when one is unknown. A
+    newline in a cwd is not escaped: its rest reads as a line of its own."""
+    match agents:
+        case Unknown(fact):
+            print(f"factory-disk-plan: could not read {fact}", file=sys.stderr)
+            return 1
+        case known:
+            for agent in known:
+                row = f"{agent.pid}\t{agent.kind}\t{agent.cwd}\n"
+                _ = sys.stdout.buffer.write(os.fsencode(row))
+            return 0
+
+
+# The working directories of the live agents.
 type Sessions = Fact[frozenset[PurePath]]
 
 
@@ -246,35 +283,51 @@ def _decide_entries(
                 yield from decide_entry(entry)
 
 
-def read_sessions(pattern: str) -> Sessions:
-    """The working directories of the processes matching pattern, as `sessions` in lib.sh."""
-    listing = _run(
-        ["pgrep", "-u", str(os.geteuid()), "-f", "--", pattern], accepted=(0, 1)
+def read_sessions(process_name: str) -> Sessions:
+    return _and_then(
+        read_live_agents(process_name),
+        lambda agents: frozenset(agent.cwd for agent in agents),
     )
-    pids = _and_then(listing, lambda pgrep: parse_pids(pgrep, os.getpid()))
-    return _and_then(pids, _read_cwds)
 
 
-def _read_cwds(pids: frozenset[int]) -> Sessions:
-    cwds: set[PurePath] = set()
-    for pid in pids:
-        match _read_cwd(pid):
+def read_live_agents(process_name: str) -> Fact[tuple[Agent, ...]]:
+    """This user's agents: the processes with exactly this name that do an agent's
+    work. The caller names the process, so a test cannot reach a real agent."""
+    exact_name = process_name.replace(".", r"\.")  # pgrep reads it as a regex.
+    listing = _run(
+        ["pgrep", "-u", str(os.geteuid()), "-x", "--", exact_name],
+        accepted=(0, 1),  # 1: no such process.
+    )
+    return _and_then(_and_then(listing, parse_pids), _read_agents)
+
+
+def _read_agents(pids: frozenset[int]) -> Fact[tuple[Agent, ...]]:
+    agents: list[Agent] = []
+    for pid in sorted(pids):
+        match _read_agent(pid):
             case Unknown() as unknown:
                 return unknown
-            case Absent():
+            case NotAnAgent() | Absent():
                 pass
-            case PurePath() as cwd:
-                cwds.add(cwd)
-    return frozenset(cwds)
+            case Agent() as agent:
+                agents.append(agent)
+    return tuple(agents)
 
 
-def _read_cwd(pid: int) -> Fact[PurePath] | Absent:
+def _read_agent(pid: int) -> Fact[Agent] | NotAnAgent | Absent:
+    """Absent: it ended after pgrep listed it. A zombie has an empty command line
+    and no working directory, so it is absent too."""
+    process = Path(f"/proc/{pid}")
     try:
-        return PurePath(Path(f"/proc/{pid}/cwd").readlink())
-    except FileNotFoundError:
-        return Absent()  # It ended between pgrep and here.
+        match classify_process(os.fsdecode((process / "cmdline").read_bytes())):
+            case NotAnAgent() as other:
+                return other
+            case AgentKind() as kind:
+                return Agent(pid, kind, PurePath((process / "cwd").readlink()))
+    except (FileNotFoundError, ProcessLookupError):
+        return Absent()
     except OSError:
-        return Unknown(f"the working directory of process {pid}")
+        return Unknown(f"the command line or working directory of process {pid}")
 
 
 def read_worktrees(repository: Path) -> Fact[tuple[ListedWorktree, ...]]:
@@ -624,12 +677,26 @@ def _parse_worktree(attributes: list[str]) -> Fact[ListedWorktree]:
             return Unknown("a worktree record")
 
 
-def parse_pids(listing: str, own_pid: int) -> Fact[frozenset[int]]:
-    """Reads pgrep's output. Our own argv holds the pattern, so pgrep finds this process."""
+def classify_process(cmdline: str) -> AgentKind | NotAnAgent:
+    """Reads /proc/PID/cmdline of a process of the client, each argument ended by
+    NUL. One it does not know is an agent: unknown means keep."""
+    match cmdline.split("\0"):
+        case [_, "remote-control", *_]:
+            return NotAnAgent()
+        case [program, *_] if PurePath(program).name in CLIENT_TOOLS:
+            return NotAnAgent()
+        case arguments if "--sdk-url" in arguments:
+            return AgentKind.REMOTE_CONTROL
+        case _:
+            return AgentKind.OTHER
+
+
+def parse_pids(listing: str) -> Fact[frozenset[int]]:
+    """Reads pgrep's output."""
     words = listing.split()
     if not all(_is_natural(word) for word in words):
-        return Unknown("the session processes")
-    return frozenset(int(word) for word in words) - {own_pid}
+        return Unknown("the client's processes")
+    return frozenset(int(word) for word in words)
 
 
 def parse_count(output: str) -> Fact[int]:
