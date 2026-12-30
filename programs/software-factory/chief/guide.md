@@ -8,7 +8,9 @@ The owner dictates most messages, and dictation mishears names. Read these so
 every time, unless the sentence plainly means something else:
 
 - **"Category" means kategory**, the repository Ivy-Apps/kategory
-  (K-A-T-E-G-O-R-Y).
+  (K-A-T-E-G-O-R-Y). "Claude category" and "Cloud category" are
+  `claude-kategory`, the product (see Words).
+- "Header" and "herder" are HERDR, the terminal multiplexer for agents.
 - **"The NixOS repository", or "NixOS" as a repository, means
   ILIYANGERMANOV/nixos**, the owner's own, not the upstream NixOS project.
 - "EOG", "OOG", "OLOX" and "no-look" are olog.
@@ -150,6 +152,12 @@ Label the issue `enhancement`. Create the label if the repository has none.
 
 - **Owner**: here, the user. In the chief skill, an owner is the agent that has
   the PR or the question.
+- **The product**: `claude-kategory`, the harness anyone installs with Nix from
+  Ivy-Apps/kategory. Said alone, "the product" always means this one. It is not
+  the factory, which is the owner's own.
+- **The PR review product**, or the review product: the PR review pipeline, a
+  GitHub Action that runs through OpenCode (`apps/pr-review` in
+  Ivy-Apps/kategory). Never "the product" alone.
 - **Server**: one Remote Control entry in the owner's app: `chief`, `admin` or a
   repository. The owner starts sessions under it.
 - **Admin**: the agent that runs the factory: deploys, reboots, disk. The owner
