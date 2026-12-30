@@ -19,7 +19,7 @@ set -u
 
 main() {
   usage
-  section "Remote Control"; remote_control
+  section "Servers and agents"; factory-ctl status
   case "$1" in
     concise) ;;
     detailed)
@@ -39,28 +39,6 @@ usage() {
   ram=$(awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } END { printf "%d%%", (t - a) * 100 / t }' /proc/meminfo)
   disk=$(df --output=pcent / | tail -n 1 | tr -d ' ')
   printf '\033[1mRAM %s used  ·  Disk %s used\033[0m\n' "$ram" "$disk"
-}
-
-# A session is a `claude --print --sdk-url` process; its working directory
-# is a worktree under the repository it serves.
-remote_control() {
-  local unit repo state sessions
-  for unit in $(systemctl --user list-units 'claude-rc@*' --all --no-legend --plain | awk '{print $1}'); do
-    repo=${unit#claude-rc@}; repo=${repo%.service}
-    state=$(systemctl --user is-active "$unit")
-    sessions=$(session_count "$repo")
-    printf '%-20s %-10s %s session(s)\n' "$repo" "$state" "$sessions"
-  done
-}
-
-session_count() {
-  local pid count=0
-  for pid in $(pgrep -u "$(id -u)" -f -- '--sdk-url'); do
-    case "$(readlink "/proc/$pid/cwd" 2>/dev/null)" in
-      "$HOME/repos/$1" | "$HOME/repos/$1"/*) count=$((count + 1)) ;;
-    esac
-  done
-  echo "$count"
 }
 
 branches() {

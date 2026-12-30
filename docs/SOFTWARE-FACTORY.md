@@ -597,8 +597,8 @@ status, logs and Lean.
   | `/start-repo <name or URL>` | clone if needed, start, and start at boot |
   | `/stop-repo <name>` | stop, and stay stopped across reboots |
   | `/restart-repo <name>` | restart a wedged server, or apply a deploy to it |
-  | `/terminate-sessions [name]` | end live sessions; servers keep running |
-  | `/status` | servers, sessions, local work, last deploy |
+  | `/terminate-sessions [name]` | end live Remote Control sessions; servers and agents in tmux keep running |
+  | `/status` | servers, every live agent, local work, last deploy |
   | `/stats` | RAM, disk, CPU, agents' memory, temperatures, fan, battery: each normal, warning or critical, then a health verdict |
   | `/free-disk` | plan, confirm, then prune pushed worktrees, caches and garbage |
   | `/deploy [rollback]` | Part 7. Also takes limits: no bump, no restart, restart idle servers only |
@@ -608,7 +608,9 @@ status, logs and Lean.
   The skills drive `factory-ctl`, which works the same in a shell **[box]**
   (`factory-ctl help`). Anything that would end live sessions asks
   first, and so does stopping a repository or deleting a worktree with local
-  work. A restart keeps local work, so only live sessions hold it back.
+  work. Stopping a repository also asks while any agent works in it, in tmux
+  too. A restart keeps local work, so only its server's live sessions hold it
+  back.
   The exceptions are `factory-ctl account switch`, `account new` and
   `restart-all`: they end sessions without asking, because you time them.
 - **Add a repository [phone]:** `/start-repo <name>` in the admin server.
@@ -629,7 +631,7 @@ status, logs and Lean.
   `http://<host>:3099/<repo>-<branch>-<sha>.apk`. One APK is served at a time,
   until 4 h after the last call.
 - **Status [mac]:** `just factory-status <host>` prints RAM and disk used and
-  each repository's server with its open sessions. `just factory-status <host>
+  what `/status` shows. `just factory-status <host>
   detailed` adds recent branches, the last hour's errors and the processes
   using the most memory. Needs Tailscale up, nothing else.
 - **Logs [box]:**
@@ -637,9 +639,11 @@ status, logs and Lean.
   - `journalctl -u factory-deploy -e` for deploys (`factory` can read the
     system journal).
 - **Remove a repository for good [mac]:** `just factory-remove-repo <host>
-  <repo>`. It stops the repository's server (it refuses while sessions are
-  live) and deletes its clone after you type its name again. Unpushed work in
-  it is lost.
+  <repo>`. It stops the repository's server (it refuses while any agent
+  works in it, or a worktree holds local work) and deletes its clone after you
+  type its name again. Refused for an agent in tmux: ask chief to end it, or
+  close it yourself. `factory-ctl stop --force` leaves such an agent running, so
+  do not delete the clone after it.
 
 ### Chief: one session for all your agents
 
@@ -676,10 +680,11 @@ answers, merges what you approved, ends what is done and deploys when you say so
   by auto mode.
 - **After a handover** chief is a session of its own in the app, no longer under
   the `chief` server. A reboot ends it until you run `/chief resume <run>`.
-- **`/status` and `/reboot` do not count every session.** They miss those that
-  run in tmux: chief's agents, and chief itself after a handover. Before a
-  reboot, ask chief who is at work, or list them **[box]** with
-  `pgrep -af 'tmux.* -L (chief|claude-relay)-'`.
+- **`/status` counts every live agent**, those in tmux too: chief's agents, and
+  chief itself after a handover. It lists the folder of each agent that
+  `/terminate-sessions` would not end.
+- **A reboot ends them all.** The servers come back on their own, the agents in
+  tmux do not. `/reboot` and `/poweroff` say how many before they ask you.
 
 **First time on a factory**, in this order:
 

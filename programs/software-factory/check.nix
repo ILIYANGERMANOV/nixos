@@ -114,6 +114,9 @@ let
   work = "/tmp/factory-check";
   gcrootsAuto = "${work}/gcroots/auto";
   tmpDir = "${work}/tmp";
+  # The name test_helper.bash gives its agents. No real process has it.
+  claudeProcess = ".fake-claude";
+  settingsUnit = "home-manager-factory.service";
 
   # The flavor wrapper. LOCKED says whether its caller holds the factory's lock,
   # and it fails when ${work}/claude-fails exists.
@@ -142,6 +145,8 @@ let
   };
 
   ctl = factory.mkCtl {
+    claudeUnwrapped = pkgs.writeShellScriptBin claudeProcess "";
+    inherit claudeProcess settingsUnit;
     opsStateDir = "${work}/ops";
     deployRepo = "owner/nixos";
     deployWorkflow = "deploy-factory.yml";
@@ -151,8 +156,6 @@ let
     waitAttempts = 4;
     waitSeconds = 0;
     lockSeconds = 1;
-    # The name test_helper.bash gives its agents. No real process has it.
-    claudeProcess = ".fake-claude";
     inherit gcrootsAuto tmpDir;
   };
 
@@ -170,7 +173,7 @@ let
     profile = "${work}/profiles/system";
     currentSystem = "${work}/current-system";
     healthAttempts = 2;
-    settingsUnit = "home-manager-factory.service";
+    inherit settingsUnit;
   };
 
   maintenance = factory.mkMaintenance {
@@ -294,6 +297,7 @@ pkgs.runCommand "shell-tests"
       fakeTailscale
     ];
     inherit work;
+    settings_unit = settingsUnit;
     repoArgs = lib.escapeShellArgs factory.remoteControlArgs.repo;
     homeArgs = lib.escapeShellArgs factory.remoteControlArgs.home;
     adminSettings = factory.admin.settings;

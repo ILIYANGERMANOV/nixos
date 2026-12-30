@@ -21,8 +21,8 @@ given_box_matches() {
   running new
   profile_set new
 }
-# settings_unit <state>: the state of Home Manager's unit.
-settings_unit() { unit_state "home-manager-$(id -un).service" "$1"; }
+# settings_unit <state>: the state of the unit that applies the agents' settings.
+settings_unit() { unit_state "$settings_unit" "$1"; }
 # recorded <op> <state> [sha]: the last root operation on this box.
 recorded() {
   mkdir -p "$work/ops"

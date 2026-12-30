@@ -18,8 +18,11 @@ opening, then the person's quoted words:
 
 ## Deploy
 
-1. Run `factory-ctl status`. If repositories have live sessions and step 5 ends
-   them, say how many. Do not block on it.
+1. Run `factory-ctl status`. If step 5 restarts by force, say how many sessions
+   that ends. Do not block on it. For each repository that restarts, take the
+   agents in its row, less the folders in or below `repos/<name>` in the list
+   `terminate would not end`: those agents keep running. `unknown`: say that the
+   number is unknown.
 2. Bring kategory up to date: each deploy ships kategory's latest `main`, and
    nixos pins it in `flake.lock`. Skip this step when the order says to
    deploy without the bump.
