@@ -165,16 +165,55 @@ load ../test_helper
   grep -q "kept .cache/qa/owner/origin/runs/12-busy" "$work/out" || fail_showing "$work/out" "the kept run is not reported"
 }
 
+@test "free-disk: keeps the worktree and the /qa run an agent in tmux works in" {
+  clone_repo origin
+  busy=$(add_worktree origin busy)
+  start_agent "$busy"
+  run="$HOME/.cache/qa/owner/origin/runs/12-busy"
+  mkdir -p "$run"
+  touch -d '2 days ago' "$run"
+  start_agent "$run"
+
+  factory-ctl free-disk apply >"$work/out"
+
+  [ -d "$busy" ] || fail "a worktree with a live agent was removed"
+  [ -d "$run" ] || fail "a /qa run with a live agent was removed"
+}
+
+@test "free-disk: removes a worktree that only a process other than Claude works in" {
+  clone_repo origin
+  wt=$(add_worktree origin task)
+  # A regex .fake-claude would match it.
+  start_process xfake-claude "$wt" exit --sdk-url
+
+  factory-ctl free-disk apply
+
+  [ ! -e "$wt" ] || fail "the worktree was kept"
+}
+
+@test "free-disk: keeps every worktree and /qa run while an agent's folder cannot be read" {
+  clone_repo origin
+  wt=$(add_worktree origin task)
+  run="$HOME/.cache/qa/owner/origin/runs/12-old"
+  mkdir -p "$run"
+  touch -d '2 days ago' "$run"
+  start_unreadable_agent
+
+  factory-ctl free-disk apply
+
+  [ -d "$wt" ] || fail "a worktree was removed"
+  [ -d "$run" ] || fail "a /qa run was removed"
+}
+
 # A session moves into $2 while the plan reads repository $1, which sorts after
 # the repository of $2: the plan has already decided on $2. Git runs a fsmonitor
 # program from `git status`, and the program returns once the session is there.
 session_starts_during_scan_of() {
-  local arrive="$work/session-arrive" arrived="$work/session-arrived"
-  # shellcheck disable=SC2016 # expands in the session
-  in_background bash -c 'until [ -e "$2" ]; do sleep 0.01; done; cd "$3" && touch "$4" && sleep 300; true' session --sdk-url "$arrive" "$2" "$arrived"
+  local arrived="$work/session-arrived"
+  start_process .fake-claude "$HOME" "cd '$2'; : >'$arrived'" --sdk-url
   cat >"$work/fsmonitor" <<EOF
 #!$BASH
-touch "$arrive"
+kill -TERM $!
 until [ -e "$arrived" ]; do sleep 0.01; done
 exit 1
 EOF

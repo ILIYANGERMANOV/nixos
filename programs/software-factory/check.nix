@@ -151,7 +151,7 @@ let
     waitAttempts = 4;
     waitSeconds = 0;
     lockSeconds = 1;
-    # The name account.bats gives its sessions. No real process has it.
+    # The name test_helper.bash gives its agents. No real process has it.
     claudeProcess = ".fake-claude";
     inherit gcrootsAuto tmpDir;
   };
