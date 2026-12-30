@@ -216,13 +216,36 @@ ends() {
   ends 1 "deploy: timeout $url"
 }
 
-@test "wait-deploy: a matching box decides while GitHub does not answer" {
+@test "wait-deploy: success on a matching box while GitHub does not answer" {
   given_box_matches
   touch "$GH/github-down"
-  ends 0 "deploy: success $url"
 
+  ends 0 "deploy: success $url"
+}
+
+@test "wait-deploy: a recorded failure ends nothing while GitHub does not answer" {
+  given_box_matches
+  recorded deploy failure
+  touch "$GH/github-down"
+
+  ends 1 "deploy: timeout $url"
+}
+
+@test "wait-deploy: failed settings end nothing while GitHub does not answer" {
+  given_box_matches
   settings_unit failed
-  ends 1 "deploy: settings-failed $url"
+  touch "$GH/github-down"
+
+  ends 1 "deploy: timeout $url"
+}
+
+@test "wait-deploy: a recorded failure ends nothing when GitHub stops answering before the deployment's status" {
+  given_box_matches
+  recorded deploy failure
+  requested
+  at_each_look "touch '$GH/github-down'"
+
+  ends 1 "deploy: timeout $url"
 }
 
 @test "wait-deploy: error when the commit's system does not evaluate" {

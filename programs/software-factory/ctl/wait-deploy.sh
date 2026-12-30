@@ -9,6 +9,9 @@
 #   superseded       a newer deploy took its place
 #   timeout          still none of these after about an hour
 #   error            a bad argument, or the commit has no system; stderr says why
+#
+# On a box that runs the commit, a failure counts only once GitHub answers and
+# shows no deployment of it that still waits for its pickup.
 cmd_wait_deploy() {
   local sha url ref system outcome
   # The input is never echoed: it is not yet known to be a commit.
@@ -62,9 +65,9 @@ await_deploy() {
 # Both links must match: the running system changes before Home Manager runs, the
 # profile after it, so with the running system alone the unit's `active` could be
 # the old one's. What this box shows wins over GitHub, whose last report can be
-# lost. Only a failure waits while the deployment is pending: it can be an earlier
-# deploy's of the same commit. A success does not, since a deployment that a newer
-# one overtook stays pending for good.
+# lost. Only a failure waits while the deployment is pending, or unknown and so
+# maybe pending: it can be an earlier deploy's of the same commit. A success does
+# not, since a deployment that a newer one overtook stays pending for good.
 deploy_outcome() {
   local wanted="$1" running="$2" profile="$3" recorded="$4" settings="$5" github="$6"
   if [ "$running" = "$wanted" ] && [ "$profile" = "$wanted" ]; then
@@ -72,6 +75,7 @@ deploy_outcome() {
       # The boot entry is written after the profile.
       in_progress:*) echo wait ;;
       failure:*:pending | *:failed:pending) echo wait ;;
+      failure:*:unknown | *:failed:unknown) echo wait ;;
       # Before the recorded failure, which failed settings cause too.
       *:failed:*) echo settings-failed ;;
       failure:*) echo failure ;;
@@ -98,11 +102,16 @@ recorded_deploy() {
 settings_unit_state() { systemctl is-active "$settings_unit" || true; }
 
 # The state GitHub shows for the newest deployment of commit $1 to this host,
-# `pending` before the pickup. Nothing when there is no deployment, as after one
-# from a Mac, and nothing usable while GitHub does not answer.
+# `pending` before the pickup, `unknown` when GitHub does not answer. Nothing when
+# there is no deployment, as after one from a Mac. A failed `gh api` can still
+# print the error's body, so its output is used only when it succeeds.
 github_deploy_state() {
-  local id
-  id=$(gh api "repos/$deploy_repo/deployments?sha=$1&environment=$deploy_host&per_page=1" --jq '.[0].id // empty') || return 0
+  local id state
+  id=$(gh api "repos/$deploy_repo/deployments?sha=$1&environment=$deploy_host&per_page=1" --jq '.[0].id // empty') || {
+    echo unknown
+    return 0
+  }
   [ -n "$id" ] || return 0
-  gh api "repos/$deploy_repo/deployments/$id/statuses?per_page=1" --jq '.[0].state // "pending"' || true
+  state=$(gh api "repos/$deploy_repo/deployments/$id/statuses?per_page=1" --jq '.[0].state // "pending"') || state=unknown
+  echo "$state"
 }

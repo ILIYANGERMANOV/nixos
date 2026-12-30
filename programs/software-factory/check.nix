@@ -210,9 +210,9 @@ let
   # GitHub's CLI, for `resolve`, `deploy` and `wait-deploy`. Repositories come from
   # $GH/user-repos.json; a dispatched workflow run gets id 42, and it fails
   # when $GH/run-fails exists. Deployments come from the files fakeCurl reads,
-  # and asking for them fails when $GH/github-down exists. Each time they are
-  # asked for, the next line of $GH/steps runs, so a test can change the world
-  # between two looks.
+  # and asking for them or their statuses fails when $GH/github-down exists. Each
+  # time deployments are asked for, the next line of $GH/steps runs, so a test can
+  # change the world between two looks.
   fakeGh = pkgs.writeShellScriptBin "gh" (builtins.readFile ./fakes/gh.sh);
 
   # GitHub's REST API for the deploy script. GETs are answered from files in
