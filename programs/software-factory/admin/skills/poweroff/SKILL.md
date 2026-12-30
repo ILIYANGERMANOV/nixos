@@ -7,8 +7,7 @@ description: Power off the software factory server. Every live agent ends and no
 
 1. Run `factory-ctl status` and tell the person two numbers:
    - `Live agents: N`: all of them end, this session included.
-   - `terminate would not end M:`: these M are the agents in tmux, and the
-     sessions of admin and chief.
+   - `terminate would not end M:`: the poweroff ends these M too.
    - `unknown`: say that both numbers are unknown, and every agent still ends.
 2. Warn them the box stays off until someone powers it on:
    - Lenovo: press the power button, or unplug and replug AC.

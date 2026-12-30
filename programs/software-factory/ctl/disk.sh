@@ -96,6 +96,9 @@ plan_row() {
 
 apply_disk() {
   local wt path repo before after freed free
+  # A live agent may be using any of it, so an unreadable list removes nothing.
+  # shellcheck disable=SC2310 # a failure ends the command
+  live_agents >/dev/null || die "$agents_unreadable"
   before=$(free_bytes)
   # shellcheck disable=SC2312 # a failed listing lists nothing
   while IFS= read -r -d '' wt; do
